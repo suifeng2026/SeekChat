@@ -2434,18 +2434,36 @@
     const customVars = [
       "--nsc-bg", "--nsc-bg-elev", "--nsc-bg-card", "--nsc-bg-nav",
       "--nsc-bg-list", "--nsc-bg-chat", "--nsc-bg-right", "--nsc-bubble-other",
-      "--nsc-text", "--nsc-accent", "--nsc-bubble-self", "--nsc-bubble-self-text",
+      "--nsc-text", "--nsc-muted", "--nsc-border", "--nsc-hover", "--nsc-accent",
+      "--nsc-accent-soft", "--nsc-active-item", "--nsc-thread-bg", "--nsc-quote-bg",
+      "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
+      "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
       "--nsc-code-bg", "--nsc-code-text",
     ];
     let ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
       const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const parseRgbTuple = (col, fb = [0, 122, 255]) => {
+        const s = String(col || "").trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+        if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
+        const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+        if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
+        return fb;
+      };
+      const relLum = (rgb) => {
+        const [r, g, b] = rgb.map((v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
       const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
       const schemeDefaults = {
-        light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
-        dusk: { bg: "#efe6d6", cardBg: "#faf4e8", text: "#3a3025", accent: "#b8621c", codeBg: "#e9e4d9", codeText: "#2d2926" },
-        dark: { bg: "#181a1f", cardBg: "#22252c", text: "#e5e7eb", accent: "#0a84ff", codeBg: "rgba(15,23,42,0.72)", codeText: "#e2e8f0" },
+        light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", muted: "#6e6e73", border: "rgba(0,0,0,0.08)", hover: "rgba(0,0,0,0.045)", threadBg: "rgba(238,241,246,0.85)", quoteBg: "rgba(0,0,0,0.045)", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
+        dusk: { bg: "#efe6d6", cardBg: "#faf4e8", text: "#3a3025", muted: "#665746", border: "rgba(115,86,52,0.14)", hover: "rgba(120,88,52,0.075)", threadBg: "rgba(228,217,198,0.90)", quoteBg: "rgba(120,88,52,0.085)", accent: "#b8621c", codeBg: "#e9e4d9", codeText: "#2d2926" },
+        dark: { bg: "#181a1f", cardBg: "#22252c", text: "#e5e7eb", muted: "#a8abb4", border: "rgba(255,255,255,0.105)", hover: "rgba(255,255,255,0.075)", threadBg: "rgba(38,41,49,0.92)", quoteBg: "rgba(255,255,255,0.075)", accent: "#0a84ff", codeBg: "rgba(15,23,42,0.72)", codeText: "#e2e8f0" },
       }[baseScheme];
       const bg = safeColor(ct.bg, schemeDefaults.bg);
       const cardBg = safeColor(ct.cardBg, schemeDefaults.cardBg);
@@ -2456,8 +2474,17 @@
       const otherBubble = safeColor(ct.otherBg, cardBg);
       const text = safeColor(ct.text, schemeDefaults.text);
       const accent = safeColor(ct.accent, schemeDefaults.accent);
+      const [ar, ag, ab] = parseRgbTuple(accent, [0, 122, 255]);
+      const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.21" : "0.13"})`;
+      const activeItem = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.24" : "0.14"})`;
       const selfBg = safeColor(ct.selfBg, accent);
-      const selfText = safeColor(ct.selfText, "#ffffff");
+      const selfLum = relLum(parseRgbTuple(selfBg, [0, 122, 255]));
+      const selfIsLight = selfLum > 0.38;
+      const autoSelfText = selfIsLight ? "#111827" : "#ffffff";
+      const selfText = safeColor(ct.selfText, autoSelfText);
+      const selfChipBg = selfIsLight ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.20)";
+      const selfQuoteBg = selfIsLight ? "rgba(0, 0, 0, 0.065)" : "rgba(0, 0, 0, 0.18)";
+      const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
       const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       if (!ctStyle && document.head) {
@@ -2479,9 +2506,19 @@
             --nsc-bg-right: ${rightBg};
             --nsc-bubble-other: ${otherBubble};
             --nsc-text: ${text};
+            --nsc-muted: ${schemeDefaults.muted};
+            --nsc-border: ${schemeDefaults.border};
+            --nsc-hover: ${schemeDefaults.hover};
+            --nsc-thread-bg: ${schemeDefaults.threadBg};
+            --nsc-quote-bg: ${schemeDefaults.quoteBg};
             --nsc-accent: ${accent};
+            --nsc-accent-soft: ${accentSoft};
+            --nsc-active-item: ${activeItem};
             --nsc-bubble-self: ${selfBg};
             --nsc-bubble-self-text: ${selfText};
+            --nsc-bubble-self-chip-bg: ${selfChipBg};
+            --nsc-bubble-self-quote-bg: ${selfQuoteBg};
+            --nsc-bubble-self-border: ${selfBorder};
             --nsc-code-bg: ${codeBg};
             --nsc-code-text: ${codeText};
           }

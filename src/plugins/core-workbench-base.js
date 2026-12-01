@@ -315,12 +315,17 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
     function evaluateCustomThemeContrast(ct) {
       const bgVsText = contrastRatio(ct.bg, ct.text);
       const cardVsText = contrastRatio(ct.cardBg, ct.text);
+      const selfText = ct.selfText || pickReadableText(ct.selfBg, "#ffffff", "#111827");
+      const selfVsText = contrastRatio(ct.selfBg, selfText);
       const codeVsText = contrastRatio(ct.codeBg, ct.codeText);
+      const cardVsAccent = contrastRatio(ct.cardBg, ct.accent);
       const issues = [];
       if (bgVsText < 4.5) issues.push(`页面背景与正文文字对比度过低 (${bgVsText.toFixed(2)}:1 < 4.5:1)`);
       if (cardVsText < 4.5) issues.push(`卡片表面与正文文字对比度过低 (${cardVsText.toFixed(2)}:1 < 4.5:1)`);
+      if (selfVsText < 4.5) issues.push(`己方气泡底色与文字对比度过低 (${selfVsText.toFixed(2)}:1 < 4.5:1)`);
       if (codeVsText < 4.5) issues.push(`代码块背景与文字对比度过低 (${codeVsText.toFixed(2)}:1 < 4.5:1)`);
-      return { ok: issues.length === 0, bgVsText, cardVsText, codeVsText, issues };
+      if (cardVsAccent < 3.0) issues.push(`卡片表面与主题强调色对比度偏低 (${cardVsAccent.toFixed(2)}:1 < 3.0:1)`);
+      return { ok: issues.length === 0, bgVsText, cardVsText, selfVsText, codeVsText, cardVsAccent, issues };
     }
 
     function renderThemeSection(body) {
@@ -512,13 +517,14 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             `;
           }).join("")}
         </div>
+        <div id="nsc-ct-live-preview" style="padding:10px;border-radius:9px;margin-bottom:9px;border:1px solid var(--nsc-border);display:flex;flex-direction:column;gap:7px;"></div>
         <div id="nsc-ct-contrast-box" style="padding:8px 10px;border-radius:9px;margin-bottom:10px;font-size:11.5px;line-height:1.5;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <button type="button" class="nsc-mini-btn" id="nsc-ct-fix-contrast">一键修正安全对比度</button>
             <button type="button" class="nsc-mini-btn" id="nsc-ct-reset">恢复默认配色</button>
           </div>
-          <span style="font-size:11px;color:var(--nsc-muted);">建议正文与代码块对比度均 ≥ 4.5:1</span>
+          <span style="font-size:11px;color:var(--nsc-muted);">建议正文/气泡/代码块 ≥ 4.5:1 · 强调色 ≥ 3.0:1</span>
         </div>
       `;
 
@@ -529,17 +535,44 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         if (rerenderModal) renderBaseModalIfOpen();
       };
 
+      const renderLivePreview = () => {
+        const pv = ctBox.querySelector("#nsc-ct-live-preview");
+        if (!pv) return;
+        const selfTxt = pickReadableText(ct.selfBg, "#ffffff", "#111827");
+        const selfChipBg = selfTxt === "#111827" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.22)";
+        const accentRgb = hexToRgb(ct.accent);
+        const accentSoft = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.14)`;
+        pv.style.background = ct.bg;
+        pv.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div style="padding:6px 10px;border-radius:10px;background:${escHtml(ct.cardBg)};color:${escHtml(ct.text)};border:1px solid rgba(128,128,128,0.18);font-size:12px;">
+              普通气泡：<span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">@80hou</span> <span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">#13</span> 阅读区文字清晰
+            </div>
+            <div style="padding:6px 10px;border-radius:10px;background:${escHtml(ct.selfBg)};color:${escHtml(selfTxt)};font-size:12px;">
+              己方气泡：<span style="background:${escHtml(selfChipBg)};color:${escHtml(selfTxt)};padding:0 4px;border-radius:4px;font-weight:600;">#14</span> 对比正常
+            </div>
+          </div>
+          <div style="padding:5px 9px;border-radius:7px;background:${escHtml(ct.codeBg)};color:${escHtml(ct.codeText)};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;border:1px solid rgba(128,128,128,0.18);">
+            代码块预览：const seekChat = { contrast: "ok" };
+          </div>
+        `;
+      };
+
       const updateContrastBox = () => {
+        renderLivePreview();
         const box = ctBox.querySelector("#nsc-ct-contrast-box");
         const fixBtn = ctBox.querySelector("#nsc-ct-fix-contrast");
         if (!box) return;
         const res = evaluateCustomThemeContrast(ct);
-        const ratiosText = `正文/背景 ${res.bgVsText.toFixed(2)}:1 · 卡片 ${res.cardVsText.toFixed(2)}:1 · 代码块 ${res.codeVsText.toFixed(2)}:1`;
+        const isDarkThemeUi = document.body.classList.contains("dark-layout");
+        const okTitleColor = isDarkThemeUi ? "#4ade80" : "#15803d";
+        const warnTitleColor = isDarkThemeUi ? "#fbbf24" : "#c25900";
+        const ratiosText = `页面 ${res.bgVsText.toFixed(1)}:1 · 卡片 ${res.cardVsText.toFixed(1)}:1 · 己方气泡 ${res.selfVsText.toFixed(1)}:1 · 代码块 ${res.codeVsText.toFixed(1)}:1 · 强调色 ${res.cardVsAccent.toFixed(1)}:1`;
         if (res.ok) {
-          box.style.background = "rgba(52, 199, 89, 0.10)";
-          box.style.border = "1px solid rgba(52, 199, 89, 0.28)";
+          box.style.background = "rgba(52, 199, 89, 0.11)";
+          box.style.border = "1px solid rgba(52, 199, 89, 0.30)";
           box.style.color = "var(--nsc-text)";
-          box.innerHTML = `<div style="font-weight:700;color:#15803d;">对比度检测通过 · 阅读区与代码块安全可读</div><div style="font-size:11px;color:var(--nsc-muted);margin-top:2px;">${escHtml(ratiosText)}</div>`;
+          box.innerHTML = `<div style="font-weight:700;color:${okTitleColor};">对比度检测通过 · 阅读区、己方气泡与代码块安全可读</div><div style="font-size:11px;color:var(--nsc-muted);margin-top:2px;">${escHtml(ratiosText)}</div>`;
           if (fixBtn) {
             fixBtn.style.borderColor = "";
             fixBtn.style.color = "";
@@ -549,13 +582,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           box.style.border = "1px solid rgba(255, 149, 0, 0.36)";
           box.style.color = "var(--nsc-text)";
           box.innerHTML = `
-            <div style="font-weight:700;color:#c25900;">安全对比度警告：可能出现文字与底色融色</div>
+            <div style="font-weight:700;color:${warnTitleColor};">安全对比度警告：可能出现文字与底色融色</div>
             <div style="margin-top:2px;">${res.issues.map((m) => `<div>• ${escHtml(m)}</div>`).join("")}</div>
-            <div style="font-size:11px;color:var(--nsc-muted);margin-top:2px;">${escHtml(ratiosText)}（点击下方「一键修正安全对比度」可自动拉高文字可读性）</div>
+            <div style="font-size:11px;color:var(--nsc-muted);margin-top:2px;">${escHtml(ratiosText)}（点击下方「一键修正安全对比度」可自动拉高可读性）</div>
           `;
           if (fixBtn) {
             fixBtn.style.borderColor = "#ff9500";
-            fixBtn.style.color = "#c25900";
+            fixBtn.style.color = warnTitleColor;
           }
         }
       };
@@ -618,6 +651,9 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           ct.codeText = pickReadableText(ct.codeBg, "#e2e8f0", "#1e293b");
         }
         ct.selfText = pickReadableText(ct.selfBg, "#ffffff", "#111827");
+        if (contrastRatio(ct.cardBg, ct.accent) < 3.0) {
+          ct.accent = pickReadableText(ct.cardBg, "#60a5fa", "#0066d6");
+        }
         commitCustomTheme(true);
       });
 

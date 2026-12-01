@@ -207,3 +207,45 @@ test("syncUiPresetsToDom keeps --nsc-sn-post-color off :root and sanitizes navTu
   assert.ok(ntStyle.textContent.includes("--nsc-nav-msg-fg: #ff4499;"));
   assert.ok(ntStyle.textContent.includes("--nsc-unread-dot-bg: #38bdf8;"));
 });
+
+test("syncUiPresetsToDom customTheme derives readable light/dark self-bubble tokens", () => {
+  const headNodes = [];
+  const fakeBody = {
+    dataset: {},
+    classList: {
+      _set: new Set(),
+      add: (c) => fakeBody.classList._set.add(c),
+      remove: (c) => fakeBody.classList._set.delete(c),
+      toggle: (c, f) => (f ? fakeBody.classList._set.add(c) : fakeBody.classList._set.delete(c)),
+      contains: (c) => fakeBody.classList._set.has(c),
+    },
+    style: { setProperty() {}, removeProperty() {} },
+  };
+  ctx.document = {
+    ...ctx.document,
+    body: fakeBody,
+    head: { appendChild: (n) => headNodes.push(n) },
+    getElementById: (id) => headNodes.find((n) => n.id === id) || null,
+    createElement: () => ({ id: "", textContent: "", style: {} }),
+  };
+  ctx.state.uiPresets = {
+    customTheme: {
+      enabled: true,
+      baseScheme: "light",
+      bg: "#f5f5f7",
+      cardBg: "#ffffff",
+      text: "#1d1d1f",
+      accent: "#10b981",
+      selfBg: "#fef08a",
+      selfText: "#111827",
+      codeBg: "#f1f5f9",
+      codeText: "#1e293b",
+    },
+  };
+  ctx.syncUiPresetsToDom();
+  const ctStyle = headNodes.find((n) => n.id === "nsc-custom-theme-style");
+  assert.ok(ctStyle);
+  assert.ok(ctStyle.textContent.includes("--nsc-bubble-self-text: #111827;"));
+  assert.ok(ctStyle.textContent.includes("--nsc-bubble-self-chip-bg: rgba(0, 0, 0, 0.08);"));
+  assert.ok(ctStyle.textContent.includes("--nsc-accent-soft: rgba(16, 185, 129, 0.13);"));
+});

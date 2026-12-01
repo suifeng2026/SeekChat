@@ -34,7 +34,7 @@
         --nsc-switch-divider: rgba(255, 255, 255, 0.25);
       }
 
-      body.nsc-app-active.dark-layout {
+      body.dark-layout {
         color-scheme: dark;
         --nsc-bg: #252830;
         --nsc-bg-nav: rgba(42, 45, 53, 0.88);
@@ -63,6 +63,8 @@
         --nsc-switch-active-bg: #3a3f4b;
         --nsc-switch-active-text: #f5f5f7;
         --nsc-switch-divider: rgba(255, 255, 255, 0.12);
+      }
+      body.nsc-app-active.dark-layout {
         background:
           radial-gradient(ellipse at 18% 0%, rgba(56, 132, 255, 0.10), transparent 52%),
           radial-gradient(ellipse at 86% 92%, rgba(120, 118, 255, 0.08), transparent 52%),
@@ -76,10 +78,12 @@
       body.nsc-app-active.dark-layout .nsc-thread-content code:not(pre code) {
         background: rgba(255, 255, 255, 0.10); color: #e5e7eb; padding: 1px 5px; border-radius: 5px; font-size: 0.9em;
       }
-      body.nsc-app-active.dark-layout .CodeMirror-cursor { border-left-color: #f2f2f7 !important; }
-      body.nsc-app-active.dark-layout .CodeMirror-selected { background: rgba(10, 132, 255, 0.30) !important; }
-      body.nsc-app-active.dark-layout .nsc-msg.is-self .nsc-bubble,
-      body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread .nsc-thread-content {
+      .nsc-composer-dock .CodeMirror-cursor,
+      #nsc-np-editor-host .CodeMirror-cursor { border-left-color: var(--nsc-text) !important; }
+      .nsc-composer-dock .CodeMirror-selected,
+      #nsc-np-editor-host .CodeMirror-selected { background: var(--nsc-active-item, rgba(0, 122, 255, 0.24)) !important; }
+      body.nsc-app-active.dark-layout .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+      body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content {
         background: var(--nsc-bubble-self);
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
       }
@@ -808,23 +812,17 @@
       .nsc-msg-author:hover { color: var(--nsc-accent); text-decoration: underline; }
       .nsc-lv-pill { font-size: 11px; padding: 0 2px; border-radius: 0; background: transparent; color: var(--nsc-accent); font-weight: 600; white-space: nowrap; }
       .nsc-lv-pill[data-lv="1"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="1"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="1"] { background: transparent !important; color: #dc2626 !important; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="1"] { background: transparent !important; color: #dc2626 !important; }
       .nsc-lv-pill[data-lv="2"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="2"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="2"] { background: transparent !important; color: #ea580c !important; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="2"] { background: transparent !important; color: #ea580c !important; }
       .nsc-lv-pill[data-lv="3"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="3"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="3"] { background: transparent !important; color: #059669 !important; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="3"] { background: transparent !important; color: #059669 !important; }
       .nsc-lv-pill[data-lv="4"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="4"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="4"] { background: transparent !important; color: #2563eb !important; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="4"] { background: transparent !important; color: #2563eb !important; }
       .nsc-lv-pill[data-lv="5"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="5"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="5"] { background: transparent !important; color: #d97706 !important; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="5"] { background: transparent !important; color: #b45309 !important; }
       .nsc-lv-pill[data-lv="6"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="6"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="6"] { background: transparent !important; color: #7c3aed !important; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="6"] { background: transparent !important; color: #7c3aed !important; }
       body.dark-layout .nsc-lv-pill[data-lv="1"] { color: #f87171 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="2"] { color: #fb923c !important; }
       body.dark-layout .nsc-lv-pill[data-lv="3"] { color: #34d399 !important; }
@@ -967,9 +965,10 @@
       .nsc-thread-content a.nsc-mention-link:hover {
         background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
       }
-      .nsc-msg.is-self .nsc-bubble a.nsc-mention-link,
-      .nsc-thread-item.is-self-thread .nsc-thread-content a.nsc-mention-link {
-        background: rgba(255, 255, 255, 0.20); color: #ffffff !important;
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a.nsc-mention-link,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a.nsc-mention-link {
+        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20));
+        color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
       .nsc-bubble a.nsc-decoded-email,
       .nsc-thread-content a.nsc-decoded-email {
@@ -981,19 +980,19 @@
       .nsc-thread-content a.nsc-decoded-email:hover {
         text-decoration: underline;
       }
-      body.nsc-app-active .nsc-msg.is-self .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link),
-      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link) {
-        color: #ffffff;
-        background: rgba(255, 255, 255, 0.18);
-        text-decoration-color: rgba(255, 255, 255, 0.72);
+      body.nsc-app-active .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      body.nsc-app-active .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+        color: var(--nsc-bubble-self-text, #ffffff);
+        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.18));
+        text-decoration-color: currentColor;
       }
-      body.nsc-app-active .nsc-msg.is-self .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):hover,
-      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):hover {
-        color: #ffffff;
-        background: rgba(255, 255, 255, 0.28);
+      body.nsc-app-active .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      body.nsc-app-active .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+        color: var(--nsc-bubble-self-text, #ffffff);
+        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.28));
       }
-      body.nsc-app-active .nsc-msg.is-self .nsc-bubble .nsc-table-wrap a[href],
-      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content .nsc-table-wrap a[href] {
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href] {
         color: var(--nsc-accent);
         background: var(--nsc-accent-soft);
         text-decoration-color: currentColor;
@@ -1412,30 +1411,34 @@
       body.nsc-app-active.dark-layout .nsc-thread-content h1,
       body.nsc-app-active.dark-layout .nsc-thread-content h2,
       body.nsc-app-active.dark-layout .nsc-thread-content h3 { color: #34d399; }
-      .nsc-msg.is-self .nsc-bubble h1,
-      .nsc-msg.is-self .nsc-bubble h2,
-      .nsc-msg.is-self .nsc-bubble h3,
-      .nsc-msg.is-self .nsc-bubble h4,
-      .nsc-msg.is-self .nsc-bubble h5,
-      .nsc-msg.is-self .nsc-bubble h6,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h1,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h2,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h3,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h4,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h5,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h6 { color: #ffffff !important; }
-      .nsc-msg.is-self .nsc-bubble h1,
-      .nsc-msg.is-self .nsc-bubble h2,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h1,
-      .nsc-thread-item.is-self-thread .nsc-thread-content h2 {
-        border-bottom-color: rgba(255, 255, 255, 0.28);
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h1,
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h2,
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h3,
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h4,
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h5,
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h6,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h1,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h2,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h3,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h4,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h5,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
+      .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6),
+      .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6) {
+        color: var(--nsc-text) !important;
+      }
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h1,
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h2,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h1,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h2 {
+        border-bottom-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble hr, .nsc-thread-content hr {
         border: none; border-top: 1px solid var(--nsc-border); margin: 10px 0;
       }
-      .nsc-msg.is-self .nsc-bubble hr,
-      .nsc-thread-item.is-self-thread .nsc-thread-content hr {
-        border-top-color: rgba(255, 255, 255, 0.28);
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble hr,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content hr {
+        border-top-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble ul, .nsc-thread-content ul,
       .nsc-u-preview ul {
@@ -1482,21 +1485,26 @@
       .nsc-thread-item.is-self-thread .nsc-thread-content mark {
         background: #fde047; color: #1d1d1f;
       }
-      .nsc-msg.is-self .nsc-bubble blockquote,
-      .nsc-thread-item.is-self-thread .nsc-thread-content blockquote {
-        color: #ffffff;
-        background: rgba(0, 0, 0, 0.18);
-        border-left-color: rgba(255, 255, 255, 0.85);
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble blockquote,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content blockquote {
+        color: var(--nsc-bubble-self-text, #ffffff);
+        background: var(--nsc-bubble-self-quote-bg, rgba(0, 0, 0, 0.18));
+        border-left-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.85));
       }
-      .nsc-msg.is-self .nsc-bubble code:not(pre code),
-      .nsc-thread-item.is-self-thread .nsc-thread-content code:not(pre code) {
-        background: rgba(255, 255, 255, 0.20) !important;
-        color: #ffffff !important;
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble code:not(pre code),
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content code:not(pre code) {
+        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20)) !important;
+        color: var(--nsc-bubble-self-text, #ffffff) !important;
         padding: 1px 5px;
         border-radius: 5px;
       }
-      .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre),
-      .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) {
+      .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) code:not(pre code),
+      .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) code:not(pre code) {
+        background: var(--nsc-hover) !important;
+        color: var(--nsc-text) !important;
+      }
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble pre:not(.nsc-ansi-pre),
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content pre:not(.nsc-ansi-pre) {
         background: rgba(15, 23, 42, 0.42) !important;
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
@@ -1514,10 +1522,10 @@
         font-weight: 600; font-size: 12px; text-decoration: none !important; cursor: pointer;
         transition: box-shadow 0.14s ease, filter 0.14s ease;
       }
-      .nsc-msg.is-self a.nsc-floor-ref,
-      .nsc-thread-item.is-self-thread a.nsc-floor-ref {
-        background: rgba(255, 255, 255, 0.22);
-        color: #ffffff !important;
+      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a.nsc-floor-ref,
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a.nsc-floor-ref {
+        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.22));
+        color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
       a.nsc-floor-ref:hover,
       a.nsc-floor-ref.is-floor-hover {
@@ -1598,12 +1606,12 @@
       }
       .nsc-thread-item.is-op-thread .nsc-thread-content { background: var(--nsc-bubble-op); border-color: rgba(245, 158, 11, 0.26); }
       .nsc-thread-item.is-right .nsc-thread-content { border-radius: 12px 12px 4px 12px; }
-      .nsc-thread-item.is-self-thread .nsc-thread-content {
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content {
         background: var(--nsc-bubble-self);
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
         color: var(--nsc-bubble-self-text, #fff); border-color: transparent;
       }
-      .nsc-thread-item.is-self-thread .nsc-thread-content a { color: #ffffff; }
+      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a { color: var(--nsc-bubble-self-text, #ffffff); }
       .nsc-thread-content p { margin: 3px 0; }
       .nsc-thread-content > p:first-child { margin-top: 0; }
       .nsc-thread-content > p:last-child { margin-bottom: 0; }
@@ -3454,6 +3462,8 @@
 
       /* 原生弹框（如 Stardust 转账 / mscDialog）macOS 视觉兼容与层级抬升 */
       body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]),
       body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]) {
         overflow: visible !important;
         backdrop-filter: none !important;
@@ -3471,6 +3481,18 @@
         color: var(--nsc-text) !important;
         border: 1px solid var(--nsc-border) !important;
         box-shadow: var(--nsc-shadow) !important;
+      }
+      body.nsc-app-active .msc-dialog input,
+      body.nsc-app-active .msc-dialog textarea,
+      body.nsc-app-active .msc-dialog select {
+        background: var(--nsc-hover) !important;
+        color: var(--nsc-text) !important;
+        border: 1px solid var(--nsc-border) !important;
+        border-radius: 7px !important;
+      }
+      body.nsc-app-active .msc-dialog .msc-action button {
+        border-radius: 7px !important;
+        font-family: var(--mac-font) !important;
       }
 
       /* macOS 风格 nsapp:// 星辰收款卡与投票卡片 */
@@ -3889,8 +3911,10 @@
         display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px;
         font-size: 11px; font-weight: 600;
       }
-      .nsc-ana-badge.in { background: rgba(52, 199, 89, 0.14); color: #16a34a; }
-      .nsc-ana-badge.out { background: rgba(255, 59, 48, 0.14); color: #ff3b30; }
+      .nsc-ana-badge.in { background: rgba(52, 199, 89, 0.14); color: #15803d; }
+      .nsc-ana-badge.out { background: rgba(255, 59, 48, 0.14); color: #dc2626; }
+      body.dark-layout .nsc-ana-badge.in { color: #34d399; }
+      body.dark-layout .nsc-ana-badge.out { color: #ff6961; }
       .nsc-ana-badge.star { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
       .nsc-ext-code {
         width: 100%; box-sizing: border-box; min-height: 180px; padding: 10px 12px;
