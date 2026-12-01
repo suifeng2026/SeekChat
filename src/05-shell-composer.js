@@ -2930,15 +2930,28 @@
       editor.dataset.nscTbObs = "1";
       let tbRaf = 0;
       const tbObs = new MutationObserver(() => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
         if (tbRaf) return;
         tbRaf = requestAnimationFrame(() => {
           tbRaf = 0;
+          if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeToolbarEnhanced(editor);
         });
       });
       tbObs.observe(editor, { childList: true, subtree: true });
       editor._nscTbObs = tbObs;
     }
+
+    const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : [];
+    if (cleanups.length) {
+      for (const fn of cleanups) {
+        if (typeof fn === "function") {
+          try { fn(); } catch (_) {}
+        }
+      }
+      cleanups.length = 0;
+    }
+    editor._nscCleanups = cleanups;
 
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer) {
@@ -2981,10 +2994,12 @@
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
-      appTabBtn.addEventListener("click", () => positionAppPopover(editor));
+      const onAppTabClick = () => positionAppPopover(editor);
+      appTabBtn.addEventListener("click", onAppTabClick);
+      cleanups.push(() => appTabBtn.removeEventListener("click", onAppTabClick));
     }
 
-    editor.addEventListener("keydown", (e) => {
+    const onEditorKeydown = (e) => {
       if (!document.body.classList.contains("nsc-app-active")) return;
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         if (editor.closest("#nsc-newpost-backdrop")) {
@@ -3005,11 +3020,13 @@
           btn.click();
         }
       }
-    }, true);
+    };
+    editor.addEventListener("keydown", onEditorKeydown, true);
+    cleanups.push(() => editor.removeEventListener("keydown", onEditorKeydown, true));
 
     const submitBtn = editor.querySelector("button.submit.btn");
     if (submitBtn) {
-      submitBtn.addEventListener("click", (e) => {
+      const onSubmitClick = (e) => {
         if (!document.body.classList.contains("nsc-app-active")) return;
         e.preventDefault();
         e.stopPropagation();
@@ -3027,7 +3044,9 @@
             if (label) submitBtn.textContent = label;
           },
         });
-      }, true);
+      };
+      submitBtn.addEventListener("click", onSubmitClick, true);
+      cleanups.push(() => submitBtn.removeEventListener("click", onSubmitClick, true));
     }
 
     const topicLeft = editor.querySelector(".topic-select > div:first-child");
@@ -3039,19 +3058,26 @@
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
     const cmInst = getNativeCodeMirror(editor);
     if (cmInst && typeof cmInst.on === "function") {
-      cmInst.on("focus", () => {
+      const onCmFocus = () => {
         if (editor.closest("#nsc-composer-dock")) {
           _composerEngaged = true;
           syncComposerCompactState(true);
         }
-      });
-      cmInst.on("change", () => {
+      };
+      const onCmChange = () => {
         if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
         }
-      });
+      };
+      cmInst.on("focus", onCmFocus);
+      cmInst.on("change", onCmChange);
+      if (typeof cmInst.off === "function") {
+        cleanups.push(() => cmInst.off("focus", onCmFocus));
+        cleanups.push(() => cmInst.off("change", onCmChange));
+      }
     }
+    editor._nscCleanups = cleanups;
     syncNativeEditorContextUi(editor);
     if (editor.closest("#nsc-composer-dock")) syncComposerCompactState(false);
   }
@@ -3567,36 +3593,14 @@
         el.removeAttribute("height");
         el.style.width = "";
         el.style.height = "";
-        let rawSrc = (el.getAttribute("src") || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+        const rawAttrSrc = el.getAttribute("src");
+        let rawSrc = (rawAttrSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
         if (rawSrc.startsWith("//")) rawSrc = `https:${rawSrc}`;
         const safeVideoSrc = typeof safeUrl === "function" ? safeUrl(rawSrc, false) : "";
-        let parsedVideoUrl = null;
-        if (safeVideoSrc) {
-          try {
-            parsedVideoUrl = new URL(safeVideoSrc);
-          } catch (_) {
-            parsedVideoUrl = null;
-          }
-        }
-        const host = parsedVideoUrl ? parsedVideoUrl.hostname.toLowerCase() : "";
-        const allowedHosts = [
-          "bilibili.com",
-          "youtube.com",
-          "youtube-nocookie.com",
-          "player.vimeo.com",
-          "vimeo.com",
-          "v.qq.com",
-          "iqiyi.com",
-          "youku.com",
-          "dailymotion.com",
-          "twitch.tv",
-        ];
-        const isAllowedVideoHost = Boolean(
-          parsedVideoUrl &&
-          (parsedVideoUrl.protocol === "https:" || parsedVideoUrl.protocol === "http:") &&
-          allowedHosts.some((d) => host === d || host.endsWith("." + d))
-        );
-        if (!isAllowedVideoHost) {
+        const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function"
+          ? resolveSafeVideoIframeUrl(rawAttrSrc)
+          : "";
+        if (!resolvedIframeUrl) {
           if (safeVideoSrc) {
             const card = document.createElement("div");
             card.className = "nsc-ext-card";
@@ -3608,7 +3612,7 @@
           }
           continue;
         }
-        el.setAttribute("src", parsedVideoUrl.toString());
+        el.setAttribute("src", resolvedIframeUrl);
         el.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
         el.setAttribute("allowfullscreen", "true");
         if (!el.getAttribute("allow")) {

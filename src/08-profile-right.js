@@ -1945,6 +1945,7 @@
     const raw = String(rawUrl || "").trim();
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
+    if (raw.startsWith("//")) return "";
     if (allowRelative && raw.startsWith("/")) return raw;
     // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
     const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
@@ -4856,7 +4857,7 @@
         const m = Number(max) || 0;
         const u = Math.max(0, Number(used) || 0);
         if (m <= 0) return "";
-        const cols = (m >= 2 && m <= 12) ? m : 20;
+        const cols = (m >= 1 && m <= 12) ? m : 20;
         const ratio = Math.min(1, u / m);
         const exactFilled = ratio * cols;
         const fullCells = Math.floor(exactFilled + 1e-6);

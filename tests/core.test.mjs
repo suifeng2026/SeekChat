@@ -249,3 +249,24 @@ test("syncUiPresetsToDom customTheme derives readable light/dark self-bubble tok
   assert.ok(ctStyle.textContent.includes("--nsc-bubble-self-chip-bg: rgba(0, 0, 0, 0.08);"));
   assert.ok(ctStyle.textContent.includes("--nsc-accent-soft: rgba(16, 185, 129, 0.13);"));
 });
+
+test("resolveSafeVideoIframeUrl validates video host whitelist and rejects unsafe origins", () => {
+  assert.equal(
+    ctx.resolveSafeVideoIframeUrl("//player.bilibili.com/player.html?bvid=BV1xx"),
+    "https://player.bilibili.com/player.html?bvid=BV1xx"
+  );
+  assert.equal(
+    ctx.resolveSafeVideoIframeUrl("https://www.youtube-nocookie.com/embed/abc123"),
+    "https://www.youtube-nocookie.com/embed/abc123"
+  );
+  assert.equal(ctx.resolveSafeVideoIframeUrl("https://evil.example.com/embed"), "");
+  assert.equal(ctx.resolveSafeVideoIframeUrl("javascript:alert(1)"), "");
+});
+
+test("sanitizeNavIconHtml accepts clean SVG and rejects unsafe HTML/events", () => {
+  const okSvg = `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8"/></svg>`;
+  assert.ok(ctx.sanitizeNavIconHtml(okSvg).startsWith("<svg"));
+  assert.equal(ctx.sanitizeNavIconHtml(`<img src=x onerror=alert(1)>`), "");
+  assert.equal(ctx.sanitizeNavIconHtml(`<svg onload="alert(1)"><script>alert(1)</script></svg>`), "");
+  assert.equal(ctx.sanitizeNavIconHtml(`<svg><a xlink:href="javascript:alert(1)"></a></svg>`), "");
+});

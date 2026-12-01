@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.5
+// @version      7.29.6
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -463,7 +463,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.5",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.6",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2143,6 +2143,72 @@
       .replace(/expression\s*\(/gi, "/* blocked */(")
       .replace(/behavior\s*:/gi, "/* blocked */:")
       .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
+  }
+
+  var ALLOWED_VIDEO_IFRAME_HOSTS = [
+    "bilibili.com",
+    "youtube.com",
+    "youtube-nocookie.com",
+    "player.vimeo.com",
+    "vimeo.com",
+    "v.qq.com",
+    "iqiyi.com",
+    "youku.com",
+    "dailymotion.com",
+    "twitch.tv",
+  ];
+
+  function resolveSafeVideoIframeUrl(rawSrc) {
+    let cleaned = String(rawSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    if (!cleaned) return "";
+    if (cleaned.startsWith("//")) cleaned = `https:${cleaned}`;
+    const safe = safeUrl(cleaned, false);
+    if (!safe) return "";
+    try {
+      const parsed = new URL(safe);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      const host = parsed.hostname.toLowerCase();
+      if (!host) return "";
+      const isAllowed = ALLOWED_VIDEO_IFRAME_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+      return isAllowed ? parsed.toString() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function sanitizeNavIconHtml(rawIcon) {
+    if (typeof rawIcon !== "string") return "";
+    const s = rawIcon
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, "")
+      .trim();
+    if (!s) return "";
+    if (!/^<svg(?:\s[^>]*)?>[\s\S]*<\/svg\s*>$/i.test(s)) return "";
+    const openMatches = s.match(/<svg(?:\s|>|\/)/gi);
+    const closeMatches = s.match(/<\/svg\s*>/gi);
+    if (!openMatches || openMatches.length !== 1 || !closeMatches || closeMatches.length !== 1) {
+      return "";
+    }
+    const decoded = s
+      .replace(/&#(\d+);?/g, (_, d) => {
+        const cp = Number(d);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&#x([0-9a-f]+);?/gi, (_, h) => {
+        const cp = parseInt(h, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      });
+    const hasDanger = (txt) => (
+      /<(?:script|foreignObject|iframe|object|embed)\b/i.test(txt) ||
+      /<[a-z0-9:-]+\/[^\s>]/i.test(txt) ||
+      /(?:javascript|vbscript|data)\s*:/i.test(txt) ||
+      /<[^>]*?(?:\s|["']\/)on[a-z]+\s*=/i.test(txt)
+    );
+    if (hasDanger(s) || hasDanger(decoded)) return "";
+    const cleaned = s.replace(
+      /\s+(?:on[a-z]+|style|src|formaction|action|(?:xlink:)?href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      ""
+    );
+    return /^<svg(?:\s[^>]*)?>[\s\S]*<\/svg\s*>$/i.test(cleaned) ? cleaned : "";
   }
 
   function sanitizeThemeTokens(rawTokens) {
@@ -4769,8 +4835,8 @@
       .nsc-thread-content a.nsc-mention-link:hover {
         background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a.nsc-mention-link,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a.nsc-mention-link {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-mention-link,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-mention-link {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20));
         color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
@@ -4784,14 +4850,14 @@
       .nsc-thread-content a.nsc-decoded-email:hover {
         text-decoration: underline;
       }
-      body.nsc-app-active .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      body.nsc-app-active .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      body.nsc-app-active :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      body.nsc-app-active :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.18));
         text-decoration-color: currentColor;
       }
-      body.nsc-app-active .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      body.nsc-app-active .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      body.nsc-app-active :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      body.nsc-app-active :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.28));
       }
@@ -5215,33 +5281,33 @@
       body.nsc-app-active.dark-layout .nsc-thread-content h1,
       body.nsc-app-active.dark-layout .nsc-thread-content h2,
       body.nsc-app-active.dark-layout .nsc-thread-content h3 { color: #34d399; }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h1,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h2,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h3,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h4,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h5,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h6,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h1,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h2,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h3,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h4,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h5,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h3,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h4,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h5,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h6,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h3,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h4,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h5,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
       .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6),
       .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6) {
         color: var(--nsc-text) !important;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h1,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h2,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h1,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h2 {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2 {
         border-bottom-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble hr, .nsc-thread-content hr {
         border: none; border-top: 1px solid var(--nsc-border); margin: 10px 0;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble hr,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content hr {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) hr,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) hr {
         border-top-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble ul, .nsc-thread-content ul,
@@ -5289,14 +5355,14 @@
       .nsc-thread-item.is-self-thread .nsc-thread-content mark {
         background: #fde047; color: #1d1d1f;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble blockquote,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content blockquote {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) blockquote,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) blockquote {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-quote-bg, rgba(0, 0, 0, 0.18));
         border-left-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.85));
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble code:not(pre code),
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content code:not(pre code) {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) code:not(pre code),
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) code:not(pre code) {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20)) !important;
         color: var(--nsc-bubble-self-text, #ffffff) !important;
         padding: 1px 5px;
@@ -5307,8 +5373,8 @@
         background: var(--nsc-hover) !important;
         color: var(--nsc-text) !important;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble pre:not(.nsc-ansi-pre),
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content pre:not(.nsc-ansi-pre) {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) pre:not(.nsc-ansi-pre),
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) pre:not(.nsc-ansi-pre) {
         background: rgba(15, 23, 42, 0.42) !important;
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
@@ -5326,8 +5392,8 @@
         font-weight: 600; font-size: 12px; text-decoration: none !important; cursor: pointer;
         transition: box-shadow 0.14s ease, filter 0.14s ease;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a.nsc-floor-ref,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a.nsc-floor-ref {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-floor-ref,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-floor-ref {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.22));
         color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
@@ -5415,7 +5481,7 @@
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
         color: var(--nsc-bubble-self-text, #fff); border-color: transparent;
       }
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a { color: var(--nsc-bubble-self-text, #ffffff); }
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a { color: var(--nsc-bubble-self-text, #ffffff); }
       .nsc-thread-content p { margin: 3px 0; }
       .nsc-thread-content > p:first-child { margin-top: 0; }
       .nsc-thread-content > p:last-child { margin-bottom: 0; }
@@ -7067,6 +7133,9 @@
       }
       body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
         background: linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
+      }
+      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
       }
 
       /* 极简模式联动 */
@@ -11644,15 +11713,28 @@
       editor.dataset.nscTbObs = "1";
       let tbRaf = 0;
       const tbObs = new MutationObserver(() => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
         if (tbRaf) return;
         tbRaf = requestAnimationFrame(() => {
           tbRaf = 0;
+          if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeToolbarEnhanced(editor);
         });
       });
       tbObs.observe(editor, { childList: true, subtree: true });
       editor._nscTbObs = tbObs;
     }
+
+    const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : [];
+    if (cleanups.length) {
+      for (const fn of cleanups) {
+        if (typeof fn === "function") {
+          try { fn(); } catch (_) {}
+        }
+      }
+      cleanups.length = 0;
+    }
+    editor._nscCleanups = cleanups;
 
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer) {
@@ -11695,10 +11777,12 @@
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
-      appTabBtn.addEventListener("click", () => positionAppPopover(editor));
+      const onAppTabClick = () => positionAppPopover(editor);
+      appTabBtn.addEventListener("click", onAppTabClick);
+      cleanups.push(() => appTabBtn.removeEventListener("click", onAppTabClick));
     }
 
-    editor.addEventListener("keydown", (e) => {
+    const onEditorKeydown = (e) => {
       if (!document.body.classList.contains("nsc-app-active")) return;
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         if (editor.closest("#nsc-newpost-backdrop")) {
@@ -11719,11 +11803,13 @@
           btn.click();
         }
       }
-    }, true);
+    };
+    editor.addEventListener("keydown", onEditorKeydown, true);
+    cleanups.push(() => editor.removeEventListener("keydown", onEditorKeydown, true));
 
     const submitBtn = editor.querySelector("button.submit.btn");
     if (submitBtn) {
-      submitBtn.addEventListener("click", (e) => {
+      const onSubmitClick = (e) => {
         if (!document.body.classList.contains("nsc-app-active")) return;
         e.preventDefault();
         e.stopPropagation();
@@ -11741,7 +11827,9 @@
             if (label) submitBtn.textContent = label;
           },
         });
-      }, true);
+      };
+      submitBtn.addEventListener("click", onSubmitClick, true);
+      cleanups.push(() => submitBtn.removeEventListener("click", onSubmitClick, true));
     }
 
     const topicLeft = editor.querySelector(".topic-select > div:first-child");
@@ -11753,19 +11841,26 @@
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
     const cmInst = getNativeCodeMirror(editor);
     if (cmInst && typeof cmInst.on === "function") {
-      cmInst.on("focus", () => {
+      const onCmFocus = () => {
         if (editor.closest("#nsc-composer-dock")) {
           _composerEngaged = true;
           syncComposerCompactState(true);
         }
-      });
-      cmInst.on("change", () => {
+      };
+      const onCmChange = () => {
         if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
         }
-      });
+      };
+      cmInst.on("focus", onCmFocus);
+      cmInst.on("change", onCmChange);
+      if (typeof cmInst.off === "function") {
+        cleanups.push(() => cmInst.off("focus", onCmFocus));
+        cleanups.push(() => cmInst.off("change", onCmChange));
+      }
     }
+    editor._nscCleanups = cleanups;
     syncNativeEditorContextUi(editor);
     if (editor.closest("#nsc-composer-dock")) syncComposerCompactState(false);
   }
@@ -12281,36 +12376,14 @@
         el.removeAttribute("height");
         el.style.width = "";
         el.style.height = "";
-        let rawSrc = (el.getAttribute("src") || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+        const rawAttrSrc = el.getAttribute("src");
+        let rawSrc = (rawAttrSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
         if (rawSrc.startsWith("//")) rawSrc = `https:${rawSrc}`;
         const safeVideoSrc = typeof safeUrl === "function" ? safeUrl(rawSrc, false) : "";
-        let parsedVideoUrl = null;
-        if (safeVideoSrc) {
-          try {
-            parsedVideoUrl = new URL(safeVideoSrc);
-          } catch (_) {
-            parsedVideoUrl = null;
-          }
-        }
-        const host = parsedVideoUrl ? parsedVideoUrl.hostname.toLowerCase() : "";
-        const allowedHosts = [
-          "bilibili.com",
-          "youtube.com",
-          "youtube-nocookie.com",
-          "player.vimeo.com",
-          "vimeo.com",
-          "v.qq.com",
-          "iqiyi.com",
-          "youku.com",
-          "dailymotion.com",
-          "twitch.tv",
-        ];
-        const isAllowedVideoHost = Boolean(
-          parsedVideoUrl &&
-          (parsedVideoUrl.protocol === "https:" || parsedVideoUrl.protocol === "http:") &&
-          allowedHosts.some((d) => host === d || host.endsWith("." + d))
-        );
-        if (!isAllowedVideoHost) {
+        const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function"
+          ? resolveSafeVideoIframeUrl(rawAttrSrc)
+          : "";
+        if (!resolvedIframeUrl) {
           if (safeVideoSrc) {
             const card = document.createElement("div");
             card.className = "nsc-ext-card";
@@ -12322,7 +12395,7 @@
           }
           continue;
         }
-        el.setAttribute("src", parsedVideoUrl.toString());
+        el.setAttribute("src", resolvedIframeUrl);
         el.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
         el.setAttribute("allowfullscreen", "true");
         if (!el.getAttribute("allow")) {
@@ -13025,8 +13098,11 @@
       const grpCls = `group-${grp}`;
       btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
       const unread = getChannelUnreadCount(ch.id);
+      const navIconHtml = typeof sanitizeNavIconHtml === "function"
+        ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
+        : (ch.icon || ICONS.layers);
       btn.innerHTML = `
-        <span class="nsc-nav-left">${ch.icon || ICONS.layers}<span>${escHtml(ch.name)}</span></span>
+        <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
         ${unread > 0 ? `<span class="nsc-nav-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
       `;
       btn.addEventListener("click", () => {
@@ -13046,6 +13122,7 @@
     _unreadPollerStarted = true;
     const triggerPoll = (minGapMs) => {
       if (!state.enabled || !(state.currentUserId > 0)) return;
+      if (!document.body.classList.contains("nsc-app-active")) return;
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
       if (now - _lastUnreadTriggerAt < minGapMs) return;
@@ -13053,6 +13130,7 @@
       fetchUnreadCounts();
     };
     setInterval(() => {
+      if (!document.body.classList.contains("nsc-app-active")) return;
       if (state.enabled && state.currentUserId > 0 && document.visibilityState === "visible") {
         _lastUnreadTriggerAt = Date.now();
         fetchUnreadCounts();
@@ -13355,6 +13433,14 @@
       if (ed._nscDocPointerDown) {
         document.removeEventListener("pointerdown", ed._nscDocPointerDown, true);
         ed._nscDocPointerDown = null;
+      }
+      if (Array.isArray(ed._nscCleanups)) {
+        for (const fn of ed._nscCleanups) {
+          if (typeof fn === "function") {
+            try { fn(); } catch (_) {}
+          }
+        }
+        ed._nscCleanups = [];
       }
       delete ed.dataset.nscTbObs;
       delete ed.dataset.nscEnhanced;
@@ -15982,7 +16068,7 @@
 
     const cTop = msgsEl.getBoundingClientRect().top + 56;
     let activePage = room.currentPageNum || 1;
-    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]");
+    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter)");
     if (msgsEl.scrollTop <= 12) {
       activePage = Math.min(...Array.from(state.loadedPages));
     } else {
@@ -16012,7 +16098,22 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
 
+    const abortInFlightPageLoads = () => {
+      if (state._nextPageAbortCtrl) {
+        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+        state._nextPageAbortCtrl = null;
+      }
+      if (state._prevPageAbortCtrl) {
+        try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+        state._prevPageAbortCtrl = null;
+      }
+      state.loadingNextPage = false;
+      state.loadingPrevPage = false;
+    };
+
     const scrollToLoadedPage = (pageNum) => {
+      ++state.chatViewSeq;
+      abortInFlightPageLoads();
       state._suppressWaterfallUntil = Date.now() + 900;
       room.currentPageNum = pageNum;
       syncChatPagerUi(room);
@@ -16043,33 +16144,41 @@
     const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
     const pageObj = (room.pages || []).find((p) => p.num === target);
     const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
-    const reqSeq = state.chatViewSeq;
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
+      if (state.loadingNextPage) return;
+      const reqSeq = state.chatViewSeq;
+      if (state._nextPageAbortCtrl) {
+        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+      }
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._nextPageAbortCtrl = ctrl;
+      state.loadingNextPage = true;
+      let completedSelf = false;
       const wfTip = document.getElementById("nsc-waterfall-status");
       if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
       try {
-        const doc = await fetchPostPageDoc(targetUrl);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room) return;
+        const doc = await fetchPostPageDoc(targetUrl, ctrl ? { signal: ctrl.signal } : {});
+        if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
         appendRoomCommentsIncrementally(room, doc, target);
+        completedSelf = true;
         scrollToLoadedPage(target);
         saveCurrentRoomToCache();
-      } catch (_) {
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
         if (wfTip && reqSeq === state.chatViewSeq) wfTip.textContent = `加载第 ${target} 页失败`;
+      } finally {
+        if (state._nextPageAbortCtrl === ctrl) state._nextPageAbortCtrl = null;
+        if (state.currentRoom === room && (reqSeq === state.chatViewSeq || completedSelf)) {
+          state.loadingNextPage = false;
+        }
       }
       return;
     }
 
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
-    if (state._nextPageAbortCtrl) {
-      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-      state._nextPageAbortCtrl = null;
-    }
-    if (state._prevPageAbortCtrl) {
-      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
-      state._prevPageAbortCtrl = null;
-    }
+    abortInFlightPageLoads();
     msgsEl.classList.add("is-switching");
     try {
       const doc = await fetchPostPageDoc(targetUrl);
@@ -16084,7 +16193,19 @@
       );
       saveCurrentRoomToCache();
     } catch (_) {
-      if (navSeq === state.chatViewSeq) msgsEl.classList.remove("is-switching");
+      if (navSeq === state.chatViewSeq) {
+        msgsEl.classList.remove("is-switching");
+        if (!state.activePmPeer && state.currentPostId === room.pid) {
+          const errMsg = `加载第 ${target} 页失败，请重试`;
+          const wfTip = document.getElementById("nsc-waterfall-status");
+          if (wfTip) {
+            wfTip.textContent = errMsg;
+          } else {
+            const subEl = document.getElementById("nsc-chat-subtitle");
+            if (subEl) subEl.textContent = errMsg;
+          }
+        }
+      }
     }
   }
 
@@ -17366,11 +17487,29 @@
             node.remove();
             continue;
           }
+          const hasVideoWhitelistFn = typeof resolveSafeVideoIframeUrl === "function";
+          const resolvedIframeUrl = hasVideoWhitelistFn ? resolveSafeVideoIframeUrl(safeSrc) : "";
+          if (hasVideoWhitelistFn && !resolvedIframeUrl) {
+            if (/^https?:\/\//i.test(safeSrc)) {
+              const link = document.createElement("a");
+              link.setAttribute("href", safeSrc);
+              link.setAttribute("target", "_blank");
+              link.setAttribute("rel", "noopener noreferrer");
+              link.textContent = safeSrc;
+              node.replaceWith(link);
+            } else {
+              node.remove();
+            }
+            continue;
+          }
+          const finalSrc = resolvedIframeUrl || safeSrc;
           const w = node.getAttribute("width") || "";
           const h = node.getAttribute("height") || "";
           const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
           for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          node.setAttribute("src", safeSrc);
+          node.setAttribute("src", finalSrc);
+          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+          node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
           if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
           if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
           if (cls) node.setAttribute("class", cls);
@@ -20576,6 +20715,7 @@
     const raw = String(rawUrl || "").trim();
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
+    if (raw.startsWith("//")) return "";
     if (allowRelative && raw.startsWith("/")) return raw;
     // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
     const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
@@ -23487,7 +23627,7 @@
         const m = Number(max) || 0;
         const u = Math.max(0, Number(used) || 0);
         if (m <= 0) return "";
-        const cols = (m >= 2 && m <= 12) ? m : 20;
+        const cols = (m >= 1 && m <= 12) ? m : 20;
         const ratio = Math.min(1, u / m);
         const exactFilled = ratio * cols;
         const fullCells = Math.floor(exactFilled + 1e-6);
@@ -29515,7 +29655,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div class="nsc-base-title">
           <span>左侧导航四分区配色预设</span>
           <div style="display:inline-flex;align-items:center;gap:8px;">
-            <span style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${nt.enabled ? "已启用自定义" : "跟随主题默认"}</span>
+            <span id="nsc-nt-status-text" style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${nt.enabled ? "已启用自定义" : "跟随主题默认"}</span>
             <button type="button" class="nsc-switch ${nt.enabled ? "is-on" : ""}" id="nsc-nt-enable-sw" aria-pressed="${nt.enabled ? "true" : "false"}" title="启用或关闭导航四区自定义配色"><span class="nsc-switch-knob"></span></button>
           </div>
         </div>
@@ -29604,7 +29744,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           nt.presetId = "custom";
           if (hexSpan) hexSpan.textContent = val.toUpperCase();
           const sw = presetSec.querySelector("#nsc-nt-enable-sw");
-          if (sw) sw.classList.add("is-on");
+          if (sw) {
+            sw.classList.add("is-on");
+            sw.setAttribute("aria-pressed", "true");
+          }
+          const statusEl = presetSec.querySelector("#nsc-nt-status-text");
+          if (statusEl) statusEl.textContent = "已启用自定义";
+          if (presetGrid) {
+            presetGrid.querySelectorAll(".nsc-base-theme-card.is-active").forEach((cardEl) => {
+              cardEl.classList.remove("is-active");
+            });
+            presetGrid.querySelectorAll(".nsc-badge-read").forEach((badgeEl) => {
+              if (badgeEl.textContent.trim() === "当前") badgeEl.remove();
+            });
+          }
           commitNavTune(false);
         };
         inp.addEventListener("input", onPick);
@@ -30765,7 +30918,7 @@ sdk.registerUserAction({
         <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:150px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
         <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <span style="font-size:11px;color:var(--nsc-muted);">代码安全存储于油猴私有空间，保存后立即生效</span>
+          <span style="font-size:11px;color:var(--nsc-muted);">代码存储于油猴私有空间，与工作台共享页面会话权限，请仅粘贴可信代码</span>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
             <button type="button" class="nsc-mac-btn primary" id="nsc-up-save" style="height:26px;font-size:11.5px;">${editingItem ? "保存并重载" : "安装并启用"}</button>

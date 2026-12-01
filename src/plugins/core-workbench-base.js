@@ -716,7 +716,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div class="nsc-base-title">
           <span>左侧导航四分区配色预设</span>
           <div style="display:inline-flex;align-items:center;gap:8px;">
-            <span style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${nt.enabled ? "已启用自定义" : "跟随主题默认"}</span>
+            <span id="nsc-nt-status-text" style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${nt.enabled ? "已启用自定义" : "跟随主题默认"}</span>
             <button type="button" class="nsc-switch ${nt.enabled ? "is-on" : ""}" id="nsc-nt-enable-sw" aria-pressed="${nt.enabled ? "true" : "false"}" title="启用或关闭导航四区自定义配色"><span class="nsc-switch-knob"></span></button>
           </div>
         </div>
@@ -805,7 +805,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           nt.presetId = "custom";
           if (hexSpan) hexSpan.textContent = val.toUpperCase();
           const sw = presetSec.querySelector("#nsc-nt-enable-sw");
-          if (sw) sw.classList.add("is-on");
+          if (sw) {
+            sw.classList.add("is-on");
+            sw.setAttribute("aria-pressed", "true");
+          }
+          const statusEl = presetSec.querySelector("#nsc-nt-status-text");
+          if (statusEl) statusEl.textContent = "已启用自定义";
+          if (presetGrid) {
+            presetGrid.querySelectorAll(".nsc-base-theme-card.is-active").forEach((cardEl) => {
+              cardEl.classList.remove("is-active");
+            });
+            presetGrid.querySelectorAll(".nsc-badge-read").forEach((badgeEl) => {
+              if (badgeEl.textContent.trim() === "当前") badgeEl.remove();
+            });
+          }
           commitNavTune(false);
         };
         inp.addEventListener("input", onPick);
@@ -1966,7 +1979,7 @@ sdk.registerUserAction({
         <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:150px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
         <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <span style="font-size:11px;color:var(--nsc-muted);">代码安全存储于油猴私有空间，保存后立即生效</span>
+          <span style="font-size:11px;color:var(--nsc-muted);">代码存储于油猴私有空间，与工作台共享页面会话权限，请仅粘贴可信代码</span>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
             <button type="button" class="nsc-mac-btn primary" id="nsc-up-save" style="height:26px;font-size:11.5px;">${editingItem ? "保存并重载" : "安装并启用"}</button>

@@ -1656,6 +1656,72 @@
       .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
   }
 
+  var ALLOWED_VIDEO_IFRAME_HOSTS = [
+    "bilibili.com",
+    "youtube.com",
+    "youtube-nocookie.com",
+    "player.vimeo.com",
+    "vimeo.com",
+    "v.qq.com",
+    "iqiyi.com",
+    "youku.com",
+    "dailymotion.com",
+    "twitch.tv",
+  ];
+
+  function resolveSafeVideoIframeUrl(rawSrc) {
+    let cleaned = String(rawSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    if (!cleaned) return "";
+    if (cleaned.startsWith("//")) cleaned = `https:${cleaned}`;
+    const safe = safeUrl(cleaned, false);
+    if (!safe) return "";
+    try {
+      const parsed = new URL(safe);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      const host = parsed.hostname.toLowerCase();
+      if (!host) return "";
+      const isAllowed = ALLOWED_VIDEO_IFRAME_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+      return isAllowed ? parsed.toString() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function sanitizeNavIconHtml(rawIcon) {
+    if (typeof rawIcon !== "string") return "";
+    const s = rawIcon
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, "")
+      .trim();
+    if (!s) return "";
+    if (!/^<svg(?:\s[^>]*)?>[\s\S]*<\/svg\s*>$/i.test(s)) return "";
+    const openMatches = s.match(/<svg(?:\s|>|\/)/gi);
+    const closeMatches = s.match(/<\/svg\s*>/gi);
+    if (!openMatches || openMatches.length !== 1 || !closeMatches || closeMatches.length !== 1) {
+      return "";
+    }
+    const decoded = s
+      .replace(/&#(\d+);?/g, (_, d) => {
+        const cp = Number(d);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&#x([0-9a-f]+);?/gi, (_, h) => {
+        const cp = parseInt(h, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      });
+    const hasDanger = (txt) => (
+      /<(?:script|foreignObject|iframe|object|embed)\b/i.test(txt) ||
+      /<[a-z0-9:-]+\/[^\s>]/i.test(txt) ||
+      /(?:javascript|vbscript|data)\s*:/i.test(txt) ||
+      /<[^>]*?(?:\s|["']\/)on[a-z]+\s*=/i.test(txt)
+    );
+    if (hasDanger(s) || hasDanger(decoded)) return "";
+    const cleaned = s.replace(
+      /\s+(?:on[a-z]+|style|src|formaction|action|(?:xlink:)?href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      ""
+    );
+    return /^<svg(?:\s[^>]*)?>[\s\S]*<\/svg\s*>$/i.test(cleaned) ? cleaned : "";
+  }
+
   function sanitizeThemeTokens(rawTokens) {
     const out = {};
     if (!rawTokens || typeof rawTokens !== "object") return out;

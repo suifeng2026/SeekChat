@@ -965,8 +965,8 @@
       .nsc-thread-content a.nsc-mention-link:hover {
         background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a.nsc-mention-link,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a.nsc-mention-link {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-mention-link,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-mention-link {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20));
         color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
@@ -980,14 +980,14 @@
       .nsc-thread-content a.nsc-decoded-email:hover {
         text-decoration: underline;
       }
-      body.nsc-app-active .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      body.nsc-app-active .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      body.nsc-app-active :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      body.nsc-app-active :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.18));
         text-decoration-color: currentColor;
       }
-      body.nsc-app-active .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      body.nsc-app-active .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      body.nsc-app-active :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      body.nsc-app-active :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.28));
       }
@@ -1411,33 +1411,33 @@
       body.nsc-app-active.dark-layout .nsc-thread-content h1,
       body.nsc-app-active.dark-layout .nsc-thread-content h2,
       body.nsc-app-active.dark-layout .nsc-thread-content h3 { color: #34d399; }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h1,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h2,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h3,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h4,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h5,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h6,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h1,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h2,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h3,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h4,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h5,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h3,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h4,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h5,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h6,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h3,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h4,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h5,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
       .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6),
       .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6) {
         color: var(--nsc-text) !important;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h1,
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble h2,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h1,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content h2 {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2 {
         border-bottom-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble hr, .nsc-thread-content hr {
         border: none; border-top: 1px solid var(--nsc-border); margin: 10px 0;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble hr,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content hr {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) hr,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) hr {
         border-top-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble ul, .nsc-thread-content ul,
@@ -1485,14 +1485,14 @@
       .nsc-thread-item.is-self-thread .nsc-thread-content mark {
         background: #fde047; color: #1d1d1f;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble blockquote,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content blockquote {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) blockquote,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) blockquote {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-quote-bg, rgba(0, 0, 0, 0.18));
         border-left-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.85));
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble code:not(pre code),
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content code:not(pre code) {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) code:not(pre code),
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) code:not(pre code) {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20)) !important;
         color: var(--nsc-bubble-self-text, #ffffff) !important;
         padding: 1px 5px;
@@ -1503,8 +1503,8 @@
         background: var(--nsc-hover) !important;
         color: var(--nsc-text) !important;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble pre:not(.nsc-ansi-pre),
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content pre:not(.nsc-ansi-pre) {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) pre:not(.nsc-ansi-pre),
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) pre:not(.nsc-ansi-pre) {
         background: rgba(15, 23, 42, 0.42) !important;
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
@@ -1522,8 +1522,8 @@
         font-weight: 600; font-size: 12px; text-decoration: none !important; cursor: pointer;
         transition: box-shadow 0.14s ease, filter 0.14s ease;
       }
-      .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble a.nsc-floor-ref,
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a.nsc-floor-ref {
+      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-floor-ref,
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-floor-ref {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.22));
         color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
@@ -1611,7 +1611,7 @@
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
         color: var(--nsc-bubble-self-text, #fff); border-color: transparent;
       }
-      .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content a { color: var(--nsc-bubble-self-text, #ffffff); }
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a { color: var(--nsc-bubble-self-text, #ffffff); }
       .nsc-thread-content p { margin: 3px 0; }
       .nsc-thread-content > p:first-child { margin-top: 0; }
       .nsc-thread-content > p:last-child { margin-bottom: 0; }
@@ -3263,6 +3263,9 @@
       }
       body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
         background: linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
+      }
+      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
       }
 
       /* 极简模式联动 */

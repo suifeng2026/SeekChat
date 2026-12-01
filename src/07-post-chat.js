@@ -337,7 +337,7 @@
 
     const cTop = msgsEl.getBoundingClientRect().top + 56;
     let activePage = room.currentPageNum || 1;
-    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]");
+    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter)");
     if (msgsEl.scrollTop <= 12) {
       activePage = Math.min(...Array.from(state.loadedPages));
     } else {
@@ -367,7 +367,22 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
 
+    const abortInFlightPageLoads = () => {
+      if (state._nextPageAbortCtrl) {
+        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+        state._nextPageAbortCtrl = null;
+      }
+      if (state._prevPageAbortCtrl) {
+        try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+        state._prevPageAbortCtrl = null;
+      }
+      state.loadingNextPage = false;
+      state.loadingPrevPage = false;
+    };
+
     const scrollToLoadedPage = (pageNum) => {
+      ++state.chatViewSeq;
+      abortInFlightPageLoads();
       state._suppressWaterfallUntil = Date.now() + 900;
       room.currentPageNum = pageNum;
       syncChatPagerUi(room);
@@ -398,33 +413,41 @@
     const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
     const pageObj = (room.pages || []).find((p) => p.num === target);
     const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
-    const reqSeq = state.chatViewSeq;
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
+      if (state.loadingNextPage) return;
+      const reqSeq = state.chatViewSeq;
+      if (state._nextPageAbortCtrl) {
+        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+      }
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._nextPageAbortCtrl = ctrl;
+      state.loadingNextPage = true;
+      let completedSelf = false;
       const wfTip = document.getElementById("nsc-waterfall-status");
       if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
       try {
-        const doc = await fetchPostPageDoc(targetUrl);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room) return;
+        const doc = await fetchPostPageDoc(targetUrl, ctrl ? { signal: ctrl.signal } : {});
+        if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
         appendRoomCommentsIncrementally(room, doc, target);
+        completedSelf = true;
         scrollToLoadedPage(target);
         saveCurrentRoomToCache();
-      } catch (_) {
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
         if (wfTip && reqSeq === state.chatViewSeq) wfTip.textContent = `加载第 ${target} 页失败`;
+      } finally {
+        if (state._nextPageAbortCtrl === ctrl) state._nextPageAbortCtrl = null;
+        if (state.currentRoom === room && (reqSeq === state.chatViewSeq || completedSelf)) {
+          state.loadingNextPage = false;
+        }
       }
       return;
     }
 
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
-    if (state._nextPageAbortCtrl) {
-      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-      state._nextPageAbortCtrl = null;
-    }
-    if (state._prevPageAbortCtrl) {
-      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
-      state._prevPageAbortCtrl = null;
-    }
+    abortInFlightPageLoads();
     msgsEl.classList.add("is-switching");
     try {
       const doc = await fetchPostPageDoc(targetUrl);
@@ -439,7 +462,19 @@
       );
       saveCurrentRoomToCache();
     } catch (_) {
-      if (navSeq === state.chatViewSeq) msgsEl.classList.remove("is-switching");
+      if (navSeq === state.chatViewSeq) {
+        msgsEl.classList.remove("is-switching");
+        if (!state.activePmPeer && state.currentPostId === room.pid) {
+          const errMsg = `加载第 ${target} 页失败，请重试`;
+          const wfTip = document.getElementById("nsc-waterfall-status");
+          if (wfTip) {
+            wfTip.textContent = errMsg;
+          } else {
+            const subEl = document.getElementById("nsc-chat-subtitle");
+            if (subEl) subEl.textContent = errMsg;
+          }
+        }
+      }
     }
   }
 
@@ -1721,11 +1756,29 @@
             node.remove();
             continue;
           }
+          const hasVideoWhitelistFn = typeof resolveSafeVideoIframeUrl === "function";
+          const resolvedIframeUrl = hasVideoWhitelistFn ? resolveSafeVideoIframeUrl(safeSrc) : "";
+          if (hasVideoWhitelistFn && !resolvedIframeUrl) {
+            if (/^https?:\/\//i.test(safeSrc)) {
+              const link = document.createElement("a");
+              link.setAttribute("href", safeSrc);
+              link.setAttribute("target", "_blank");
+              link.setAttribute("rel", "noopener noreferrer");
+              link.textContent = safeSrc;
+              node.replaceWith(link);
+            } else {
+              node.remove();
+            }
+            continue;
+          }
+          const finalSrc = resolvedIframeUrl || safeSrc;
           const w = node.getAttribute("width") || "";
           const h = node.getAttribute("height") || "";
           const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
           for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          node.setAttribute("src", safeSrc);
+          node.setAttribute("src", finalSrc);
+          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+          node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
           if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
           if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
           if (cls) node.setAttribute("class", cls);

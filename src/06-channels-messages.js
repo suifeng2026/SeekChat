@@ -18,8 +18,11 @@
       const grpCls = `group-${grp}`;
       btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
       const unread = getChannelUnreadCount(ch.id);
+      const navIconHtml = typeof sanitizeNavIconHtml === "function"
+        ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
+        : (ch.icon || ICONS.layers);
       btn.innerHTML = `
-        <span class="nsc-nav-left">${ch.icon || ICONS.layers}<span>${escHtml(ch.name)}</span></span>
+        <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
         ${unread > 0 ? `<span class="nsc-nav-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
       `;
       btn.addEventListener("click", () => {
@@ -39,6 +42,7 @@
     _unreadPollerStarted = true;
     const triggerPoll = (minGapMs) => {
       if (!state.enabled || !(state.currentUserId > 0)) return;
+      if (!document.body.classList.contains("nsc-app-active")) return;
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
       if (now - _lastUnreadTriggerAt < minGapMs) return;
@@ -46,6 +50,7 @@
       fetchUnreadCounts();
     };
     setInterval(() => {
+      if (!document.body.classList.contains("nsc-app-active")) return;
       if (state.enabled && state.currentUserId > 0 && document.visibilityState === "visible") {
         _lastUnreadTriggerAt = Date.now();
         fetchUnreadCounts();
@@ -348,6 +353,14 @@
       if (ed._nscDocPointerDown) {
         document.removeEventListener("pointerdown", ed._nscDocPointerDown, true);
         ed._nscDocPointerDown = null;
+      }
+      if (Array.isArray(ed._nscCleanups)) {
+        for (const fn of ed._nscCleanups) {
+          if (typeof fn === "function") {
+            try { fn(); } catch (_) {}
+          }
+        }
+        ed._nscCleanups = [];
       }
       delete ed.dataset.nscTbObs;
       delete ed.dataset.nscEnhanced;
