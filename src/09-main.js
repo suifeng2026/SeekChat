@@ -28,6 +28,8 @@
   function startApp() {
     injectStyles();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+    if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
+    if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);

@@ -840,22 +840,71 @@
         const lineLabels = Array.isArray(m.lines)
           ? m.lines.map((l) => (typeof l === "string" ? l : (l?.id || l?.name || ""))).filter(Boolean)
           : [];
-        const row = document.createElement("label");
+        const row = document.createElement("div");
         row.className = "nsc-rs-merchant-row";
+        row.style.cssText = "flex-direction:column;align-items:stretch;gap:6px;cursor:default;";
         row.innerHTML = `
-          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-            <input type="checkbox" ${checked ? "checked" : ""} />
-            <div style="min-width:0;flex:1;">
-              <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.name || mid)}</div>
-              <div style="font-size:10.5px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                ${m.online === false ? "离线" : "在线"}${m.poll_interval_s ? ` · ${m.poll_interval_s}s` : ""}${lineLabels.length ? ` · ${escHtml(lineLabels.slice(0, 3).join("/"))}` : ""}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer;" title="勾选后将自动订阅该商家的全部套餐">
+              <input type="checkbox" ${checked ? "checked" : ""} />
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.name || mid)}</div>
+                <div style="font-size:10.5px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                  ${m.online === false ? "离线" : "在线"}${m.poll_interval_s ? ` · ${m.poll_interval_s}s` : ""}${lineLabels.length ? ` · ${escHtml(lineLabels.slice(0, 3).join("/"))}` : ""}
+                </div>
               </div>
-            </div>
+            </label>
+            <button type="button" class="nsc-mini-btn nsc-rs-m-expand" title="展开挑选该商家的单个套餐（无需订阅整家全部产品）" style="height:22px;padding:0 6px;font-size:10.5px;">单品 ▾</button>
+            <span class="nsc-rs-pill ${Number(m.in_stock) > 0 ? "is-in" : "is-out"}">${Number(m.in_stock) || 0}/${Number(m.products) || 0}</span>
           </div>
-          <span class="nsc-rs-pill ${Number(m.in_stock) > 0 ? "is-in" : "is-out"}">${Number(m.in_stock) || 0}/${Number(m.products) || 0}</span>
+          <div class="nsc-rs-m-products" style="display:none;flex-direction:column;gap:4px;padding-top:6px;border-top:1px dashed var(--nsc-border);"></div>
         `;
-        row.querySelector("input").addEventListener("change", () => {
+        row.querySelector("label input").addEventListener("change", () => {
           toggleWatchMerchant(mid);
+        });
+        const expandBtn = row.querySelector(".nsc-rs-m-expand");
+        const prodBox = row.querySelector(".nsc-rs-m-products");
+        const renderMerchantSubProducts = () => {
+          const curWatch = getRestockWatch();
+          const mProds = restockState.products.filter((p) => String(p.merchant || "") === mid);
+          if (mProds.length === 0) {
+            prodBox.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:4px 2px;">该商家暂无可展示套餐</div>`;
+            return;
+          }
+          prodBox.innerHTML = "";
+          mProds.forEach((p) => {
+            const pid = String(p.id || "");
+            const pChecked = curWatch.products.includes(pid);
+            const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
+            const badge = getProductStockBadge(p);
+            const pRow = document.createElement("label");
+            pRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
+            pRow.innerHTML = `
+              <span style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+                <input type="checkbox" ${pChecked ? "checked" : ""} />
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--nsc-text);">${escHtml(p.name || pid)}</span>
+              </span>
+              <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;">
+                ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
+                <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
+              </span>
+            `;
+            pRow.querySelector("input").addEventListener("change", () => {
+              toggleWatchProduct(pid);
+            });
+            prodBox.appendChild(pRow);
+          });
+        };
+        expandBtn.addEventListener("click", async () => {
+          const opening = prodBox.style.display === "none";
+          prodBox.style.display = opening ? "flex" : "none";
+          expandBtn.textContent = opening ? "收起 ▴" : "单品 ▾";
+          if (!opening) return;
+          if (!restockState.productsLoaded && !restockState.productsLoading) {
+            prodBox.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:4px 2px;">正在加载商家套餐...</div>`;
+            await fetchRestockProducts(true);
+          }
+          if (prodBox.isConnected) renderMerchantSubProducts();
         });
         listHost.appendChild(row);
       });

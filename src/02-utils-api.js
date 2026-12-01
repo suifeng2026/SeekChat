@@ -1398,6 +1398,16 @@
     if (typeof sortFn === "function") list.sort(sortFn);
   }
 
+  function removeRegistryItem(list, id) {
+    if (!Array.isArray(list) || !id) return false;
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
   function registerTheme(manifest) {
     if (!manifest || !manifest.id || !manifest.name) return;
     upsertRegistryItem(state.registry.themes, {
@@ -1484,8 +1494,253 @@
     if (enabled) state.disabledPlugins.delete(key);
     else state.disabledPlugins.add(key);
     saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    if (key.startsWith("user-plugin:")) {
+      const uid = key.slice("user-plugin:".length);
+      const rec = Array.isArray(state.userPlugins) ? state.userPlugins.find((p) => p && p.id === uid) : null;
+      if (rec) {
+        rec.enabled = Boolean(enabled);
+        saveJson(LS.USER_PLUGINS, state.userPlugins);
+        if (enabled) activateUserPluginSpec(rec);
+        else deactivateUserPluginSpec(rec.id);
+      }
+    } else if (key.startsWith("ext-plugin:")) {
+      const eid = key.slice("ext-plugin:".length);
+      const rec = Array.isArray(state.runtimeUserPlugins) ? state.runtimeUserPlugins.find((p) => p && p.id === eid) : null;
+      if (rec) {
+        rec.enabled = Boolean(enabled);
+        if (enabled) activateUserPluginSpec({ ...rec, id: `ext:${eid}` });
+        else deactivateUserPluginSpec(`ext:${eid}`);
+      }
+    }
     if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof renderLeftNav === "function") renderLeftNav();
     if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
+  const _userPluginCleanupMap = new Map();
+
+  function normalizeUserPluginId(rawId, fallbackName) {
+    const cleaned = String(rawId || fallbackName || `plugin_${Date.now().toString(36)}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return cleaned || `plugin_${Date.now().toString(36)}`;
+  }
+
+  function buildScopedSdkApi(pluginId) {
+    const cleanups = [];
+    const safePrefix = `up_${pluginId}`;
+    return {
+      cleanups,
+      sdk: {
+        version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
+        pluginId,
+        registerTheme(manifest) {
+          if (!manifest || !manifest.id) return;
+          registerTheme(manifest);
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.themes, manifest.id);
+            if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
+          });
+        },
+        registerNavItem(spec) {
+          if (!spec || !spec.id) return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerNavItem({ ...spec, id });
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.navItems, id);
+            if (typeof renderLeftNav === "function") renderLeftNav();
+          });
+          if (typeof renderLeftNav === "function") renderLeftNav();
+        },
+        registerHubTab(spec) {
+          if (!spec || !spec.id) return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerHubTab({ ...spec, id });
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.hubTabs, id);
+            if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+          });
+          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        },
+        registerBubbleEnhancer(spec) {
+          if (!spec || !spec.id || typeof spec.run !== "function") return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerBubbleEnhancer({ ...spec, id });
+          cleanups.push(() => removeRegistryItem(state.registry.bubbleEnhancers, id));
+        },
+        registerUserAction(spec) {
+          if (!spec || !spec.id || typeof spec.onClick !== "function") return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerUserAction({ ...spec, id });
+          cleanups.push(() => removeRegistryItem(state.registry.userActions, id));
+        },
+        injectCss(cssText) {
+          const styleEl = document.createElement("style");
+          styleEl.dataset.nscUserPluginStyle = pluginId;
+          styleEl.textContent = String(cssText || "");
+          (document.head || document.documentElement).appendChild(styleEl);
+          cleanups.push(() => styleEl.remove());
+          return styleEl;
+        },
+        openPost(meta) {
+          if (typeof openPostInChat === "function") openPostInChat(meta);
+        },
+        openExternalUrl(url) {
+          window.open(url, "_blank", "noopener,noreferrer");
+        },
+        escHtml,
+        copyText: copyTextToClipboard,
+        getStateSnapshot() {
+          return {
+            currentUser: state.currentUser,
+            currentUserId: state.currentUserId,
+            activeChannel: state.activeChannel,
+            currentPostId: state.currentPostId,
+            themeMode: state.themeMode,
+          };
+        },
+      },
+    };
+  }
+
+  function deactivateUserPluginSpec(pluginId) {
+    const list = _userPluginCleanupMap.get(pluginId);
+    if (Array.isArray(list)) {
+      for (const fn of list) {
+        try { fn(); } catch (_) {}
+      }
+      _userPluginCleanupMap.delete(pluginId);
+    }
+  }
+
+  function activateUserPluginSpec(spec) {
+    if (!spec || !spec.id) return { ok: false, error: "插件缺少 id" };
+    deactivateUserPluginSpec(spec.id);
+    if (spec.enabled === false) return { ok: true, skipped: true };
+    const { sdk, cleanups } = buildScopedSdkApi(spec.id);
+    try {
+      const code = String(spec.code || "").trim();
+      if (code) {
+        const fn = new Function("sdk", "ICONS", code);
+        const ret = fn(sdk, ICONS);
+        if (typeof ret === "function") cleanups.push(ret);
+      } else if (typeof spec.setup === "function") {
+        const ret = spec.setup(sdk, ICONS);
+        if (typeof ret === "function") cleanups.push(ret);
+      }
+      _userPluginCleanupMap.set(spec.id, cleanups);
+      return { ok: true };
+    } catch (err) {
+      for (const fn of cleanups) { try { fn(); } catch (_) {} }
+      return { ok: false, error: (err && err.message) || "插件执行异常" };
+    }
+  }
+
+  function mountAllSavedUserPlugins() {
+    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
+    for (const p of state.userPlugins) {
+      if (p && p.id && p.enabled !== false && isPluginEnabled(`user-plugin:${p.id}`)) {
+        activateUserPluginSpec(p);
+      }
+    }
+  }
+
+  function upsertUserPlugin(inputSpec) {
+    if (!inputSpec || typeof inputSpec !== "object") throw new Error("插件定义无效");
+    const name = String(inputSpec.name || "").trim();
+    const id = normalizeUserPluginId(inputSpec.id, name);
+    const code = String(inputSpec.code || "").trim();
+    if (!name) throw new Error("请填写插件名称");
+    if (!code) throw new Error("请填写插件代码");
+    const entry = {
+      id,
+      name,
+      version: String(inputSpec.version || "1.0.0").trim(),
+      author: String(inputSpec.author || "自定义").trim(),
+      desc: String(inputSpec.desc || "用户扩展插件").trim(),
+      code,
+      enabled: inputSpec.enabled !== false,
+      updatedAt: Date.now(),
+    };
+    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
+    const idx = state.userPlugins.findIndex((p) => p && p.id === id);
+    if (idx >= 0) state.userPlugins[idx] = entry;
+    else state.userPlugins.push(entry);
+    saveJson(LS.USER_PLUGINS, state.userPlugins);
+    if (entry.enabled) {
+      const res = activateUserPluginSpec(entry);
+      if (!res.ok) throw new Error(res.error || "插件运行报错");
+    } else {
+      deactivateUserPluginSpec(id);
+    }
+    return entry;
+  }
+
+  function removeUserPlugin(pluginId) {
+    const id = String(pluginId || "").trim();
+    if (!id) return;
+    deactivateUserPluginSpec(id);
+    if (Array.isArray(state.userPlugins)) {
+      state.userPlugins = state.userPlugins.filter((p) => p && p.id !== id);
+      saveJson(LS.USER_PLUGINS, state.userPlugins);
+    }
+    if (state.disabledPlugins && state.disabledPlugins.delete(`user-plugin:${id}`)) {
+      saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    }
+  }
+
+  function initGlobalSeekChatSdk() {
+    const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    const sdkObj = {
+      version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
+      registerTheme,
+      registerHubTab,
+      registerHubSubView,
+      registerBubbleEnhancer,
+      registerUserAction,
+      registerNavItem,
+      registerExternalPlugin(manifest) {
+        if (!manifest || !manifest.id || typeof manifest.setup !== "function") {
+          throw new Error("registerExternalPlugin 需要提供 { id, name, setup(sdk) }");
+        }
+        const id = normalizeUserPluginId(manifest.id, manifest.name);
+        const entry = {
+          id,
+          name: String(manifest.name || id),
+          version: String(manifest.version || "1.0.0"),
+          author: String(manifest.author || "外部脚本"),
+          desc: String(manifest.desc || "通过 window.SeekChatSDK 挂载的外部插件"),
+          setup: manifest.setup,
+          enabled: isPluginEnabled(`ext-plugin:${id}`),
+        };
+        if (!Array.isArray(state.runtimeUserPlugins)) state.runtimeUserPlugins = [];
+        upsertRegistryItem(state.runtimeUserPlugins, entry);
+        if (entry.enabled) activateUserPluginSpec({ ...entry, id: `ext:${id}` });
+        if (typeof renderLeftNav === "function") renderLeftNav();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        return id;
+      },
+      getRegistryStats() {
+        return {
+          themes: (state.registry.themes || []).length,
+          hubTabs: (state.registry.hubTabs || []).length,
+          bubbleEnhancers: (state.registry.bubbleEnhancers || []).length,
+          userActions: (state.registry.userActions || []).length,
+          navItems: (state.registry.navItems || []).length,
+          userPlugins: (state.userPlugins || []).length,
+          externalPlugins: (state.runtimeUserPlugins || []).length,
+        };
+      },
+    };
+    window.SeekChatSDK = sdkObj;
+    try {
+      if (pageWin && pageWin !== window) pageWin.SeekChatSDK = sdkObj;
+    } catch (_) {}
+    try {
+      window.dispatchEvent(new CustomEvent("seekchat:ready", { detail: { version: sdkObj.version } }));
+    } catch (_) {}
   }
 
   function runBubbleEnhancers(containerEl, ctx = {}) {

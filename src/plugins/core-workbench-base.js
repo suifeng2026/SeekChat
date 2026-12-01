@@ -1441,17 +1441,241 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       },
     };
 
+    const CUSTOM_PLUGIN_TEMPLATES = {
+      nav: {
+        name: "自定义左侧快捷导航",
+        desc: "向左侧导航栏插入自定义入口（支持跳频道或弹窗）",
+        code: `// 示例：在左侧导航增加一个快捷入口\nsdk.registerNavItem({\n  id: "my-custom-nav",\n  name: "自选导航",\n  group: "browse",\n  order: 95,\n  onClick() {\n    sdk.openExternalUrl("https://www.nodeseek.com/award");\n  }\n});`,
+      },
+      hub: {
+        name: "个人中心自定义页",
+        desc: "在个人中心顶部新增一个独立标签页",
+        code: `// 示例：在个人中心新增一个自定义标签页\nsdk.registerHubTab({\n  id: "my-hub-tab",\n  label: "我的工具",\n  order: 110,\n  renderSubbar(subbar) {\n    subbar.innerHTML = '<span style="font-size:12px;color:var(--nsc-muted);">由动态插槽插件渲染</span>';\n  },\n  renderBody(body) {\n    body.innerHTML = '<div class="nsc-empty-state">你好，' + sdk.escHtml(sdk.getStateSnapshot().currentUser || "Seeker") + '！这里可以自由渲染自定义内容。</div>';\n  }\n});`,
+      },
+      profile: {
+        name: "名片弹窗快捷动作",
+        desc: "点击用户头像打开名片时在按钮区增加自定义按钮",
+        code: `// 示例：在用户名片弹窗添加快捷按钮\nsdk.registerUserAction({\n  id: "copy-uid",\n  places: ["profile"],\n  order: 90,\n  labelFn: (info) => "复制 UID(" + (info.uid || "-") + ")",\n  visibleFn: (info) => Boolean(info && info.uid),\n  async onClick(info) {\n    await sdk.copyText(String(info.uid));\n  }\n});`,
+      },
+    };
+
+    const FEATURE_SWITCH_ITEMS = [
+      {
+        id: "plugins/core-hub-analytics.js",
+        name: "鸡腿百页统计与星辰账本分析",
+        tag: "统计分析",
+        desc: "在个人中心「鸡腿」「星辰」页提供百页收支聚合、双向流水分析与排行榜导出",
+      },
+      {
+        id: "feature:restock",
+        name: "右栏 · 补货监控 (StockPing)",
+        tag: "右栏生态",
+        desc: "对接 StockPing 库存与 SSE 实时补货流，支持整商家或单品精准订阅",
+      },
+      {
+        id: "feature:mail",
+        name: "右栏 · Seek.li 多别名收件箱",
+        tag: "右栏生态",
+        desc: "通过 OpenAPI Key 拉取多别名收件箱并自动提取 OTP 验证码",
+      },
+      {
+        id: "feature:agent",
+        name: "快捷栏 · 官方中介交易助手",
+        tag: "社区担保",
+        desc: "右栏快捷入口的在线中介筛选、私聊拉交易群与信用查验弹窗",
+      },
+      {
+        id: "feature:jump-guard",
+        name: "外链安全跳转二级确认",
+        tag: "安全防护",
+        desc: "拦截 /jump 外链并提供页内安全域名核对弹窗",
+      },
+    ];
+
+    let _editingUserPluginId = "";
+
     function renderPluginsSection(body) {
       const manifest = typeof NSC_DISCOVERED_MODULES !== "undefined" ? NSC_DISCOVERED_MODULES : { mode: "unknown", themes: [], plugins: [] };
       const allMods = [...(manifest.themes || []), ...(manifest.plugins || [])];
+
+      // 1. 独立功能模块与插件开关（支持细粒度剥离启用/停用）
+      const featBox = document.createElement("div");
+      featBox.className = "nsc-base-section";
+      featBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>功能插件独立开关（即开即停）</span>
+          <span class="nsc-badge-read">共 ${FEATURE_SWITCH_ITEMS.length} 项能力</span>
+        </div>
+        <div class="nsc-base-sub">所有核心扩展功能均可按需剥离或停用；关闭后立即隐藏对应界面入口与调度逻辑，减少视觉与资源干扰。</div>
+        <div class="nsc-base-order-list" id="nsc-feature-switch-list"></div>
+      `;
+      const featListEl = featBox.querySelector("#nsc-feature-switch-list");
+      FEATURE_SWITCH_ITEMS.forEach((f) => {
+        const on = typeof isPluginEnabled === "function" ? isPluginEnabled(f.id) : true;
+        const row = document.createElement("div");
+        row.className = "nsc-compat-row";
+        row.innerHTML = `
+          <div class="nsc-compat-left">
+            <div class="nsc-compat-title">
+              <span>${escHtml(f.name)}</span>
+              <span class="nsc-compat-tag">${escHtml(f.tag)}</span>
+            </div>
+            <div class="nsc-compat-desc">${escHtml(f.desc)}</div>
+          </div>
+          <button type="button" class="nsc-switch ${on ? "is-on" : ""}" aria-pressed="${on ? "true" : "false"}" title="${on ? "点击停用" : "点击启用"}"><span class="nsc-switch-knob"></span></button>
+        `;
+        row.querySelector(".nsc-switch").addEventListener("click", () => {
+          if (typeof setPluginEnabled === "function") setPluginEnabled(f.id, !on);
+          renderBaseModalIfOpen();
+        });
+        featListEl.appendChild(row);
+      });
+      body.appendChild(featBox);
+
+      // 2. 运行时动态插槽插件（无需改源码 / 无需二次开发打包即可直接安装与启停）
+      const userPlugins = Array.isArray(state.userPlugins) ? state.userPlugins : [];
+      const extPlugins = Array.isArray(state.runtimeUserPlugins) ? state.runtimeUserPlugins : [];
+      const editingItem = userPlugins.find((p) => p && p.id === _editingUserPluginId) || null;
+
+      const sdkBox = document.createElement("div");
+      sdkBox.className = "nsc-base-section";
+      sdkBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>运行时动态插件插槽（免源码二开 · 即贴即用）</span>
+          <span class="nsc-badge-read">已安装 ${userPlugins.length + extPlugins.length} 个</span>
+        </div>
+        <div class="nsc-base-sub">
+          无需克隆仓库或重新打包：可直接粘贴基于 <code>sdk</code> 的插件代码动态挂载（支持导航入口、个人中心页签、名片动作、正文增强、主题样式），也可由其他外部油猴脚本通过 <code>window.SeekChatSDK.registerExternalPlugin(...)</code> 自动接入。
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          <span style="font-size:11.5px;color:var(--nsc-muted);">快速填入示例：</span>
+          ${Object.entries(CUSTOM_PLUGIN_TEMPLATES).map(([k, t]) => `<button type="button" class="nsc-mini-btn" data-up-tpl="${escHtml(k)}">${escHtml(t.name)}</button>`).join("")}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+          <input type="text" id="nsc-up-name" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="插件名称（如：快捷工具）" value="${escHtml(editingItem ? editingItem.name : "")}" style="flex:1;min-width:160px;height:27px;" />
+          <input type="text" id="nsc-up-desc" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="插件说明（可选）" value="${escHtml(editingItem ? editingItem.desc : "")}" style="flex:1.5;min-width:200px;height:27px;" />
+        </div>
+        <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:118px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
+        <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <span style="font-size:11px;color:var(--nsc-muted);">支持导入 JSON 插件包或手动编辑后保存立即生效</span>
+          <div style="display:inline-flex;gap:6px;">
+            ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
+            <button type="button" class="nsc-mac-btn primary" id="nsc-up-save" style="height:26px;font-size:11.5px;">${editingItem ? "保存并重载" : "安装并启用"}</button>
+          </div>
+        </div>
+        <div class="nsc-base-order-list" id="nsc-up-list"></div>
+      `;
+
+      const upNameInp = sdkBox.querySelector("#nsc-up-name");
+      const upDescInp = sdkBox.querySelector("#nsc-up-desc");
+      const upCodeTa = sdkBox.querySelector("#nsc-up-code");
+      const upErrEl = sdkBox.querySelector("#nsc-up-err");
+      if (editingItem) upCodeTa.value = editingItem.code || "";
+
+      sdkBox.querySelectorAll("[data-up-tpl]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tpl = CUSTOM_PLUGIN_TEMPLATES[btn.dataset.upTpl];
+          if (!tpl) return;
+          if (!upNameInp.value.trim()) upNameInp.value = tpl.name;
+          if (!upDescInp.value.trim()) upDescInp.value = tpl.desc;
+          upCodeTa.value = tpl.code;
+        });
+      });
+
+      sdkBox.querySelector("#nsc-up-cancel-edit")?.addEventListener("click", () => {
+        _editingUserPluginId = "";
+        renderBaseModalIfOpen();
+      });
+
+      sdkBox.querySelector("#nsc-up-save").addEventListener("click", () => {
+        upErrEl.style.display = "none";
+        try {
+          if (typeof upsertUserPlugin !== "function") throw new Error("插件管理器尚未就绪");
+          upsertUserPlugin({
+            id: editingItem ? editingItem.id : "",
+            name: upNameInp.value,
+            desc: upDescInp.value,
+            code: upCodeTa.value,
+            enabled: true,
+          });
+          _editingUserPluginId = "";
+          renderBaseModalIfOpen();
+        } catch (err) {
+          upErrEl.textContent = (err && err.message) || "安装失败";
+          upErrEl.style.display = "block";
+        }
+      });
+
+      const upListEl = sdkBox.querySelector("#nsc-up-list");
+      if (userPlugins.length === 0 && extPlugins.length === 0) {
+        upListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);">暂无动态安装的插件，可点击上方示例一键体验，或等待外部脚本通过 <code>window.SeekChatSDK</code> 注册。</div>`;
+      } else {
+        userPlugins.forEach((p) => {
+          const enabled = typeof isPluginEnabled === "function" ? isPluginEnabled(`user-plugin:${p.id}`) : p.enabled !== false;
+          const row = document.createElement("div");
+          row.className = "nsc-compat-row";
+          row.innerHTML = `
+            <div class="nsc-compat-left">
+              <div class="nsc-compat-title">
+                <span>${escHtml(p.name)}</span>
+                <span class="nsc-compat-tag">自定义插槽</span>
+              </div>
+              <div class="nsc-compat-desc">${escHtml(p.desc || p.id)}</div>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="nsc-mini-btn nsc-up-edit">编辑</button>
+              <button type="button" class="nsc-mini-btn nsc-up-del" style="color:#ff3b30;">删除</button>
+              <button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+            </div>
+          `;
+          row.querySelector(".nsc-up-edit").addEventListener("click", () => {
+            _editingUserPluginId = p.id;
+            renderBaseModalIfOpen();
+          });
+          row.querySelector(".nsc-up-del").addEventListener("click", () => {
+            if (_editingUserPluginId === p.id) _editingUserPluginId = "";
+            if (typeof removeUserPlugin === "function") removeUserPlugin(p.id);
+            renderBaseModalIfOpen();
+          });
+          row.querySelector(".nsc-switch").addEventListener("click", () => {
+            if (typeof setPluginEnabled === "function") setPluginEnabled(`user-plugin:${p.id}`, !enabled);
+            renderBaseModalIfOpen();
+          });
+          upListEl.appendChild(row);
+        });
+        extPlugins.forEach((p) => {
+          const enabled = typeof isPluginEnabled === "function" ? isPluginEnabled(`ext-plugin:${p.id}`) : p.enabled !== false;
+          const row = document.createElement("div");
+          row.className = "nsc-compat-row";
+          row.innerHTML = `
+            <div class="nsc-compat-left">
+              <div class="nsc-compat-title">
+                <span>${escHtml(p.name)}</span>
+                <span class="nsc-compat-tag">外部 SDK 接入</span>
+              </div>
+              <div class="nsc-compat-desc">${escHtml(p.desc || "")} · ${escHtml(p.author || "外部脚本")}</div>
+            </div>
+            <button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+          `;
+          row.querySelector(".nsc-switch").addEventListener("click", () => {
+            if (typeof setPluginEnabled === "function") setPluginEnabled(`ext-plugin:${p.id}`, !enabled);
+            renderBaseModalIfOpen();
+          });
+          upListEl.appendChild(row);
+        });
+      }
+      body.appendChild(sdkBox);
+
+      // 3. 构建期已打包模块清单
       const modBox = document.createElement("div");
       modBox.className = "nsc-base-section";
       modBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>已挂载主题与功能插件</span>
+          <span>源码打包模块清单（src/themes & src/plugins）</span>
           <span class="nsc-badge-read">${escHtml(manifest.mode === "local" ? "本地构建" : "正式构建")} · ${allMods.length} 个模块</span>
         </div>
-        <div class="nsc-base-sub">二开或自研文件放入 src/themes/custom-*.js 或 src/plugins/custom-*.js 后打包即可自动识别挂载，支持下方独立开关按需启用或停用。</div>
+        <div class="nsc-base-sub">适用于本地二开：将文件放入 <code>src/themes/custom-*.js</code> 或 <code>src/plugins/custom-*.js</code> 并执行 <code>node build.mjs --local</code> 即可自动打入单文件。</div>
         <div class="nsc-base-order-list" id="nsc-plugins-list"></div>
       `;
       const listEl = modBox.querySelector("#nsc-plugins-list");
@@ -1469,14 +1693,14 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <div class="nsc-compat-left">
             <div class="nsc-compat-title">
               <span>${escHtml(meta.name)}</span>
-              <span class="nsc-compat-tag">${isTheme ? "主题" : "插件"}</span>
+              <span class="nsc-compat-tag">${isTheme ? "主题" : "内置模块"}</span>
             </div>
             <div class="nsc-compat-desc">${escHtml(meta.desc)} · ${escHtml(f)}</div>
           </div>
           ${isTheme
             ? `<button type="button" class="nsc-mini-btn nsc-mod-go-theme">切换主题</button>`
             : meta.toggleable
-              ? `<button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "点击停用此插件" : "点击启用此插件"}"><span class="nsc-switch-knob"></span></button>`
+              ? `<button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "点击停用" : "点击启用"}"><span class="nsc-switch-knob"></span></button>`
               : `<span class="nsc-compat-status">核心常驻</span>`}
         `;
         row.querySelector(".nsc-mod-go-theme")?.addEventListener("click", () => {
@@ -1484,9 +1708,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           renderBaseModalIfOpen();
         });
         row.querySelector(".nsc-switch")?.addEventListener("click", () => {
-          if (typeof setPluginEnabled === "function") {
-            setPluginEnabled(f, !enabled);
-          }
+          if (typeof setPluginEnabled === "function") setPluginEnabled(f, !enabled);
           renderBaseModalIfOpen();
         });
         listEl.appendChild(row);

@@ -1090,6 +1090,7 @@
       document.documentElement.dataset.nscJumpBound = "1";
       document.addEventListener("click", (e) => {
         if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
+        if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:jump-guard")) return;
         if (state.jumpLinkMode === "native") return;
         const a = e.target && e.target.closest ? e.target.closest('a[href*="/jump"]') : null;
         if (!a) return;
@@ -2445,21 +2446,27 @@
   }
 
   function syncPluginAvailabilityToUi() {
-    const rightServicesOn =
-      (typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js")) &&
-      (typeof window.nscRenderRestockMonitor === "function" || typeof window.nscRenderSeekMailPanel === "function");
+    const rightPluginLoaded =
+      typeof window.nscRenderRestockMonitor === "function" || typeof window.nscRenderSeekMailPanel === "function";
+    const rightGroupOn = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js");
+    const restockOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:restock"));
+    const mailOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:mail"));
+    const agentOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:agent"));
 
     const qbAgent = document.getElementById("nsc-qb-agent");
     const qbBar = document.getElementById("nsc-right-quickbar");
-    if (qbAgent) qbAgent.style.display = rightServicesOn ? "" : "none";
-    if (qbBar) qbBar.style.gridTemplateColumns = rightServicesOn ? "1.15fr 1fr 1fr 1fr" : "1.15fr 1fr 1fr";
+    if (qbAgent) qbAgent.style.display = agentOn ? "" : "none";
+    if (qbBar) qbBar.style.gridTemplateColumns = agentOn ? "1.15fr 1fr 1fr 1fr" : "1.15fr 1fr 1fr";
 
     const modeSwitch = document.getElementById("nsc-right-mode-switch");
     if (modeSwitch) {
-      modeSwitch.querySelectorAll('[data-rmode="restock"], [data-rmode="mail"]').forEach((btn) => {
-        btn.style.display = rightServicesOn ? "" : "none";
+      modeSwitch.querySelectorAll('[data-rmode="restock"]').forEach((btn) => {
+        btn.style.display = restockOn ? "" : "none";
       });
-      if (!rightServicesOn && (state.rightPanelMode === "restock" || state.rightPanelMode === "mail")) {
+      modeSwitch.querySelectorAll('[data-rmode="mail"]').forEach((btn) => {
+        btn.style.display = mailOn ? "" : "none";
+      });
+      if ((!restockOn && state.rightPanelMode === "restock") || (!mailOn && state.rightPanelMode === "mail")) {
         state.rightPanelMode = "social";
         try { localStorage.setItem(LS.RIGHT_PANEL_MODE, "social"); } catch (_) {}
       }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.25.2
+// @version      7.26.0
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -77,6 +77,7 @@
     BASE_ORB_APPEARANCE: "nsc_v7_base_orb_appearance",
     DISABLED_ENHANCERS: "nsc_v7_disabled_enhancers",
     DISABLED_PLUGINS: "nsc_v7_disabled_plugins",
+    USER_PLUGINS: "nsc_v7_user_plugins",
     SYS_NOTICE_FILTER: "nsc_v7_sys_notice_filter",
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
@@ -397,6 +398,8 @@
     baseOrbAppearance: loadJson(LS.BASE_ORB_APPEARANCE, { mode: "icon", uid: "", url: "" }),
     disabledEnhancers: new Set(loadJson(LS.DISABLED_ENHANCERS, [])),
     disabledPlugins: new Set(loadJson(LS.DISABLED_PLUGINS, [])),
+    userPlugins: loadJson(LS.USER_PLUGINS, []),
+    runtimeUserPlugins: [],
     navConfig: loadJson(LS.NAV_CONFIG, { order: [], hidden: [] }),
     rightConfig: loadJson(LS.RIGHT_CONFIG, { order: [], hidden: [] }),
     chatPrefs: loadJson(LS.CHAT_PREFS, { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 }),
@@ -420,7 +423,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.25.2",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.26.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1844,6 +1847,16 @@
     if (typeof sortFn === "function") list.sort(sortFn);
   }
 
+  function removeRegistryItem(list, id) {
+    if (!Array.isArray(list) || !id) return false;
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
   function registerTheme(manifest) {
     if (!manifest || !manifest.id || !manifest.name) return;
     upsertRegistryItem(state.registry.themes, {
@@ -1930,8 +1943,253 @@
     if (enabled) state.disabledPlugins.delete(key);
     else state.disabledPlugins.add(key);
     saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    if (key.startsWith("user-plugin:")) {
+      const uid = key.slice("user-plugin:".length);
+      const rec = Array.isArray(state.userPlugins) ? state.userPlugins.find((p) => p && p.id === uid) : null;
+      if (rec) {
+        rec.enabled = Boolean(enabled);
+        saveJson(LS.USER_PLUGINS, state.userPlugins);
+        if (enabled) activateUserPluginSpec(rec);
+        else deactivateUserPluginSpec(rec.id);
+      }
+    } else if (key.startsWith("ext-plugin:")) {
+      const eid = key.slice("ext-plugin:".length);
+      const rec = Array.isArray(state.runtimeUserPlugins) ? state.runtimeUserPlugins.find((p) => p && p.id === eid) : null;
+      if (rec) {
+        rec.enabled = Boolean(enabled);
+        if (enabled) activateUserPluginSpec({ ...rec, id: `ext:${eid}` });
+        else deactivateUserPluginSpec(`ext:${eid}`);
+      }
+    }
     if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof renderLeftNav === "function") renderLeftNav();
     if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
+  const _userPluginCleanupMap = new Map();
+
+  function normalizeUserPluginId(rawId, fallbackName) {
+    const cleaned = String(rawId || fallbackName || `plugin_${Date.now().toString(36)}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return cleaned || `plugin_${Date.now().toString(36)}`;
+  }
+
+  function buildScopedSdkApi(pluginId) {
+    const cleanups = [];
+    const safePrefix = `up_${pluginId}`;
+    return {
+      cleanups,
+      sdk: {
+        version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
+        pluginId,
+        registerTheme(manifest) {
+          if (!manifest || !manifest.id) return;
+          registerTheme(manifest);
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.themes, manifest.id);
+            if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
+          });
+        },
+        registerNavItem(spec) {
+          if (!spec || !spec.id) return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerNavItem({ ...spec, id });
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.navItems, id);
+            if (typeof renderLeftNav === "function") renderLeftNav();
+          });
+          if (typeof renderLeftNav === "function") renderLeftNav();
+        },
+        registerHubTab(spec) {
+          if (!spec || !spec.id) return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerHubTab({ ...spec, id });
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.hubTabs, id);
+            if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+          });
+          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        },
+        registerBubbleEnhancer(spec) {
+          if (!spec || !spec.id || typeof spec.run !== "function") return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerBubbleEnhancer({ ...spec, id });
+          cleanups.push(() => removeRegistryItem(state.registry.bubbleEnhancers, id));
+        },
+        registerUserAction(spec) {
+          if (!spec || !spec.id || typeof spec.onClick !== "function") return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerUserAction({ ...spec, id });
+          cleanups.push(() => removeRegistryItem(state.registry.userActions, id));
+        },
+        injectCss(cssText) {
+          const styleEl = document.createElement("style");
+          styleEl.dataset.nscUserPluginStyle = pluginId;
+          styleEl.textContent = String(cssText || "");
+          (document.head || document.documentElement).appendChild(styleEl);
+          cleanups.push(() => styleEl.remove());
+          return styleEl;
+        },
+        openPost(meta) {
+          if (typeof openPostInChat === "function") openPostInChat(meta);
+        },
+        openExternalUrl(url) {
+          window.open(url, "_blank", "noopener,noreferrer");
+        },
+        escHtml,
+        copyText: copyTextToClipboard,
+        getStateSnapshot() {
+          return {
+            currentUser: state.currentUser,
+            currentUserId: state.currentUserId,
+            activeChannel: state.activeChannel,
+            currentPostId: state.currentPostId,
+            themeMode: state.themeMode,
+          };
+        },
+      },
+    };
+  }
+
+  function deactivateUserPluginSpec(pluginId) {
+    const list = _userPluginCleanupMap.get(pluginId);
+    if (Array.isArray(list)) {
+      for (const fn of list) {
+        try { fn(); } catch (_) {}
+      }
+      _userPluginCleanupMap.delete(pluginId);
+    }
+  }
+
+  function activateUserPluginSpec(spec) {
+    if (!spec || !spec.id) return { ok: false, error: "插件缺少 id" };
+    deactivateUserPluginSpec(spec.id);
+    if (spec.enabled === false) return { ok: true, skipped: true };
+    const { sdk, cleanups } = buildScopedSdkApi(spec.id);
+    try {
+      const code = String(spec.code || "").trim();
+      if (code) {
+        const fn = new Function("sdk", "ICONS", code);
+        const ret = fn(sdk, ICONS);
+        if (typeof ret === "function") cleanups.push(ret);
+      } else if (typeof spec.setup === "function") {
+        const ret = spec.setup(sdk, ICONS);
+        if (typeof ret === "function") cleanups.push(ret);
+      }
+      _userPluginCleanupMap.set(spec.id, cleanups);
+      return { ok: true };
+    } catch (err) {
+      for (const fn of cleanups) { try { fn(); } catch (_) {} }
+      return { ok: false, error: (err && err.message) || "插件执行异常" };
+    }
+  }
+
+  function mountAllSavedUserPlugins() {
+    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
+    for (const p of state.userPlugins) {
+      if (p && p.id && p.enabled !== false && isPluginEnabled(`user-plugin:${p.id}`)) {
+        activateUserPluginSpec(p);
+      }
+    }
+  }
+
+  function upsertUserPlugin(inputSpec) {
+    if (!inputSpec || typeof inputSpec !== "object") throw new Error("插件定义无效");
+    const name = String(inputSpec.name || "").trim();
+    const id = normalizeUserPluginId(inputSpec.id, name);
+    const code = String(inputSpec.code || "").trim();
+    if (!name) throw new Error("请填写插件名称");
+    if (!code) throw new Error("请填写插件代码");
+    const entry = {
+      id,
+      name,
+      version: String(inputSpec.version || "1.0.0").trim(),
+      author: String(inputSpec.author || "自定义").trim(),
+      desc: String(inputSpec.desc || "用户扩展插件").trim(),
+      code,
+      enabled: inputSpec.enabled !== false,
+      updatedAt: Date.now(),
+    };
+    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
+    const idx = state.userPlugins.findIndex((p) => p && p.id === id);
+    if (idx >= 0) state.userPlugins[idx] = entry;
+    else state.userPlugins.push(entry);
+    saveJson(LS.USER_PLUGINS, state.userPlugins);
+    if (entry.enabled) {
+      const res = activateUserPluginSpec(entry);
+      if (!res.ok) throw new Error(res.error || "插件运行报错");
+    } else {
+      deactivateUserPluginSpec(id);
+    }
+    return entry;
+  }
+
+  function removeUserPlugin(pluginId) {
+    const id = String(pluginId || "").trim();
+    if (!id) return;
+    deactivateUserPluginSpec(id);
+    if (Array.isArray(state.userPlugins)) {
+      state.userPlugins = state.userPlugins.filter((p) => p && p.id !== id);
+      saveJson(LS.USER_PLUGINS, state.userPlugins);
+    }
+    if (state.disabledPlugins && state.disabledPlugins.delete(`user-plugin:${id}`)) {
+      saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    }
+  }
+
+  function initGlobalSeekChatSdk() {
+    const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    const sdkObj = {
+      version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
+      registerTheme,
+      registerHubTab,
+      registerHubSubView,
+      registerBubbleEnhancer,
+      registerUserAction,
+      registerNavItem,
+      registerExternalPlugin(manifest) {
+        if (!manifest || !manifest.id || typeof manifest.setup !== "function") {
+          throw new Error("registerExternalPlugin 需要提供 { id, name, setup(sdk) }");
+        }
+        const id = normalizeUserPluginId(manifest.id, manifest.name);
+        const entry = {
+          id,
+          name: String(manifest.name || id),
+          version: String(manifest.version || "1.0.0"),
+          author: String(manifest.author || "外部脚本"),
+          desc: String(manifest.desc || "通过 window.SeekChatSDK 挂载的外部插件"),
+          setup: manifest.setup,
+          enabled: isPluginEnabled(`ext-plugin:${id}`),
+        };
+        if (!Array.isArray(state.runtimeUserPlugins)) state.runtimeUserPlugins = [];
+        upsertRegistryItem(state.runtimeUserPlugins, entry);
+        if (entry.enabled) activateUserPluginSpec({ ...entry, id: `ext:${id}` });
+        if (typeof renderLeftNav === "function") renderLeftNav();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        return id;
+      },
+      getRegistryStats() {
+        return {
+          themes: (state.registry.themes || []).length,
+          hubTabs: (state.registry.hubTabs || []).length,
+          bubbleEnhancers: (state.registry.bubbleEnhancers || []).length,
+          userActions: (state.registry.userActions || []).length,
+          navItems: (state.registry.navItems || []).length,
+          userPlugins: (state.userPlugins || []).length,
+          externalPlugins: (state.runtimeUserPlugins || []).length,
+        };
+      },
+    };
+    window.SeekChatSDK = sdkObj;
+    try {
+      if (pageWin && pageWin !== window) pageWin.SeekChatSDK = sdkObj;
+    } catch (_) {}
+    try {
+      window.dispatchEvent(new CustomEvent("seekchat:ready", { detail: { version: sdkObj.version } }));
+    } catch (_) {}
   }
 
   function runBubbleEnhancers(containerEl, ctx = {}) {
@@ -8230,6 +8488,7 @@
       document.documentElement.dataset.nscJumpBound = "1";
       document.addEventListener("click", (e) => {
         if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
+        if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:jump-guard")) return;
         if (state.jumpLinkMode === "native") return;
         const a = e.target && e.target.closest ? e.target.closest('a[href*="/jump"]') : null;
         if (!a) return;
@@ -9585,21 +9844,27 @@
   }
 
   function syncPluginAvailabilityToUi() {
-    const rightServicesOn =
-      (typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js")) &&
-      (typeof window.nscRenderRestockMonitor === "function" || typeof window.nscRenderSeekMailPanel === "function");
+    const rightPluginLoaded =
+      typeof window.nscRenderRestockMonitor === "function" || typeof window.nscRenderSeekMailPanel === "function";
+    const rightGroupOn = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js");
+    const restockOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:restock"));
+    const mailOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:mail"));
+    const agentOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:agent"));
 
     const qbAgent = document.getElementById("nsc-qb-agent");
     const qbBar = document.getElementById("nsc-right-quickbar");
-    if (qbAgent) qbAgent.style.display = rightServicesOn ? "" : "none";
-    if (qbBar) qbBar.style.gridTemplateColumns = rightServicesOn ? "1.15fr 1fr 1fr 1fr" : "1.15fr 1fr 1fr";
+    if (qbAgent) qbAgent.style.display = agentOn ? "" : "none";
+    if (qbBar) qbBar.style.gridTemplateColumns = agentOn ? "1.15fr 1fr 1fr 1fr" : "1.15fr 1fr 1fr";
 
     const modeSwitch = document.getElementById("nsc-right-mode-switch");
     if (modeSwitch) {
-      modeSwitch.querySelectorAll('[data-rmode="restock"], [data-rmode="mail"]').forEach((btn) => {
-        btn.style.display = rightServicesOn ? "" : "none";
+      modeSwitch.querySelectorAll('[data-rmode="restock"]').forEach((btn) => {
+        btn.style.display = restockOn ? "" : "none";
       });
-      if (!rightServicesOn && (state.rightPanelMode === "restock" || state.rightPanelMode === "mail")) {
+      modeSwitch.querySelectorAll('[data-rmode="mail"]').forEach((btn) => {
+        btn.style.display = mailOn ? "" : "none";
+      });
+      if ((!restockOn && state.rightPanelMode === "restock") || (!mailOn && state.rightPanelMode === "mail")) {
         state.rightPanelMode = "social";
         try { localStorage.setItem(LS.RIGHT_PANEL_MODE, "social"); } catch (_) {}
       }
@@ -23414,22 +23679,71 @@
         const lineLabels = Array.isArray(m.lines)
           ? m.lines.map((l) => (typeof l === "string" ? l : (l?.id || l?.name || ""))).filter(Boolean)
           : [];
-        const row = document.createElement("label");
+        const row = document.createElement("div");
         row.className = "nsc-rs-merchant-row";
+        row.style.cssText = "flex-direction:column;align-items:stretch;gap:6px;cursor:default;";
         row.innerHTML = `
-          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-            <input type="checkbox" ${checked ? "checked" : ""} />
-            <div style="min-width:0;flex:1;">
-              <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.name || mid)}</div>
-              <div style="font-size:10.5px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                ${m.online === false ? "离线" : "在线"}${m.poll_interval_s ? ` · ${m.poll_interval_s}s` : ""}${lineLabels.length ? ` · ${escHtml(lineLabels.slice(0, 3).join("/"))}` : ""}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer;" title="勾选后将自动订阅该商家的全部套餐">
+              <input type="checkbox" ${checked ? "checked" : ""} />
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.name || mid)}</div>
+                <div style="font-size:10.5px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                  ${m.online === false ? "离线" : "在线"}${m.poll_interval_s ? ` · ${m.poll_interval_s}s` : ""}${lineLabels.length ? ` · ${escHtml(lineLabels.slice(0, 3).join("/"))}` : ""}
+                </div>
               </div>
-            </div>
+            </label>
+            <button type="button" class="nsc-mini-btn nsc-rs-m-expand" title="展开挑选该商家的单个套餐（无需订阅整家全部产品）" style="height:22px;padding:0 6px;font-size:10.5px;">单品 ▾</button>
+            <span class="nsc-rs-pill ${Number(m.in_stock) > 0 ? "is-in" : "is-out"}">${Number(m.in_stock) || 0}/${Number(m.products) || 0}</span>
           </div>
-          <span class="nsc-rs-pill ${Number(m.in_stock) > 0 ? "is-in" : "is-out"}">${Number(m.in_stock) || 0}/${Number(m.products) || 0}</span>
+          <div class="nsc-rs-m-products" style="display:none;flex-direction:column;gap:4px;padding-top:6px;border-top:1px dashed var(--nsc-border);"></div>
         `;
-        row.querySelector("input").addEventListener("change", () => {
+        row.querySelector("label input").addEventListener("change", () => {
           toggleWatchMerchant(mid);
+        });
+        const expandBtn = row.querySelector(".nsc-rs-m-expand");
+        const prodBox = row.querySelector(".nsc-rs-m-products");
+        const renderMerchantSubProducts = () => {
+          const curWatch = getRestockWatch();
+          const mProds = restockState.products.filter((p) => String(p.merchant || "") === mid);
+          if (mProds.length === 0) {
+            prodBox.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:4px 2px;">该商家暂无可展示套餐</div>`;
+            return;
+          }
+          prodBox.innerHTML = "";
+          mProds.forEach((p) => {
+            const pid = String(p.id || "");
+            const pChecked = curWatch.products.includes(pid);
+            const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
+            const badge = getProductStockBadge(p);
+            const pRow = document.createElement("label");
+            pRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
+            pRow.innerHTML = `
+              <span style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+                <input type="checkbox" ${pChecked ? "checked" : ""} />
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--nsc-text);">${escHtml(p.name || pid)}</span>
+              </span>
+              <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;">
+                ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
+                <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
+              </span>
+            `;
+            pRow.querySelector("input").addEventListener("change", () => {
+              toggleWatchProduct(pid);
+            });
+            prodBox.appendChild(pRow);
+          });
+        };
+        expandBtn.addEventListener("click", async () => {
+          const opening = prodBox.style.display === "none";
+          prodBox.style.display = opening ? "flex" : "none";
+          expandBtn.textContent = opening ? "收起 ▴" : "单品 ▾";
+          if (!opening) return;
+          if (!restockState.productsLoaded && !restockState.productsLoading) {
+            prodBox.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:4px 2px;">正在加载商家套餐...</div>`;
+            await fetchRestockProducts(true);
+          }
+          if (prodBox.isConnected) renderMerchantSubProducts();
         });
         listHost.appendChild(row);
       });
@@ -26587,17 +26901,241 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       },
     };
 
+    const CUSTOM_PLUGIN_TEMPLATES = {
+      nav: {
+        name: "自定义左侧快捷导航",
+        desc: "向左侧导航栏插入自定义入口（支持跳频道或弹窗）",
+        code: `// 示例：在左侧导航增加一个快捷入口\nsdk.registerNavItem({\n  id: "my-custom-nav",\n  name: "自选导航",\n  group: "browse",\n  order: 95,\n  onClick() {\n    sdk.openExternalUrl("https://www.nodeseek.com/award");\n  }\n});`,
+      },
+      hub: {
+        name: "个人中心自定义页",
+        desc: "在个人中心顶部新增一个独立标签页",
+        code: `// 示例：在个人中心新增一个自定义标签页\nsdk.registerHubTab({\n  id: "my-hub-tab",\n  label: "我的工具",\n  order: 110,\n  renderSubbar(subbar) {\n    subbar.innerHTML = '<span style="font-size:12px;color:var(--nsc-muted);">由动态插槽插件渲染</span>';\n  },\n  renderBody(body) {\n    body.innerHTML = '<div class="nsc-empty-state">你好，' + sdk.escHtml(sdk.getStateSnapshot().currentUser || "Seeker") + '！这里可以自由渲染自定义内容。</div>';\n  }\n});`,
+      },
+      profile: {
+        name: "名片弹窗快捷动作",
+        desc: "点击用户头像打开名片时在按钮区增加自定义按钮",
+        code: `// 示例：在用户名片弹窗添加快捷按钮\nsdk.registerUserAction({\n  id: "copy-uid",\n  places: ["profile"],\n  order: 90,\n  labelFn: (info) => "复制 UID(" + (info.uid || "-") + ")",\n  visibleFn: (info) => Boolean(info && info.uid),\n  async onClick(info) {\n    await sdk.copyText(String(info.uid));\n  }\n});`,
+      },
+    };
+
+    const FEATURE_SWITCH_ITEMS = [
+      {
+        id: "plugins/core-hub-analytics.js",
+        name: "鸡腿百页统计与星辰账本分析",
+        tag: "统计分析",
+        desc: "在个人中心「鸡腿」「星辰」页提供百页收支聚合、双向流水分析与排行榜导出",
+      },
+      {
+        id: "feature:restock",
+        name: "右栏 · 补货监控 (StockPing)",
+        tag: "右栏生态",
+        desc: "对接 StockPing 库存与 SSE 实时补货流，支持整商家或单品精准订阅",
+      },
+      {
+        id: "feature:mail",
+        name: "右栏 · Seek.li 多别名收件箱",
+        tag: "右栏生态",
+        desc: "通过 OpenAPI Key 拉取多别名收件箱并自动提取 OTP 验证码",
+      },
+      {
+        id: "feature:agent",
+        name: "快捷栏 · 官方中介交易助手",
+        tag: "社区担保",
+        desc: "右栏快捷入口的在线中介筛选、私聊拉交易群与信用查验弹窗",
+      },
+      {
+        id: "feature:jump-guard",
+        name: "外链安全跳转二级确认",
+        tag: "安全防护",
+        desc: "拦截 /jump 外链并提供页内安全域名核对弹窗",
+      },
+    ];
+
+    let _editingUserPluginId = "";
+
     function renderPluginsSection(body) {
       const manifest = typeof NSC_DISCOVERED_MODULES !== "undefined" ? NSC_DISCOVERED_MODULES : { mode: "unknown", themes: [], plugins: [] };
       const allMods = [...(manifest.themes || []), ...(manifest.plugins || [])];
+
+      // 1. 独立功能模块与插件开关（支持细粒度剥离启用/停用）
+      const featBox = document.createElement("div");
+      featBox.className = "nsc-base-section";
+      featBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>功能插件独立开关（即开即停）</span>
+          <span class="nsc-badge-read">共 ${FEATURE_SWITCH_ITEMS.length} 项能力</span>
+        </div>
+        <div class="nsc-base-sub">所有核心扩展功能均可按需剥离或停用；关闭后立即隐藏对应界面入口与调度逻辑，减少视觉与资源干扰。</div>
+        <div class="nsc-base-order-list" id="nsc-feature-switch-list"></div>
+      `;
+      const featListEl = featBox.querySelector("#nsc-feature-switch-list");
+      FEATURE_SWITCH_ITEMS.forEach((f) => {
+        const on = typeof isPluginEnabled === "function" ? isPluginEnabled(f.id) : true;
+        const row = document.createElement("div");
+        row.className = "nsc-compat-row";
+        row.innerHTML = `
+          <div class="nsc-compat-left">
+            <div class="nsc-compat-title">
+              <span>${escHtml(f.name)}</span>
+              <span class="nsc-compat-tag">${escHtml(f.tag)}</span>
+            </div>
+            <div class="nsc-compat-desc">${escHtml(f.desc)}</div>
+          </div>
+          <button type="button" class="nsc-switch ${on ? "is-on" : ""}" aria-pressed="${on ? "true" : "false"}" title="${on ? "点击停用" : "点击启用"}"><span class="nsc-switch-knob"></span></button>
+        `;
+        row.querySelector(".nsc-switch").addEventListener("click", () => {
+          if (typeof setPluginEnabled === "function") setPluginEnabled(f.id, !on);
+          renderBaseModalIfOpen();
+        });
+        featListEl.appendChild(row);
+      });
+      body.appendChild(featBox);
+
+      // 2. 运行时动态插槽插件（无需改源码 / 无需二次开发打包即可直接安装与启停）
+      const userPlugins = Array.isArray(state.userPlugins) ? state.userPlugins : [];
+      const extPlugins = Array.isArray(state.runtimeUserPlugins) ? state.runtimeUserPlugins : [];
+      const editingItem = userPlugins.find((p) => p && p.id === _editingUserPluginId) || null;
+
+      const sdkBox = document.createElement("div");
+      sdkBox.className = "nsc-base-section";
+      sdkBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>运行时动态插件插槽（免源码二开 · 即贴即用）</span>
+          <span class="nsc-badge-read">已安装 ${userPlugins.length + extPlugins.length} 个</span>
+        </div>
+        <div class="nsc-base-sub">
+          无需克隆仓库或重新打包：可直接粘贴基于 <code>sdk</code> 的插件代码动态挂载（支持导航入口、个人中心页签、名片动作、正文增强、主题样式），也可由其他外部油猴脚本通过 <code>window.SeekChatSDK.registerExternalPlugin(...)</code> 自动接入。
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          <span style="font-size:11.5px;color:var(--nsc-muted);">快速填入示例：</span>
+          ${Object.entries(CUSTOM_PLUGIN_TEMPLATES).map(([k, t]) => `<button type="button" class="nsc-mini-btn" data-up-tpl="${escHtml(k)}">${escHtml(t.name)}</button>`).join("")}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+          <input type="text" id="nsc-up-name" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="插件名称（如：快捷工具）" value="${escHtml(editingItem ? editingItem.name : "")}" style="flex:1;min-width:160px;height:27px;" />
+          <input type="text" id="nsc-up-desc" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="插件说明（可选）" value="${escHtml(editingItem ? editingItem.desc : "")}" style="flex:1.5;min-width:200px;height:27px;" />
+        </div>
+        <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:118px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
+        <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <span style="font-size:11px;color:var(--nsc-muted);">支持导入 JSON 插件包或手动编辑后保存立即生效</span>
+          <div style="display:inline-flex;gap:6px;">
+            ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
+            <button type="button" class="nsc-mac-btn primary" id="nsc-up-save" style="height:26px;font-size:11.5px;">${editingItem ? "保存并重载" : "安装并启用"}</button>
+          </div>
+        </div>
+        <div class="nsc-base-order-list" id="nsc-up-list"></div>
+      `;
+
+      const upNameInp = sdkBox.querySelector("#nsc-up-name");
+      const upDescInp = sdkBox.querySelector("#nsc-up-desc");
+      const upCodeTa = sdkBox.querySelector("#nsc-up-code");
+      const upErrEl = sdkBox.querySelector("#nsc-up-err");
+      if (editingItem) upCodeTa.value = editingItem.code || "";
+
+      sdkBox.querySelectorAll("[data-up-tpl]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tpl = CUSTOM_PLUGIN_TEMPLATES[btn.dataset.upTpl];
+          if (!tpl) return;
+          if (!upNameInp.value.trim()) upNameInp.value = tpl.name;
+          if (!upDescInp.value.trim()) upDescInp.value = tpl.desc;
+          upCodeTa.value = tpl.code;
+        });
+      });
+
+      sdkBox.querySelector("#nsc-up-cancel-edit")?.addEventListener("click", () => {
+        _editingUserPluginId = "";
+        renderBaseModalIfOpen();
+      });
+
+      sdkBox.querySelector("#nsc-up-save").addEventListener("click", () => {
+        upErrEl.style.display = "none";
+        try {
+          if (typeof upsertUserPlugin !== "function") throw new Error("插件管理器尚未就绪");
+          upsertUserPlugin({
+            id: editingItem ? editingItem.id : "",
+            name: upNameInp.value,
+            desc: upDescInp.value,
+            code: upCodeTa.value,
+            enabled: true,
+          });
+          _editingUserPluginId = "";
+          renderBaseModalIfOpen();
+        } catch (err) {
+          upErrEl.textContent = (err && err.message) || "安装失败";
+          upErrEl.style.display = "block";
+        }
+      });
+
+      const upListEl = sdkBox.querySelector("#nsc-up-list");
+      if (userPlugins.length === 0 && extPlugins.length === 0) {
+        upListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);">暂无动态安装的插件，可点击上方示例一键体验，或等待外部脚本通过 <code>window.SeekChatSDK</code> 注册。</div>`;
+      } else {
+        userPlugins.forEach((p) => {
+          const enabled = typeof isPluginEnabled === "function" ? isPluginEnabled(`user-plugin:${p.id}`) : p.enabled !== false;
+          const row = document.createElement("div");
+          row.className = "nsc-compat-row";
+          row.innerHTML = `
+            <div class="nsc-compat-left">
+              <div class="nsc-compat-title">
+                <span>${escHtml(p.name)}</span>
+                <span class="nsc-compat-tag">自定义插槽</span>
+              </div>
+              <div class="nsc-compat-desc">${escHtml(p.desc || p.id)}</div>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="nsc-mini-btn nsc-up-edit">编辑</button>
+              <button type="button" class="nsc-mini-btn nsc-up-del" style="color:#ff3b30;">删除</button>
+              <button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+            </div>
+          `;
+          row.querySelector(".nsc-up-edit").addEventListener("click", () => {
+            _editingUserPluginId = p.id;
+            renderBaseModalIfOpen();
+          });
+          row.querySelector(".nsc-up-del").addEventListener("click", () => {
+            if (_editingUserPluginId === p.id) _editingUserPluginId = "";
+            if (typeof removeUserPlugin === "function") removeUserPlugin(p.id);
+            renderBaseModalIfOpen();
+          });
+          row.querySelector(".nsc-switch").addEventListener("click", () => {
+            if (typeof setPluginEnabled === "function") setPluginEnabled(`user-plugin:${p.id}`, !enabled);
+            renderBaseModalIfOpen();
+          });
+          upListEl.appendChild(row);
+        });
+        extPlugins.forEach((p) => {
+          const enabled = typeof isPluginEnabled === "function" ? isPluginEnabled(`ext-plugin:${p.id}`) : p.enabled !== false;
+          const row = document.createElement("div");
+          row.className = "nsc-compat-row";
+          row.innerHTML = `
+            <div class="nsc-compat-left">
+              <div class="nsc-compat-title">
+                <span>${escHtml(p.name)}</span>
+                <span class="nsc-compat-tag">外部 SDK 接入</span>
+              </div>
+              <div class="nsc-compat-desc">${escHtml(p.desc || "")} · ${escHtml(p.author || "外部脚本")}</div>
+            </div>
+            <button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+          `;
+          row.querySelector(".nsc-switch").addEventListener("click", () => {
+            if (typeof setPluginEnabled === "function") setPluginEnabled(`ext-plugin:${p.id}`, !enabled);
+            renderBaseModalIfOpen();
+          });
+          upListEl.appendChild(row);
+        });
+      }
+      body.appendChild(sdkBox);
+
+      // 3. 构建期已打包模块清单
       const modBox = document.createElement("div");
       modBox.className = "nsc-base-section";
       modBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>已挂载主题与功能插件</span>
+          <span>源码打包模块清单（src/themes & src/plugins）</span>
           <span class="nsc-badge-read">${escHtml(manifest.mode === "local" ? "本地构建" : "正式构建")} · ${allMods.length} 个模块</span>
         </div>
-        <div class="nsc-base-sub">二开或自研文件放入 src/themes/custom-*.js 或 src/plugins/custom-*.js 后打包即可自动识别挂载，支持下方独立开关按需启用或停用。</div>
+        <div class="nsc-base-sub">适用于本地二开：将文件放入 <code>src/themes/custom-*.js</code> 或 <code>src/plugins/custom-*.js</code> 并执行 <code>node build.mjs --local</code> 即可自动打入单文件。</div>
         <div class="nsc-base-order-list" id="nsc-plugins-list"></div>
       `;
       const listEl = modBox.querySelector("#nsc-plugins-list");
@@ -26615,14 +27153,14 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <div class="nsc-compat-left">
             <div class="nsc-compat-title">
               <span>${escHtml(meta.name)}</span>
-              <span class="nsc-compat-tag">${isTheme ? "主题" : "插件"}</span>
+              <span class="nsc-compat-tag">${isTheme ? "主题" : "内置模块"}</span>
             </div>
             <div class="nsc-compat-desc">${escHtml(meta.desc)} · ${escHtml(f)}</div>
           </div>
           ${isTheme
             ? `<button type="button" class="nsc-mini-btn nsc-mod-go-theme">切换主题</button>`
             : meta.toggleable
-              ? `<button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "点击停用此插件" : "点击启用此插件"}"><span class="nsc-switch-knob"></span></button>`
+              ? `<button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "点击停用" : "点击启用"}"><span class="nsc-switch-knob"></span></button>`
               : `<span class="nsc-compat-status">核心常驻</span>`}
         `;
         row.querySelector(".nsc-mod-go-theme")?.addEventListener("click", () => {
@@ -26630,9 +27168,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           renderBaseModalIfOpen();
         });
         row.querySelector(".nsc-switch")?.addEventListener("click", () => {
-          if (typeof setPluginEnabled === "function") {
-            setPluginEnabled(f, !enabled);
-          }
+          if (typeof setPluginEnabled === "function") setPluginEnabled(f, !enabled);
           renderBaseModalIfOpen();
         });
         listEl.appendChild(row);
@@ -27129,6 +27665,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
   function startApp() {
     injectStyles();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+    if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
+    if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);

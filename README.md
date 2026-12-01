@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.25.2-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.26.0-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -25,7 +25,7 @@
 - **即开即用，零残留退场**：全量脚本严格隔离于独立工作台容器与 `nsc-` 命名空间，点击顶栏即可在「群聊工作台」与「原版论坛」之间秒级切换，原生部件无损归位。
 - **零运行时依赖，纯粹原生工程**：不引入 React/Vue 或任何外部 CDN 图标库，完全依托原生 DOM、WebCrypto、IndexedDB 与线性 SVG 驱动，确保冷启动迅捷与长期稳定。
 - **高并发安全与流畅视窗**：内置 `document-start` 防闪屏守卫、SWR 首屏快照、10 篇帖子 LRU 缓存、IndexedDB 万级已读足迹存储，以及基于递增序列号的异步防串台机制。
-- **可插拔开放底座**：内置工作台设置中心、主题注册表与五大标准扩展插槽，支持正文流水线独立开关与 `custom-*` 零冲突二开。
+- **可插拔开放底座**：内置工作台设置中心、主题注册表、五大标准扩展插槽以及 **`window.SeekChatSDK` 免源码运行时插件系统**，支持功能模块独立开关与即贴即用的动态扩展。
 
 ---
 
