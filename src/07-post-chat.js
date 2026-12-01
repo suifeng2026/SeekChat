@@ -769,7 +769,7 @@
 
     const jumpBox = document.createElement("div");
     jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" placeholder="楼层#" title="输入楼层号回车直达（如 4）" /><button type="button" class="nsc-floor-jump-btn">直达</button>`;
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="楼层#" title="输入楼层号回车直达（如 4）" /><button type="button" class="nsc-floor-jump-btn">直达</button>`;
     const jInput = jumpBox.querySelector("input");
     const jBtn = jumpBox.querySelector("button");
     jBtn.addEventListener("click", () => jumpToFloor(jInput.value));
@@ -1410,7 +1410,7 @@
           <div class="nsc-newpost-body">
             <div class="nsc-newpost-row" id="nsc-edit-title-row">
               <select class="nsc-newpost-rank" id="nsc-edit-rank" title="设置阅读权限"></select>
-              <input type="text" class="nsc-newpost-title" id="nsc-edit-title" placeholder="请输入帖子标题..." />
+              <input type="text" class="nsc-newpost-title" id="nsc-edit-title" name="nsc_edit_title" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="请输入帖子标题..." />
             </div>
             <div class="nsc-newpost-editor" style="position:relative;">
               ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit", includeList: true })}

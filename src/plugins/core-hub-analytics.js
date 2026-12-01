@@ -1705,7 +1705,7 @@
       const targetQueryWrap = document.createElement("div");
       targetQueryWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex:1;min-width:240px;flex-wrap:wrap;";
       targetQueryWrap.innerHTML = `
-        <input type="text" id="nsc-sd-target-input" class="nsc-search-input" placeholder="UID 或用户名（留空查自己）" style="flex:1;min-width:190px;max-width:280px;height:28px;" />
+        <input type="text" id="nsc-sd-target-input" name="nsc_sd_target" autocomplete="off" data-lpignore="true" data-form-type="other" class="nsc-search-input" placeholder="UID 或用户名（留空查自己）" style="flex:1;min-width:190px;max-width:280px;height:28px;" />
         <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-target-btn" ${stardustUi.resolvingTarget ? "disabled" : ""}>${stardustUi.resolvingTarget ? "查询中..." : "查询"}</button>
       `;
       const targetInp = targetQueryWrap.querySelector("#nsc-sd-target-input");
@@ -1846,7 +1846,7 @@
       const searchWrap = document.createElement("div");
       searchWrap.className = "nsc-search-wrap";
       searchWrap.style.cssText = "width:auto;min-width:220px;";
-      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>`;
+      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>`;
       const searchInput = searchWrap.querySelector(".nsc-search-input");
       const searchClearBtn = searchWrap.querySelector(".nsc-search-clear");
       const syncSearchClear = () => {

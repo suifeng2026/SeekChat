@@ -592,7 +592,7 @@
             </div>
           </div>
           <div class="nsc-search-wrap">
-            <input type="text" class="nsc-search-input" id="nsc-feed-search" placeholder="搜索当前列表标题或作者..." />
+            <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="搜索当前列表标题或作者..." />
             <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索">${ICONS.eraser}</button>
           </div>
           <div class="nsc-list-toolbar" id="nsc-list-toolbar"></div>
@@ -1125,7 +1125,7 @@
               ${postableChannels.map((c) => `<option value="${c.id}">${c.name}</option>`).join("")}
             </select>
             <select class="nsc-newpost-rank" id="nsc-np-rank" title="设置阅读权限"></select>
-            <input type="text" class="nsc-newpost-title" id="nsc-np-title" placeholder="请输入帖子标题..." />
+            <input type="text" class="nsc-newpost-title" id="nsc-np-title" name="nsc_np_title" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="请输入帖子标题..." />
           </div>
           <div class="nsc-np-editor-host" id="nsc-np-editor-host"></div>
         </div>

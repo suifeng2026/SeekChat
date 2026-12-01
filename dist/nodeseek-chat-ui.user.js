@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.24.2
+// @version      7.24.3
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -411,7 +411,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.2",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.3",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -6364,7 +6364,7 @@
                 </div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="password" id="nsc-ni-key-input" class="nsc-search-input" placeholder="或直接粘贴 NodeImage API Key..." style="flex:1;" />
+                <input type="text" id="nsc-ni-key-input" name="nsc_ni_api_key" class="nsc-search-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="或直接粘贴 NodeImage API Key..." style="flex:1;-webkit-text-security:disc;" />
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-save-key">保存 Key</button>
               </div>
             </div>
@@ -7354,7 +7354,7 @@
             </div>
           </div>
           <div class="nsc-search-wrap">
-            <input type="text" class="nsc-search-input" id="nsc-feed-search" placeholder="搜索当前列表标题或作者..." />
+            <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="搜索当前列表标题或作者..." />
             <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索">${ICONS.eraser}</button>
           </div>
           <div class="nsc-list-toolbar" id="nsc-list-toolbar"></div>
@@ -7887,7 +7887,7 @@
               ${postableChannels.map((c) => `<option value="${c.id}">${c.name}</option>`).join("")}
             </select>
             <select class="nsc-newpost-rank" id="nsc-np-rank" title="设置阅读权限"></select>
-            <input type="text" class="nsc-newpost-title" id="nsc-np-title" placeholder="请输入帖子标题..." />
+            <input type="text" class="nsc-newpost-title" id="nsc-np-title" name="nsc_np_title" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="请输入帖子标题..." />
           </div>
           <div class="nsc-np-editor-host" id="nsc-np-editor-host"></div>
         </div>
@@ -13849,7 +13849,7 @@
 
     const jumpBox = document.createElement("div");
     jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" placeholder="楼层#" title="输入楼层号回车直达（如 4）" /><button type="button" class="nsc-floor-jump-btn">直达</button>`;
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="楼层#" title="输入楼层号回车直达（如 4）" /><button type="button" class="nsc-floor-jump-btn">直达</button>`;
     const jInput = jumpBox.querySelector("input");
     const jBtn = jumpBox.querySelector("button");
     jBtn.addEventListener("click", () => jumpToFloor(jInput.value));
@@ -14490,7 +14490,7 @@
           <div class="nsc-newpost-body">
             <div class="nsc-newpost-row" id="nsc-edit-title-row">
               <select class="nsc-newpost-rank" id="nsc-edit-rank" title="设置阅读权限"></select>
-              <input type="text" class="nsc-newpost-title" id="nsc-edit-title" placeholder="请输入帖子标题..." />
+              <input type="text" class="nsc-newpost-title" id="nsc-edit-title" name="nsc_edit_title" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="请输入帖子标题..." />
             </div>
             <div class="nsc-newpost-editor" style="position:relative;">
               ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit", includeList: true })}
@@ -16305,7 +16305,7 @@
           <span id="nsc-space-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
           <div class="nsc-subbar-search" style="max-width:560px;">
             <div class="nsc-search-wrap">
-              <input type="text" class="nsc-search-input" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
+              <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
@@ -17614,7 +17614,7 @@
     const addBox = document.createElement("div");
     addBox.style.cssText = "display:flex;align-items:center;gap:5px;margin-bottom:7px;";
     addBox.innerHTML = `
-      <input type="text" class="nsc-search-input" id="nsc-blk-input" placeholder="输入用户名添加屏蔽..." style="flex:1;height:26px;" />
+      <input type="text" class="nsc-search-input" id="nsc-blk-input" name="nsc_blk_user" autocomplete="off" data-lpignore="true" data-form-type="other" placeholder="输入用户名添加屏蔽..." style="flex:1;height:26px;" />
       <button type="button" class="nsc-mini-btn" id="nsc-blk-add-btn" style="height:26px;padding:0 10px;">屏蔽</button>
     `;
     container.appendChild(addBox);
@@ -19219,7 +19219,7 @@
           <span id="nsc-hub-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
           <div class="nsc-subbar-search" style="max-width:560px;">
             <div class="nsc-search-wrap">
-              <input type="text" class="nsc-search-input" placeholder="${escHtml(placeholderText)}" />
+              <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="${escHtml(placeholderText)}" />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
@@ -21732,7 +21732,7 @@
       const targetQueryWrap = document.createElement("div");
       targetQueryWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex:1;min-width:240px;flex-wrap:wrap;";
       targetQueryWrap.innerHTML = `
-        <input type="text" id="nsc-sd-target-input" class="nsc-search-input" placeholder="UID 或用户名（留空查自己）" style="flex:1;min-width:190px;max-width:280px;height:28px;" />
+        <input type="text" id="nsc-sd-target-input" name="nsc_sd_target" autocomplete="off" data-lpignore="true" data-form-type="other" class="nsc-search-input" placeholder="UID 或用户名（留空查自己）" style="flex:1;min-width:190px;max-width:280px;height:28px;" />
         <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-target-btn" ${stardustUi.resolvingTarget ? "disabled" : ""}>${stardustUi.resolvingTarget ? "查询中..." : "查询"}</button>
       `;
       const targetInp = targetQueryWrap.querySelector("#nsc-sd-target-input");
@@ -21873,7 +21873,7 @@
       const searchWrap = document.createElement("div");
       searchWrap.className = "nsc-search-wrap";
       searchWrap.style.cssText = "width:auto;min-width:220px;";
-      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>`;
+      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>`;
       const searchInput = searchWrap.querySelector(".nsc-search-input");
       const searchClearBtn = searchWrap.querySelector(".nsc-search-clear");
       const syncSearchClear = () => {
@@ -22714,7 +22714,7 @@
           <button type="button" class="nsc-ns-switch-item" data-rstab="events" style="flex:1;">实时动态</button>
         </div>
         <div class="nsc-rs-toolbar">
-          <input type="text" class="nsc-search-input" id="nsc-rs-search" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:110px;height:28px;font-size:11.5px;" />
+          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:110px;height:28px;font-size:11.5px;" />
           <button type="button" class="nsc-mini-btn" id="nsc-rs-only-instock" style="height:28px;flex:0 0 auto;">仅看有货</button>
           <button type="button" class="nsc-icon-refresh-btn" id="nsc-rs-refresh-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
         </div>
@@ -23276,16 +23276,16 @@
         ${isSettingsEdit ? `<button type="button" class="nsc-mini-btn" id="nsc-sm-cancel-cfg">返回</button>` : ""}
       </div>
       <div style="font-size:11px;color:var(--nsc-muted);line-height:1.5;">
-        Seek.li 网页端受人机盾保护，站内直读须粘贴 <b>OpenAPI Key</b>（点下方「获取 Key」登录后创建复制即可，不传输论坛 Cookie）。
+        Seek.li 网页端受雷池保护，站内收件箱固定使用 OpenAPI Key 直连（独立匿名请求，不传论坛 Cookie）。
       </div>
       <div style="display:flex;align-items:center;gap:5px;">
-        <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" data-lpignore="true" placeholder="粘贴 Seek.li API Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;" />
+        <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="粘贴 Seek.li API Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;-webkit-text-security:disc;" />
         <button type="button" class="nsc-mini-btn" id="nsc-sm-save-key" style="height:28px;white-space:nowrap;flex:0 0 auto;">保存 Key</button>
       </div>
       ${state.seekMailKey ? `<div style="display:flex;justify-content:flex-end;"><button type="button" class="nsc-mini-btn" id="nsc-sm-clear-key" style="color:#ff3b30;">清除 Key</button></div>` : ""}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;">
         <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">获取 API Key ↗</a>
-        <a class="nsc-guest-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">打开网页邮箱 ↗</a>
+        <a class="nsc-guest-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">网页邮箱 ↗</a>
       </div>
     `;
     const keyInp = card.querySelector("#nsc-sm-key-input");
@@ -23358,7 +23358,7 @@
         </div>
         <div id="nsc-sm-popover-host"></div>
         <div class="nsc-sm-toolbar">
-          <input type="text" class="nsc-search-input" id="nsc-sm-search" placeholder="搜索发件人、主题、验证码..." style="flex:1;min-width:110px;height:28px;font-size:11.5px;" />
+          <input type="text" class="nsc-search-input" id="nsc-sm-search" autocomplete="off" data-lpignore="true" placeholder="搜索发件人、主题、验证码..." style="flex:1;min-width:110px;height:28px;font-size:11.5px;" />
           <button type="button" class="nsc-mini-btn" id="nsc-sm-unread-btn" style="height:28px;">未读</button>
         </div>
         <div id="nsc-sm-list-host" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -23447,7 +23447,7 @@
         <button type="button" class="nsc-mini-btn" id="nsc-sm-pop-close" style="padding:1px 6px;">✕</button>
       </div>
       <div style="display:flex;align-items:center;gap:5px;">
-        <input type="text" class="nsc-search-input" id="nsc-sm-new-addr" placeholder="前缀或完整地址 (如 test@seek.li)" style="flex:1;height:27px;font-size:11.5px;" />
+        <input type="text" class="nsc-search-input" id="nsc-sm-new-addr" autocomplete="off" data-lpignore="true" placeholder="前缀或完整地址 (如 test@seek.li)" style="flex:1;height:27px;font-size:11.5px;" />
         <button type="button" class="nsc-mini-btn" id="nsc-sm-check-btn" style="height:27px;">检查</button>
         <button type="button" class="nsc-mac-btn primary" id="nsc-sm-create-btn" style="height:27px;padding:0 10px;font-size:11.5px;">创建</button>
       </div>
@@ -24108,7 +24108,7 @@
             <button type="button" class="nsc-ns-switch-item" data-st="busy">忙碌</button>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex:1;max-width:340px;">
-            <input type="text" class="nsc-search-input" id="nsc-ag-search" placeholder="搜索中介昵称、TG、介绍..." style="flex:1;height:28px;" />
+            <input type="text" class="nsc-search-input" id="nsc-ag-search" autocomplete="off" data-lpignore="true" placeholder="搜索中介昵称、TG、介绍..." style="flex:1;height:28px;" />
             <button type="button" class="nsc-icon-refresh-btn" id="nsc-ag-refresh-list" title="刷新中介列表" aria-label="刷新">${ICONS.refresh}</button>
           </div>
         </div>
@@ -24237,7 +24237,7 @@
               <option value="seller">卖家</option>
             </select>
           </div>
-          <input type="text" class="nsc-search-input nsc-ag-trade-title" placeholder="交易标题（可选，如 某鸡交易）" style="height:26px;font-size:11.5px;" />
+          <input type="text" class="nsc-search-input nsc-ag-trade-title" autocomplete="off" data-lpignore="true" placeholder="交易标题（可选，如 某鸡交易）" style="height:26px;font-size:11.5px;" />
           <div style="display:flex;justify-content:flex-end;gap:5px;">
             <button type="button" class="nsc-mini-btn nsc-ag-trade-cancel">取消</button>
             <button type="button" class="nsc-mac-btn primary nsc-ag-trade-confirm" style="height:25px;font-size:11.5px;padding:0 10px;">创建并进群</button>
@@ -24418,7 +24418,7 @@
     if (!topBar || !resHost) {
       body.innerHTML = `
         <div id="nsc-ag-credit-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <input type="text" class="nsc-search-input" id="nsc-ag-credit-input" placeholder="输入用户名、UID、TG 或账号信息进行查验..." style="flex:1;min-width:220px;height:30px;" />
+          <input type="text" class="nsc-search-input" id="nsc-ag-credit-input" autocomplete="off" data-lpignore="true" placeholder="输入用户名、UID、TG 或账号信息进行查验..." style="flex:1;min-width:220px;height:30px;" />
           <button type="button" class="nsc-mac-btn primary" id="nsc-ag-credit-search" style="height:30px;">用户信用检索</button>
           <button type="button" class="nsc-mini-btn" id="nsc-ag-risk-btn" style="height:30px;">风险核验</button>
         </div>

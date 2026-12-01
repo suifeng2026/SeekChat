@@ -1019,7 +1019,7 @@
           <span id="nsc-space-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
           <div class="nsc-subbar-search" style="max-width:560px;">
             <div class="nsc-search-wrap">
-              <input type="text" class="nsc-search-input" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
+              <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
@@ -2328,7 +2328,7 @@
     const addBox = document.createElement("div");
     addBox.style.cssText = "display:flex;align-items:center;gap:5px;margin-bottom:7px;";
     addBox.innerHTML = `
-      <input type="text" class="nsc-search-input" id="nsc-blk-input" placeholder="输入用户名添加屏蔽..." style="flex:1;height:26px;" />
+      <input type="text" class="nsc-search-input" id="nsc-blk-input" name="nsc_blk_user" autocomplete="off" data-lpignore="true" data-form-type="other" placeholder="输入用户名添加屏蔽..." style="flex:1;height:26px;" />
       <button type="button" class="nsc-mini-btn" id="nsc-blk-add-btn" style="height:26px;padding:0 10px;">屏蔽</button>
     `;
     container.appendChild(addBox);
@@ -3933,7 +3933,7 @@
           <span id="nsc-hub-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
           <div class="nsc-subbar-search" style="max-width:560px;">
             <div class="nsc-search-wrap">
-              <input type="text" class="nsc-search-input" placeholder="${escHtml(placeholderText)}" />
+              <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="${escHtml(placeholderText)}" />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">

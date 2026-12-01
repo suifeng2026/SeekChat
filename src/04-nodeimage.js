@@ -286,7 +286,7 @@
                 </div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="password" id="nsc-ni-key-input" class="nsc-search-input" placeholder="或直接粘贴 NodeImage API Key..." style="flex:1;" />
+                <input type="text" id="nsc-ni-key-input" name="nsc_ni_api_key" class="nsc-search-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="或直接粘贴 NodeImage API Key..." style="flex:1;-webkit-text-security:disc;" />
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-save-key">保存 Key</button>
               </div>
             </div>
