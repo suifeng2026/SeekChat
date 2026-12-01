@@ -381,6 +381,10 @@
     rulingAutoQuery: safeGetLs(LS.RULING_AUTO) !== "0",
     rulingCache: loadJson(LS.RULING_CACHE, {}),
     seekViewerCache: loadJson(LS.SEEK_VIEWER_CACHE, { username: "", uid: "" }),
+    nodeImagePageSize: (function () {
+      const n = Number(safeGetLs(LS.NODEIMAGE_PAGE_SIZE, "6"));
+      return [6, 9, 12].includes(n) ? n : 6;
+    })(),
     registry: {
       themes: [],
       hubTabs: [],
@@ -395,7 +399,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.28.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.28.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,

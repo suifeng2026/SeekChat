@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.28.0
+// @version      7.28.1
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -420,6 +420,10 @@
     rulingAutoQuery: safeGetLs(LS.RULING_AUTO) !== "0",
     rulingCache: loadJson(LS.RULING_CACHE, {}),
     seekViewerCache: loadJson(LS.SEEK_VIEWER_CACHE, { username: "", uid: "" }),
+    nodeImagePageSize: (function () {
+      const n = Number(safeGetLs(LS.NODEIMAGE_PAGE_SIZE, "6"));
+      return [6, 9, 12].includes(n) ? n : 6;
+    })(),
     registry: {
       themes: [],
       hubTabs: [],
@@ -434,7 +438,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.28.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.28.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -6066,17 +6070,21 @@
         position: absolute; top: 6px; left: 6px; z-index: 2;
         width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--nsc-accent);
       }
+      .nsc-ni-top-acts {
+        position: absolute; top: 6px; right: 6px; z-index: 2;
+        display: inline-flex; align-items: center; gap: 4px;
+      }
       .nsc-ni-overlay-btn {
-        position: absolute; z-index: 2; width: 24px; height: 24px; padding: 0;
+        position: relative; width: 24px; height: 24px; padding: 0;
         border-radius: 6px; border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-muted);
         display: inline-flex; align-items: center; justify-content: center;
-        cursor: pointer; opacity: 0.88; transition: all 0.12s ease;
+        cursor: pointer; opacity: 0.90; transition: all 0.12s ease;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
       }
       .nsc-ni-overlay-btn svg { width: 13px; height: 13px; }
       .nsc-ni-overlay-btn:hover { opacity: 1; }
       .nsc-ni-del {
-        top: 6px; right: 6px;
         color: #ff3b30; border-color: rgba(255, 59, 48, 0.28); background: rgba(255, 59, 48, 0.08);
       }
       .nsc-ni-del:hover { background: #ff3b30; color: #fff; border-color: #ff3b30; }
@@ -6085,16 +6093,14 @@
         background: #ff3b30; color: #fff; border-color: #ff3b30;
         font-size: 10.5px; font-weight: 700; white-space: nowrap; line-height: 1;
       }
-      .nsc-ni-zoom { bottom: 6px; left: 6px; }
       .nsc-ni-zoom:hover { color: var(--nsc-text); border-color: var(--nsc-accent); }
       .nsc-ni-ins {
-        bottom: 6px; right: 6px;
         color: var(--nsc-accent); border-color: rgba(0, 122, 255, 0.30);
       }
       .nsc-ni-ins:hover { background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent); }
       .nsc-ni-meta {
         padding: 6px 8px 7px; border-top: 1px solid var(--nsc-border);
-        display: flex; flex-direction: column; gap: 4px;
+        display: flex; flex-direction: column; gap: 5px;
       }
       .nsc-ni-fname {
         font-size: 11px; font-weight: 600; color: var(--nsc-text);
@@ -6104,13 +6110,47 @@
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         font-size: 10px; color: var(--nsc-muted);
       }
-      .nsc-ni-fmts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 1px; }
-      .nsc-ni-fmt-btn {
-        height: 21px; padding: 0; border-radius: 5px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover); color: var(--nsc-muted);
-        font-size: 10.5px; font-weight: 600; cursor: pointer;
+      .nsc-ni-codebox {
+        width: 100%; box-sizing: border-box; height: 24px; padding: 0 8px;
+        border-radius: 6px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 10.5px; line-height: 22px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        cursor: pointer; user-select: none;
+        transition: background 0.45s ease, border-color 0.45s ease, color 0.45s ease;
       }
-      .nsc-ni-fmt-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-ni-codebox:hover { border-color: var(--nsc-accent); color: var(--nsc-text); }
+      .nsc-ni-codebox.is-copied {
+        background: rgba(52, 199, 89, 0.22); border-color: rgba(52, 199, 89, 0.65);
+        color: #15803d; transition: background 0.08s ease, border-color 0.08s ease, color 0.08s ease;
+      }
+      body.dark-layout .nsc-ni-codebox.is-copied { color: #4ade80; }
+      .nsc-ni-fmts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+      .nsc-ni-fmt-btn {
+        height: 22px; padding: 0; border-radius: 5px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-muted);
+        font-size: 10.5px; font-weight: 700; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+        transition: all 0.13s ease;
+      }
+      .nsc-ni-fmt-btn svg { width: 11.5px; height: 11.5px; }
+      .nsc-ni-fmt-btn[data-fmt="url"]:hover,
+      .nsc-ni-fmt-btn[data-fmt="url"].is-active {
+        background: #65a30d; border-color: #65a30d; color: #fff;
+      }
+      .nsc-ni-fmt-btn[data-fmt="html"]:hover,
+      .nsc-ni-fmt-btn[data-fmt="html"].is-active {
+        background: #eab308; border-color: #eab308; color: #fff;
+      }
+      .nsc-ni-fmt-btn[data-fmt="md"]:hover,
+      .nsc-ni-fmt-btn[data-fmt="md"].is-active {
+        background: #0ea5e9; border-color: #0ea5e9; color: #fff;
+      }
+      .nsc-ni-fmt-btn[data-fmt="bb"]:hover,
+      .nsc-ni-fmt-btn[data-fmt="bb"].is-active {
+        background: #f43f5e; border-color: #f43f5e; color: #fff;
+      }
       .nsc-ni-more-row {
         grid-column: 1 / -1; display: flex; align-items: center; justify-content: center;
         padding: 6px 0 2px;
@@ -7364,8 +7404,15 @@
               </div>
             </div>
             <div class="nsc-ni-toolbar">
-              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 粘贴传图，默认仅加载最近 12 张</span>
-              <button type="button" class="nsc-mini-btn" id="nsc-ni-pick-btn">选择图片上传</button>
+              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 粘贴传图，每页展示 ${state.nodeImagePageSize || 6} 张</span>
+              <div style="display:inline-flex;align-items:center;gap:6px;">
+                <div class="nsc-ns-switch" id="nsc-ni-size-seg" role="group" aria-label="每页加载张数" title="选择图床每次默认加载张数（自动记忆）">
+                  <button type="button" class="nsc-ns-switch-item${(state.nodeImagePageSize || 6) === 6 ? " is-active" : ""}" data-nisize="6">6</button>
+                  <button type="button" class="nsc-ns-switch-item${(state.nodeImagePageSize || 6) === 9 ? " is-active" : ""}" data-nisize="9">9</button>
+                  <button type="button" class="nsc-ns-switch-item${(state.nodeImagePageSize || 6) === 12 ? " is-active" : ""}" data-nisize="12">12</button>
+                </div>
+                <button type="button" class="nsc-mini-btn" id="nsc-ni-pick-btn">选择图片上传</button>
+              </div>
             </div>
             <div class="nsc-ni-batch-bar" id="nsc-ni-batch-bar">
               <span id="nsc-ni-batch-count" style="font-weight:600;color:var(--nsc-text);">已选 0 张</span>
@@ -7402,7 +7449,8 @@
       const tip = niBackdrop.querySelector("#nsc-ni-tip");
 
       let _niImages = [];
-      let _niDisplayCount = 12;
+      let _niDisplayCount = state.nodeImagePageSize || 6;
+      let _niActiveFmt = "md";
       const _niSelected = new Set();
       let _batchDelConfirm = false;
 
@@ -7450,7 +7498,8 @@
         const apiThumb = rawThumb ? (typeof safeUrl === "function" ? safeUrl(rawThumb, false) : "") : "";
         const md = (im && im.links && im.links.markdown) || `![image](${directUrl})`;
         const htmlTag = (im && im.links && im.links.html) || `<img src="${escHtml(directUrl)}" alt="image" />`;
-        return { directUrl, apiThumb, md, htmlTag };
+        const bbTag = (im && im.links && im.links.bbcode) || `[img]${directUrl}[/img]`;
+        return { directUrl, apiThumb, md, htmlTag, bbTag };
       };
 
       const renderNiGrid = () => {
@@ -7472,21 +7521,25 @@
 
         for (const im of visible) {
           const idKey = String(im.image_id || "");
-          const { directUrl, apiThumb, md, htmlTag } = getImgUrls(im);
+          const { directUrl, apiThumb, md, htmlTag, bbTag } = getImgUrls(im);
+          const fmtMap = { url: directUrl, html: htmlTag, md, bb: bbTag };
           const isSel = _niSelected.has(idKey);
           const fname = im.filename || im.name || `${idKey || "image"}`;
           const sizeStr = formatNiBytes(im.size || im.file_size || 0);
           const dateStr = formatNiDate(im.created_at || im.uploaded_at || "");
+          const curCode = fmtMap[_niActiveFmt] || md;
 
           const card = document.createElement("div");
           card.className = "nsc-ni-card" + (isSel ? " is-selected" : "");
           card.innerHTML = `
-            <div class="nsc-ni-thumb-wrap" title="点击直接插入到编辑器">
+            <div class="nsc-ni-thumb-wrap" title="点击图片直接插入到编辑器">
               <input type="checkbox" class="nsc-ni-chk" ${isSel ? "checked" : ""} title="多选" />
-              <button type="button" class="nsc-ni-overlay-btn nsc-ni-del" title="删除图片">${ICONS.trash}</button>
+              <div class="nsc-ni-top-acts">
+                <button type="button" class="nsc-ni-overlay-btn nsc-ni-ins" title="插入图片">${ICONS.insert}</button>
+                <button type="button" class="nsc-ni-overlay-btn nsc-ni-zoom" title="查看大图">${ICONS.zoomIn}</button>
+                <button type="button" class="nsc-ni-overlay-btn nsc-ni-del" title="删除图片">${ICONS.trash}</button>
+              </div>
               <img src="${escHtml(apiThumb || directUrl)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" />
-              <button type="button" class="nsc-ni-overlay-btn nsc-ni-zoom" title="查看大图">${ICONS.zoomIn}</button>
-              <button type="button" class="nsc-ni-overlay-btn nsc-ni-ins" title="插入 Markdown">${ICONS.insert}</button>
             </div>
             <div class="nsc-ni-meta">
               <div class="nsc-ni-fname" title="${escHtml(fname)}">${escHtml(fname)}</div>
@@ -7494,10 +7547,12 @@
                 <span>${escHtml(dateStr || "NodeImage")}</span>
                 <span>${escHtml(sizeStr || "")}</span>
               </div>
+              <div class="nsc-ni-codebox" title="点击复制当前格式代码">${escHtml(curCode)}</div>
               <div class="nsc-ni-fmts">
-                <button type="button" class="nsc-ni-fmt-btn" data-fmt="md" title="复制 Markdown">MD</button>
-                <button type="button" class="nsc-ni-fmt-btn" data-fmt="url" title="复制图片直链">URL</button>
-                <button type="button" class="nsc-ni-fmt-btn" data-fmt="html" title="复制 HTML 代码">HTML</button>
+                <button type="button" class="nsc-ni-fmt-btn${_niActiveFmt === "url" ? " is-active" : ""}" data-fmt="url" title="切换并复制图片直链">${ICONS.links}</button>
+                <button type="button" class="nsc-ni-fmt-btn${_niActiveFmt === "html" ? " is-active" : ""}" data-fmt="html" title="切换并复制 HTML">&lt;/&gt;</button>
+                <button type="button" class="nsc-ni-fmt-btn${_niActiveFmt === "md" ? " is-active" : ""}" data-fmt="md" title="切换并复制 Markdown">M↓</button>
+                <button type="button" class="nsc-ni-fmt-btn${_niActiveFmt === "bb" ? " is-active" : ""}" data-fmt="bb" title="切换并复制 BBCode">BB</button>
               </div>
             </div>
           `;
@@ -7569,15 +7624,37 @@
             }
           });
 
+          const codeBox = card.querySelector(".nsc-ni-codebox");
+          let codeFadeTimer = 0;
+          const flashCodeBoxCopied = () => {
+            if (!codeBox || !codeBox.isConnected) return;
+            codeBox.classList.remove("is-copied");
+            void codeBox.offsetWidth;
+            codeBox.classList.add("is-copied");
+            clearTimeout(codeFadeTimer);
+            codeFadeTimer = setTimeout(() => {
+              if (codeBox.isConnected) codeBox.classList.remove("is-copied");
+            }, 950);
+          };
+
+          codeBox.addEventListener("click", async () => {
+            const curFmt = card.dataset.fmt || _niActiveFmt;
+            const txt = fmtMap[curFmt] || md;
+            if (await copyTextToClipboard(txt)) {
+              flashCodeBoxCopied();
+            }
+          });
+
           card.querySelectorAll(".nsc-ni-fmt-btn").forEach((fb) => {
             fb.addEventListener("click", async () => {
-              const fmt = fb.dataset.fmt;
-              const txt = fmt === "url" ? directUrl : fmt === "html" ? htmlTag : md;
-              const copied = await copyTextToClipboard(txt);
-              if (copied) {
-                const orig = fb.textContent;
-                fb.textContent = "已复制";
-                setTimeout(() => { fb.textContent = orig; }, 1000);
+              const fmt = fb.dataset.fmt || "md";
+              _niActiveFmt = fmt;
+              card.dataset.fmt = fmt;
+              const txt = fmtMap[fmt] || md;
+              codeBox.textContent = txt;
+              card.querySelectorAll(".nsc-ni-fmt-btn").forEach((b) => b.classList.toggle("is-active", b === fb));
+              if (await copyTextToClipboard(txt)) {
+                flashCodeBoxCopied();
               }
             });
           });
@@ -7586,12 +7663,13 @@
         }
 
         if (_niImages.length > _niDisplayCount) {
+          const step = state.nodeImagePageSize || 6;
           const remain = _niImages.length - _niDisplayCount;
           const moreRow = document.createElement("div");
           moreRow.className = "nsc-ni-more-row";
-          moreRow.innerHTML = `<button type="button" class="nsc-mini-btn" id="nsc-ni-more-btn">显示更多（再加载 ${escHtml(String(Math.min(12, remain)))} 张 · 剩余 ${escHtml(String(remain))} 张）</button>`;
+          moreRow.innerHTML = `<button type="button" class="nsc-mini-btn" id="nsc-ni-more-btn">显示更多（再加载 ${Math.min(step, remain)} 张 · 剩余 ${remain} 张）</button>`;
           moreRow.querySelector("#nsc-ni-more-btn").addEventListener("click", () => {
-            _niDisplayCount += 12;
+            _niDisplayCount += step;
             renderNiGrid();
           });
           grid.appendChild(moreRow);
@@ -7602,19 +7680,37 @@
         grid.innerHTML = `<div style="padding:18px;font-size:12px;color:var(--nsc-muted);">正在加载图床列表...</div>`;
         try {
           _niImages = await NodeImage.listImages();
-          _niDisplayCount = 12;
+          const pageSize = state.nodeImagePageSize || 6;
+          _niDisplayCount = pageSize;
           _niSelected.clear();
           syncBatchBar();
           renderNiGrid();
           if (tip) {
             tip.textContent = _niImages.length > 0
-              ? `共 ${_niImages.length} 张 · 默认仅预览最近 ${Math.min(12, _niImages.length)} 张（点击图片插入，右上角垃圾桶删除）`
+              ? `共 ${_niImages.length} 张 · 当前展示最近 ${Math.min(pageSize, _niImages.length)} 张（点击图片插入）`
               : "暂无图片，点击首格卡片或 Ctrl+V 即可上传";
           }
         } catch (err) {
           grid.innerHTML = `<div style="padding:18px;font-size:12px;color:#ff3b30;">加载失败: ${escHtml(err.message)}</div>`;
         }
       };
+
+      niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextSize = Number(btn.dataset.nisize);
+          if (![6, 9, 12].includes(nextSize)) return;
+          state.nodeImagePageSize = nextSize;
+          if (typeof safeSetLs === "function") safeSetLs(LS.NODEIMAGE_PAGE_SIZE, String(nextSize));
+          niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]").forEach((b) => b.classList.toggle("is-active", b === btn));
+          _niDisplayCount = nextSize;
+          if (_niImages.length > 0) {
+            renderNiGrid();
+            if (tip) tip.textContent = `共 ${_niImages.length} 张 · 当前展示最近 ${Math.min(nextSize, _niImages.length)} 张（点击图片插入）`;
+          } else if (tip) {
+            tip.textContent = `支持拖拽或 Ctrl+V 粘贴传图，每页展示 ${nextSize} 张`;
+          }
+        });
+      });
 
       const handleUploadFiles = async (files) => {
         const imgs = Array.from(files || []).filter((f) => f && f.type && f.type.startsWith("image/"));
