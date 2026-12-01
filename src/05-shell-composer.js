@@ -630,13 +630,13 @@
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
         </div>
         <div class="nsc-right-modebar">
-          <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
-            <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">监控</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">卡网</button>
-          </div>
+        <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
+          <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
+          <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">监控</button>
+          <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
+          <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">书签</button>
         </div>
+      </div>
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
         <div class="nsc-right-scroll" id="nsc-right-scroll"></div>
       </aside>
@@ -1434,6 +1434,7 @@
       });
       syncRightPanelModeUi();
     }
+    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
 
     const chatTitleEl = shell.querySelector("#nsc-chat-title");
     const chatCopyTip = shell.querySelector("#nsc-chat-copy-tip");
@@ -1488,6 +1489,31 @@
         tryAutoLoadPrevPage();
       }
     }, { passive: true });
+
+    let _hoveredFloorId = "";
+    const clearFloorRefHover = () => {
+      if (!_hoveredFloorId) return;
+      msgsEl.querySelectorAll(".is-floor-hover").forEach((el) => el.classList.remove("is-floor-hover"));
+      _hoveredFloorId = "";
+    };
+    msgsEl.addEventListener("mouseover", (e) => {
+      const ref = e.target && e.target.closest ? e.target.closest("a.nsc-floor-ref[data-floor-target]") : null;
+      const tag = !ref && e.target && e.target.closest ? e.target.closest(".nsc-floor-tag[data-floor-tag]") : null;
+      const fid = ref ? ref.dataset.floorTarget : (tag ? tag.dataset.floorTag : "");
+      if (!fid) {
+        clearFloorRefHover();
+        return;
+      }
+      if (fid === _hoveredFloorId) return;
+      clearFloorRefHover();
+      _hoveredFloorId = fid;
+      const floorNode = document.getElementById(`nsc-floor-${fid}`);
+      if (floorNode) floorNode.classList.add("is-floor-hover");
+      msgsEl.querySelectorAll(`.nsc-floor-tag[data-floor-tag="${CSS.escape(fid)}"], a.nsc-floor-ref[data-floor-target="${CSS.escape(fid)}"]`).forEach((el) => {
+        el.classList.add("is-floor-hover");
+      });
+    });
+    msgsEl.addEventListener("mouseleave", clearFloorRefHover);
 
     shell.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
       b.addEventListener("click", () => applyThemeMode(b.dataset.theme));
@@ -2418,14 +2444,56 @@
     });
   }
 
+  function syncPluginAvailabilityToUi() {
+    const rightServicesOn =
+      (typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js")) &&
+      (typeof window.nscRenderRestockMonitor === "function" || typeof window.nscRenderSeekMailPanel === "function");
+
+    const qbAgent = document.getElementById("nsc-qb-agent");
+    const qbBar = document.getElementById("nsc-right-quickbar");
+    if (qbAgent) qbAgent.style.display = rightServicesOn ? "" : "none";
+    if (qbBar) qbBar.style.gridTemplateColumns = rightServicesOn ? "1.15fr 1fr 1fr 1fr" : "1.15fr 1fr 1fr";
+
+    const modeSwitch = document.getElementById("nsc-right-mode-switch");
+    if (modeSwitch) {
+      modeSwitch.querySelectorAll('[data-rmode="restock"], [data-rmode="mail"]').forEach((btn) => {
+        btn.style.display = rightServicesOn ? "" : "none";
+      });
+      if (!rightServicesOn && (state.rightPanelMode === "restock" || state.rightPanelMode === "mail")) {
+        state.rightPanelMode = "social";
+        try { localStorage.setItem(LS.RIGHT_PANEL_MODE, "social"); } catch (_) {}
+      }
+      modeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.rmode === (state.rightPanelMode || "social"));
+      });
+    }
+    const tabsEl = document.getElementById("nsc-right-tabs");
+    if (tabsEl) {
+      tabsEl.style.display = (state.rightPanelMode || "social") === "social" ? "" : "none";
+    }
+    if (typeof renderRightBody === "function" && document.getElementById("nsc-right-scroll")) {
+      renderRightBody();
+    }
+  }
+
   function ensureNativeToolbarEnhanced(editor) {
     if (!editor) return;
     const header = editor.querySelector(".tab-select.window_header");
-    if (header && editor.closest("#nsc-composer-dock") && !header.querySelector(".nsc-composer-ctrl-wrap")) {
-      const ctrlWrap = createComposerCtrlWrap();
+    const expr = editor.querySelector("#editor-body > .expression, .expression");
+    if (header && expr && !header.contains(expr)) {
       const firstTopBtn = header.querySelector(".editor-top-button");
-      if (firstTopBtn) header.insertBefore(ctrlWrap, firstTopBtn);
-      else header.appendChild(ctrlWrap);
+      if (firstTopBtn) header.insertBefore(expr, firstTopBtn);
+      else header.appendChild(expr);
+    }
+    if (header && editor.closest("#nsc-composer-dock")) {
+      let ctrlWrap = header.querySelector(".nsc-composer-ctrl-wrap");
+      if (!ctrlWrap) ctrlWrap = createComposerCtrlWrap();
+      const firstTopBtn = header.querySelector(".editor-top-button");
+      const needMove = !header.contains(ctrlWrap) || (expr && ctrlWrap.compareDocumentPosition(expr) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (needMove) {
+        if (firstTopBtn) header.insertBefore(ctrlWrap, firstTopBtn);
+        else header.appendChild(ctrlWrap);
+      }
       applyComposerPrefsToDom();
     }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
@@ -2659,14 +2727,6 @@
       tbObs.observe(editor, { childList: true, subtree: true });
     }
 
-    const header = editor.querySelector(".tab-select.window_header");
-    const expr = editor.querySelector("#editor-body > .expression, .expression");
-    if (header && expr && !header.contains(expr)) {
-      const firstTopBtn = header.querySelector(".editor-top-button");
-      if (firstTopBtn) header.insertBefore(expr, firstTopBtn);
-      else header.appendChild(expr);
-    }
-
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer) {
       const appObs = new MutationObserver(() => {
@@ -2863,6 +2923,18 @@
       const titles = Array.from(tabBox.querySelectorAll(":scope > .nsk-magic-tab-title"));
       const bodies = Array.from(tabBox.querySelectorAll(":scope > .nsk-magic-tab-body"));
       if (titles.length === 0 || bodies.length === 0) continue;
+
+      for (const b of bodies) {
+        const isEmptyFiller = (node) => {
+          if (!node) return false;
+          if (node.nodeType === 3) return !(node.nodeValue || "").trim();
+          if (node.nodeType !== 1) return false;
+          const tag = node.tagName;
+          return tag === "BR" || (tag === "P" && !(node.textContent || "").trim() && !node.querySelector("img, video, iframe, pre, table, svg"));
+        };
+        while (b.firstChild && isEmptyFiller(b.firstChild)) b.firstChild.remove();
+        while (b.lastChild && isEmptyFiller(b.lastChild)) b.lastChild.remove();
+      }
 
       let activeIdx = titles.findIndex((t) => t.classList.contains("active") || t.classList.contains("is-active"));
       if (activeIdx < 0) activeIdx = 0;
@@ -3081,6 +3153,20 @@
       }
     }
     flushRun();
+
+    const meaningfulChildren = Array.from(containerEl.childNodes).filter((n) => {
+      if (n.nodeType === 3) return Boolean((n.nodeValue || "").trim());
+      if (n.nodeType === 1) {
+        if (n.tagName === "BR") return false;
+        if (n.tagName === "P" && !(n.textContent || "").trim() && !n.querySelector("img, video, iframe, table, pre")) return false;
+        return true;
+      }
+      return false;
+    });
+    const onlyGrids =
+      meaningfulChildren.length > 0 &&
+      meaningfulChildren.every((n) => n.nodeType === 1 && n.classList && n.classList.contains("nsc-img-grid"));
+    containerEl.classList.toggle("has-img-grid-only", onlyGrids);
   }
 
   function ansi256ToCssColor(n) {
@@ -3924,4 +4010,3 @@
   registerBubbleEnhancer({ id: "code-blocks", priority: 40, run: enhanceCodeBlocks });
   registerBubbleEnhancer({ id: "videos", priority: 45, run: enhanceVideos });
   registerBubbleEnhancer({ id: "images", priority: 50, run: processBubbleImages });
-

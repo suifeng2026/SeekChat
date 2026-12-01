@@ -44,9 +44,10 @@
     const isIgnoredMutationNode = (node) => {
       if (!node || node.nodeType !== 1) return true;
       const id = node.id || "";
-      if (id.startsWith("nsc-") || id.startsWith("hanabi-")) return true;
+      if (id.startsWith("nsc-") || id.startsWith("hanabi-") || id.startsWith("crx-")) return true;
       const tag = node.tagName ? node.tagName.toLowerCase() : "";
-      if (tag === "read-frog" || tag === "script" || tag === "style") return true;
+      if (tag === "script" || tag === "style" || tag.includes("-")) return true;
+      if (node.shadowRoot || node.hasAttribute("data-wxt-shadow-root") || node.hasAttribute("data-immersive-translate-walked")) return true;
       if (node.classList && (node.classList.contains("hover-user-card") || node.classList.contains("image-box"))) return true;
       return false;
     };

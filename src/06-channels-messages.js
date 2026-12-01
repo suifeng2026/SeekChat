@@ -245,8 +245,9 @@
     } else {
       syncThemeButtons();
     }
-    applyPaneSkinsToDom();
+    if (typeof applyPaneSkinsToDom === "function") applyPaneSkinsToDom();
     applyChatPrefsToDom();
+    if (typeof state._syncOrbAppearance === "function") state._syncOrbAppearance();
     if (typeof renderRightTabs === "function") renderRightTabs();
     syncUserCardNotifyBadge();
 
@@ -1717,43 +1718,30 @@
       return;
     }
 
+    if (state.sortMode !== "reply" && state.sortMode !== "post") {
+      state.sortMode = "reply";
+      localStorage.setItem(LS.SORT, "reply");
+    }
     const seg = document.createElement("div");
     seg.className = "nsc-ns-switch";
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "排序方式");
-    seg.title = "点击切换：新评论 / 新帖子 / 版规";
+    seg.title = "点击切换：新评论 / 新帖子";
     [
       { id: "reply", label: "新评论" },
       { id: "post", label: "新帖子" },
-      { id: "rules", label: "版规" },
     ].forEach((opt) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
       b.textContent = opt.label;
-      b.title = opt.id === "rules" ? "查看已收藏的版规帖" : "点击切换排序：新评论 / 新帖子";
+      b.title = "点击切换排序：新评论 / 新帖子";
       b.addEventListener("click", () => {
-        if (opt.id === "rules") {
-          state.sortMode = "rules";
-          localStorage.setItem(LS.SORT, "rules");
-          state.readFilterMode = "all";
-          renderListToolbar();
-          renderTopicList();
-          return;
-        }
-        const prevMode = state.sortMode;
-        const nextMode = prevMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
+        const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
         state.sortMode = nextMode;
         localStorage.setItem(LS.SORT, nextMode);
         state.readFilterMode = "all";
         renderListToolbar();
-        if (state.activeChannel === "award" && prevMode === "rules") {
-          const chData = state.channelData[state.activeChannel];
-          if (chData && Array.isArray(chData.items) && chData.items.length > 0) {
-            renderTopicList();
-            return;
-          }
-        }
         fetchChannelData(state.activeChannel, 1, true, false);
       });
       seg.appendChild(b);
@@ -1929,7 +1917,7 @@
   }
 
   function tryAutoLoadNextTopicPage() {
-    if (state.readFilterMode === "read" || state.sortMode === "rules") return;
+    if (state.readFilterMode === "read") return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -2031,7 +2019,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${st.error}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
         return;
       }
       const list = st.items
@@ -2105,7 +2093,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${st.error}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
         return;
       }
       const list = st.items
@@ -2151,7 +2139,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${st.error}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
         return;
       }
       const grouped = groupAndFilterSysNotices(st.items, state.sysNoticeFilter);
@@ -2289,7 +2277,6 @@
     let page = 1;
     const isHistoryChannel = state.activeChannel === "history";
     const isBoardReadView = !isHistoryChannel && state.readFilterMode === "read";
-    const isRulesView = !isHistoryChannel && !isBoardReadView && state.sortMode === "rules";
 
     if (isHistoryChannel) {
       items = Object.values(state.readMap).sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -2312,17 +2299,6 @@
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    } else if (isRulesView) {
-      const curCh = CHANNELS.find((c) => c.id === state.activeChannel);
-      const rawRules = Array.isArray(state.rulePosts) ? [...state.rulePosts] : [];
-      if (curCh && curCh.id !== "home" && curCh.id !== "award") {
-        rawRules.sort((a, b) => {
-          const ma = a.category === curCh.name ? 0 : 1;
-          const mb = b.category === curCh.name ? 0 : 1;
-          return ma - mb || (b.addedAt || 0) - (a.addedAt || 0);
-        });
-      }
-      items = rawRules;
     } else {
       const data = state.channelData[state.activeChannel];
       if (!data) {
@@ -2360,7 +2336,7 @@
       return;
     }
     if (error && items.length === 0) {
-      scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${error}</div>`;
+      scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(error)}</div>`;
       return;
     }
 
@@ -2370,7 +2346,7 @@
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
-    if (state.readFilterMode === "unread" && !isHistoryChannel && !isRulesView) {
+    if (state.readFilterMode === "unread" && !isHistoryChannel) {
       items.sort((a, b) => {
         const ra = getReadStatus(a.postId, a.replies).status === "read" ? 1 : 0;
         const rb = getReadStatus(b.postId, b.replies).status === "read" ? 1 : 0;
@@ -2386,38 +2362,27 @@
           ? "暂无已读足迹，点击打开任意帖子后会记录在这里"
           : isBoardReadView
             ? "当前版块暂无已读记录，点击「已读」或打开任意帖子后可在此回溯"
-            : isRulesView
-              ? (!Array.isArray(state.rulePosts) || state.rulePosts.length === 0
-                ? "暂无已收藏的版规帖 · 可在阅读区顶部点「版规」或在基座设置添加帖子链接"
-                : "暂无匹配的版规帖")
-              : "暂无匹配帖子"
+            : "暂无匹配帖子"
       }</div>`;
       return;
     }
 
     scrollEl.innerHTML = "";
     items.forEach((it) => {
-      const rs = (isHistoryChannel || isBoardReadView || isRulesView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
+      const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
       const row = document.createElement("div");
       row.dataset.postId = it.postId;
       row.className =
         "nsc-topic-item" +
-        (rs.status === "read" && !isHistoryChannel && !isBoardReadView && !isRulesView ? " is-read" : "") +
+        (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
         (state.currentPostId === it.postId ? " is-selected" : "");
 
       const avatarHtml = it.avatar
         ? `<img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />`
         : `<div class="nsc-topic-avatar-fb">${(it.author || "S").slice(0, 1).toUpperCase()}</div>`;
 
-      const isRule = typeof isRulePost === "function" && isRulePost(it.postId);
-      const ruleTagHtml = !isRulesView && isRule
-        ? `<span class="nsc-sn-kw-post" style="font-size:10px;padding:0 4px;line-height:1.4;flex:0 0 auto;" title="已收藏的版规帖">版规</span>`
-        : "";
-
       let badgeHtml = "";
-      if (isRulesView) {
-        badgeHtml = `<span class="nsc-sn-kw-post" style="font-size:10px;padding:1px 5px;flex:0 0 auto;">版规</span><button type="button" class="nsc-rule-del-btn" title="取消收藏版规" style="border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;border-radius:4px;flex:0 0 auto;opacity:0.45;">×</button>`;
-      } else if (isHistoryChannel || isBoardReadView) {
+      if (isHistoryChannel || isBoardReadView) {
         badgeHtml = `<span class="nsc-badge-read">${formatRelativeFromMs(it.ts)}</span>`;
       } else if (rs.status === "unread") {
         badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
@@ -2427,16 +2392,14 @@
         badgeHtml = `<span class="nsc-badge-read">已读</span>`;
       }
 
-      const rightMetaText = isRulesView
-        ? (it.replies ? `回复 ${it.replies}${it.timeText ? " · " + it.timeText : ""}` : `#${it.postId}${it.addedAt ? " · " + formatRelativeFromMs(it.addedAt) : ""}`)
-        : `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+      const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
 
       row.innerHTML = `
         ${avatarHtml}
         <div class="nsc-topic-body">
           <div class="nsc-topic-top">
             <div class="nsc-topic-title"></div>
-            ${ruleTagHtml}${badgeHtml}
+            ${badgeHtml}
           </div>
           <div class="nsc-topic-meta">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -2448,23 +2411,11 @@
       row.querySelector(".nsc-topic-meta span:first-child").textContent =
         `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
 
-      if (isRulesView) {
-        const delBtn = row.querySelector(".nsc-rule-del-btn");
-        if (delBtn) {
-          row.addEventListener("mouseenter", () => { delBtn.style.opacity = "1"; });
-          row.addEventListener("mouseleave", () => { delBtn.style.opacity = "0.45"; });
-          delBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (typeof toggleRulePost === "function") toggleRulePost(it);
-          });
-        }
-      }
-
       row.addEventListener("click", () => openPostInChat(it));
       scrollEl.appendChild(row);
     });
 
-    if (!isHistoryChannel && !isBoardReadView && !isRulesView) {
+    if (!isHistoryChannel && !isBoardReadView) {
       const chData = state.channelData[state.activeChannel];
       const wf = document.createElement("div");
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";

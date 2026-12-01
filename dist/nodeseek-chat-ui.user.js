@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.24.6
+// @version      7.25.1
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -74,7 +74,9 @@
     COMPOSER_PREFS: "nsc_v7_composer_prefs",
     BASE_ORB_POS: "nsc_v7_base_orb_pos",
     BASE_ORB_VISIBLE: "nsc_v7_base_orb_visible",
+    BASE_ORB_APPEARANCE: "nsc_v7_base_orb_appearance",
     DISABLED_ENHANCERS: "nsc_v7_disabled_enhancers",
+    DISABLED_PLUGINS: "nsc_v7_disabled_plugins",
     SYS_NOTICE_FILTER: "nsc_v7_sys_notice_filter",
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
@@ -83,6 +85,7 @@
     SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
     RULE_POSTS: "nsc_v7_rule_posts",
+    RULE_PRESETS_INIT: "nsc_v7_rule_presets_init",
     UI_PRESETS: "nsc_v7_ui_presets",
   };
 
@@ -213,6 +216,9 @@
     creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
     shieldCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
     key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
+    puzzle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
+    bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+    heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
   };
 
   const STICKER_GROUPS = [
@@ -388,7 +394,9 @@
     composerPrefs: loadJson(LS.COMPOSER_PREFS, { pinned: false, size: "md" }),
     baseOrbPos: loadJson(LS.BASE_ORB_POS, { right: 20, bottom: 136 }),
     baseOrbVisible: localStorage.getItem(LS.BASE_ORB_VISIBLE) !== "0",
+    baseOrbAppearance: loadJson(LS.BASE_ORB_APPEARANCE, { mode: "icon", uid: "", url: "" }),
     disabledEnhancers: new Set(loadJson(LS.DISABLED_ENHANCERS, [])),
+    disabledPlugins: new Set(loadJson(LS.DISABLED_PLUGINS, [])),
     navConfig: loadJson(LS.NAV_CONFIG, { order: [], hidden: [] }),
     rightConfig: loadJson(LS.RIGHT_CONFIG, { order: [], hidden: [] }),
     chatPrefs: loadJson(LS.CHAT_PREFS, { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 }),
@@ -412,7 +420,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.6",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.25.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1211,6 +1219,178 @@
     return Number.isInteger(n) && n >= 1 && n <= 6 ? n : (n > 6 ? 6 : 0);
   }
 
+  const PRESET_RULE_POSTS = [
+    {
+      postId: "2",
+      url: "/post-2-1",
+      title: "论坛内容限制与违规处罚 2.0",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "全站版规",
+      isPreset: true,
+    },
+    {
+      postId: "3",
+      url: "/post-3-1",
+      title: "【新手必看】论坛运行机制",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "新手必看",
+      isPreset: true,
+    },
+    {
+      postId: "673",
+      url: "/post-673-1",
+      title: "交易版块规定及中介索引",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "交易",
+      tag: "交易版规",
+      isPreset: true,
+    },
+    {
+      postId: "736085",
+      url: "/post-736085-1",
+      title: "『新规试行』用户交易/拼车等级限制",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "交易/拼车",
+      isPreset: true,
+    },
+    {
+      postId: "11214",
+      url: "/post-11214-1",
+      title: "关于 Aff 推广的规定（试行）",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "推广版规",
+      isPreset: true,
+    },
+    {
+      postId: "6800",
+      url: "/post-6800-1",
+      title: "推广板块规定与合作商家申请说明",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "推广",
+      tag: "推广版规",
+      isPreset: true,
+    },
+    {
+      postId: "1",
+      url: "/post-1-1",
+      title: "隐私协议和服务条款",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "站点条款",
+      isPreset: true,
+    },
+  ];
+
+  const OFFICIAL_STAFF_AUTHORS = new Set(["lloyd", "酒神", "dajie000", "admin", "administrator", "nodeseek"]);
+  const RULE_TITLE_RE = /(?:版规|规定|规则|新规|处罚|运行机制|违规|公告|声明|中介索引|条款|申诉|新手必看)/i;
+
+  function ensurePresetRulePostsInit() {
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    if (localStorage.getItem(LS.RULE_PRESETS_INIT) === "1") return;
+    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
+    const merged = [...state.rulePosts];
+    for (const p of PRESET_RULE_POSTS) {
+      if (!existing.has(p.postId)) {
+        merged.push({ ...p, replies: 0, addedAt: Date.now() });
+      }
+    }
+    state.rulePosts = merged;
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    try { localStorage.setItem(LS.RULE_PRESETS_INIT, "1"); } catch (_) {}
+  }
+  ensurePresetRulePostsInit();
+
+  function restorePresetRulePosts() {
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
+    let added = 0;
+    for (const p of PRESET_RULE_POSTS) {
+      if (!existing.has(p.postId)) {
+        state.rulePosts.push({ ...p, replies: 0, addedAt: Date.now() });
+        added++;
+      }
+    }
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    try { localStorage.setItem(LS.RULE_PRESETS_INIT, "1"); } catch (_) {}
+    return added;
+  }
+
+  function isLikelyOfficialRulePost(it) {
+    if (!it || !it.postId) return false;
+    const title = String(it.title || "").trim();
+    const author = String(it.author || "").trim().toLowerCase();
+    const isStaff = Boolean(author && OFFICIAL_STAFF_AUTHORS.has(author));
+    const hasRuleKw = RULE_TITLE_RE.test(title);
+    if (isStaff && (hasRuleKw || /^(?:Dev|内版|交易|推广|日常)$/i.test(String(it.category || "")))) return true;
+    return hasRuleKw && /(?:论坛|板块|版块|社区|交易|拼车|推广|aff|管理|等级|处罚)/i.test(title);
+  }
+
+  async function scanSmartRulePosts({ fetchRemote = true } = {}) {
+    ensurePresetRulePostsInit();
+    const pool = new Map();
+    const pushItem = (it) => {
+      if (!it || !it.postId) return;
+      const pid = String(it.postId);
+      if (!pool.has(pid)) pool.set(pid, it);
+    };
+    for (const ch of Object.values(state.channelData || {})) {
+      if (ch && Array.isArray(ch.items)) ch.items.forEach(pushItem);
+    }
+    for (const h of Object.values(state.hotCache || {})) {
+      if (h && Array.isArray(h.items)) h.items.forEach(pushItem);
+    }
+    for (const rec of Object.values(state.readMap || {})) {
+      pushItem(rec);
+    }
+    if (fetchRemote && typeof parsePostListFromDoc === "function") {
+      for (const path of ["/categories/dev", "/categories/inside"]) {
+        try {
+          const resp = await fetch(path, { credentials: "include" });
+          if (resp.ok) {
+            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            parsePostListFromDoc(doc).forEach(pushItem);
+          }
+        } catch (_) {}
+      }
+    }
+    const existing = new Set((state.rulePosts || []).map((r) => String(r && r.postId)));
+    const addedItems = [];
+    for (const it of pool.values()) {
+      const pid = String(it.postId);
+      if (existing.has(pid) || !isLikelyOfficialRulePost(it)) continue;
+      const isStaff = OFFICIAL_STAFF_AUTHORS.has(String(it.author || "").trim().toLowerCase());
+      const entry = {
+        postId: pid,
+        url: it.url || `/post-${pid}-1`,
+        title: String(it.title || `管理帖 #${pid}`).trim(),
+        author: String(it.author || "").trim(),
+        avatar: String(it.avatar || "").trim(),
+        category: String(it.category || "").trim(),
+        tag: isStaff ? "管理层" : "智能收纳",
+        replies: Number(it.replies) || 0,
+        addedAt: Date.now(),
+      };
+      state.rulePosts.unshift(entry);
+      existing.add(pid);
+      addedItems.push(entry);
+    }
+    if (addedItems.length > 0) {
+      saveJson(LS.RULE_POSTS, state.rulePosts);
+    }
+    return addedItems;
+  }
+
   function isRulePost(postId) {
     const pid = String(postId || "").trim();
     if (!pid) return false;
@@ -1234,6 +1414,7 @@
         author: String(meta.author || "").trim(),
         avatar: String(meta.avatar || "").trim(),
         category: String(meta.category || "").trim(),
+        tag: String(meta.tag || "已收藏").trim(),
         replies: Number(meta.replies) || 0,
         addedAt: Date.now(),
       });
@@ -1277,6 +1458,7 @@
       author,
       avatar,
       category,
+      tag: OFFICIAL_STAFF_AUTHORS.has(author.toLowerCase()) ? "管理层" : "手动收藏",
       replies: 0,
       addedAt: Date.now(),
     };
@@ -1735,6 +1917,23 @@
     saveJson(LS.DISABLED_ENHANCERS, Array.from(state.disabledEnhancers));
   }
 
+  function isPluginEnabled(pluginId) {
+    const key = String(pluginId || "");
+    if (!key || key === "plugins/core-workbench-base.js") return true;
+    return !(state.disabledPlugins && state.disabledPlugins.has(key));
+  }
+
+  function setPluginEnabled(pluginId, enabled) {
+    const key = String(pluginId || "");
+    if (!key || key === "plugins/core-workbench-base.js") return;
+    if (!state.disabledPlugins) state.disabledPlugins = new Set();
+    if (enabled) state.disabledPlugins.delete(key);
+    else state.disabledPlugins.add(key);
+    saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
   function runBubbleEnhancers(containerEl, ctx = {}) {
     if (!containerEl) return;
     for (const enh of state.registry.bubbleEnhancers) {
@@ -2069,10 +2268,20 @@
       items.push({
         id: "hanabi",
         name: "花火表情面板",
-        kind: "脚本共存",
+        kind: "油猴脚本",
         status: "已兼容",
-        detail: "支持直接向回复框插入表情，引用正文自动过滤冗余节点",
+        detail: "支持向回复框协同输入，正文引用与编辑还原自动剔除注入节点",
         techHint: "检测到 #hanabi-toggle-btn / #hanabi-emoji-panel",
+      });
+    }
+    if (document.querySelector('[id*="ns-pro"], [class*="ns-pro"], [id*="nodeseek-pro"], [id*="nodeseek-plus"], [data-ns-pro]')) {
+      items.push({
+        id: "ns-pro",
+        name: "NodeSeek Pro / 社区增强脚本",
+        kind: "油猴脚本",
+        status: "已兼容",
+        detail: "工作台隔离容器与原站节点独立渲染，互不抢占样式与事件",
+        techHint: "检测到 ns-pro / nodeseek-pro 特征节点",
       });
     }
     const userCss = Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="/userstyle/"]'));
@@ -2095,14 +2304,50 @@
         detail: "已屏蔽翻译浮层对列表刷新与引用抓取的干扰",
         techHint: "已过滤 <read-frog> 浮层与辅助样式表",
       });
-    } else if (document.querySelector("[wxt-shadow-root-document-styles], [data-wxt-shadow-root]")) {
+    }
+    if (document.querySelector('immersive-translate-root, [class*="immersive-translate"], [data-immersive-translate-walked]')) {
       items.push({
-        id: "browser-ext",
-        name: "页面划词 / 翻译扩展",
+        id: "immersive-translate",
+        name: "沉浸式翻译",
         kind: "浏览扩展",
         status: "已隔离",
-        detail: "已屏蔽扩展悬浮层对正文排版与引用的干扰",
-        techHint: "检测到 Shadow DOM 扩展注入节点",
+        detail: "已排除翻译标签节点，确保回复引用与 Markdown 还原纯净",
+        techHint: "检测到 immersive-translate 节点",
+      });
+    }
+    if (document.querySelector("[wxt-shadow-root-document-styles], [data-wxt-shadow-root], plasmo-csui, [id^='crx-']")) {
+      items.push({
+        id: "browser-ext",
+        name: "Shadow DOM 浏览器扩展",
+        kind: "浏览扩展",
+        status: "已隔离",
+        detail: "已忽略 Shadow DOM 挂载与 DOM 变更，避免重复触发重绘",
+        techHint: "检测到 WXT / Plasmo / Shadow DOM 扩展容器",
+      });
+    }
+    // 万金油自动扫描：识别未知自定义 Web Components（含连字符标签）与 body 外部浮层
+    const unknownCustomTags = new Set();
+    try {
+      for (const el of document.querySelectorAll("body > *")) {
+        if (!el || !el.tagName) continue;
+        const tag = el.tagName.toLowerCase();
+        const id = el.id || "";
+        if (id.startsWith("nsc-") || id.startsWith("nsk-") || id === "fast-nav-button-group") continue;
+        if (tag === "read-frog" || tag === "immersive-translate-root" || tag === "plasmo-csui") continue;
+        if (tag.includes("-") || el.shadowRoot) {
+          unknownCustomTags.add(`<${tag}>`);
+        }
+      }
+    } catch (_) {}
+    if (unknownCustomTags.size > 0) {
+      const tagList = Array.from(unknownCustomTags);
+      items.push({
+        id: "generic-custom-elements",
+        name: `通用外部扩展组件 (${tagList.length})`,
+        kind: "万金油适配",
+        status: "已隔离",
+        detail: `已自动对 ${tagList.slice(0, 4).join("、")}${tagList.length > 4 ? " 等" : ""} 启用 DOM 变更忽略与层级保护`,
+        techHint: tagList.join(", "),
       });
     }
     const extScripts = Array.from(document.querySelectorAll('script[src^="http"]'))
@@ -2120,7 +2365,7 @@
         id: "ext-scripts",
         name: `外部功能脚本 (${hosts.length})`,
         kind: "外部脚本",
-        status: "已观测",
+        status: "已兼容",
         detail: hosts.join(" · "),
         techHint: extScripts.join("\n"),
       });
@@ -2131,8 +2376,11 @@
   function stripThirdPartyArtifacts(rootEl) {
     if (!rootEl) return;
     rootEl.querySelectorAll(
-      '[id^="hanabi-"], [class*="hanabi-"], read-frog, [data-wxt-shadow-root], .nsc-hover-bar, .nsc-copy-code-btn'
+      '[id^="hanabi-"], [class*="hanabi-"], [id^="ns-pro-"], [class*="ns-pro-"], read-frog, immersive-translate-root, [class*="immersive-translate"], [data-immersive-translate-walked], [data-wxt-shadow-root], plasmo-csui, [id^="crx-"], .nsc-hover-bar, .nsc-copy-code-btn'
     ).forEach((n) => n.remove());
+    for (const el of Array.from(rootEl.querySelectorAll("*"))) {
+      if (el.shadowRoot) el.remove();
+    }
   }
 
   const JUMP_WHITELIST = new Set([
@@ -2963,9 +3211,10 @@
       .nsc-nav-item.is-active { background: var(--nsc-accent); color: #fff; font-weight: 600; box-shadow: 0 2px 8px rgba(0,122,255,0.28); }
       .nsc-nav-item.is-active .nsc-nav-badge { background: rgba(255,255,255,0.28) !important; color: #fff !important; }
       .nsc-nav-badge {
-        min-width: 17px; height: 15px; padding: 0 5px; border-radius: 999px;
+        min-width: 17px; height: 15px; padding: 0 5px; border-radius: 5px;
         background: var(--nsc-accent); color: #fff; font-size: 9.5px; font-weight: 700;
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        font-variant-numeric: tabular-nums;
       }
       /* macOS 分区色彩搭配：浏览(访达蓝) / 消息中心(樱花粉) / 版块(清雅靛蓝) / 站务(暖琥珀) */
       .nsc-nav-item.group-browse { color: #007aff; }
@@ -3181,7 +3430,7 @@
       }
       .nsc-topic-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--nsc-muted); gap: 6px; }
       .nsc-badge-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--nsc-accent); flex: 0 0 7px; margin-top: 5px; }
-      .nsc-badge-delta { padding: 1px 5px; border-radius: 999px; background: var(--nsc-accent); color: #fff; font-size: 10px; font-weight: 700; flex: 0 0 auto; }
+      .nsc-badge-delta { padding: 1px 5px; border-radius: 5px; background: var(--nsc-accent); color: #fff; font-size: 10px; font-weight: 700; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
       .nsc-badge-read { padding: 0 5px; border-radius: 4px; border: 1px solid var(--nsc-border); color: var(--nsc-muted); font-size: 10px; flex: 0 0 auto; }
       .nsc-load-more-btn {
         width: 100%; margin: 6px 0; padding: 6px; border-radius: 8px;
@@ -3265,7 +3514,7 @@
       .nsc-chat-title.is-copyable:hover { color: var(--nsc-accent); }
       .nsc-chat-copy-tip {
         display: none; flex: 0 0 auto; font-size: 11px; font-weight: 600;
-        padding: 1px 7px; border-radius: 999px;
+        padding: 1px 6px; border-radius: 5px;
         background: rgba(52, 199, 89, 0.16); color: #16a34a;
       }
       .nsc-chat-copy-tip.is-show { display: inline-flex; align-items: center; }
@@ -3273,29 +3522,48 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0;
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin-left: auto; }
-      .nsc-pill-btn {
-        padding: 4px 8px; border-radius: 7px; border: 1px solid transparent;
-        background: transparent; color: var(--nsc-muted); font-size: 11.5px; font-weight: 500; cursor: pointer;
-        display: inline-flex; align-items: center; gap: 4px; transition: background 0.12s ease, color 0.12s ease;
+      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+      .nsc-chat-action-group {
+        display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
       }
-      .nsc-pill-btn svg { width: 12.5px; height: 12.5px; flex: 0 0 12.5px; }
-      .nsc-pill-btn:hover { background: var(--nsc-hover); color: var(--nsc-text); }
-      .nsc-pill-btn.is-active { background: var(--nsc-accent-soft); color: var(--nsc-accent); font-weight: 600; }
-      .nsc-pill-btn.is-collect.is-active { background: rgba(245, 158, 11, 0.15); color: #d97706; font-weight: 600; }
-      .nsc-pill-btn.is-collect.is-active svg { fill: currentColor; }
+      .nsc-pill-btn {
+        height: 25px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card); color: var(--nsc-text); font-size: 11.5px; font-weight: 500; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 4px;
+        box-shadow: 0 1px 1px rgba(0, 0, 0, 0.03);
+        transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+      }
+      .nsc-pill-btn svg { width: 12.5px; height: 12.5px; flex: 0 0 12.5px; color: var(--nsc-muted); }
+      .nsc-pill-btn:hover { background: var(--nsc-hover); border-color: rgba(128, 128, 128, 0.30); }
+      .nsc-pill-btn:hover svg { color: var(--nsc-text); }
+      .nsc-pill-btn.is-active {
+        background: var(--nsc-accent-soft); border-color: rgba(0, 122, 255, 0.35);
+        color: var(--nsc-accent); font-weight: 600;
+      }
+      .nsc-pill-btn.is-active svg { color: var(--nsc-accent); }
+      .nsc-pill-btn.is-collect.is-active {
+        background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.38);
+        color: #d97706; font-weight: 600;
+      }
+      .nsc-pill-btn.is-collect.is-active svg { color: #d97706; fill: currentColor; }
 
       .nsc-floor-jump-box {
-        display: inline-flex; align-items: center; border: 1px solid var(--nsc-border);
-        border-radius: 7px; background: var(--nsc-hover); padding: 1px 3px 1px 8px; gap: 3px;
-        margin-right: 2px;
+        display: inline-flex; align-items: center; height: 25px; box-sizing: border-box;
+        border: 1px solid var(--nsc-border); border-radius: 6px;
+        background: var(--nsc-bg-card); padding: 0 2px 0 7px; gap: 3px;
+        box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.03);
       }
-      .nsc-floor-jump-input { width: 44px; border: none; background: transparent; color: var(--nsc-text); font-size: 11px; outline: none; }
+      .nsc-floor-jump-box:focus-within { border-color: var(--nsc-accent); }
+      .nsc-floor-jump-input {
+        width: 34px; border: none; background: transparent; color: var(--nsc-text);
+        font-size: 11.5px; outline: none; font-variant-numeric: tabular-nums;
+      }
       .nsc-floor-jump-btn {
-        border: none; background: transparent; color: var(--nsc-accent);
-        font-size: 11px; font-weight: 600; border-radius: 5px; padding: 2px 6px; cursor: pointer;
+        height: 19px; border: none; background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        font-size: 11px; font-weight: 600; border-radius: 4px; padding: 0 7px; cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
       }
-      .nsc-floor-jump-btn:hover { background: var(--nsc-accent-soft); }
+      .nsc-floor-jump-btn:hover { background: var(--nsc-accent); color: #fff; }
 
       .nsc-chat-messages {
         flex: 1; overflow-y: auto; padding: 14px 18px 18px;
@@ -3395,9 +3663,46 @@
         display: inline-flex; align-items: center; gap: 3px;
       }
       .nsc-pin-pill svg { width: 10px; height: 10px; }
-      .nsc-floor-tag { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: var(--nsc-hover); color: var(--nsc-muted); font-weight: 600; cursor: pointer; }
+      .nsc-floor-tag {
+        font-size: 10px; padding: 1px 6px; border-radius: 5px;
+        background: var(--nsc-hover); color: var(--nsc-muted); font-weight: 600; cursor: pointer;
+        transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+      }
       .nsc-floor-tag:hover { color: var(--nsc-accent); }
-      .nsc-floor-tag.is-op-floor { background: rgba(245, 158, 11, 0.12); color: #d97706; }
+      .nsc-floor-tag.is-op-floor { background: rgba(245, 158, 11, 0.14); color: #d97706; }
+
+      /* 智能楼层#颜色适配（8 色 macOS 语义色板 + 楼主琥珀色，楼层标签与 @楼层# 引用同色联动） */
+      [data-floor-color="0"] { --nsc-fc-fg: #007aff; --nsc-fc-bg: rgba(0, 122, 255, 0.12); --nsc-fc-bd: rgba(0, 122, 255, 0.30); }
+      [data-floor-color="1"] { --nsc-fc-fg: #059669; --nsc-fc-bg: rgba(16, 185, 129, 0.13); --nsc-fc-bd: rgba(16, 185, 129, 0.32); }
+      [data-floor-color="2"] { --nsc-fc-fg: #7c3aed; --nsc-fc-bg: rgba(124, 58, 237, 0.12); --nsc-fc-bd: rgba(124, 58, 237, 0.30); }
+      [data-floor-color="3"] { --nsc-fc-fg: #e11d48; --nsc-fc-bg: rgba(225, 29, 72, 0.12); --nsc-fc-bd: rgba(225, 29, 72, 0.30); }
+      [data-floor-color="4"] { --nsc-fc-fg: #0891b2; --nsc-fc-bg: rgba(8, 145, 178, 0.12); --nsc-fc-bd: rgba(8, 145, 178, 0.30); }
+      [data-floor-color="5"] { --nsc-fc-fg: #ea580c; --nsc-fc-bg: rgba(234, 88, 12, 0.12); --nsc-fc-bd: rgba(234, 88, 12, 0.30); }
+      [data-floor-color="6"] { --nsc-fc-fg: #4f46e5; --nsc-fc-bg: rgba(79, 70, 229, 0.12); --nsc-fc-bd: rgba(79, 70, 229, 0.30); }
+      [data-floor-color="7"] { --nsc-fc-fg: #0d9488; --nsc-fc-bg: rgba(13, 148, 136, 0.13); --nsc-fc-bd: rgba(13, 148, 136, 0.32); }
+      [data-floor-color="op"] { --nsc-fc-fg: #d97706; --nsc-fc-bg: rgba(245, 158, 11, 0.14); --nsc-fc-bd: rgba(245, 158, 11, 0.32); }
+      body.dark-layout [data-floor-color="0"] { --nsc-fc-fg: #60a5fa; --nsc-fc-bg: rgba(59, 130, 246, 0.20); --nsc-fc-bd: rgba(96, 165, 250, 0.38); }
+      body.dark-layout [data-floor-color="1"] { --nsc-fc-fg: #34d399; --nsc-fc-bg: rgba(16, 185, 129, 0.20); --nsc-fc-bd: rgba(52, 211, 153, 0.38); }
+      body.dark-layout [data-floor-color="2"] { --nsc-fc-fg: #a78bfa; --nsc-fc-bg: rgba(139, 92, 246, 0.22); --nsc-fc-bd: rgba(167, 139, 250, 0.38); }
+      body.dark-layout [data-floor-color="3"] { --nsc-fc-fg: #fb7185; --nsc-fc-bg: rgba(244, 63, 94, 0.20); --nsc-fc-bd: rgba(251, 113, 133, 0.38); }
+      body.dark-layout [data-floor-color="4"] { --nsc-fc-fg: #22d3ee; --nsc-fc-bg: rgba(6, 182, 212, 0.20); --nsc-fc-bd: rgba(34, 211, 238, 0.38); }
+      body.dark-layout [data-floor-color="5"] { --nsc-fc-fg: #fb923c; --nsc-fc-bg: rgba(249, 115, 22, 0.20); --nsc-fc-bd: rgba(251, 146, 60, 0.38); }
+      body.dark-layout [data-floor-color="6"] { --nsc-fc-fg: #818cf8; --nsc-fc-bg: rgba(99, 102, 241, 0.22); --nsc-fc-bd: rgba(129, 140, 248, 0.38); }
+      body.dark-layout [data-floor-color="7"] { --nsc-fc-fg: #2dd4bf; --nsc-fc-bg: rgba(20, 184, 166, 0.20); --nsc-fc-bd: rgba(45, 212, 191, 0.38); }
+      body.dark-layout [data-floor-color="op"] { --nsc-fc-fg: #fbbf24; --nsc-fc-bg: rgba(245, 158, 11, 0.20); --nsc-fc-bd: rgba(251, 191, 36, 0.38); }
+
+      .nsc-floor-tag[data-floor-color]:not(.is-op-floor) {
+        background: var(--nsc-fc-bg);
+        color: var(--nsc-fc-fg);
+      }
+      .nsc-floor-tag[data-floor-color]:hover,
+      .nsc-floor-tag.is-floor-hover {
+        box-shadow: 0 0 0 1.5px var(--nsc-fc-bd, var(--nsc-accent));
+      }
+      .nsc-msg.is-floor-hover > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+      .nsc-thread-item.is-floor-hover > .nsc-thread-body > .nsc-thread-content {
+        box-shadow: 0 0 0 2px var(--nsc-accent-soft), 0 4px 14px rgba(0, 0, 0, 0.08);
+      }
 
       .nsc-bubble-row { display: inline-flex; align-items: flex-end; gap: 6px; max-width: 100%; position: relative; }
       .nsc-msg.is-right .nsc-bubble-row,
@@ -3429,6 +3734,15 @@
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 10px;
         padding: 14px 18px; box-shadow: none;
+      }
+      .nsc-msg.is-op-card .nsc-bubble.has-img-grid-only,
+      .nsc-msg.is-op-bubble .nsc-bubble.has-img-grid-only,
+      .nsc-bubble.has-img-grid-only {
+        width: fit-content !important; max-width: 100%;
+        padding: 6px !important; border-radius: 12px;
+      }
+      .nsc-msg.is-op-card .nsc-bubble-row:has(> .nsc-bubble.has-img-grid-only) {
+        display: inline-flex; width: fit-content; max-width: 100%;
       }
       .nsc-msg.is-self .nsc-bubble {
         background: linear-gradient(180deg, #1686ff 0%, #007aff 100%);
@@ -3540,7 +3854,7 @@
       }
       .nsc-img-zoom-pill {
         position: absolute; right: 6px; bottom: 6px; z-index: 3;
-        width: 22px; height: 22px; padding: 0; border-radius: 999px;
+        width: 22px; height: 22px; padding: 0; border-radius: 6px;
         border: 1px solid rgba(255, 255, 255, 0.24);
         background: rgba(15, 23, 42, 0.72); color: #ffffff;
         backdrop-filter: blur(6px);
@@ -3558,38 +3872,46 @@
         transform: scale(1.06);
       }
 
-      /* 帖子多图自适应宫格画廊（按图片比例动态适配 1/2/3 列与容器比例，完整缩放不裁切、不变形） */
+      /* 帖子多图自适应宫格画廊（统一圆角缩略图裁切铺满，消除异形长宽留白与直角溢出，点击灯箱看完整原图） */
       .nsc-img-grid {
-        display: grid; grid-template-columns: repeat(3, 1fr);
-        gap: 7px; margin: 6px 0; width: min(100%, 580px);
+        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px; margin: 2px 0; width: min(100%, 540px); box-sizing: border-box;
         --nsc-grid-ar: 4 / 3;
       }
       .nsc-img-grid.cols-1 {
-        grid-template-columns: 1fr;
-        width: min(100%, 580px);
+        grid-template-columns: minmax(0, 1fr);
+        width: min(100%, 540px);
       }
       .nsc-img-grid.cols-2 {
-        grid-template-columns: repeat(2, 1fr);
-        width: min(100%, 560px);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: min(100%, 440px);
       }
       .nsc-img-grid.ratio-wide { --nsc-grid-ar: 16 / 10; }
       .nsc-img-grid.ratio-landscape { --nsc-grid-ar: 4 / 3; }
-      .nsc-img-grid.ratio-square { --nsc-grid-ar: 1 / 1; width: min(100%, 520px); }
-      .nsc-img-grid.cols-2.ratio-square { width: min(100%, 440px); }
-      .nsc-img-grid.ratio-portrait { --nsc-grid-ar: 3 / 4; width: min(100%, 520px); }
-      .nsc-img-grid.cols-2.ratio-portrait { width: min(100%, 440px); }
+      .nsc-img-grid.ratio-square { --nsc-grid-ar: 1 / 1; width: min(100%, 460px); }
+      .nsc-img-grid.cols-2.ratio-square { width: min(100%, 400px); }
+      .nsc-img-grid.ratio-portrait { --nsc-grid-ar: 3 / 4; width: min(100%, 450px); }
+      .nsc-img-grid.cols-2.ratio-portrait { width: min(100%, 380px); }
 
+      .nsc-img-grid > a,
+      .nsc-img-grid > .nsc-img-link-wrap {
+        display: block; width: 100%; height: 100%; margin: 0 !important;
+        border-radius: 9px; overflow: hidden; box-sizing: border-box;
+      }
       .nsc-img-grid img.nsc-zoomable-img {
         width: 100% !important; height: auto !important;
         aspect-ratio: var(--nsc-grid-ar, 4 / 3);
         max-width: none !important; max-height: none !important;
-        object-fit: contain !important; margin: 0 !important; border-radius: 9px;
-        background: rgba(128, 128, 128, 0.06);
+        object-fit: cover !important; object-position: center 22%;
+        margin: 0 !important; border-radius: 9px !important;
+        border: 1px solid var(--nsc-border); box-sizing: border-box;
+        background: var(--nsc-hover); display: block;
         transition: transform 0.15s ease, box-shadow 0.15s ease;
       }
       .nsc-img-grid.ratio-banner img.nsc-zoomable-img {
         aspect-ratio: auto !important;
         max-height: 280px !important;
+        object-fit: contain !important;
       }
       .nsc-img-grid img.nsc-zoomable-img:hover {
         transform: scale(1.015); box-shadow: 0 5px 16px rgba(0,0,0,0.16);
@@ -3600,7 +3922,7 @@
       .nsc-thread-content .nsk-magic-tabs {
         display: flex !important; flex-wrap: wrap !important; align-items: center; gap: 4px;
         width: 100%; box-sizing: border-box;
-        margin: 8px 0; padding: 8px 10px 10px !important;
+        margin: 4px 0; padding: 7px 9px 8px !important;
         border: 1px solid var(--nsc-border) !important; border-radius: 12px !important;
         background: var(--nsc-bg-card) !important; color: var(--nsc-text) !important;
         overflow: hidden;
@@ -3629,9 +3951,21 @@
       .nsc-bubble .nsk-magic-tab-body,
       .nsc-thread-content .nsk-magic-tab-body {
         order: 100 !important; flex: 0 0 100% !important; width: 100% !important;
-        box-sizing: border-box !important; margin: 6px 0 0 !important;
-        padding: 10px 2px 2px !important;
+        box-sizing: border-box !important; margin: 5px 0 0 !important;
+        padding: 6px 0 0 !important;
         border-top: 1px solid var(--nsc-border) !important;
+      }
+      .nsc-bubble .nsk-magic-tab-body > :first-child,
+      .nsc-thread-content .nsk-magic-tab-body > :first-child {
+        margin-top: 0 !important;
+      }
+      .nsc-bubble .nsk-magic-tab-body > :last-child,
+      .nsc-thread-content .nsk-magic-tab-body > :last-child {
+        margin-bottom: 0 !important;
+      }
+      .nsc-bubble .nsk-magic-tab-body > p:empty,
+      .nsc-thread-content .nsk-magic-tab-body > p:empty {
+        display: none !important;
       }
       .nsc-bubble .nsk-magic-tab-body img.nsc-zoomable-img,
       .nsc-thread-content .nsk-magic-tab-body img.nsc-zoomable-img {
@@ -3646,7 +3980,7 @@
 
       .nsc-bubble pre {
         position: relative; max-width: 100%; overflow-x: auto;
-        padding: 12px 12px 10px; border-radius: 9px; background: rgba(0,0,0,0.05);
+        margin: 6px 0; padding: 12px 12px 10px; border-radius: 9px; background: rgba(0,0,0,0.05);
         border: 1px solid var(--nsc-border);
       }
       body.dark-layout .nsc-bubble pre { background: rgba(0,0,0,0.34); }
@@ -3796,11 +4130,56 @@
         max-height: 68px; overflow: hidden; cursor: pointer;
       }
       .nsc-msg.is-op-card .nsc-bubble blockquote,
+      .nsc-bubble blockquote.markdown-alert,
+      .nsc-thread-content blockquote.markdown-alert,
+      .nsc-bubble blockquote:has(.markdown-alert),
+      .nsc-thread-content blockquote:has(.markdown-alert),
       .nsc-bubble blockquote.is-expanded,
       .nsc-thread-content blockquote.is-expanded { max-height: none; overflow: visible; }
-      .nsc-msg.is-op-card .nsc-bubble blockquote { cursor: default; }
+      .nsc-msg.is-op-card .nsc-bubble blockquote,
+      .nsc-bubble blockquote.markdown-alert,
+      .nsc-thread-content blockquote.markdown-alert { cursor: default; }
 
-      /* NodeSeek .post-content Markdown 语法样式（标题/分割线/列表/行内代码） */
+      /* NodeSeek .post-content 完整 Markdown 语法样式（有序/无序列表/任务列表/折叠/警示块/行内元素） */
+      .nsc-bubble details,
+      .nsc-thread-content details,
+      .nsc-u-preview details {
+        margin: 8px 0; padding: 8px 12px; border-radius: 9px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
+      }
+      .nsc-bubble summary,
+      .nsc-thread-content summary,
+      .nsc-u-preview summary {
+        cursor: pointer; font-weight: 600; color: var(--nsc-text); user-select: none;
+      }
+      .nsc-bubble details[open] > summary,
+      .nsc-thread-content details[open] > summary { margin-bottom: 6px; }
+      .nsc-bubble .markdown-alert,
+      .nsc-thread-content .markdown-alert {
+        margin: 8px 0; padding: 8px 12px; border-radius: 8px;
+        border-left: 3px solid var(--nsc-accent); background: var(--nsc-accent-soft);
+        color: var(--nsc-text); font-size: 13px;
+      }
+      .nsc-bubble .markdown-alert.markdown-alert-tip,
+      .nsc-thread-content .markdown-alert.markdown-alert-tip { border-left-color: #16a34a; background: rgba(22, 163, 74, 0.10); }
+      .nsc-bubble .markdown-alert.markdown-alert-warning,
+      .nsc-thread-content .markdown-alert.markdown-alert-warning { border-left-color: #ea580c; background: rgba(234, 88, 12, 0.11); }
+      .nsc-bubble .markdown-alert.markdown-alert-caution,
+      .nsc-thread-content .markdown-alert.markdown-alert-caution { border-left-color: #dc2626; background: rgba(220, 38, 38, 0.10); }
+      .nsc-bubble .markdown-alert.markdown-alert-important,
+      .nsc-thread-content .markdown-alert.markdown-alert-important { border-left-color: #7c3aed; background: rgba(124, 58, 237, 0.10); }
+      .nsc-bubble kbd,
+      .nsc-thread-content kbd {
+        display: inline-block; padding: 1px 5px; font-size: 11px; font-weight: 600;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        border: 1px solid var(--nsc-border); border-bottom-width: 2px;
+        border-radius: 5px; background: var(--nsc-bg-card); color: var(--nsc-text);
+      }
+      .nsc-bubble mark,
+      .nsc-thread-content mark {
+        padding: 0 3px; border-radius: 3px;
+        background: rgba(250, 204, 21, 0.38); color: inherit;
+      }
       .nsc-bubble h1, .nsc-bubble h2, .nsc-bubble h3, .nsc-bubble h4, .nsc-bubble h5, .nsc-bubble h6,
       .nsc-thread-content h1, .nsc-thread-content h2, .nsc-thread-content h3, .nsc-thread-content h4, .nsc-thread-content h5, .nsc-thread-content h6 {
         margin: 10px 0 6px; font-weight: 700; line-height: 1.42;
@@ -3851,11 +4230,28 @@
       .nsc-thread-item.is-self-thread .nsc-thread-content hr {
         border-top-color: rgba(255, 255, 255, 0.28);
       }
-      .nsc-bubble ul, .nsc-bubble ol,
-      .nsc-thread-content ul, .nsc-thread-content ol {
-        margin: 6px 0; padding-left: 20px;
+      .nsc-bubble ul, .nsc-thread-content ul,
+      .nsc-u-preview ul, .nsc-pm-preview-pane ul {
+        margin: 6px 0; padding-left: 22px; list-style: disc outside !important;
       }
-      .nsc-bubble li, .nsc-thread-content li { margin: 2px 0; }
+      .nsc-bubble ol, .nsc-thread-content ol,
+      .nsc-u-preview ol, .nsc-pm-preview-pane ol {
+        margin: 6px 0; padding-left: 22px; list-style: decimal outside !important;
+      }
+      .nsc-bubble ul ul, .nsc-thread-content ul ul { list-style-type: circle !important; }
+      .nsc-bubble ul ul ul, .nsc-thread-content ul ul ul { list-style-type: square !important; }
+      .nsc-bubble li, .nsc-thread-content li,
+      .nsc-u-preview li, .nsc-pm-preview-pane li {
+        display: list-item !important; margin: 3px 0;
+      }
+      .nsc-bubble li:has(> input[type="checkbox"]),
+      .nsc-thread-content li:has(> input[type="checkbox"]) {
+        list-style: none !important; margin-left: -14px;
+      }
+      .nsc-bubble li > input[type="checkbox"],
+      .nsc-thread-content li > input[type="checkbox"] {
+        accent-color: var(--nsc-accent); margin-right: 6px; vertical-align: -1px;
+      }
       .nsc-bubble code:not(pre code),
       .nsc-thread-content code:not(pre code) {
         background: rgba(0, 0, 0, 0.055); color: #c7254e;
@@ -3890,16 +4286,32 @@
         color: #ffffff;
       }
       a.nsc-floor-ref {
-        display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 5px;
-        background: var(--nsc-accent-soft); color: var(--nsc-accent) !important;
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 0 5px; margin: 0 1px; border-radius: 5px;
+        background: var(--nsc-fc-bg, var(--nsc-accent-soft));
+        color: var(--nsc-fc-fg, var(--nsc-accent)) !important;
         font-weight: 600; font-size: 12px; text-decoration: none !important; cursor: pointer;
+        transition: box-shadow 0.14s ease, filter 0.14s ease;
+      }
+      a.nsc-floor-ref .nsc-floor-ref-dot {
+        width: 5px; height: 5px; border-radius: 50%; flex: 0 0 5px;
+        background: var(--nsc-fc-fg, var(--nsc-accent));
       }
       .nsc-msg.is-self a.nsc-floor-ref,
       .nsc-thread-item.is-self-thread a.nsc-floor-ref {
         background: rgba(255, 255, 255, 0.22);
         color: #ffffff !important;
       }
-      a.nsc-floor-ref:hover { text-decoration: underline !important; }
+      .nsc-msg.is-self a.nsc-floor-ref .nsc-floor-ref-dot,
+      .nsc-thread-item.is-self-thread a.nsc-floor-ref .nsc-floor-ref-dot {
+        background: var(--nsc-fc-fg, #ffffff);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72);
+      }
+      a.nsc-floor-ref:hover,
+      a.nsc-floor-ref.is-floor-hover {
+        text-decoration: underline !important;
+        box-shadow: 0 0 0 1.5px var(--nsc-fc-bd, var(--nsc-accent));
+      }
 
       /* TG / macOS 风格：赞/鸡腿/踩/评论有数据时直接显示轻质紧凑徽章 */
       .nsc-reactions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -3953,10 +4365,6 @@
       .nsc-hb-btn.is-active { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
 
       .nsc-msg.has-thread .nsc-msg-main { flex: 1 1 auto; max-width: calc(100% - 54px); }
-      .nsc-thread-toggle {
-        align-self: flex-start; border: none; background: var(--nsc-accent-soft); color: var(--nsc-accent);
-        font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; cursor: pointer; margin-top: 2px;
-      }
       .nsc-thread-wrap {
         margin: 6px auto 2px; padding: 10px 12px; background: var(--nsc-thread-bg);
         border: 1px solid var(--nsc-border); border-radius: 14px;
@@ -4220,7 +4628,7 @@
         padding: 7px 10px; font-size: 13px; line-height: 1.5; background: transparent; color: var(--nsc-text);
         font-family: var(--mac-font);
       }
-      /* 表情面板：48px 大表情，严格单行高度（68px，row-gap 14px 杜绝第二行露头），自适应铺满宽度并下拉滚动 */
+      /* 表情面板：48px 大表情，严格 2 行显示（128px 含 1px 边框与 6px 内边距，row-gap 6px 整行步进 60px + scroll-snap 杜绝半截露头） */
       .nsc-composer-dock .exp-container.cur-sticker-group-null,
       .nsc-composer-dock .exp-container:empty,
       #nsc-np-editor-host .exp-container.cur-sticker-group-null,
@@ -4232,10 +4640,11 @@
         position: absolute !important; bottom: calc(100% + 4px) !important; left: 6px !important; right: 6px !important;
         z-index: 260 !important; box-sizing: border-box !important;
         display: grid !important; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)) !important;
-        column-gap: 6px !important; row-gap: 14px !important; justify-items: center !important; align-items: center !important;
+        column-gap: 6px !important; row-gap: 6px !important; justify-items: center !important; align-items: center !important;
         padding: 6px 8px !important;
-        height: 68px !important; min-height: 68px !important; max-height: 68px !important;
+        height: 128px !important; min-height: 128px !important; max-height: 128px !important;
         overflow-y: auto !important; overflow-x: hidden !important;
+        scroll-snap-type: y mandatory !important; scroll-padding-top: 6px !important;
         background: var(--nsc-bg-card) !important; border: 1px solid var(--nsc-border) !important;
         border-radius: 12px !important; box-shadow: 0 12px 32px rgba(0,0,0,0.18) !important;
         backdrop-filter: blur(20px) !important; animation: none !important; transition: none !important;
@@ -4250,6 +4659,7 @@
         right: var(--nsc-app-pop-right, 12px) !important;
         width: fit-content !important; min-width: 0 !important; max-width: calc(100% - 12px) !important;
         height: auto !important; min-height: 0 !important; max-height: none !important; overflow: visible !important;
+        scroll-snap-type: none !important;
         display: inline-flex !important; align-items: center !important; flex-wrap: nowrap !important;
         gap: 6px !important; padding: 5px 8px !important; border-radius: 12px !important;
       }
@@ -4268,6 +4678,7 @@
       #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > * {
         width: 54px !important; height: 54px !important; box-sizing: border-box !important;
         padding: 3px !important; margin: 0 !important; border-radius: 8px !important; cursor: pointer !important;
+        scroll-snap-align: start !important;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *:hover,
       #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *:hover {
@@ -4432,13 +4843,15 @@
       .nsc-fb-exp-grid {
         box-sizing: border-box;
         display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
-        column-gap: 6px; row-gap: 14px; justify-items: center; align-items: center;
-        padding: 6px 8px; height: 66px; min-height: 66px; max-height: 66px;
+        column-gap: 6px; row-gap: 6px; justify-items: center; align-items: center;
+        padding: 6px 8px; height: 126px; min-height: 126px; max-height: 126px;
         overflow-y: auto; overflow-x: hidden;
+        scroll-snap-type: y mandatory; scroll-padding-top: 6px;
       }
       .nsc-fb-exp-item {
         width: 54px; height: 54px; padding: 3px; border: none; border-radius: 8px; box-sizing: border-box;
         background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center;
+        scroll-snap-align: start;
       }
       .nsc-fb-exp-item:hover { background: var(--nsc-accent-soft); }
       .nsc-fb-exp-item img { width: 48px; height: 48px; object-fit: contain; display: block; }
@@ -4564,7 +4977,7 @@
       .nsc-right-user .user-card .stat-block svg { width: 13px !important; height: 13px !important; color: var(--nsc-muted) !important; flex: 0 0 13px; }
       .nsc-right-user .user-card .notify-count {
         background: linear-gradient(135deg, #ff5e7e, #ff2d55) !important; color: #fff !important;
-        border-radius: 999px !important; padding: 0 6px !important; font-size: 10px !important;
+        border-radius: 5px !important; padding: 0 5px !important; font-size: 10px !important;
         font-weight: 700 !important; line-height: 16px !important; height: 16px !important;
       }
 
@@ -4636,7 +5049,11 @@
         color: var(--nsc-text); background: var(--nsc-bg-card);
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
       }
-      .nsc-right-scroll { flex: 1; overflow-y: auto; padding: 8px 9px 14px; }
+      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 9px 14px; }
+      .nsc-right-scroll:has(> .nsc-rs-wrap),
+      .nsc-right-scroll:has(> .nsc-sm-wrap) {
+        overflow: hidden; display: flex; flex-direction: column; padding: 8px 9px 0;
+      }
 
       .nsc-qq-item {
         display: flex; flex-direction: column; gap: 4px; padding: 7px; border-radius: 10px;
@@ -4757,13 +5174,13 @@
       #nsc-lb-topbar {
         position: fixed; top: 14px; right: 16px; z-index: 10003;
         display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px;
-        border-radius: 999px;
+        border-radius: 9px;
         background: rgba(20, 22, 28, 0.72); border: 1px solid rgba(255, 255, 255, 0.18);
         backdrop-filter: blur(10px);
         box-shadow: 0 6px 22px rgba(0, 0, 0, 0.32);
       }
       .nsc-lightbox-icon-btn {
-        min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px;
+        min-width: 30px; height: 30px; padding: 0 6px; border-radius: 6px;
         border: none; background: transparent; color: rgba(255, 255, 255, 0.90) !important;
         font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
         display: inline-flex; align-items: center; justify-content: center;
@@ -4776,24 +5193,12 @@
       .nsc-lightbox-icon-btn.is-close:hover { background: rgba(255, 59, 48, 0.85); color: #fff !important; }
       .nsc-lb-top-badge {
         position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 10002;
-        padding: 4px 14px; border-radius: 999px;
+        padding: 4px 12px; border-radius: 7px;
         background: rgba(20, 22, 28, 0.72); border: 1px solid rgba(255,255,255,0.18);
         color: #fff; font-size: 12.5px; font-weight: 600; letter-spacing: 0.3px;
         pointer-events: none;
       }
       .nsc-lb-top-badge:empty { display: none; }
-      .nsc-lightbox-bar {
-        flex: 0 0 auto; margin-top: 10px;
-        display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
-      }
-      .nsc-lightbox-btn {
-        padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.22);
-        background: rgba(255,255,255,0.12); color: #fff !important; font-size: 12px;
-        text-decoration: none !important; cursor: pointer;
-      }
-      .nsc-lightbox-btn:hover { background: rgba(255,255,255,0.22); }
-      .nsc-lightbox-btn.is-active { background: var(--nsc-accent); border-color: var(--nsc-accent); }
-      .nsc-lightbox-count { font-size: 12px; color: rgba(255,255,255,0.78); font-weight: 600; padding: 0 4px; }
 
       #nsc-profile-backdrop {
         position: fixed; inset: 0; z-index: 9000;
@@ -5091,7 +5496,7 @@
         flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px;
       }
       .nsc-sd-rank-avatar {
-        width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: 0 0 24px;
+        width: 24px; height: 24px; border-radius: 7px; object-fit: cover; flex: 0 0 24px;
         background: var(--nsc-hover);
       }
       .nsc-hub-head {
@@ -5114,8 +5519,9 @@
       .nsc-hub-tab:hover { background: var(--nsc-hover); color: var(--nsc-text); }
       .nsc-hub-tab.is-active { background: var(--nsc-accent); color: #fff; box-shadow: 0 2px 6px rgba(0, 122, 255, 0.25); }
       .nsc-hub-tab-cnt {
-        font-size: 10px; padding: 0 5px; border-radius: 999px;
+        font-size: 10px; padding: 0 5px; border-radius: 5px;
         background: rgba(255, 59, 48, 0.16); color: #ff3b30; font-weight: 700;
+        font-variant-numeric: tabular-nums;
       }
       .nsc-hub-tab.is-active .nsc-hub-tab-cnt { background: rgba(255,255,255,0.28); color: #fff; }
       .nsc-hub-subbar {
@@ -5147,10 +5553,13 @@
       .nsc-hub-row-title { font-size: 13px; font-weight: 600; color: var(--nsc-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .nsc-hub-row-sub { font-size: 11.5px; color: var(--nsc-muted); margin-top: 3px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .nsc-hub-delta {
-        font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; flex: 0 0 auto;
+        font-size: 12.5px; font-weight: 700; padding: 0 2px; border-radius: 0; flex: 0 0 auto;
+        font-variant-numeric: tabular-nums; background: transparent;
       }
-      .nsc-hub-delta.pos { background: rgba(52, 199, 89, 0.15); color: #16a34a; }
-      .nsc-hub-delta.neg { background: rgba(255, 59, 48, 0.14); color: #ff3b30; }
+      .nsc-hub-delta.pos { color: #16a34a; }
+      .nsc-hub-delta.neg { color: #ff3b30; }
+      body.dark-layout .nsc-hub-delta.pos { color: #34d399; }
+      body.dark-layout .nsc-hub-delta.neg { color: #f87171; }
       .nsc-hub-kpi-grid {
         display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px;
       }
@@ -5488,7 +5897,7 @@
       .nsc-vote-title { font-size: 13.5px; font-weight: 700; line-height: 1.42; color: var(--nsc-text); }
       .nsc-vote-badges { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
       .nsc-vote-badge {
-        font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+        font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
         background: var(--nsc-hover); color: var(--nsc-muted); border: 1px solid var(--nsc-border);
       }
       .nsc-vote-id { font-size: 10.5px; color: var(--nsc-muted); font-weight: 500; }
@@ -5553,21 +5962,33 @@
       }
       .nsc-vote-confirm-btns { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 
-      /* 工作台独立 macOS 双栏基座面板与可拖动悬浮球 */
+      /* 工作台独立 macOS 双栏面板与可拖动悬浮球 */
       #nsc-base-orb {
         position: fixed; z-index: 9380; width: 40px; height: 40px; border-radius: 50%;
         border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-accent);
         backdrop-filter: blur(14px) saturate(160%);
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-        display: none; align-items: center; justify-content: center;
+        display: none; align-items: center; justify-content: center; padding: 0; overflow: hidden;
         cursor: grab; user-select: none; touch-action: none;
-        opacity: 0.84; transition: opacity 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+        opacity: 0.88; transition: opacity 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
       }
       body.nsc-app-active #nsc-base-orb.is-visible { display: flex; }
       #nsc-base-orb:hover { opacity: 1; transform: scale(1.06); box-shadow: 0 10px 26px rgba(0, 122, 255, 0.24); }
       #nsc-base-orb:active { cursor: grabbing; transform: scale(0.98); }
       #nsc-base-orb svg { width: 18px; height: 18px; pointer-events: none; }
+      #nsc-base-orb.has-custom-avatar { border: 2px solid var(--nsc-bg-card); }
+      #nsc-base-orb .nsc-orb-avatar {
+        width: 100%; height: 100%; object-fit: cover; border-radius: 50%;
+        display: block; pointer-events: none;
+      }
+      .nsc-orb-preview-box {
+        width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); display: inline-flex; align-items: center; justify-content: center;
+        overflow: hidden; flex: 0 0 34px;
+      }
+      .nsc-orb-preview-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .nsc-orb-preview-box svg { width: 16px; height: 16px; color: var(--nsc-accent); }
 
       #nsc-base-backdrop {
         position: fixed; inset: 0; z-index: 9440;
@@ -5748,7 +6169,7 @@
       .nsc-ana-table tbody tr:last-child td { border-bottom: none; }
       .nsc-ana-table tbody tr:hover td { background: var(--nsc-hover); }
       .nsc-ana-badge {
-        display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+        display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px;
         font-size: 11px; font-weight: 600;
       }
       .nsc-ana-badge.in { background: rgba(52, 199, 89, 0.14); color: #16a34a; }
@@ -5943,114 +6364,6 @@
         color: var(--nsc-accent); font-size: 11px; font-weight: 600; cursor: pointer;
       }
       .nsc-ruling-post-btn:hover { background: var(--nsc-accent-soft); }
-
-      /* 补货监控标签、Seek.li 邮件详情弹窗与 Agent 对话弹窗样式 */
-      .nsc-mon-chip {
-        display: inline-flex; align-items: center; gap: 5px;
-        padding: 3px 9px; border-radius: 8px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover); color: var(--nsc-text);
-        font-size: 11.5px; font-weight: 500; cursor: pointer; user-select: none;
-        transition: all 0.12s ease;
-      }
-      .nsc-mon-chip input[type="checkbox"] {
-        accent-color: var(--nsc-accent); margin: 0; cursor: pointer;
-      }
-      .nsc-mon-chip:hover {
-        border-color: var(--nsc-accent); background: var(--nsc-accent-soft);
-      }
-      .nsc-mon-chip.is-watched {
-        background: var(--nsc-accent-soft); border-color: var(--nsc-accent);
-        color: var(--nsc-accent); font-weight: 600;
-      }
-
-      .nsc-otp-pill {
-        display: inline-flex; align-items: center; gap: 5px;
-        padding: 3px 10px; border-radius: 999px;
-        background: rgba(52, 199, 89, 0.14); color: #16a34a;
-        border: 1px solid rgba(52, 199, 89, 0.35);
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 12px; font-weight: 700; letter-spacing: 0.4px;
-        cursor: pointer; transition: all 0.12s ease;
-      }
-      .nsc-otp-pill:hover {
-        background: rgba(52, 199, 89, 0.22); border-color: rgba(52, 199, 89, 0.55);
-      }
-      body.nsc-app-active.dark-layout .nsc-otp-pill {
-        color: #4ade80; background: rgba(48, 209, 88, 0.18); border-color: rgba(48, 209, 88, 0.38);
-      }
-
-      #nsc-mail-detail-backdrop,
-      #nsc-agent-backdrop {
-        position: fixed; inset: 0; z-index: 9460;
-        background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px);
-        display: none; align-items: center; justify-content: center; padding: 16px;
-      }
-      #nsc-mail-detail-backdrop.is-open,
-      #nsc-agent-backdrop.is-open { display: flex; }
-      .nsc-mail-detail-modal,
-      .nsc-agent-modal {
-        width: min(680px, 94vw); max-height: min(82vh, 720px);
-        background: var(--nsc-bg-list); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border); border-radius: 16px;
-        box-shadow: var(--nsc-shadow); font-family: var(--mac-font);
-        display: flex; flex-direction: column; overflow: hidden;
-      }
-      .nsc-mail-detail-head,
-      .nsc-agent-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 10px;
-        padding: 12px 16px; background: var(--nsc-bg-nav); border-bottom: 1px solid var(--nsc-border);
-        flex: 0 0 auto;
-      }
-      .nsc-mail-detail-body {
-        flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px;
-        background: var(--nsc-bg-card); font-size: 13px; line-height: 1.6;
-        color: var(--nsc-text); word-break: break-word;
-      }
-      .nsc-mail-detail-foot,
-      .nsc-agent-foot {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 10px 14px; background: var(--nsc-bg-nav); border-top: 1px solid var(--nsc-border);
-        flex: 0 0 auto;
-      }
-
-      .nsc-agent-dot {
-        width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 8px;
-        background: var(--nsc-muted);
-      }
-      .nsc-agent-dot.online {
-        background: #34c759; box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.22);
-      }
-      .nsc-agent-dot.busy {
-        background: #ff9500; box-shadow: 0 0 0 2px rgba(255, 149, 0, 0.22);
-      }
-      .nsc-agent-dot.offline {
-        background: #8e8e93; opacity: 0.7;
-      }
-
-      .nsc-agent-chat-list {
-        flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px;
-        background: var(--nsc-bg-chat);
-        display: flex; flex-direction: column; gap: 8px;
-      }
-      .nsc-agent-msg {
-        max-width: 84%; align-self: flex-start;
-        padding: 8px 12px; border-radius: 12px 12px 12px 4px;
-        background: var(--nsc-bubble-other); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border);
-        font-size: 12.5px; line-height: 1.5; word-break: break-word;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-      }
-      .nsc-agent-msg.is-self,
-      .nsc-agent-msg.is-user {
-        align-self: flex-end;
-        background: var(--nsc-bubble-self); color: var(--nsc-bubble-self-text);
-        border-color: transparent; border-radius: 12px 12px 4px 12px;
-      }
-      .nsc-agent-msg.is-system {
-        align-self: center; max-width: 92%;
-        background: var(--nsc-hover); color: var(--nsc-muted);
-        border-radius: 999px; padding: 4px 12px; font-size: 11.5px; box-shadow: none;
-      }
     `;
     document.head.appendChild(style);
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
@@ -7399,13 +7712,13 @@
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
         </div>
         <div class="nsc-right-modebar">
-          <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
-            <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">监控</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">卡网</button>
-          </div>
+        <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
+          <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
+          <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">监控</button>
+          <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
+          <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">书签</button>
         </div>
+      </div>
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
         <div class="nsc-right-scroll" id="nsc-right-scroll"></div>
       </aside>
@@ -8203,6 +8516,7 @@
       });
       syncRightPanelModeUi();
     }
+    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
 
     const chatTitleEl = shell.querySelector("#nsc-chat-title");
     const chatCopyTip = shell.querySelector("#nsc-chat-copy-tip");
@@ -8257,6 +8571,31 @@
         tryAutoLoadPrevPage();
       }
     }, { passive: true });
+
+    let _hoveredFloorId = "";
+    const clearFloorRefHover = () => {
+      if (!_hoveredFloorId) return;
+      msgsEl.querySelectorAll(".is-floor-hover").forEach((el) => el.classList.remove("is-floor-hover"));
+      _hoveredFloorId = "";
+    };
+    msgsEl.addEventListener("mouseover", (e) => {
+      const ref = e.target && e.target.closest ? e.target.closest("a.nsc-floor-ref[data-floor-target]") : null;
+      const tag = !ref && e.target && e.target.closest ? e.target.closest(".nsc-floor-tag[data-floor-tag]") : null;
+      const fid = ref ? ref.dataset.floorTarget : (tag ? tag.dataset.floorTag : "");
+      if (!fid) {
+        clearFloorRefHover();
+        return;
+      }
+      if (fid === _hoveredFloorId) return;
+      clearFloorRefHover();
+      _hoveredFloorId = fid;
+      const floorNode = document.getElementById(`nsc-floor-${fid}`);
+      if (floorNode) floorNode.classList.add("is-floor-hover");
+      msgsEl.querySelectorAll(`.nsc-floor-tag[data-floor-tag="${CSS.escape(fid)}"], a.nsc-floor-ref[data-floor-target="${CSS.escape(fid)}"]`).forEach((el) => {
+        el.classList.add("is-floor-hover");
+      });
+    });
+    msgsEl.addEventListener("mouseleave", clearFloorRefHover);
 
     shell.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
       b.addEventListener("click", () => applyThemeMode(b.dataset.theme));
@@ -9187,14 +9526,56 @@
     });
   }
 
+  function syncPluginAvailabilityToUi() {
+    const rightServicesOn =
+      (typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js")) &&
+      (typeof window.nscRenderRestockMonitor === "function" || typeof window.nscRenderSeekMailPanel === "function");
+
+    const qbAgent = document.getElementById("nsc-qb-agent");
+    const qbBar = document.getElementById("nsc-right-quickbar");
+    if (qbAgent) qbAgent.style.display = rightServicesOn ? "" : "none";
+    if (qbBar) qbBar.style.gridTemplateColumns = rightServicesOn ? "1.15fr 1fr 1fr 1fr" : "1.15fr 1fr 1fr";
+
+    const modeSwitch = document.getElementById("nsc-right-mode-switch");
+    if (modeSwitch) {
+      modeSwitch.querySelectorAll('[data-rmode="restock"], [data-rmode="mail"]').forEach((btn) => {
+        btn.style.display = rightServicesOn ? "" : "none";
+      });
+      if (!rightServicesOn && (state.rightPanelMode === "restock" || state.rightPanelMode === "mail")) {
+        state.rightPanelMode = "social";
+        try { localStorage.setItem(LS.RIGHT_PANEL_MODE, "social"); } catch (_) {}
+      }
+      modeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.rmode === (state.rightPanelMode || "social"));
+      });
+    }
+    const tabsEl = document.getElementById("nsc-right-tabs");
+    if (tabsEl) {
+      tabsEl.style.display = (state.rightPanelMode || "social") === "social" ? "" : "none";
+    }
+    if (typeof renderRightBody === "function" && document.getElementById("nsc-right-scroll")) {
+      renderRightBody();
+    }
+  }
+
   function ensureNativeToolbarEnhanced(editor) {
     if (!editor) return;
     const header = editor.querySelector(".tab-select.window_header");
-    if (header && editor.closest("#nsc-composer-dock") && !header.querySelector(".nsc-composer-ctrl-wrap")) {
-      const ctrlWrap = createComposerCtrlWrap();
+    const expr = editor.querySelector("#editor-body > .expression, .expression");
+    if (header && expr && !header.contains(expr)) {
       const firstTopBtn = header.querySelector(".editor-top-button");
-      if (firstTopBtn) header.insertBefore(ctrlWrap, firstTopBtn);
-      else header.appendChild(ctrlWrap);
+      if (firstTopBtn) header.insertBefore(expr, firstTopBtn);
+      else header.appendChild(expr);
+    }
+    if (header && editor.closest("#nsc-composer-dock")) {
+      let ctrlWrap = header.querySelector(".nsc-composer-ctrl-wrap");
+      if (!ctrlWrap) ctrlWrap = createComposerCtrlWrap();
+      const firstTopBtn = header.querySelector(".editor-top-button");
+      const needMove = !header.contains(ctrlWrap) || (expr && ctrlWrap.compareDocumentPosition(expr) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (needMove) {
+        if (firstTopBtn) header.insertBefore(ctrlWrap, firstTopBtn);
+        else header.appendChild(ctrlWrap);
+      }
       applyComposerPrefsToDom();
     }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
@@ -9428,14 +9809,6 @@
       tbObs.observe(editor, { childList: true, subtree: true });
     }
 
-    const header = editor.querySelector(".tab-select.window_header");
-    const expr = editor.querySelector("#editor-body > .expression, .expression");
-    if (header && expr && !header.contains(expr)) {
-      const firstTopBtn = header.querySelector(".editor-top-button");
-      if (firstTopBtn) header.insertBefore(expr, firstTopBtn);
-      else header.appendChild(expr);
-    }
-
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer) {
       const appObs = new MutationObserver(() => {
@@ -9632,6 +10005,18 @@
       const titles = Array.from(tabBox.querySelectorAll(":scope > .nsk-magic-tab-title"));
       const bodies = Array.from(tabBox.querySelectorAll(":scope > .nsk-magic-tab-body"));
       if (titles.length === 0 || bodies.length === 0) continue;
+
+      for (const b of bodies) {
+        const isEmptyFiller = (node) => {
+          if (!node) return false;
+          if (node.nodeType === 3) return !(node.nodeValue || "").trim();
+          if (node.nodeType !== 1) return false;
+          const tag = node.tagName;
+          return tag === "BR" || (tag === "P" && !(node.textContent || "").trim() && !node.querySelector("img, video, iframe, pre, table, svg"));
+        };
+        while (b.firstChild && isEmptyFiller(b.firstChild)) b.firstChild.remove();
+        while (b.lastChild && isEmptyFiller(b.lastChild)) b.lastChild.remove();
+      }
 
       let activeIdx = titles.findIndex((t) => t.classList.contains("active") || t.classList.contains("is-active"));
       if (activeIdx < 0) activeIdx = 0;
@@ -9850,6 +10235,20 @@
       }
     }
     flushRun();
+
+    const meaningfulChildren = Array.from(containerEl.childNodes).filter((n) => {
+      if (n.nodeType === 3) return Boolean((n.nodeValue || "").trim());
+      if (n.nodeType === 1) {
+        if (n.tagName === "BR") return false;
+        if (n.tagName === "P" && !(n.textContent || "").trim() && !n.querySelector("img, video, iframe, table, pre")) return false;
+        return true;
+      }
+      return false;
+    });
+    const onlyGrids =
+      meaningfulChildren.length > 0 &&
+      meaningfulChildren.every((n) => n.nodeType === 1 && n.classList && n.classList.contains("nsc-img-grid"));
+    containerEl.classList.toggle("has-img-grid-only", onlyGrids);
   }
 
   function ansi256ToCssColor(n) {
@@ -10944,8 +11343,9 @@
     } else {
       syncThemeButtons();
     }
-    applyPaneSkinsToDom();
+    if (typeof applyPaneSkinsToDom === "function") applyPaneSkinsToDom();
     applyChatPrefsToDom();
+    if (typeof state._syncOrbAppearance === "function") state._syncOrbAppearance();
     if (typeof renderRightTabs === "function") renderRightTabs();
     syncUserCardNotifyBadge();
 
@@ -12416,43 +12816,30 @@
       return;
     }
 
+    if (state.sortMode !== "reply" && state.sortMode !== "post") {
+      state.sortMode = "reply";
+      localStorage.setItem(LS.SORT, "reply");
+    }
     const seg = document.createElement("div");
     seg.className = "nsc-ns-switch";
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "排序方式");
-    seg.title = "点击切换：新评论 / 新帖子 / 版规";
+    seg.title = "点击切换：新评论 / 新帖子";
     [
       { id: "reply", label: "新评论" },
       { id: "post", label: "新帖子" },
-      { id: "rules", label: "版规" },
     ].forEach((opt) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
       b.textContent = opt.label;
-      b.title = opt.id === "rules" ? "查看已收藏的版规帖" : "点击切换排序：新评论 / 新帖子";
+      b.title = "点击切换排序：新评论 / 新帖子";
       b.addEventListener("click", () => {
-        if (opt.id === "rules") {
-          state.sortMode = "rules";
-          localStorage.setItem(LS.SORT, "rules");
-          state.readFilterMode = "all";
-          renderListToolbar();
-          renderTopicList();
-          return;
-        }
-        const prevMode = state.sortMode;
-        const nextMode = prevMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
+        const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
         state.sortMode = nextMode;
         localStorage.setItem(LS.SORT, nextMode);
         state.readFilterMode = "all";
         renderListToolbar();
-        if (state.activeChannel === "award" && prevMode === "rules") {
-          const chData = state.channelData[state.activeChannel];
-          if (chData && Array.isArray(chData.items) && chData.items.length > 0) {
-            renderTopicList();
-            return;
-          }
-        }
         fetchChannelData(state.activeChannel, 1, true, false);
       });
       seg.appendChild(b);
@@ -12628,7 +13015,7 @@
   }
 
   function tryAutoLoadNextTopicPage() {
-    if (state.readFilterMode === "read" || state.sortMode === "rules") return;
+    if (state.readFilterMode === "read") return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -12988,7 +13375,6 @@
     let page = 1;
     const isHistoryChannel = state.activeChannel === "history";
     const isBoardReadView = !isHistoryChannel && state.readFilterMode === "read";
-    const isRulesView = !isHistoryChannel && !isBoardReadView && state.sortMode === "rules";
 
     if (isHistoryChannel) {
       items = Object.values(state.readMap).sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -13011,17 +13397,6 @@
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    } else if (isRulesView) {
-      const curCh = CHANNELS.find((c) => c.id === state.activeChannel);
-      const rawRules = Array.isArray(state.rulePosts) ? [...state.rulePosts] : [];
-      if (curCh && curCh.id !== "home" && curCh.id !== "award") {
-        rawRules.sort((a, b) => {
-          const ma = a.category === curCh.name ? 0 : 1;
-          const mb = b.category === curCh.name ? 0 : 1;
-          return ma - mb || (b.addedAt || 0) - (a.addedAt || 0);
-        });
-      }
-      items = rawRules;
     } else {
       const data = state.channelData[state.activeChannel];
       if (!data) {
@@ -13069,7 +13444,7 @@
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
-    if (state.readFilterMode === "unread" && !isHistoryChannel && !isRulesView) {
+    if (state.readFilterMode === "unread" && !isHistoryChannel) {
       items.sort((a, b) => {
         const ra = getReadStatus(a.postId, a.replies).status === "read" ? 1 : 0;
         const rb = getReadStatus(b.postId, b.replies).status === "read" ? 1 : 0;
@@ -13085,38 +13460,27 @@
           ? "暂无已读足迹，点击打开任意帖子后会记录在这里"
           : isBoardReadView
             ? "当前版块暂无已读记录，点击「已读」或打开任意帖子后可在此回溯"
-            : isRulesView
-              ? (!Array.isArray(state.rulePosts) || state.rulePosts.length === 0
-                ? "暂无已收藏的版规帖 · 可在阅读区顶部点「版规」或在基座设置添加帖子链接"
-                : "暂无匹配的版规帖")
-              : "暂无匹配帖子"
+            : "暂无匹配帖子"
       }</div>`;
       return;
     }
 
     scrollEl.innerHTML = "";
     items.forEach((it) => {
-      const rs = (isHistoryChannel || isBoardReadView || isRulesView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
+      const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
       const row = document.createElement("div");
       row.dataset.postId = it.postId;
       row.className =
         "nsc-topic-item" +
-        (rs.status === "read" && !isHistoryChannel && !isBoardReadView && !isRulesView ? " is-read" : "") +
+        (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
         (state.currentPostId === it.postId ? " is-selected" : "");
 
       const avatarHtml = it.avatar
         ? `<img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />`
         : `<div class="nsc-topic-avatar-fb">${(it.author || "S").slice(0, 1).toUpperCase()}</div>`;
 
-      const isRule = typeof isRulePost === "function" && isRulePost(it.postId);
-      const ruleTagHtml = !isRulesView && isRule
-        ? `<span class="nsc-sn-kw-post" style="font-size:10px;padding:0 4px;line-height:1.4;flex:0 0 auto;" title="已收藏的版规帖">版规</span>`
-        : "";
-
       let badgeHtml = "";
-      if (isRulesView) {
-        badgeHtml = `<span class="nsc-sn-kw-post" style="font-size:10px;padding:1px 5px;flex:0 0 auto;">版规</span><button type="button" class="nsc-rule-del-btn" title="取消收藏版规" style="border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;border-radius:4px;flex:0 0 auto;opacity:0.45;">×</button>`;
-      } else if (isHistoryChannel || isBoardReadView) {
+      if (isHistoryChannel || isBoardReadView) {
         badgeHtml = `<span class="nsc-badge-read">${formatRelativeFromMs(it.ts)}</span>`;
       } else if (rs.status === "unread") {
         badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
@@ -13126,16 +13490,14 @@
         badgeHtml = `<span class="nsc-badge-read">已读</span>`;
       }
 
-      const rightMetaText = isRulesView
-        ? (it.replies ? `回复 ${it.replies}${it.timeText ? " · " + it.timeText : ""}` : `#${it.postId}${it.addedAt ? " · " + formatRelativeFromMs(it.addedAt) : ""}`)
-        : `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+      const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
 
       row.innerHTML = `
         ${avatarHtml}
         <div class="nsc-topic-body">
           <div class="nsc-topic-top">
             <div class="nsc-topic-title"></div>
-            ${ruleTagHtml}${badgeHtml}
+            ${badgeHtml}
           </div>
           <div class="nsc-topic-meta">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -13147,23 +13509,11 @@
       row.querySelector(".nsc-topic-meta span:first-child").textContent =
         `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
 
-      if (isRulesView) {
-        const delBtn = row.querySelector(".nsc-rule-del-btn");
-        if (delBtn) {
-          row.addEventListener("mouseenter", () => { delBtn.style.opacity = "1"; });
-          row.addEventListener("mouseleave", () => { delBtn.style.opacity = "0.45"; });
-          delBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (typeof toggleRulePost === "function") toggleRulePost(it);
-          });
-        }
-      }
-
       row.addEventListener("click", () => openPostInChat(it));
       scrollEl.appendChild(row);
     });
 
-    if (!isHistoryChannel && !isBoardReadView && !isRulesView) {
+    if (!isHistoryChannel && !isBoardReadView) {
       const chData = state.channelData[state.activeChannel];
       const wf = document.createElement("div");
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
@@ -13237,6 +13587,7 @@
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
     const roots = buildThreadedComments(room.flatComments);
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
     const pagerEl = msgsEl.querySelector(".nsc-chat-pager");
     const insertBeforeEl = pagerEl || msgsEl.querySelector("#nsc-waterfall-status") || null;
@@ -13781,7 +14132,9 @@
           const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`);
           if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
           mergePostPageComments(room, doc, expectedPage);
-          foundDuringLoad = room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+          foundDuringLoad =
+            (targetId === "0" && Boolean(room.opObj)) ||
+            room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
         } catch (_) {}
       }
 
@@ -13843,16 +14196,140 @@
     target.classList.add("nsc-flash");
   }
 
-  function linkifyFloorReferences(containerEl) {
+  function collectFloorRefsFromHtml(html) {
+    const refs = [];
+    if (!html) return refs;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    for (const a of tpl.content.querySelectorAll('a[href*="#"]')) {
+      const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
+      if (m) refs.push(m[1]);
+    }
+    const text = tpl.content.textContent || "";
+    const re = /(?:^|[^\d#])(\d{1,4})#|#(\d{1,4})(?!\d)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const num = m[1] || m[2];
+      if (num) refs.push(num);
+    }
+    return refs;
+  }
+
+  function computeRoomFloorColorMap(room, roots) {
+    const map = new Map();
+    map.set("0", "op");
+    if (!room) return map;
+
+    const refTargets = new Set();
+    const scanObj = (o) => {
+      if (!o) return;
+      if (o.replyToFloor && o.replyToFloor !== "0") refTargets.add(String(o.replyToFloor));
+      for (const r of collectFloorRefsFromHtml(o.bodyHtml)) {
+        if (r !== String(o.floorId)) refTargets.add(String(r));
+      }
+    };
+    if (room.opObj) scanObj(room.opObj);
+    for (const c of room.flatComments || []) scanObj(c);
+
+    let globalCursor = 0;
+    for (const root of roots || []) {
+      const children = Array.isArray(root.children) ? root.children : [];
+      const rootId = String(root.floorId || "");
+      const hasThread = children.length > 0;
+      const participants = [];
+      const seenP = new Set();
+      const pushP = (fid) => {
+        const s = String(fid || "");
+        if (!s || s === "0" || seenP.has(s)) return;
+        seenP.add(s);
+        participants.push(s);
+      };
+
+      if (hasThread || refTargets.has(rootId)) pushP(rootId);
+      if (root.replyToFloor && root.replyToFloor !== "0") pushP(root.replyToFloor);
+      for (const r of collectFloorRefsFromHtml(root.bodyHtml)) {
+        if (r !== rootId) pushP(r);
+      }
+      for (const ch of children) {
+        const chId = String(ch.floorId || "");
+        pushP(chId);
+        if (ch.replyToFloor && ch.replyToFloor !== "0") pushP(ch.replyToFloor);
+        for (const r of collectFloorRefsFromHtml(ch.bodyHtml)) {
+          if (r !== chId) pushP(r);
+        }
+      }
+
+      if (participants.length === 0) continue;
+      let threadSlot = globalCursor % 8;
+      globalCursor = (globalCursor + 3) % 8;
+      const usedInThread = new Set();
+      for (const fid of participants) {
+        if (map.has(fid)) {
+          usedInThread.add(map.get(fid));
+        }
+      }
+      for (const fid of participants) {
+        if (map.has(fid)) continue;
+        let guard = 0;
+        while (usedInThread.has(threadSlot) && guard < 8) {
+          threadSlot = (threadSlot + 1) % 8;
+          guard++;
+        }
+        map.set(fid, threadSlot);
+        usedInThread.add(threadSlot);
+        threadSlot = (threadSlot + 1) % 8;
+      }
+    }
+
+    for (const r of refTargets) {
+      if (!map.has(r) && r !== "0") {
+        map.set(r, Number(r) % 8);
+      }
+    }
+    return map;
+  }
+
+  function getFloorColorSlot(floorNumStr, floorColorMap = null) {
+    const num = String(floorNumStr || "").replace(/[^\d]/g, "");
+    if (!num) return "";
+    if (num === "0") return "op";
+    const map = floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
+    if (map && map.has(num)) return String(map.get(num));
+    return String(Number(num) % 8);
+  }
+
+  function applyFloorRefMeta(linkEl, num, floorColorMap) {
+    if (!linkEl || !num) return;
+    linkEl.classList.add("nsc-floor-ref");
+    linkEl.dataset.floorTarget = String(num);
+    const slot = getFloorColorSlot(num, floorColorMap);
+    if (slot) linkEl.dataset.floorColor = slot;
+    if (!linkEl.querySelector(".nsc-floor-ref-dot")) {
+      const dot = document.createElement("span");
+      dot.className = "nsc-floor-ref-dot";
+      dot.setAttribute("aria-hidden", "true");
+      linkEl.insertBefore(dot, linkEl.firstChild);
+    }
+    const tagEl = document.querySelector(`#nsc-chat-messages .nsc-floor-tag[data-floor-tag="${CSS.escape(String(num))}"]`);
+    if (tagEl && !tagEl.dataset.floorColor && slot) {
+      tagEl.dataset.floorColor = slot;
+    }
+  }
+
+  function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
+    const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
     for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
       const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
       if (m) {
-        a.classList.add("nsc-floor-ref");
-        a.addEventListener("click", (e) => {
-          e.preventDefault();
-          jumpToFloor(m[1]);
-        });
+        applyFloorRefMeta(a, m[1], floorColorMap);
+        if (a.dataset.nscFloorBound !== "1") {
+          a.dataset.nscFloorBound = "1";
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            jumpToFloor(m[1]);
+          });
+        }
       }
     }
     const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
@@ -13880,10 +14357,11 @@
         const start = m.index + prefix.length;
         if (start > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, start)));
         const link = document.createElement("a");
-        link.className = "nsc-floor-ref";
         link.href = `#${num}`;
         link.textContent = token;
         link.title = `点击直达 ${num} 楼`;
+        applyFloorRefMeta(link, num, floorColorMap);
+        link.dataset.nscFloorBound = "1";
         link.addEventListener("click", (e) => {
           e.preventDefault();
           jumpToFloor(num);
@@ -13959,14 +14437,22 @@
 
     const jumpBox = document.createElement("div");
     jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="楼层#" title="输入楼层号回车直达（如 4）" /><button type="button" class="nsc-floor-jump-btn">直达</button>`;
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层号直达（留空默认直达 0 楼主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达指定楼层（留空默认直达主楼）">直达</button>`;
     const jInput = jumpBox.querySelector("input");
     const jBtn = jumpBox.querySelector("button");
-    jBtn.addEventListener("click", () => jumpToFloor(jInput.value));
+    const runJump = () => {
+      const raw = jInput.value.trim();
+      jumpToFloor(raw === "" ? "0" : raw);
+    };
+    jBtn.addEventListener("click", runJump);
     jInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") jumpToFloor(jInput.value);
+      if (e.key === "Enter") runJump();
     });
     actionsEl.appendChild(jumpBox);
+
+    const actionGroup = document.createElement("div");
+    actionGroup.className = "nsc-chat-action-group";
+    actionsEl.appendChild(actionGroup);
 
     const addBtn = (text, active, onClick, iconHtml = "") => {
       const b = document.createElement("button");
@@ -13974,7 +14460,7 @@
       b.className = "nsc-pill-btn" + (active ? " is-active" : "");
       b.innerHTML = `${iconHtml}<span>${text}</span>`;
       b.addEventListener("click", () => onClick(b));
-      actionsEl.appendChild(b);
+      actionGroup.appendChild(b);
       return b;
     };
 
@@ -14032,32 +14518,7 @@
     colBtn.innerHTML = `${ICONS.bookmark}<span>${isCollected ? "已收藏" : "收藏"}</span>`;
     colBtn.title = isCollected ? "点击取消收藏该帖子" : "点击收藏该帖子";
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
-    actionsEl.appendChild(colBtn);
-
-    const isRuled = typeof isRulePost === "function" && isRulePost(room.pid);
-    const ruleBtn = document.createElement("button");
-    ruleBtn.type = "button";
-    ruleBtn.id = "nsc-rule-post-btn";
-    ruleBtn.className = "nsc-pill-btn" + (isRuled ? " is-active" : "");
-    ruleBtn.innerHTML = `${ICONS.ruling}<span>${isRuled ? "已标版规" : "版规"}</span>`;
-    ruleBtn.title = isRuled ? "取消标记为版规帖" : "标记为版规帖";
-    ruleBtn.addEventListener("click", () => {
-      if (typeof toggleRulePost !== "function") return;
-      const added = toggleRulePost({
-        postId: room.pid,
-        url: room.url || "/post-" + room.pid + "-1",
-        title: room.title,
-        author: state.opAuthor || "",
-        avatar: (room.opObj && room.opObj.avatar) || "",
-        category: room.catName || "",
-        replies: room.flatComments.length,
-      });
-      ruleBtn.classList.toggle("is-active", added);
-      const lbl = ruleBtn.querySelector("span");
-      if (lbl) lbl.textContent = added ? "已标版规" : "版规";
-      ruleBtn.title = added ? "取消标记为版规帖" : "标记为版规帖";
-    });
-    actionsEl.appendChild(ruleBtn);
+    actionGroup.appendChild(colBtn);
 
     syncComposerMode("post");
 
@@ -14099,6 +14560,7 @@
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
     const roots = buildThreadedComments(room.flatComments);
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
     let lastPageShown = room.opObj ? 1 : 0;
     for (const r of roots) {
       if (r.pageNum && r.pageNum !== lastPageShown && room.pages.length > 1) {
@@ -15003,11 +15465,13 @@
     const meta = document.createElement("div");
     meta.className = "nsc-msg-meta";
     const objLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(obj.level) : 0;
+    const fMap = state.currentRoom && state.currentRoom.floorColorMap;
+    const objFloorSlot = fMap && fMap.has(String(obj.floorId)) ? String(fMap.get(String(obj.floorId))) : "";
     meta.innerHTML = `
       <button type="button" class="nsc-msg-author"></button>
       ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${objLvNum}"` : ""}>${obj.level}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}">#${obj.floorId}楼</span>
+      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${obj.floorId}楼</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
       ${obj.timeText ? `<span title="${obj.timeTitle}">${obj.timeText}</span>` : ""}
     `;
@@ -15023,13 +15487,14 @@
     bubble.className = "nsc-bubble";
     bubble.innerHTML = obj.bodyHtml;
     for (const bq of bubble.querySelectorAll("blockquote")) {
+      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
       bq.title = "点击展开/收起引用内容";
       bq.addEventListener("click", (e) => {
         if (e.target && e.target.closest("a")) return;
         bq.classList.toggle("is-expanded");
       });
     }
-    runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj });
+    runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj, floorColorMap: fMap });
 
     const reactionsEl = document.createElement("div");
     reactionsEl.className = "nsc-reactions";
@@ -15063,6 +15528,7 @@
         ti.dataset.author = ch.author;
         ti.dataset.uid = ch.uid || "";
         const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
+        const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
         ti.innerHTML = `
           <img class="nsc-t-avatar" src="${ch.avatar || "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" alt="${ch.author}" />
           <div class="nsc-thread-body">
@@ -15070,7 +15536,7 @@
               <button type="button" class="nsc-msg-author"></button>
               ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${chLvNum}"` : ""}>${ch.level}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-              <span class="nsc-floor-tag">#${ch.floorId}楼</span>
+              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${ch.floorId}楼</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
               <span>${ch.timeText || ""}</span>
             </div>
@@ -15083,7 +15549,7 @@
         ti.querySelector(".nsc-msg-author").addEventListener("click", () => openUserProfileModal(ch));
         ti.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(ch.floorId));
         const tc = ti.querySelector(".nsc-thread-content");
-        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch });
+        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch, floorColorMap: fMap });
         const chReactions = ti.querySelector(".nsc-reactions");
         renderReactionPills(chReactions, ch, isNativePage);
         const chBar = buildHoverBar(ch, isNativePage, chReactions, true);
@@ -17165,254 +17631,44 @@
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
     if (allowRelative && raw.startsWith("/")) return raw;
-    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
+    const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
+      const m = matched.match(/(https?:\/\/)$/i);
+      return m ? m[1].toLowerCase() : "https://";
+    });
+    const withProto = /^https?:\/\//i.test(deduped) ? deduped : `https://${deduped}`;
     try {
       const u = new URL(withProto);
       if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      if (!u.hostname || (!u.hostname.includes(".") && u.hostname !== "localhost")) return "";
       return u.toString();
     } catch (_) {
       return "";
     }
   }
 
-  function requestRemoteText(url) {
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest === "function") {
-        GM_xmlhttpRequest({
-          method: "GET",
-          url,
-          headers: { Accept: "application/json, text/plain, */*", "Cache-Control": "no-cache" },
-          timeout: 12000,
-          onload: (res) => {
-            if (res.status >= 200 && res.status < 300) resolve(res.responseText || "");
-            else reject(new Error(`HTTP ${res.status}`));
-          },
-          onerror: () => reject(new Error("网络请求失败")),
-          ontimeout: () => reject(new Error("请求超时")),
-        });
-        return;
-      }
-      fetch(url, { cache: "no-store" })
-        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then(resolve, reject);
-    });
+  function normalizeBookmarkUrl(rawUrl) {
+    const raw = String(rawUrl || "").trim();
+    if (!raw) return { ok: true, url: "" };
+    const clean = sanitizeExternalHttpUrl(raw, true);
+    if (!clean) return { ok: false, url: "" };
+    return { ok: true, url: clean };
   }
 
-  function normalizeRestockItems(payload) {
-    let rawList = [];
-    if (Array.isArray(payload)) {
-      rawList = payload;
-    } else if (payload && typeof payload === "object") {
-      const candidate =
-        payload.items ||
-        payload.list ||
-        payload.data ||
-        payload.products ||
-        payload.stocks ||
-        payload.plans ||
-        payload.records;
-      if (Array.isArray(candidate)) {
-        rawList = candidate;
-      } else if (candidate && typeof candidate === "object") {
-        rawList = Object.values(candidate);
-      } else {
-        const vals = Object.values(payload).filter((v) => v && typeof v === "object");
-        if (vals.length > 0) rawList = vals;
-      }
-    }
-    return rawList
-      .filter((x) => x && typeof x === "object")
-      .map((it) => {
-        const name = String(it.name || it.title || it.product || it.plan || it.server || it.model || "未命名商品").trim();
-        const provider = String(it.provider || it.merchant || it.vendor || it.host || it.shop || "").trim();
-        const price = String(it.price || it.cost || it.amount || "").trim();
-        const region = String(it.region || it.datacenter || it.location || it.dc || it.node || "").trim();
-        const url = sanitizeExternalHttpUrl(it.url || it.link || it.buy_url || it.href || "", true);
-        const updated = String(it.updated_at || it.updatedAt || it.time || it.checked_at || "").trim();
-        let inStock = null;
-        const boolVal = it.in_stock ?? it.inStock ?? it.available ?? it.is_available;
-        if (typeof boolVal === "boolean") {
-          inStock = boolVal;
-        } else if (typeof it.stock === "number" || typeof it.qty === "number" || typeof it.count === "number") {
-          const n = Number(it.stock ?? it.qty ?? it.count);
-          if (!Number.isNaN(n)) inStock = n > 0;
-        } else {
-          const stText = String(it.status ?? it.stock ?? it.state ?? "").trim();
-          if (/in.?stock|available|有货|充足|现货|true|yes|ok/i.test(stText)) inStock = true;
-          else if (/out|sold.?out|unavail|无货|缺货|售罄|false|no|0/i.test(stText)) inStock = false;
-        }
-        const stockLabel =
-          it.stock_label ||
-          (typeof it.stock === "number" && it.stock > 0 ? `余 ${it.stock}` : inStock === true ? "有货" : inStock === false ? "缺货" : String(it.status || "未知"));
-        return { name, provider, price, region, url, updated, inStock, stockLabel };
-      });
-  }
-
-  async function fetchRestockMonitorData() {
-    const apiUrl = sanitizeExternalHttpUrl(state.restockApiUrl, true);
-    if (!apiUrl) {
-      state.restockData = { items: [], loading: false, error: null, ts: 0 };
-      if ((state.rightPanelMode || "social") === "restock") renderRightBody();
-      return;
-    }
-    if (state.restockData.loading) return;
-    state.restockData.loading = true;
-    state.restockData.error = null;
-    if ((state.rightPanelMode || "social") === "restock") renderRightBody();
-    try {
-      const txt = await requestRemoteText(apiUrl);
-      const parsed = JSON.parse(txt);
-      state.restockData.items = normalizeRestockItems(parsed);
-      state.restockData.ts = Date.now();
-    } catch (err) {
-      state.restockData.error = err.message || "拉取失败";
-    } finally {
-      state.restockData.loading = false;
-      if ((state.rightPanelMode || "social") === "restock") renderRightBody();
-    }
-  }
-
-  function loadSeekMailAliases() {
-    const raw = loadJson("nsc_v7_seekli_aliases", null);
-    if (Array.isArray(raw)) return raw.map((s) => String(s || "").trim()).filter(Boolean);
-    return state.currentUser ? [`${state.currentUser}@seek.li`] : [];
-  }
-
-  function saveSeekMailAliases(list) {
-    saveJson("nsc_v7_seekli_aliases", list);
-  }
+  let _editingBookmarkIdx = -1;
 
   function renderRightPanelModeContent(mode, tabsEl, scrollEl) {
     if (!scrollEl) return;
     if (tabsEl) tabsEl.style.display = "none";
     scrollEl.innerHTML = "";
 
-    if (mode === "restock" && typeof window.nscRenderRestockMonitor === "function") {
+    const rightServicesOn = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js");
+    if (rightServicesOn && mode === "restock" && typeof window.nscRenderRestockMonitor === "function") {
       window.nscRenderRestockMonitor(scrollEl);
       return;
     }
-    if (mode === "mail" && typeof window.nscRenderSeekMailPanel === "function") {
+    if (rightServicesOn && mode === "mail" && typeof window.nscRenderSeekMailPanel === "function") {
       window.nscRenderSeekMailPanel(scrollEl);
-      return;
-    }
-
-    if (mode === "restock") {
-      const cfgCard = document.createElement("div");
-      cfgCard.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
-      cfgCard.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.server}</span>
-            补货监控
-          </span>
-          <button type="button" class="nsc-mini-btn" id="nsc-rs-doc-btn" title="查看参考接口说明">post-1088748-1</button>
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-rs-url" placeholder="配置补货 JSON API 地址..." style="flex:1;height:27px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-rs-save" style="height:27px;">保存</button>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:10.5px;color:var(--nsc-muted);" id="nsc-rs-meta">${state.restockData.ts ? `更新于 ${formatRelativeFromMs(state.restockData.ts)}` : "支持标准 JSON 列表接口"}</span>
-          <button type="button" class="nsc-icon-refresh-btn${state.restockData.loading ? " is-spinning" : ""}" id="nsc-rs-refresh" title="刷新" aria-label="刷新" ${state.restockData.loading ? "disabled" : ""}>${ICONS.refresh}</button>
-        </div>
-      `;
-      const urlInput = cfgCard.querySelector("#nsc-rs-url");
-      urlInput.value = state.restockApiUrl || "";
-      cfgCard.querySelector("#nsc-rs-doc-btn").addEventListener("click", () => {
-        openPostInChat({ postId: "1088748", url: "/post-1088748-1", title: "补货监控接口参考 #1088748" });
-      });
-      const saveAndFetch = () => {
-        const nextUrl = sanitizeExternalHttpUrl(urlInput.value, true);
-        if (urlInput.value.trim() && !nextUrl) {
-          const metaEl = cfgCard.querySelector("#nsc-rs-meta");
-          if (metaEl) {
-            metaEl.textContent = "请输入有效的 http(s):// 地址";
-            metaEl.style.color = "#ff3b30";
-          }
-          return;
-        }
-        state.restockApiUrl = nextUrl;
-        localStorage.setItem(LS.RESTOCK_API_URL, nextUrl);
-        state.restockData = { items: [], loading: false, error: null, ts: 0 };
-        fetchRestockMonitorData();
-      };
-      cfgCard.querySelector("#nsc-rs-save").addEventListener("click", saveAndFetch);
-      urlInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          saveAndFetch();
-        }
-      });
-      cfgCard.querySelector("#nsc-rs-refresh").addEventListener("click", () => fetchRestockMonitorData());
-      scrollEl.appendChild(cfgCard);
-
-      if (!state.restockApiUrl) {
-        const tip = document.createElement("div");
-        tip.style.cssText = "padding:18px 10px;text-align:center;font-size:12px;color:var(--nsc-muted);line-height:1.6;";
-        tip.innerHTML = `<div>尚未配置补货监控 API 地址</div><div style="font-size:11px;margin-top:4px;">可参考 <span style="color:var(--nsc-accent);font-weight:600;">post-1088748-1</span> 填入 JSON 数据源</div>`;
-        scrollEl.appendChild(tip);
-        return;
-      }
-
-      if (!state.restockData.ts && !state.restockData.loading && !state.restockData.error) {
-        fetchRestockMonitorData();
-        return;
-      }
-
-      if (state.restockData.loading && state.restockData.items.length === 0) {
-        const tip = document.createElement("div");
-        tip.style.cssText = "padding:20px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        tip.textContent = "正在拉取补货监控数据...";
-        scrollEl.appendChild(tip);
-        return;
-      }
-
-      if (state.restockData.error) {
-        const errEl = document.createElement("div");
-        errEl.style.cssText = "padding:14px 10px;text-align:center;font-size:12px;color:#ff3b30;";
-        errEl.textContent = `拉取失败：${state.restockData.error}`;
-        scrollEl.appendChild(errEl);
-        return;
-      }
-
-      if (state.restockData.items.length === 0) {
-        const empty = document.createElement("div");
-        empty.style.cssText = "padding:18px 10px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        empty.textContent = "接口未返回商品库存条目";
-        scrollEl.appendChild(empty);
-        return;
-      }
-
-      const sortedItems = [...state.restockData.items].sort((a, b) => (a.inStock === true ? 0 : 1) - (b.inStock === true ? 0 : 1));
-      sortedItems.forEach((it) => {
-        const card = document.createElement("div");
-        const isIn = it.inStock === true;
-        const isOut = it.inStock === false;
-        card.style.cssText = `padding:9px 10px;border-radius:10px;margin-bottom:6px;background:var(--nsc-bg-card);border:1px solid ${isIn ? "rgba(52,199,89,0.45)" : "var(--nsc-border)"};opacity:${isOut ? "0.66" : "1"};cursor:${it.url ? "pointer" : "default"};transition:border-color 0.13s ease;`;
-        const badgeStyle = isIn
-          ? "background:rgba(52,199,89,0.14);color:#16a34a;border:1px solid rgba(52,199,89,0.38);"
-          : "background:var(--nsc-hover);color:var(--nsc-muted);border:1px solid var(--nsc-border);";
-        const metaParts = [it.provider, it.region, it.price].filter(Boolean);
-        card.innerHTML = `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <div style="font-size:12.5px;font-weight:600;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.name)}</div>
-            <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;flex:0 0 auto;${badgeStyle}">${escHtml(it.stockLabel)}</span>
-          </div>
-          ${metaParts.length > 0 ? `<div style="font-size:11px;color:var(--nsc-muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(metaParts.join(" · "))}</div>` : ""}
-        `;
-        if (it.url) {
-          card.addEventListener("click", () => {
-            if (it.url.startsWith("/")) {
-              const postMatch = it.url.match(/^\/post-(\d+)/);
-              if (postMatch) openPostInChat({ postId: postMatch[1], url: it.url, title: it.name });
-              else openExternalUrl(it.url);
-            } else {
-              openExternalUrl(it.url);
-            }
-          });
-        }
-        scrollEl.appendChild(card);
-      });
       return;
     }
 
@@ -17423,192 +17679,186 @@
       formBox.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.creditCard}</span>
-            卡网 / VPS 书签
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.bookmark}</span>
+            常用书签
           </span>
           <span style="font-size:10.5px;color:var(--nsc-muted);">共 ${shops.length} 个</span>
         </div>
-        <input type="text" class="nsc-search-input" id="nsc-card-name" placeholder="站点名称（如 某发卡网 / VPS）" style="height:26px;font-size:11.5px;" />
+        <input type="text" class="nsc-search-input" id="nsc-card-name" autocomplete="off" data-lpignore="true" placeholder="书签名称或备忘（如 某发卡网 / VPS / 备注）" style="height:26px;font-size:11.5px;" />
         <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-card-url" placeholder="https://..." style="flex:1;height:26px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-card-add" style="height:26px;">添加</button>
+          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动识别 https:// 重复）" style="flex:1;height:26px;font-size:11.5px;" />
+          <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:26px;padding:0 10px;font-size:11.5px;">添加</button>
         </div>
         <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
       `;
       const nameInput = formBox.querySelector("#nsc-card-name");
       const urlInput = formBox.querySelector("#nsc-card-url");
       const errEl = formBox.querySelector("#nsc-card-err");
+      const isDuplicateBookmark = (name, url, excludeIdx = -1) => {
+        const normUrl = url ? url.replace(/\/+$/, "").toLowerCase() : "";
+        const normName = String(name || "").trim().toLowerCase();
+        return shops.some((s, i) => {
+          if (i === excludeIdx || !s) return false;
+          const sUrl = sanitizeExternalHttpUrl(s.url, true).replace(/\/+$/, "").toLowerCase();
+          if (normUrl && sUrl) return normUrl === sUrl;
+          if (!normUrl && !sUrl) return String(s.name || "").trim().toLowerCase() === normName;
+          return false;
+        });
+      };
       const doAddShop = () => {
         const nm = nameInput.value.trim();
-        const cleanUrl = sanitizeExternalHttpUrl(urlInput.value, true);
-        if (!cleanUrl) {
-          errEl.textContent = "请输入有效的 http(s):// 链接";
+        const urlRes = normalizeBookmarkUrl(urlInput.value);
+        if (!urlRes.ok) {
+          errEl.textContent = "网址格式无效（可留空仅添加名称，或输入如 example.com）";
           errEl.style.display = "block";
           return;
         }
-        errEl.style.display = "none";
+        const cleanUrl = urlRes.url;
+        if (!nm && !cleanUrl) {
+          errEl.textContent = "请至少填写书签名称或网址";
+          errEl.style.display = "block";
+          return;
+        }
         let hostLabel = nm;
         if (!hostLabel) {
           try { hostLabel = new URL(cleanUrl, location.origin).hostname; } catch (_) { hostLabel = cleanUrl; }
         }
+        if (isDuplicateBookmark(hostLabel, cleanUrl, -1)) {
+          errEl.textContent = cleanUrl ? "该网址已存在于书签中" : "该名称书签已存在";
+          errEl.style.display = "block";
+          return;
+        }
+        errEl.style.display = "none";
+        _editingBookmarkIdx = -1;
         state.cardShops = [{ name: hostLabel, url: cleanUrl }, ...shops];
         saveJson(LS.CARD_SHOPS, state.cardShops);
         renderRightBody();
       };
       formBox.querySelector("#nsc-card-add").addEventListener("click", doAddShop);
-      urlInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          doAddShop();
-        }
+      [nameInput, urlInput].forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            doAddShop();
+          }
+        });
       });
       scrollEl.appendChild(formBox);
 
       if (shops.length === 0) {
         const empty = document.createElement("div");
         empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        empty.textContent = "暂无收藏站点，可在上方快速添加";
+        empty.textContent = "暂无书签记录，可在上方输入名称或链接添加";
         scrollEl.appendChild(empty);
         return;
       }
 
       shops.forEach((shop, idx) => {
         const safeUrl = sanitizeExternalHttpUrl(shop.url, true);
-        if (!safeUrl) return;
         const row = document.createElement("div");
         row.className = "nsc-qq-item";
-        row.style.cursor = "pointer";
+        if (_editingBookmarkIdx === idx) {
+          row.style.background = "var(--nsc-hover)";
+          row.style.borderColor = "var(--nsc-accent)";
+          row.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:5px;">
+              <input type="text" class="nsc-search-input nsc-bm-edit-name" autocomplete="off" data-lpignore="true" placeholder="书签名称..." style="height:25px;font-size:11.5px;" />
+              <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选）..." style="height:25px;font-size:11.5px;" />
+              <div class="nsc-bm-edit-err" style="display:none;font-size:10.5px;color:#ff3b30;"></div>
+              <div style="display:flex;justify-content:flex-end;gap:5px;">
+                <button type="button" class="nsc-mini-btn nsc-bm-edit-cancel">取消</button>
+                <button type="button" class="nsc-mac-btn primary nsc-bm-edit-save" style="height:24px;padding:0 10px;font-size:11px;">保存</button>
+              </div>
+            </div>
+          `;
+          const eName = row.querySelector(".nsc-bm-edit-name");
+          const eUrl = row.querySelector(".nsc-bm-edit-url");
+          const eErr = row.querySelector(".nsc-bm-edit-err");
+          eName.value = shop.name || "";
+          eUrl.value = safeUrl || "";
+          const saveEdit = () => {
+            const nextNm = eName.value.trim();
+            const res = normalizeBookmarkUrl(eUrl.value);
+            if (!res.ok) {
+              eErr.textContent = "网址格式无效，请检查或留空";
+              eErr.style.display = "block";
+              return;
+            }
+            const nextUrl = res.url;
+            if (!nextNm && !nextUrl) {
+              eErr.textContent = "请至少填写名称或网址";
+              eErr.style.display = "block";
+              return;
+            }
+            let finalName = nextNm;
+            if (!finalName) {
+              try { finalName = new URL(nextUrl, location.origin).hostname; } catch (_) { finalName = nextUrl; }
+            }
+            if (isDuplicateBookmark(finalName, nextUrl, idx)) {
+              eErr.textContent = nextUrl ? "已存在相同网址的书签" : "已存在同名书签";
+              eErr.style.display = "block";
+              return;
+            }
+            const nextList = [...shops];
+            nextList[idx] = { name: finalName, url: nextUrl };
+            state.cardShops = nextList;
+            _editingBookmarkIdx = -1;
+            saveJson(LS.CARD_SHOPS, state.cardShops);
+            renderRightBody();
+          };
+          row.querySelector(".nsc-bm-edit-cancel").addEventListener("click", () => {
+            _editingBookmarkIdx = -1;
+            renderRightBody();
+          });
+          row.querySelector(".nsc-bm-edit-save").addEventListener("click", saveEdit);
+          [eName, eUrl].forEach((inp) => {
+            inp.addEventListener("keydown", (e) => {
+              if (e.key === "Enter") { e.preventDefault(); saveEdit(); }
+              else if (e.key === "Escape") { _editingBookmarkIdx = -1; renderRightBody(); }
+            });
+          });
+          scrollEl.appendChild(row);
+          return;
+        }
+
+        row.style.cursor = safeUrl ? "pointer" : "default";
         row.innerHTML = `
-          <div class="nsc-qq-main">
+          <div class="nsc-qq-main" style="cursor:${safeUrl ? "pointer" : "default"};">
             <span style="width:28px;height:28px;border-radius:8px;background:var(--nsc-accent-soft);color:var(--nsc-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;">
-              <span style="display:inline-flex;width:14px;height:14px;">${ICONS.links}</span>
+              <span style="display:inline-flex;width:14px;height:14px;">${safeUrl ? ICONS.links : ICONS.bookmark}</span>
             </span>
             <div class="nsc-qq-info">
               <div class="nsc-qq-name"></div>
               <div class="nsc-qq-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
             </div>
-            <a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>
+            ${safeUrl ? `<a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>` : ""}
+            <button type="button" class="nsc-icon-btn nsc-bm-edit-btn" title="编辑书签">${ICONS.edit}</button>
             <button type="button" class="nsc-icon-btn danger" title="删除书签">${ICONS.trash}</button>
           </div>
         `;
         row.querySelector(".nsc-qq-name").textContent = shop.name || safeUrl;
-        row.querySelector(".nsc-qq-sub").textContent = safeUrl;
+        row.querySelector(".nsc-qq-sub").textContent = safeUrl || "纯名称备忘（无链接）";
+        row.querySelector(".nsc-bm-edit-btn").addEventListener("click", (e) => {
+          e.stopPropagation();
+          _editingBookmarkIdx = idx;
+          renderRightBody();
+        });
         row.querySelector(".danger").addEventListener("click", (e) => {
           e.stopPropagation();
+          if (_editingBookmarkIdx === idx) _editingBookmarkIdx = -1;
+          else if (_editingBookmarkIdx > idx) _editingBookmarkIdx -= 1;
           state.cardShops = shops.filter((_, i) => i !== idx);
           saveJson(LS.CARD_SHOPS, state.cardShops);
           renderRightBody();
         });
-        row.addEventListener("click", (e) => {
-          if (e.target.closest("a, button")) return;
-          openExternalUrl(safeUrl);
-        });
+        if (safeUrl) {
+          row.addEventListener("click", (e) => {
+            if (e.target.closest("a, button")) return;
+            openExternalUrl(safeUrl);
+          });
+        }
         scrollEl.appendChild(row);
       });
-      return;
-    }
-
-    if (mode === "mail") {
-      const aliases = loadSeekMailAliases();
-      const launcher = document.createElement("div");
-      launcher.style.cssText = "padding:11px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:8px;";
-      launcher.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.pm}</span>
-            Seek.li 邮箱
-          </span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">@seek.li</span>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-          <a class="nsc-guest-btn is-primary" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">打开收件箱</a>
-          <a class="nsc-guest-btn" href="https://seek.li/login" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">登录 Seek.li</a>
-        </div>
-      `;
-      scrollEl.appendChild(launcher);
-
-      const aliasBox = document.createElement("div");
-      aliasBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
-      aliasBox.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">常用别名（点击即复制）</span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">${aliases.length} 个</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-mail-alias-input" placeholder="输入前缀或完整邮箱..." style="flex:1;height:26px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-mail-alias-add" style="height:26px;">添加</button>
-        </div>
-        <div id="nsc-mail-alias-tags" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-      `;
-      const aliasInput = aliasBox.querySelector("#nsc-mail-alias-input");
-      const tagsHost = aliasBox.querySelector("#nsc-mail-alias-tags");
-      const addAlias = () => {
-        let val = aliasInput.value.trim();
-        if (!val) return;
-        if (!val.includes("@")) val = `${val}@seek.li`;
-        if (!aliases.includes(val)) {
-          const next = [val, ...aliases];
-          saveSeekMailAliases(next);
-        }
-        renderRightBody();
-      };
-      aliasBox.querySelector("#nsc-mail-alias-add").addEventListener("click", addAlias);
-      aliasInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          addAlias();
-        }
-      });
-
-      aliases.forEach((email, idx) => {
-        const chip = document.createElement("div");
-        chip.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:8px;background:var(--nsc-hover);border:1px solid var(--nsc-border);font-size:11.5px;color:var(--nsc-text);cursor:pointer;max-width:100%;transition:border-color 0.12s ease;";
-        chip.title = `点击复制 ${email}`;
-        const label = document.createElement("span");
-        label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-        label.textContent = email;
-        const del = document.createElement("button");
-        del.type = "button";
-        del.title = "移除别名";
-        del.textContent = "×";
-        del.style.cssText = "border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;";
-        del.addEventListener("click", (e) => {
-          e.stopPropagation();
-          saveSeekMailAliases(aliases.filter((_, i) => i !== idx));
-          renderRightBody();
-        });
-        chip.addEventListener("click", async () => {
-          const ok = await copyTextToClipboard(email);
-          if (ok) {
-            label.textContent = `✓ 已复制 ${email}`;
-            chip.style.borderColor = "var(--nsc-green)";
-            setTimeout(() => {
-              if (label.isConnected) label.textContent = email;
-              if (chip.isConnected) chip.style.borderColor = "var(--nsc-border)";
-            }, 1300);
-          }
-        });
-        chip.appendChild(label);
-        chip.appendChild(del);
-        tagsHost.appendChild(chip);
-      });
-      scrollEl.appendChild(aliasBox);
-
-      const noteBox = document.createElement("div");
-      noteBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);display:flex;flex-direction:column;gap:6px;";
-      noteBox.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">邮箱备忘</span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">自动本地保存</span>
-        </div>
-        <textarea id="nsc-mail-memo" rows="4" placeholder="记录各个别名用途、绑定账号或验证码备注..." style="width:100%;box-sizing:border-box;resize:vertical;border-radius:8px;border:1px solid var(--nsc-border);background:var(--nsc-bg);color:var(--nsc-text);padding:7px 8px;font-size:11.5px;line-height:1.45;outline:none;"></textarea>
-      `;
-      const memoEl = noteBox.querySelector("#nsc-mail-memo");
-      memoEl.value = localStorage.getItem("nsc_v7_seekli_notes") || "";
-      memoEl.addEventListener("input", () => {
-        try { localStorage.setItem("nsc_v7_seekli_notes", memoEl.value); } catch (_) {}
-      });
-      scrollEl.appendChild(noteBox);
       return;
     }
   }
@@ -18906,7 +19156,6 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <button type="button" class="nsc-mini-btn" id="nsc-hub-open-base" title="打开工作台基座设置">工作台设置</button>
             <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版页面<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-hub-close" style="padding:3px 9px;">✕</button>
           </div>
@@ -18916,10 +19165,6 @@
         <div class="nsc-hub-body" id="nsc-hub-body"></div>
       `;
       modal.querySelector("#nsc-hub-close").addEventListener("click", () => bd.classList.remove("is-open"));
-      modal.querySelector("#nsc-hub-open-base")?.addEventListener("click", () => {
-        bd.classList.remove("is-open");
-        if (typeof state._openWorkbenchBase === "function") state._openWorkbenchBase();
-      });
       const persistentBody = modal.querySelector("#nsc-hub-body");
       let hubScrollRaf = 0;
       persistentBody.addEventListener("scroll", () => {
@@ -19430,8 +19675,10 @@
 
     if (state.hubTab === "credit") {
       const st = state.hubData.credit;
-      const creditSubView = state.registry.hubSubViews && state.registry.hubSubViews.credit;
+      const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
+      const creditSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.credit) : null;
       const isAnalytics = Boolean(creditSubView && state.hubCreditView === "analytics");
+      if (!analyticsEnabled && state.hubCreditView === "analytics") state.hubCreditView = "list";
 
       if (creditSubView) {
         const seg = document.createElement("div");
@@ -19526,8 +19773,10 @@
 
     if (state.hubTab === "stardust") {
       const st = state.hubData.stardust;
-      const stardustSubView = state.registry.hubSubViews && state.registry.hubSubViews.stardust;
+      const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
+      const stardustSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.stardust) : null;
       const isAnalytics = Boolean(stardustSubView && state.hubStardustView === "analytics");
+      if (!analyticsEnabled && state.hubStardustView === "analytics") state.hubStardustView = "list";
 
       const seg = document.createElement("div");
       seg.className = "nsc-ns-switch";
@@ -19973,10 +20222,6 @@
               <div class="nsc-ns-switch" id="nsc-progress-style-switch" role="group" aria-label="等级卡片风格">
                 ${lvPresets.map((p) => `<button type="button" class="nsc-ns-switch-item${curLvStyle === p.id ? " is-active" : ""}" data-lvstyle="${p.id}">${p.label}</button>`).join("")}
               </div>
-              <button type="button" class="nsc-mini-btn" id="nsc-progress-custom-btn" title="自定义外观与排版" style="display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;font-size:11px;">
-                <span style="display:inline-flex;width:12px;height:12px;">${ICONS.sliders}</span>
-                <span>自定义</span>
-              </button>
               <button type="button" class="nsc-icon-refresh-btn${st.loading ? " is-spinning" : ""}" id="nsc-progress-ref-btn" title="刷新" aria-label="刷新" ${st.loading ? "disabled" : ""}>${ICONS.refresh}</button>
             </div>
           </div>
@@ -20002,10 +20247,6 @@
             b.classList.toggle("is-active", b === btn);
           });
         });
-      });
-      body.querySelector("#nsc-progress-custom-btn")?.addEventListener("click", () => {
-        if (typeof state._openWorkbenchBase === "function") state._openWorkbenchBase("chat");
-        else if (typeof openWorkbenchBase === "function") openWorkbenchBase("chat");
       });
       body.querySelector("#nsc-progress-ref-btn")?.addEventListener("click", () => loadHubProgress(true));
       return;
@@ -20288,7 +20529,7 @@
       if (snap.running) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
-        stopBtn.className = "nsc-checkin-btn";
+        stopBtn.className = "nsc-mac-btn";
         stopBtn.style.color = "#ff3b30";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => creditEngine.abort());
@@ -20296,7 +20537,7 @@
       } else {
         const startBtn = document.createElement("button");
         startBtn.type = "button";
-        startBtn.className = "nsc-checkin-btn primary";
+        startBtn.className = "nsc-mac-btn primary";
         startBtn.textContent = items.length > 0 ? "重新统计" : "开始 100 页统计";
         startBtn.addEventListener("click", () => {
           creditEngine.runBatch({ maxPages: CREDIT_MAX_PAGES, delayMs: 150 });
@@ -20396,8 +20637,11 @@
 
       signCard.innerHTML = `
         <div class="nsc-ana-card-title">
-          <span>🎲 签到手气分布</span>
-          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);">共 ${stats.signDays} 天 · 均 ${escHtml(stats.avgSign)}/天</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.leg}</span>
+            <span>签到手气分布</span>
+          </span>
+          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">共 ${stats.signDays} 天 · 均 ${escHtml(stats.avgSign)}/天</span>
         </div>
         <div>${signBodyHtml}</div>
       `;
@@ -20410,8 +20654,11 @@
 
       feederCard.innerHTML = `
         <div class="nsc-ana-card-title">
-          <span>🏆 投喂大佬排行榜</span>
-          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);">共 ${sortedFeeders.length} 位${sortedFeeders.length > 20 ? " (Top 20)" : ""}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.award}</span>
+            <span>投喂大佬排行榜</span>
+          </span>
+          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">共 ${sortedFeeders.length} 位${sortedFeeders.length > 20 ? " (Top 20)" : ""}</span>
         </div>
         <div class="nsc-ana-feeder-list"></div>
       `;
@@ -20422,21 +20669,25 @@
       } else {
         topFeeders.forEach(([user, count], idx) => {
           const rank = idx + 1;
-          const rankLabel = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `#${rank}`;
+          const rankCls = rank === 1 ? "rank1" : rank === 2 ? "rank2" : rank === 3 ? "rank3" : "";
+          const cachedUid = findCachedUidByName(user);
+          const avatarHtml = cachedUid
+            ? `<img src="/avatar/${escHtml(cachedUid)}.png" loading="lazy" decoding="async" style="width:26px;height:26px;border-radius:7px;object-fit:cover;flex:0 0 26px;background:var(--nsc-hover);" />`
+            : `<span style="width:26px;height:26px;border-radius:7px;background:var(--nsc-accent-soft);color:var(--nsc-accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;">${escHtml((user || "S").slice(0, 1).toUpperCase())}</span>`;
           const row = document.createElement("div");
           row.className = "nsc-hub-row";
           row.style.marginBottom = "0";
           row.style.padding = "7px 10px";
-          row.title = "点击查看资料或复制用户名";
+          row.title = cachedUid ? "点击查看个人名片" : "点击复制用户名";
           row.innerHTML = `
-            <span style="width:28px;text-align:center;font-weight:700;font-size:12px;flex:0 0 28px;">${rankLabel}</span>
+            <span class="nsc-board-rank ${rankCls}">${rank}</span>
+            ${avatarHtml}
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(user)}</div>
             </div>
-            <span class="nsc-hub-delta pos" data-feeder-amt>+${count} 🍗</span>
+            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "#16a34a"};" data-feeder-amt>+${count}</span>
           `;
           row.addEventListener("click", async () => {
-            const cachedUid = findCachedUidByName(user);
             if (cachedUid && typeof openUserProfileModal === "function") {
               openUserProfileModal({ uid: cachedUid, name: user });
               return;
@@ -20446,7 +20697,7 @@
               const badge = row.querySelector("[data-feeder-amt]");
               if (badge) {
                 const orig = badge.textContent;
-                badge.textContent = "已复制用户名";
+                badge.textContent = "已复制";
                 setTimeout(() => {
                   badge.textContent = orig;
                 }, 1400);
@@ -21359,21 +21610,21 @@
     }
 
     function formatCategoryMeta(category) {
-      if (category === "upvote_in") return { badge: `<span class="nsc-ana-badge in">💖 收到点赞</span>` };
-      if (category === "upvote_out") return { badge: `<span class="nsc-ana-badge star">👍 送出点赞</span>` };
-      if (category === "transfer_in") return { badge: `<span class="nsc-ana-badge star">💰 收到转账</span>` };
-      return { badge: `<span class="nsc-ana-badge out">💸 送出转账</span>` };
+      if (category === "upvote_in") return { badge: `<span class="nsc-ana-badge in">收到点赞</span>` };
+      if (category === "upvote_out") return { badge: `<span class="nsc-ana-badge star">送出点赞</span>` };
+      if (category === "transfer_in") return { badge: `<span class="nsc-ana-badge star">收到转账</span>` };
+      return { badge: `<span class="nsc-ana-badge out">送出转账</span>` };
     }
 
     function formatAmountHtml(item) {
       if (item.category === "upvote_out") {
-        return `<span style="color:var(--nsc-muted);font-weight:600;">👍 赞</span>`;
+        return `<span style="color:var(--nsc-muted);font-weight:600;">赞</span>`;
       }
       if (item.amount > 0) {
-        return `<span style="color:#16a34a;font-weight:700;">+${item.amount}</span>`;
+        return `<span style="color:#16a34a;font-weight:700;font-variant-numeric:tabular-nums;">+${item.amount}</span>`;
       }
       if (item.amount < 0) {
-        return `<span style="color:#ff3b30;font-weight:700;">${item.amount}</span>`;
+        return `<span style="color:#ff3b30;font-weight:700;font-variant-numeric:tabular-nums;">${item.amount}</span>`;
       }
       return `<span>0</span>`;
     }
@@ -21434,7 +21685,7 @@
         const nativePostHref = `https://www.nodeseek.com/post-${encodeURIComponent(postId)}-1`;
         postCard.innerHTML = `
           <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
-            <span id="nsc-sd-drawer-post-title">📄 帖子 #${escHtml(postId)}</span>
+            <span id="nsc-sd-drawer-post-title">帖子 #${escHtml(postId)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
               <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版链接<span class="nsc-ext-ico">${ICONS.external}</span></a>
@@ -21547,7 +21798,7 @@
         biCard.className = "nsc-ana-card";
         biCard.innerHTML = `
           <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
-            <span>🤝 双向星辰往来记录（共 ${bilateral.length} 条）</span>
+            <span>双向星辰往来记录（共 ${bilateral.length} 条）</span>
             <button type="button" class="nsc-mini-btn" id="nsc-sd-drawer-profile">查看名片</button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;">
@@ -21592,7 +21843,7 @@
                 <div class="nsc-hub-row-sub" style="margin-top:4px;flex-wrap:wrap;">
                   ${r.refId ? `<span>Ref #${escHtml(r.refId)}</span>` : ""}
                   ${r.postId ? `<button type="button" class="nsc-mini-btn" data-sd-bi-post="${escHtml(r.postId)}" style="padding:0 5px;font-size:10.5px;">帖子 #${escHtml(r.postId)}</button>` : ""}
-                  ${r.memo ? `<span style="color:var(--nsc-text);">📝 ${escHtml(r.memo)}</span>` : ""}
+                  ${r.memo ? `<span style="color:var(--nsc-text);">备注：${escHtml(r.memo)}</span>` : ""}
                 </div>
               </div>
             `;
@@ -21713,7 +21964,7 @@
           detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button>`);
         }
         if (item.memo) {
-          detailParts.push(`<span style="color:var(--nsc-text);">📝 ${escHtml(item.memo)}</span>`);
+          detailParts.push(`<span style="color:var(--nsc-text);">备注：${escHtml(item.memo)}</span>`);
         }
 
         return `
@@ -21906,7 +22157,7 @@
       if (isRunningForTarget) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
-        stopBtn.className = "nsc-checkin-btn";
+        stopBtn.className = "nsc-mac-btn";
         stopBtn.style.color = "#ff3b30";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
@@ -21914,23 +22165,23 @@
       } else if (records.length > 0) {
         const incBtn = document.createElement("button");
         incBtn.type = "button";
-        incBtn.className = "nsc-checkin-btn primary";
-        incBtn.textContent = "⚡ 增量更新";
+        incBtn.className = "nsc-mac-btn primary";
+        incBtn.textContent = "增量更新";
         incBtn.disabled = !activeUid || snap.running;
         incBtn.addEventListener("click", () => startStardustSync(activeUid, "incremental"));
         btnGroup.appendChild(incBtn);
 
         const fullBtn = document.createElement("button");
         fullBtn.type = "button";
-        fullBtn.className = "nsc-checkin-btn";
-        fullBtn.textContent = "🔄 重新全量";
+        fullBtn.className = "nsc-mac-btn";
+        fullBtn.textContent = "重新全量";
         fullBtn.disabled = !activeUid || snap.running;
         fullBtn.addEventListener("click", () => startStardustSync(activeUid, "full"));
         btnGroup.appendChild(fullBtn);
       } else {
         const fetchBtn = document.createElement("button");
         fetchBtn.type = "button";
-        fetchBtn.className = "nsc-checkin-btn primary";
+        fetchBtn.className = "nsc-mac-btn primary";
         fetchBtn.textContent = "开始全量拉取";
         fetchBtn.disabled = !activeUid || snap.running;
         fetchBtn.addEventListener("click", async () => {
@@ -21942,8 +22193,8 @@
 
       const exportBtn = document.createElement("button");
       exportBtn.type = "button";
-      exportBtn.className = "nsc-checkin-btn";
-      exportBtn.textContent = "📋 复制统计排行";
+      exportBtn.className = "nsc-mac-btn";
+      exportBtn.textContent = "复制统计排行";
       exportBtn.disabled = records.length === 0 || isRunningForTarget;
       exportBtn.addEventListener("click", () => exportStardustSummaryMarkdown(records, exportBtn, activeUid));
       btnGroup.appendChild(exportBtn);
@@ -22061,10 +22312,10 @@
       rankCard.className = "nsc-ana-card";
       rankCard.style.marginBottom = "12px";
       const rankCats = [
-        { id: "upvote_in", label: "💖 获赞排行", unit: "星辰", sign: "+" },
-        { id: "upvote_out", label: "👍 送赞排行", unit: "次", sign: "" },
-        { id: "transfer_in", label: "💰 收到转账", unit: "星辰", sign: "+" },
-        { id: "transfer_out", label: "💸 送出转账", unit: "星辰", sign: "-" },
+        { id: "upvote_in", label: "获赞排行", unit: "星辰", sign: "+" },
+        { id: "upvote_out", label: "送赞排行", unit: "次", sign: "" },
+        { id: "transfer_in", label: "收到转账", unit: "星辰", sign: "+" },
+        { id: "transfer_out", label: "送出转账", unit: "星辰", sign: "-" },
       ];
       const activeRankDef = rankCats.find((c) => c.id === stardustUi.rankCat) || rankCats[0];
       const rankList = buildStardustRankList(records, activeRankDef.id);
@@ -22081,7 +22332,10 @@
 
       rankCard.innerHTML = `
         <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
-          <span>🏆 星辰互动排行榜（点击用户直达其明细记录）</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.award}</span>
+            <span>星辰互动排行榜</span>
+          </span>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <div class="nsc-ns-switch" id="nsc-sd-rank-tabs"></div>
             <div class="nsc-ns-switch" id="nsc-sd-rank-layout-switch" role="group" aria-label="排行榜布局">
@@ -22164,12 +22418,12 @@
           topRank.forEach((u, idx) => {
             rankUidsToResolve.push(u.uid);
             const rank = idx + 1;
-            const rankLabel = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `#${rank}`;
+            const rankCls = rank === 1 ? "rank1" : rank === 2 ? "rank2" : rank === 3 ? "rank3" : "";
             const handle = getDisplayUserHandle(u.uid);
             const valText = activeRankDef.id === "upvote_out"
               ? `${u.count} 次`
-              : `${activeRankDef.sign}${u.totalAmount} (${u.count}次)`;
-            const badgeCls = activeRankDef.sign === "-" ? "neg" : "pos";
+              : `${activeRankDef.sign}${u.totalAmount} · ${u.count}次`;
+            const valColor = rank <= 3 ? "" : (activeRankDef.sign === "-" ? "#ff3b30" : "#16a34a");
 
             const row = document.createElement("div");
             row.className = "nsc-hub-row";
@@ -22177,13 +22431,13 @@
             row.style.padding = "7px 10px";
             row.title = "点击筛选并跳转到该用户的星辰往来明细";
             row.innerHTML = `
-              <span style="width:26px;text-align:center;font-weight:700;font-size:12px;flex:0 0 26px;">${rankLabel}</span>
+              <span class="nsc-board-rank ${rankCls}">${rank}</span>
               <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(u.uid)}.png" alt="" loading="lazy" decoding="async" />
               <div class="nsc-hub-row-main">
                 <div class="nsc-hub-row-title" data-nsc-sd-uid="${escHtml(u.uid)}">${escHtml(handle)}</div>
                 <div class="nsc-hub-row-sub"><span>UID: ${escHtml(u.uid)}</span><button type="button" class="nsc-mini-btn" data-sd-rank-preview="${escHtml(u.uid)}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button></div>
               </div>
-              <span class="nsc-hub-delta ${badgeCls}">${escHtml(valText)}</span>
+              <span class="nsc-board-gain ${rankCls}"${valColor ? ` style="color:${valColor};"` : ""}>${escHtml(valText)}</span>
             `;
             row.querySelector("[data-sd-rank-preview]").addEventListener("click", (e) => {
               e.stopPropagation();
@@ -22392,10 +22646,23 @@
     style.textContent = `
       .nsc-rs-wrap, .nsc-sm-wrap {
         display: flex; flex-direction: column; gap: 8px;
+        height: 100%; min-height: 0; overflow: hidden;
         font-family: var(--mac-font); color: var(--nsc-text);
       }
       .nsc-rs-toolbar, .nsc-sm-toolbar {
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 0 0 auto;
+      }
+      #nsc-rs-subtabs, #nsc-sm-popover-host { flex: 0 0 auto; }
+      #nsc-rs-list-host, #nsc-sm-list-host {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto;
+        padding-right: 2px; padding-bottom: 14px;
+      }
+      .nsc-rs-live-dot {
+        width: 6px; height: 6px; border-radius: 50%; display: inline-block;
+        background: #9ca3af; flex: 0 0 6px;
+      }
+      .nsc-rs-live-dot.is-live {
+        background: #34c759; box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.22);
       }
       .nsc-rs-card {
         padding: 9px 10px; border-radius: 10px;
@@ -22420,8 +22687,8 @@
       }
       .nsc-rs-pill {
         display: inline-flex; align-items: center; gap: 3px;
-        padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
-        flex: 0 0 auto; white-space: nowrap;
+        padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
+        flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
       .nsc-rs-pill.is-in {
         background: rgba(52, 199, 89, 0.14); color: #16a34a;
@@ -22491,7 +22758,7 @@
       .nsc-sm-mail-item.is-unread { border-left: 3px solid var(--nsc-accent); }
       .nsc-sm-otp-badge {
         display: inline-flex; align-items: center; gap: 4px;
-        padding: 2px 8px; border-radius: 999px;
+        padding: 2px 7px; border-radius: 6px;
         background: rgba(0, 122, 255, 0.12); color: var(--nsc-accent);
         border: 1px solid rgba(0, 122, 255, 0.34);
         font-size: 11px; font-weight: 700; cursor: pointer;
@@ -22648,6 +22915,9 @@
   const restockState = {
     subTab: "subs", // subs | instock | merchants | events
     search: "",
+    merchantStatusFilter: "all", // all | online | offline
+    merchantSortByStock: false,
+    streamConnected: false,
     merchants: [],
     merchantsLoading: false,
     merchantsError: "",
@@ -22762,14 +23032,32 @@
   }
 
   let _restockEs = null;
-  function ensureRestockStream(root) {
+  function ensureRestockStream() {
     if (typeof EventSource !== "function") return;
     if (_restockEs && _restockEs.readyState !== 2) return;
     try {
-      const since = restockState.lastSeq ? `&since=${restockState.lastSeq}` : "";
-      const es = new EventSource(`${RESTOCK_BASE}/stream?${since.replace(/^&/, "")}`);
+      const streamUrl = restockState.lastSeq
+        ? `${RESTOCK_BASE}/stream?since=${restockState.lastSeq}`
+        : `${RESTOCK_BASE}/stream`;
+      const es = new EventSource(streamUrl);
+      const syncStreamDot = () => {
+        const dot = document.querySelector("#nsc-rs-live-dot");
+        if (dot) {
+          dot.classList.toggle("is-live", restockState.streamConnected);
+          dot.title = restockState.streamConnected ? "SSE 实时推送已连接，库存变动自动更新" : "正在连接实时推送...";
+        }
+      };
+      es.onopen = () => {
+        restockState.streamConnected = true;
+        syncStreamDot();
+      };
+      es.onerror = () => {
+        restockState.streamConnected = es.readyState === 1;
+        syncStreamDot();
+      };
       const onEv = (m) => {
         try {
+          restockState.streamConnected = true;
           const ev = JSON.parse(m.data);
           if (!ev) return;
           const seq = Number(ev.seq) || 0;
@@ -22783,8 +23071,10 @@
             if (idx >= 0) restockState.products[idx] = { ...restockState.products[idx], ...prod };
             else restockState.products.unshift(prod);
           }
-          if (root && root.isConnected && (state.rightPanelMode || "social") === "restock") {
-            renderRestockListOnly(root);
+          const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
+          if (activeRoot && activeRoot.isConnected && (state.rightPanelMode || "social") === "restock") {
+            syncStreamDot();
+            renderRestockListOnly(activeRoot);
           }
         } catch (_) {}
       };
@@ -22823,11 +23113,16 @@
           <button type="button" class="nsc-ns-switch-item" data-rstab="subs" style="flex:1;">我的订阅</button>
           <button type="button" class="nsc-ns-switch-item" data-rstab="instock" style="flex:1;">全部现货</button>
           <button type="button" class="nsc-ns-switch-item" data-rstab="merchants" style="flex:1;">商家选择</button>
-          <button type="button" class="nsc-ns-switch-item" data-rstab="events" style="flex:1;">实时动态</button>
+          <button type="button" class="nsc-ns-switch-item" data-rstab="events" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;">实时动态<span class="nsc-rs-live-dot" id="nsc-rs-live-dot"></span></button>
         </div>
         <div class="nsc-rs-toolbar">
-          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:110px;height:28px;font-size:11.5px;" />
+          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:96px;height:28px;font-size:11.5px;" />
           <button type="button" class="nsc-mini-btn" id="nsc-rs-only-instock" style="height:28px;flex:0 0 auto;">仅看有货</button>
+          <div class="nsc-ns-switch" id="nsc-rs-merchant-ctrls" style="display:none;flex:0 0 auto;" role="group" aria-label="商家状态筛选">
+            <button type="button" class="nsc-ns-switch-item" data-mstatus="online" title="仅看在线商家">在线</button>
+            <button type="button" class="nsc-ns-switch-item" data-mstatus="offline" title="仅看离线商家">离线</button>
+          </div>
+          <button type="button" class="nsc-mini-btn" id="nsc-rs-merchant-sort" style="display:none;height:28px;flex:0 0 auto;" title="按在线与有货数量排序（已关注优先）">排序</button>
           <button type="button" class="nsc-icon-refresh-btn" id="nsc-rs-refresh-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
         </div>
         <div id="nsc-rs-list-host" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -22845,6 +23140,20 @@
         const w = getRestockWatch();
         w.onlyInStock = !w.onlyInStock;
         persistRestockWatch();
+        syncRestockControls(root);
+        renderRestockListOnly(root);
+      });
+
+      root.querySelectorAll("#nsc-rs-merchant-ctrls [data-mstatus]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.dataset.mstatus || "online";
+          restockState.merchantStatusFilter = restockState.merchantStatusFilter === val ? "all" : val;
+          syncRestockControls(root);
+          renderRestockListOnly(root);
+        });
+      });
+      root.querySelector("#nsc-rs-merchant-sort").addEventListener("click", () => {
+        restockState.merchantSortByStock = !restockState.merchantSortByStock;
         syncRestockControls(root);
         renderRestockListOnly(root);
       });
@@ -22874,7 +23183,7 @@
 
     syncRestockControls(root);
     ensureRestockDataAndRender(root);
-    ensureRestockStream(root);
+    ensureRestockStream();
   }
 
   function syncRestockControls(root) {
@@ -22882,10 +23191,29 @@
     root.querySelectorAll("[data-rstab]").forEach((b) => {
       b.classList.toggle("is-active", b.dataset.rstab === restockState.subTab);
     });
+    const dot = root.querySelector("#nsc-rs-live-dot");
+    if (dot) {
+      const live = Boolean(restockState.streamConnected || (_restockEs && _restockEs.readyState === 1));
+      dot.classList.toggle("is-live", live);
+      dot.title = live ? "SSE 实时推送已连接，打开即自动更新" : "正在连接实时推送...";
+    }
     const onlyBtn = root.querySelector("#nsc-rs-only-instock");
     if (onlyBtn) {
       onlyBtn.classList.toggle("is-active", watch.onlyInStock);
       onlyBtn.style.display = (restockState.subTab === "subs" || restockState.subTab === "events") ? "" : "none";
+    }
+    const mStatusCtrls = root.querySelector("#nsc-rs-merchant-ctrls");
+    const mSortBtn = root.querySelector("#nsc-rs-merchant-sort");
+    const isMerchants = restockState.subTab === "merchants";
+    if (mStatusCtrls) {
+      mStatusCtrls.style.display = isMerchants ? "inline-flex" : "none";
+      mStatusCtrls.querySelectorAll("[data-mstatus]").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.mstatus === restockState.merchantStatusFilter);
+      });
+    }
+    if (mSortBtn) {
+      mSortBtn.style.display = isMerchants ? "" : "none";
+      mSortBtn.classList.toggle("is-active", Boolean(restockState.merchantSortByStock));
     }
     const isLoading =
       (restockState.subTab === "merchants" && restockState.merchantsLoading) ||
@@ -22985,13 +23313,30 @@
         listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.merchantsError)}</div>`;
         return;
       }
-      const filtered = restockState.merchants.filter((m) => {
+      let filtered = restockState.merchants.filter((m) => {
+        const isOnline = m.online !== false;
+        if (restockState.merchantStatusFilter === "online" && !isOnline) return false;
+        if (restockState.merchantStatusFilter === "offline" && isOnline) return false;
         if (!kw) return true;
         const lines = Array.isArray(m.lines)
           ? m.lines.map((l) => (typeof l === "string" ? l : (l?.id || l?.name || ""))).join(" ")
           : "";
         return `${m.name || ""} ${m.id || ""} ${lines}`.toLowerCase().includes(kw);
       });
+      if (restockState.merchantSortByStock) {
+        filtered = [...filtered].sort((a, b) => {
+          const aWatch = watch.merchants.includes(String(a.id || a.name || "")) ? 1 : 0;
+          const bWatch = watch.merchants.includes(String(b.id || b.name || "")) ? 1 : 0;
+          if (aWatch !== bWatch) return bWatch - aWatch;
+          const aOn = a.online !== false ? 1 : 0;
+          const bOn = b.online !== false ? 1 : 0;
+          if (aOn !== bOn) return bOn - aOn;
+          const aIn = Number(a.in_stock) || 0;
+          const bIn = Number(b.in_stock) || 0;
+          if (aIn !== bIn) return bIn - aIn;
+          return (Number(b.products) || 0) - (Number(a.products) || 0);
+        });
+      }
       if (filtered.length === 0) {
         listHost.innerHTML = `<div class="nsc-rs-empty">没有匹配的商家</div>`;
         return;
@@ -24732,15 +25077,19 @@
   // ==========================================================================
   // Module: plugins/core-workbench-base.js
   // ==========================================================================
-  // 官方内置基座配置中心插件：主题中心 / 四区皮肤透明度基座 / 组件调序基座 / 排版与自定义表情基座 / 插槽探测
+  // 工作台配置中心插件：外观主题 / 悬浮球个性化 / 分区皮肤 / 栏位布局 / 版规精选 / 排版交互 / 原版样式 / 插件 / 流水线 / 兼容 / 鸣谢
   (function initWorkbenchBasePlugin() {
     const SECTIONS = [
-      { id: "theme", label: "外观主题", desc: "切换浅色、黄昏护眼、分层暗黑及自定义主题包", icon: () => ICONS.palette },
+      { id: "theme", label: "外观主题", desc: "切换浅色、黄昏护眼、暗黑、自定义配色与悬浮球个性化图标", icon: () => ICONS.palette },
       { id: "skin", label: "分区皮肤", desc: "为工作台四个分区独立设置背景图、透明度与模糊度", icon: () => ICONS.photo },
-      { id: "layout", label: "导航与栏位", desc: "自定义左侧导航及右侧热榜/好友/粉丝/黑名单排序与显隐", icon: () => ICONS.layers },
-      { id: "chat", label: "排版与交互", desc: "调节阅读行高、图片上限、外链跳转、名片记录与自定义表情", icon: () => ICONS.sliders },
-      { id: "ext", label: "原版扩展", desc: "管理原版论坛「自定义 style」CSS 预设与一键引导", icon: () => ICONS.edit },
-      { id: "slots", label: "扩展与兼容", desc: "按需开关正文增强功能，查看共存插件与运行环境兼容状态", icon: () => ICONS.tools },
+      { id: "layout", label: "栏位布局", desc: "自定义左侧导航及右侧热榜/好友/粉丝/黑名单排序与显隐", icon: () => ICONS.layers },
+      { id: "rules", label: "版规与精选", desc: "官方预置版规、智能收纳管理层帖子与常用规则一键直达", icon: () => ICONS.ruling },
+      { id: "chat", label: "排版与交互", desc: "调节样式预设、行高、图片上限、外链跳转、名片记录与自定义表情", icon: () => ICONS.sliders },
+      { id: "ext", label: "原版样式", desc: "管理原版论坛「自定义 style」CSS 预设与一键引导", icon: () => ICONS.edit },
+      { id: "plugins", label: "插件管理", desc: "查看已挂载的主题包与功能插件，支持按需启用或停用", icon: () => ICONS.puzzle },
+      { id: "pipeline", label: "正文流水线", desc: "按执行权重开关正文增强处理能力，新打开帖子立即生效", icon: () => ICONS.bolt },
+      { id: "compat", label: "环境兼容", desc: "自动识别共存油猴脚本与浏览器扩展，自动启用万金油隔离保护", icon: () => ICONS.shieldCheck },
+      { id: "credits", label: "鸣谢", desc: "致谢为社区与本项目提供灵感、插件及接口支持的优秀开发者", icon: () => ICONS.heart },
     ];
 
     const DEFAULT_STYLE_PRESETS = [
@@ -25066,6 +25415,104 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       }
       body.appendChild(sec);
 
+      // 悬浮球个性化外观设置
+      const orbApp = (state.baseOrbAppearance && typeof state.baseOrbAppearance === "object")
+        ? state.baseOrbAppearance
+        : { mode: "icon", uid: "", url: "" };
+      if (!["icon", "uid", "url"].includes(orbApp.mode)) orbApp.mode = "icon";
+      state.baseOrbAppearance = orbApp;
+
+      const orbBox = document.createElement("div");
+      orbBox.className = "nsc-base-section";
+      const myUidStr = state.currentUserId ? String(state.currentUserId) : "";
+      orbBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>悬浮球个性化图标</span>
+          <div class="nsc-ns-switch" id="nsc-orb-mode-seg">
+            <button type="button" class="nsc-ns-switch-item ${orbApp.mode === "icon" ? "is-active" : ""}" data-orbmode="icon">默认图标</button>
+            <button type="button" class="nsc-ns-switch-item ${orbApp.mode === "uid" ? "is-active" : ""}" data-orbmode="uid">UID 头像</button>
+            <button type="button" class="nsc-ns-switch-item ${orbApp.mode === "url" ? "is-active" : ""}" data-orbmode="url">自定义图片</button>
+          </div>
+        </div>
+        <div class="nsc-base-sub">支持使用任意 NodeSeek UID 头像或自定义图片链接作为桌面工作台悬浮按钮图标（支持按住拖动位置）。</div>
+        <div id="nsc-orb-cfg-body"></div>
+      `;
+      const orbCfgBody = orbBox.querySelector("#nsc-orb-cfg-body");
+      const saveOrbApp = (rerender = false) => {
+        saveJson(LS.BASE_ORB_APPEARANCE, state.baseOrbAppearance);
+        syncOrbAppearanceToDom();
+        if (rerender) renderBaseModalIfOpen();
+      };
+      if (orbApp.mode === "uid") {
+        const curUid = String(orbApp.uid || myUidStr || "").replace(/[^\d]/g, "");
+        orbCfgBody.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="nsc-orb-preview-box">${curUid ? `<img src="/avatar/${escHtml(curUid)}.png" alt="" />` : ICONS.sliders}</span>
+            <input type="text" class="nsc-search-input" id="nsc-orb-uid-inp" autocomplete="off" data-lpignore="true" placeholder="输入 NodeSeek 数字 UID..." value="${escHtml(orbApp.uid || "")}" style="flex:1;min-width:140px;height:28px;" />
+            ${myUidStr ? `<button type="button" class="nsc-mini-btn" id="nsc-orb-use-mine" style="height:28px;">填入我的 (${escHtml(myUidStr)})</button>` : ""}
+            <button type="button" class="nsc-mac-btn primary" id="nsc-orb-uid-apply" style="height:28px;">应用</button>
+          </div>
+        `;
+        const uInp = orbCfgBody.querySelector("#nsc-orb-uid-inp");
+        const applyUid = () => {
+          state.baseOrbAppearance.uid = uInp.value.trim().replace(/[^\d]/g, "");
+          saveOrbApp(true);
+        };
+        orbCfgBody.querySelector("#nsc-orb-uid-apply").addEventListener("click", applyUid);
+        uInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyUid(); } });
+        orbCfgBody.querySelector("#nsc-orb-use-mine")?.addEventListener("click", () => {
+          state.baseOrbAppearance.uid = myUidStr;
+          saveOrbApp(true);
+        });
+      } else if (orbApp.mode === "url") {
+        const curUrl = String(orbApp.url || "").trim();
+        orbCfgBody.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="nsc-orb-preview-box">${curUrl ? `<img src="${escHtml(curUrl)}" alt="" />` : ICONS.sliders}</span>
+            <input type="text" class="nsc-search-input" id="nsc-orb-url-inp" autocomplete="off" data-lpignore="true" placeholder="粘贴图片 URL（https://...）或上传本地小图" value="${escHtml(curUrl)}" style="flex:1;min-width:160px;height:28px;" />
+            <button type="button" class="nsc-mini-btn" id="nsc-orb-pick-file" style="height:28px;">本地图</button>
+            <input type="file" accept="image/*" id="nsc-orb-file-inp" style="display:none;" />
+            <button type="button" class="nsc-mac-btn primary" id="nsc-orb-url-apply" style="height:28px;">应用</button>
+          </div>
+        `;
+        const urlInp = orbCfgBody.querySelector("#nsc-orb-url-inp");
+        const fileInp = orbCfgBody.querySelector("#nsc-orb-file-inp");
+        const applyUrl = () => {
+          state.baseOrbAppearance.url = urlInp.value.trim();
+          saveOrbApp(true);
+        };
+        orbCfgBody.querySelector("#nsc-orb-url-apply").addEventListener("click", applyUrl);
+        urlInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyUrl(); } });
+        orbCfgBody.querySelector("#nsc-orb-pick-file").addEventListener("click", () => fileInp.click());
+        fileInp.addEventListener("change", () => {
+          const f = fileInp.files && fileInp.files[0];
+          fileInp.value = "";
+          if (!f || f.size > 600 * 1024) {
+            if (f) urlInp.placeholder = "图片建议 ≤ 600KB，大图请先传图床后粘贴直链";
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              state.baseOrbAppearance.url = reader.result;
+              saveOrbApp(true);
+            }
+          };
+          reader.readAsDataURL(f);
+        });
+      }
+      orbBox.querySelectorAll("[data-orbmode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const m = btn.dataset.orbmode || "icon";
+          state.baseOrbAppearance.mode = m;
+          if (m === "uid" && !state.baseOrbAppearance.uid && myUidStr) {
+            state.baseOrbAppearance.uid = myUidStr;
+          }
+          saveOrbApp(true);
+        });
+      });
+      body.appendChild(orbBox);
+
       const ui = ensureUiPresets();
       const ct = ui.customTheme;
       const COLOR_FIELDS = [
@@ -25233,7 +25680,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       intro.className = "nsc-base-section";
       intro.innerHTML = `
         <div class="nsc-base-title">
-          <span>四分区背景皮肤与透明度调节基座</span>
+          <span>四分区背景皮肤与透明度调节</span>
           <button type="button" class="nsc-mini-btn" id="nsc-skin-clear-all">一键还原默认磨砂</button>
         </div>
         <div class="nsc-base-sub">未设置背景图时保持原版 macOS 半透明磨砂效果；支持为导航、帖子、聊天底图、个人信息四个区域分别输入图片 URL 或上传本地图片，并独立微调透明度与模糊度。</div>
@@ -25408,20 +25855,33 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           },
         })
       );
+    }
 
+    let _rulesFilterQuery = "";
+    let _rulesScanStatus = "";
+
+    function renderRulesSection(body) {
+      if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
       const rulePosts = Array.isArray(state.rulePosts) ? state.rulePosts : [];
       const ruleBox = document.createElement("div");
       ruleBox.className = "nsc-base-section";
       ruleBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>版规帖子收集管理（推荐阅读 / 版规标签）</span>
-          <span class="nsc-badge-read">共 ${rulePosts.length} 篇</span>
+          <span>版规与管理层重要帖（共 ${rulePosts.length} 篇）</span>
+          <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="nsc-mac-btn primary" id="nsc-rule-smart-scan" style="height:26px;font-size:11.5px;">智能收纳管理帖</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-rule-restore-presets" style="height:26px;">恢复官方预置</button>
+          </div>
         </div>
-        <div class="nsc-base-sub">添加常用版规帖至推荐阅读与版规标签，支持粘贴帖子 URL 或纯帖子 ID（留空标题将自动拉取帖子标题）。</div>
+        <div class="nsc-base-sub">已预置 NodeSeek 核心站规与交易/推广细则；点击「智能收纳管理帖」可自动扫描 Dev/内版及本地已浏览列表中的管理层规则帖，也可在下方粘贴链接或 ID 手动添加，点击即可直接在群聊窗口阅读。</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-          <input type="text" id="nsc-rule-url-input" class="nsc-search-input" placeholder="粘贴版规帖子链接或 ID，如 https://www.nodeseek.com/post-12345-1" style="flex:2;min-width:220px;height:27px;" />
-          <input type="text" id="nsc-rule-title-input" class="nsc-search-input" placeholder="自定义标题（可选）" style="flex:1;min-width:140px;height:27px;" />
-          <button type="button" class="nsc-send-btn" id="nsc-rule-add-btn" style="height:27px;">添加版规</button>
+          <input type="text" id="nsc-rule-url-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="粘贴帖子链接或 ID，如 https://www.nodeseek.com/post-2-1" style="flex:2;min-width:210px;height:28px;" />
+          <input type="text" id="nsc-rule-title-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="自定义标题（留空自动抓取）" style="flex:1;min-width:130px;height:28px;" />
+          <button type="button" class="nsc-mac-btn" id="nsc-rule-add-btn" style="height:28px;">添加</button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <input type="text" id="nsc-rule-filter-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="筛选已收纳版规标题、作者或版块..." value="${escHtml(_rulesFilterQuery)}" style="flex:1;height:26px;font-size:11.5px;" />
+          ${_rulesScanStatus ? `<span id="nsc-rule-scan-msg" style="font-size:11px;color:var(--nsc-accent);flex:0 0 auto;">${escHtml(_rulesScanStatus)}</span>` : ""}
         </div>
         <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:8px;"></div>
         <div class="nsc-base-order-list" id="nsc-rule-list"></div>
@@ -25431,7 +25891,30 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const titleInput = ruleBox.querySelector("#nsc-rule-title-input");
       const addBtn = ruleBox.querySelector("#nsc-rule-add-btn");
       const errEl = ruleBox.querySelector("#nsc-rule-err");
+      const filterInput = ruleBox.querySelector("#nsc-rule-filter-input");
       const ruleListEl = ruleBox.querySelector("#nsc-rule-list");
+
+      const scanBtn = ruleBox.querySelector("#nsc-rule-smart-scan");
+      scanBtn.addEventListener("click", async () => {
+        if (typeof scanSmartRulePosts !== "function") return;
+        scanBtn.disabled = true;
+        scanBtn.textContent = "扫描中...";
+        try {
+          const added = await scanSmartRulePosts({ fetchRemote: true });
+          _rulesScanStatus = added.length > 0 ? `已智能收纳 ${added.length} 篇新帖` : "已是最新，暂无新增管理层帖子";
+        } catch (_) {
+          _rulesScanStatus = "扫描部分失败，请稍后重试";
+        }
+        renderBaseModalIfOpen();
+      });
+
+      ruleBox.querySelector("#nsc-rule-restore-presets").addEventListener("click", () => {
+        if (typeof restorePresetRulePosts === "function") {
+          const added = restorePresetRulePosts();
+          _rulesScanStatus = added > 0 ? `已恢复 ${added} 篇官方预置版规` : "官方预置版规均已在列表中";
+          renderBaseModalIfOpen();
+        }
+      });
 
       const submitRulePost = async () => {
         const raw = urlInput.value.trim();
@@ -25454,10 +25937,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         titleInput.disabled = true;
         try {
           await addRulePostByInput(raw, customTitle);
+          _rulesScanStatus = "已添加至版规列表";
           renderBaseModalIfOpen();
         } catch (err) {
           addBtn.disabled = false;
-          addBtn.textContent = "添加版规";
+          addBtn.textContent = "添加";
           urlInput.disabled = false;
           titleInput.disabled = false;
           errEl.textContent = (err && err.message) ? err.message : "添加失败，请检查链接或 ID";
@@ -25475,38 +25959,59 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         });
       });
 
-      if (rulePosts.length === 0) {
-        ruleListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);">暂无收集的版规帖子，可在上方输入链接或 ID 添加。</div>`;
-      } else {
-        rulePosts.forEach((item) => {
+      const renderFilteredRuleRows = () => {
+        const kw = _rulesFilterQuery.trim().toLowerCase();
+        const visible = rulePosts.filter((item) => {
+          if (!kw) return true;
+          const hay = `${item.title || ""} ${item.author || ""} ${item.category || ""} ${item.tag || ""} ${item.postId || ""}`.toLowerCase();
+          return hay.includes(kw);
+        });
+        ruleListEl.innerHTML = "";
+        if (visible.length === 0) {
+          ruleListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);padding:8px 2px;">${rulePosts.length === 0 ? "暂无收纳的版规帖子，可点击「恢复官方预置」或上方手动添加。" : "没有匹配的版规帖子"}</div>`;
+          return;
+        }
+        visible.forEach((item) => {
           const pid = String((item && item.postId) || "").trim();
           const title = String((item && item.title) || `版规帖 #${pid}`).trim();
           const category = String((item && item.category) || "").trim();
+          const author = String((item && item.author) || "").trim();
+          const tag = String((item && item.tag) || "").trim();
           const row = document.createElement("div");
           row.className = "nsc-base-order-row";
           row.innerHTML = `
             <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
-              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(title)}">${escHtml(title)}</span>
-              <span class="nsc-badge-read">#${escHtml(pid)}</span>
+              ${tag ? `<span class="nsc-compat-tag" style="color:var(--nsc-accent);border-color:var(--nsc-accent-soft);">${escHtml(tag)}</span>` : ""}
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" class="nsc-rule-title-link" title="${escHtml(title)}">${escHtml(title)}</span>
+              ${author ? `<span class="nsc-badge-read">${escHtml(author)}</span>` : ""}
               ${category ? `<span class="nsc-badge-read">${escHtml(category)}</span>` : ""}
+              <span class="nsc-badge-read">#${escHtml(pid)}</span>
             </div>
             <div class="nsc-base-order-ops">
-              <button type="button" class="nsc-mini-btn nsc-rule-open-btn">打开</button>
+              <button type="button" class="nsc-mini-btn nsc-rule-open-btn">阅读</button>
               <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:#ff3b30;">移除</button>
             </div>
           `;
-          row.querySelector(".nsc-rule-open-btn").addEventListener("click", () => {
+          const openRule = () => {
             const bd = document.getElementById("nsc-base-backdrop");
             if (bd) bd.classList.remove("is-open");
             if (typeof openPostInChat === "function") openPostInChat(item);
-          });
+          };
+          row.querySelector(".nsc-rule-open-btn").addEventListener("click", openRule);
+          row.querySelector(".nsc-rule-title-link").addEventListener("click", openRule);
           row.querySelector(".nsc-rule-del-btn").addEventListener("click", () => {
             if (typeof toggleRulePost === "function") toggleRulePost(item);
             renderBaseModalIfOpen();
           });
           ruleListEl.appendChild(row);
         });
-      }
+      };
+
+      filterInput.addEventListener("input", () => {
+        _rulesFilterQuery = filterInput.value;
+        renderFilteredRuleRows();
+      });
+      renderFilteredRuleRows();
       body.appendChild(ruleBox);
     }
 
@@ -25644,7 +26149,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       typoBox.className = "nsc-base-section";
       typoBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>聊天区排版与图片尺寸基座</span>
+          <span>聊天区排版与图片尺寸</span>
           <button type="button" class="nsc-mini-btn" id="nsc-chat-pref-reset">恢复默认</button>
         </div>
         <div class="nsc-base-sub">实时调整消息行高、楼层间距及聊天框内普通图片显示上限（不影响灯箱原图查看与魔术标签页长图）。</div>
@@ -25692,7 +26197,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       stkBox.className = "nsc-base-section";
       stkBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>回复区自定义表情分组基座</span>
+          <span>回复区自定义表情分组</span>
           <span class="nsc-badge-read">共 ${state.customStickers.length} 个自定义分组</span>
         </div>
         <div class="nsc-base-sub">新增的表情分组会自动同步至发帖、编辑与评论回复表情选择器中（格式为标准 Markdown 图片，支持外链贴图与 NodeImage 图床链接）。</div>
@@ -25762,7 +26267,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const cachedCount = Object.keys(state.rulingCache || {}).length;
       interBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>外链跳转与名片管理记录基座</span>
+          <span>外链跳转与名片管理记录</span>
         </div>
         <div class="nsc-base-sub">控制 /jump 外链的页内确认交互，以及点击头像打开单个用户名片时的管理记录查询行为（仅按次按人查询，不作批量预拉取）。</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
@@ -25873,7 +26378,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         notes.forEach((n) => {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "nsc-pill-btn" + (cur && cur.id === n.id ? " is-active" : "");
+          b.className = "nsc-mac-btn" + (cur && cur.id === n.id ? " primary" : "");
+          b.style.cssText = "height:26px;font-size:11.5px;";
           b.textContent = n.title || "未命名扩展";
           b.addEventListener("click", () => {
             selectedExtId = n.id;
@@ -25990,55 +26496,84 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       images: { name: "宫格画廊与灯箱", desc: "连续多图自动排列宫格并支持原图缩放灯箱" },
     };
 
-    const PLUGIN_NAME_MAP = {
-      "plugins/core-hub-analytics.js": "鸡腿百页统计与星辰账本分析",
-      "plugins/core-workbench-base.js": "工作台基座与独立悬浮设置",
-      "themes/mac-default.js": "macOS 浅色 / 黄昏 / 暗黑默认主题包",
+    const PLUGIN_META_MAP = {
+      "plugins/core-hub-analytics.js": {
+        name: "鸡腿百页统计与星辰账本分析",
+        desc: "在个人中心「鸡腿」「星辰」页提供百页明细统计、全量账本分析与互动排行榜",
+        toggleable: true,
+      },
+      "plugins/core-right-services.js": {
+        name: "右栏补货监控、Seek.li 邮箱与官方中介",
+        desc: "在右侧栏提供库存补货监控、OpenAPI 收件箱及快捷栏官方中介交易助手",
+        toggleable: true,
+      },
+      "plugins/core-workbench-base.js": {
+        name: "工作台设置中心与悬浮球",
+        desc: "承载主题外观、皮肤、布局、版规、插件与兼容调度界面（工作台核心，不可停用）",
+        toggleable: false,
+      },
+      "themes/mac-default.js": {
+        name: "macOS 浅色 / 黄昏 / 暗黑默认主题包",
+        desc: "默认三套 macOS 外观视觉令牌",
+        toggleable: false,
+      },
     };
 
-    function renderSlotsSection(body) {
+    function renderPluginsSection(body) {
       const manifest = typeof NSC_DISCOVERED_MODULES !== "undefined" ? NSC_DISCOVERED_MODULES : { mode: "unknown", themes: [], plugins: [] };
-      const reg = state.registry;
-      const extEnv = typeof detectThirdPartyEnv === "function" ? detectThirdPartyEnv() : [];
-
+      const allMods = [...(manifest.themes || []), ...(manifest.plugins || [])];
       const modBox = document.createElement("div");
       modBox.className = "nsc-base-section";
-      const allMods = [...(manifest.themes || []), ...(manifest.plugins || [])];
       modBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>已挂载主题与扩展模块</span>
+          <span>已挂载主题与功能插件</span>
           <span class="nsc-badge-read">${escHtml(manifest.mode === "local" ? "本地构建" : "正式构建")} · ${allMods.length} 个模块</span>
         </div>
-        <div class="nsc-base-sub">二开或自研文件放入 src/themes/custom-*.js 或 src/plugins/custom-*.js 后打包即可自动识别挂载，升级主线时不冲突。</div>
-        <div class="nsc-base-order-list">
-          ${allMods.map((f) => {
-            const label = PLUGIN_NAME_MAP[f] || (f.includes("custom-") ? "自定义扩展模块" : f);
-            const isTheme = f.startsWith("themes/");
-            return `
-              <div class="nsc-compat-row">
-                <div class="nsc-compat-left">
-                  <div class="nsc-compat-title">
-                    <span>${escHtml(label)}</span>
-                    <span class="nsc-compat-tag">${isTheme ? "主题" : "插件"}</span>
-                  </div>
-                  <div class="nsc-compat-desc">${escHtml(f)}</div>
-                </div>
-                ${isTheme
-                  ? `<button type="button" class="nsc-mini-btn nsc-mod-go-theme">切换主题</button>`
-                  : `<span class="nsc-compat-status">已启用</span>`}
-              </div>
-            `;
-          }).join("")}
-        </div>
+        <div class="nsc-base-sub">二开或自研文件放入 src/themes/custom-*.js 或 src/plugins/custom-*.js 后打包即可自动识别挂载，支持下方独立开关按需启用或停用。</div>
+        <div class="nsc-base-order-list" id="nsc-plugins-list"></div>
       `;
-      modBox.querySelectorAll(".nsc-mod-go-theme").forEach((b) => {
-        b.addEventListener("click", () => {
+      const listEl = modBox.querySelector("#nsc-plugins-list");
+      allMods.forEach((f) => {
+        const meta = PLUGIN_META_MAP[f] || {
+          name: f.includes("custom-") ? `自定义模块 (${f})` : f,
+          desc: f,
+          toggleable: !f.startsWith("themes/"),
+        };
+        const isTheme = f.startsWith("themes/");
+        const enabled = isTheme || (typeof isPluginEnabled === "function" ? isPluginEnabled(f) : true);
+        const row = document.createElement("div");
+        row.className = "nsc-compat-row";
+        row.innerHTML = `
+          <div class="nsc-compat-left">
+            <div class="nsc-compat-title">
+              <span>${escHtml(meta.name)}</span>
+              <span class="nsc-compat-tag">${isTheme ? "主题" : "插件"}</span>
+            </div>
+            <div class="nsc-compat-desc">${escHtml(meta.desc)} · ${escHtml(f)}</div>
+          </div>
+          ${isTheme
+            ? `<button type="button" class="nsc-mini-btn nsc-mod-go-theme">切换主题</button>`
+            : meta.toggleable
+              ? `<button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "点击停用此插件" : "点击启用此插件"}"><span class="nsc-switch-knob"></span></button>`
+              : `<span class="nsc-compat-status">核心常驻</span>`}
+        `;
+        row.querySelector(".nsc-mod-go-theme")?.addEventListener("click", () => {
           state.workbenchSection = "theme";
           renderBaseModalIfOpen();
         });
+        row.querySelector(".nsc-switch")?.addEventListener("click", () => {
+          if (typeof setPluginEnabled === "function") {
+            setPluginEnabled(f, !enabled);
+          }
+          renderBaseModalIfOpen();
+        });
+        listEl.appendChild(row);
       });
       body.appendChild(modBox);
+    }
 
+    function renderPipelineSection(body) {
+      const reg = state.registry;
       const enhBox = document.createElement("div");
       enhBox.className = "nsc-base-section";
       const enhancers = reg.bubbleEnhancers || [];
@@ -26047,7 +26582,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <span>正文增强流水线（按需独立开关）</span>
           <span class="nsc-badge-read">共 ${enhancers.length} 项能力</span>
         </div>
-        <div class="nsc-base-sub">每一项正文处理能力按顺序依次执行；关闭暂不需要的模块可进一步降低渲染开销，新打开帖子立即生效。</div>
+        <div class="nsc-base-sub">每一项正文处理能力按权重顺序依次执行；关闭暂不需要的模块可进一步降低渲染开销，新打开帖子立即生效。</div>
         <div class="nsc-base-order-list" id="nsc-enh-switch-list"></div>
       `;
       const enhListEl = enhBox.querySelector("#nsc-enh-switch-list");
@@ -26075,15 +26610,21 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         enhListEl.appendChild(row);
       }
       body.appendChild(enhBox);
+    }
 
+    function renderCompatSection(body) {
+      const extEnv = typeof detectThirdPartyEnv === "function" ? detectThirdPartyEnv() : [];
       const compatBox = document.createElement("div");
       compatBox.className = "nsc-base-section";
       compatBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>共存脚本与浏览器扩展兼容状态</span>
-          <span class="nsc-badge-read">${extEnv.length > 0 ? `已识别 ${extEnv.length} 项` : "纯净环境"}</span>
+          <span>共存脚本与浏览器扩展兼容状态（自动识别 + 万金油隔离）</span>
+          <div style="display:inline-flex;align-items:center;gap:6px;">
+            <span class="nsc-badge-read">${extEnv.length > 0 ? `已识别 ${extEnv.length} 项` : "纯净环境"}</span>
+            <button type="button" class="nsc-icon-refresh-btn" id="nsc-compat-rescan" title="重新扫描当前页面扩展" aria-label="重新扫描">${ICONS.refresh}</button>
+          </div>
         </div>
-        <div class="nsc-base-sub">仅在打开此面板时按需检测当前页面上的其他扩展与样式特征，自动隔离干扰节点，不在后台轮询占用资源。</div>
+        <div class="nsc-base-sub">无需手动申报第三方插件：SeekChat 自动探测页面上的未知自定义 Web Components、Shadow DOM 浮层、翻译插件与油猴脚本，并在引用抓取、DOM 监听与样式作用域上进行万金油隔离保护。</div>
         <div class="nsc-base-order-list">
           ${extEnv.length === 0
             ? `<div class="nsc-compat-row"><div class="nsc-compat-left"><div class="nsc-compat-title">运行环境纯净</div><div class="nsc-compat-desc">当前页面未检测到可能互相干扰的第三方脚本或浏览器扩展浮层。</div></div><span class="nsc-compat-status">正常</span></div>`
@@ -26101,7 +26642,60 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             `).join("")}
         </div>
       `;
+      compatBox.querySelector("#nsc-compat-rescan")?.addEventListener("click", () => {
+        renderBaseModalIfOpen();
+      });
       body.appendChild(compatBox);
+    }
+
+    const CREDITS_LIST = [
+      {
+        name: "参考借鉴插件与作者鸣谢区（预留席位）",
+        author: "待补充作者列表",
+        desc: "后续将在此统一展示 SeekChat 在设计、功能、接口或思路上参考借鉴的优秀社区插件作者与开源仓库链接。",
+        url: "",
+        tag: "预留",
+      },
+      {
+        name: "NodeImage 官方图床 / StockPing / Seek.li / NodeSeek 中介",
+        author: "NodeSeek 社区生态",
+        desc: "感谢社区生态服务为站内图床直传、VPS 补货追踪、OpenAPI 临时邮箱与官方担保交易提供稳定支持。",
+        url: "https://www.nodeseek.com",
+        tag: "生态支持",
+      },
+    ];
+
+    function renderCreditsSection(body) {
+      const box = document.createElement("div");
+      box.className = "nsc-base-section";
+      box.innerHTML = `
+        <div class="nsc-base-title">
+          <span>鸣谢 · 优秀插件作者与灵感来源</span>
+          <span class="nsc-badge-read">Open Source & Community</span>
+        </div>
+        <div class="nsc-base-sub">尊重每一位开源创作者与社区开发者的劳动成果；以下为参考借鉴的插件作者及项目链接展示区（当前已预留席位，可持续补充完善）。</div>
+        <div class="nsc-base-order-list" id="nsc-credits-list"></div>
+      `;
+      const listEl = box.querySelector("#nsc-credits-list");
+      CREDITS_LIST.forEach((c) => {
+        const row = document.createElement("div");
+        row.className = "nsc-compat-row";
+        row.innerHTML = `
+          <div class="nsc-compat-left">
+            <div class="nsc-compat-title">
+              <span>${escHtml(c.name)}</span>
+              <span class="nsc-compat-tag">${escHtml(c.tag || "致谢")}</span>
+              ${c.author ? `<span class="nsc-badge-read">${escHtml(c.author)}</span>` : ""}
+            </div>
+            <div class="nsc-compat-desc">${escHtml(c.desc)}</div>
+          </div>
+          ${c.url
+            ? `<a class="nsc-mini-btn" href="${escHtml(c.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问<span class="nsc-ext-ico">${ICONS.external}</span></a>`
+            : `<span class="nsc-badge-read">预留中</span>`}
+        `;
+        listEl.appendChild(row);
+      });
+      body.appendChild(box);
     }
 
     function renderBaseModal() {
@@ -26122,7 +26716,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
                 <span class="nsc-mac-dot yellow"></span>
                 <span class="nsc-mac-dot green"></span>
               </div>
-              <span class="nsc-base-side-title">工作台基座</span>
+              <span class="nsc-base-side-title">工作台</span>
             </div>
             <div class="nsc-base-nav-list" id="nsc-base-nav-list"></div>
             <div class="nsc-base-side-foot">
@@ -26186,9 +26780,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         if (curSec.id === "theme") renderThemeSection(body);
         else if (curSec.id === "skin") renderSkinSection(body);
         else if (curSec.id === "layout") renderLayoutSection(body);
+        else if (curSec.id === "rules") renderRulesSection(body);
         else if (curSec.id === "chat") renderChatAndComposerSection(body);
         else if (curSec.id === "ext") renderExtSection(body);
-        else renderSlotsSection(body);
+        else if (curSec.id === "plugins") renderPluginsSection(body);
+        else if (curSec.id === "pipeline") renderPipelineSection(body);
+        else if (curSec.id === "compat") renderCompatSection(body);
+        else renderCreditsSection(body);
         if (prevTop > 0) body.scrollTop = prevTop;
       }
     }
@@ -26204,7 +26802,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       if (!bd) {
         bd = document.createElement("div");
         bd.id = "nsc-base-backdrop";
-        bd.innerHTML = `<div class="nsc-base-modal" role="dialog" aria-label="工作台基座设置"></div>`;
+        bd.innerHTML = `<div class="nsc-base-modal" role="dialog" aria-label="工作台设置"></div>`;
         if (typeof bindBackdropSafeClose === "function") {
           bindBackdropSafeClose(bd, () => bd.classList.remove("is-open"));
         } else {
@@ -26218,6 +26816,36 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       renderBaseModal();
     }
     state._openWorkbenchBase = openWorkbenchBaseModal;
+
+    function syncOrbAppearanceToDom() {
+      const orb = document.getElementById("nsc-base-orb");
+      if (!orb) return;
+      const app = (state.baseOrbAppearance && typeof state.baseOrbAppearance === "object")
+        ? state.baseOrbAppearance
+        : { mode: "icon", uid: "", url: "" };
+      let imgSrc = "";
+      if (app.mode === "uid") {
+        const cleanUid = String(app.uid || state.currentUserId || "").replace(/[^\d]/g, "");
+        if (cleanUid) imgSrc = `/avatar/${cleanUid}.png`;
+      } else if (app.mode === "url") {
+        const raw = String(app.url || "").trim();
+        if (/^(?:https?:\/\/|data:image\/)/i.test(raw)) imgSrc = raw;
+      }
+      if (imgSrc) {
+        orb.classList.add("has-custom-avatar");
+        orb.innerHTML = `<img class="nsc-orb-avatar" src="${escHtml(imgSrc)}" alt="工作台" />`;
+        const imgEl = orb.querySelector("img.nsc-orb-avatar");
+        if (imgEl) {
+          imgEl.addEventListener("error", () => {
+            orb.classList.remove("has-custom-avatar");
+            orb.innerHTML = ICONS.sliders;
+          }, { once: true });
+        }
+      } else {
+        orb.classList.remove("has-custom-avatar");
+        orb.innerHTML = ICONS.sliders;
+      }
+    }
 
     function syncBaseOrbVisibility() {
       const orb = document.getElementById("nsc-base-orb");
@@ -26233,7 +26861,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const orb = document.createElement("button");
       orb.id = "nsc-base-orb";
       orb.type = "button";
-      orb.title = "工作台基座设置（按住可拖动位置）";
+      orb.title = "工作台设置（按住可拖动位置）";
       orb.innerHTML = ICONS.sliders;
       const saved = state.baseOrbPos || { right: 20, bottom: 136 };
       const rVal = Math.max(10, Math.min((window.innerWidth || 1200) - 52, Number(saved.right) || 20));
@@ -26297,6 +26925,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
 
       document.body.appendChild(orb);
+      state._syncOrbAppearance = syncOrbAppearanceToDom;
+      syncOrbAppearanceToDom();
     }
 
     mountBaseFloatingOrb();
@@ -26356,9 +26986,10 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
     const isIgnoredMutationNode = (node) => {
       if (!node || node.nodeType !== 1) return true;
       const id = node.id || "";
-      if (id.startsWith("nsc-") || id.startsWith("hanabi-")) return true;
+      if (id.startsWith("nsc-") || id.startsWith("hanabi-") || id.startsWith("crx-")) return true;
       const tag = node.tagName ? node.tagName.toLowerCase() : "";
-      if (tag === "read-frog" || tag === "script" || tag === "style") return true;
+      if (tag === "script" || tag === "style" || tag.includes("-")) return true;
+      if (node.shadowRoot || node.hasAttribute("data-wxt-shadow-root") || node.hasAttribute("data-immersive-translate-walked")) return true;
       if (node.classList && (node.classList.contains("hover-user-card") || node.classList.contains("image-box"))) return true;
       return false;
     };

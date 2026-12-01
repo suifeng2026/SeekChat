@@ -139,10 +139,23 @@
     style.textContent = `
       .nsc-rs-wrap, .nsc-sm-wrap {
         display: flex; flex-direction: column; gap: 8px;
+        height: 100%; min-height: 0; overflow: hidden;
         font-family: var(--mac-font); color: var(--nsc-text);
       }
       .nsc-rs-toolbar, .nsc-sm-toolbar {
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 0 0 auto;
+      }
+      #nsc-rs-subtabs, #nsc-sm-popover-host { flex: 0 0 auto; }
+      #nsc-rs-list-host, #nsc-sm-list-host {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto;
+        padding-right: 2px; padding-bottom: 14px;
+      }
+      .nsc-rs-live-dot {
+        width: 6px; height: 6px; border-radius: 50%; display: inline-block;
+        background: #9ca3af; flex: 0 0 6px;
+      }
+      .nsc-rs-live-dot.is-live {
+        background: #34c759; box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.22);
       }
       .nsc-rs-card {
         padding: 9px 10px; border-radius: 10px;
@@ -167,8 +180,8 @@
       }
       .nsc-rs-pill {
         display: inline-flex; align-items: center; gap: 3px;
-        padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
-        flex: 0 0 auto; white-space: nowrap;
+        padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
+        flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
       .nsc-rs-pill.is-in {
         background: rgba(52, 199, 89, 0.14); color: #16a34a;
@@ -238,7 +251,7 @@
       .nsc-sm-mail-item.is-unread { border-left: 3px solid var(--nsc-accent); }
       .nsc-sm-otp-badge {
         display: inline-flex; align-items: center; gap: 4px;
-        padding: 2px 8px; border-radius: 999px;
+        padding: 2px 7px; border-radius: 6px;
         background: rgba(0, 122, 255, 0.12); color: var(--nsc-accent);
         border: 1px solid rgba(0, 122, 255, 0.34);
         font-size: 11px; font-weight: 700; cursor: pointer;
@@ -395,6 +408,9 @@
   const restockState = {
     subTab: "subs", // subs | instock | merchants | events
     search: "",
+    merchantStatusFilter: "all", // all | online | offline
+    merchantSortByStock: false,
+    streamConnected: false,
     merchants: [],
     merchantsLoading: false,
     merchantsError: "",
@@ -509,14 +525,32 @@
   }
 
   let _restockEs = null;
-  function ensureRestockStream(root) {
+  function ensureRestockStream() {
     if (typeof EventSource !== "function") return;
     if (_restockEs && _restockEs.readyState !== 2) return;
     try {
-      const since = restockState.lastSeq ? `&since=${restockState.lastSeq}` : "";
-      const es = new EventSource(`${RESTOCK_BASE}/stream?${since.replace(/^&/, "")}`);
+      const streamUrl = restockState.lastSeq
+        ? `${RESTOCK_BASE}/stream?since=${restockState.lastSeq}`
+        : `${RESTOCK_BASE}/stream`;
+      const es = new EventSource(streamUrl);
+      const syncStreamDot = () => {
+        const dot = document.querySelector("#nsc-rs-live-dot");
+        if (dot) {
+          dot.classList.toggle("is-live", restockState.streamConnected);
+          dot.title = restockState.streamConnected ? "SSE 实时推送已连接，库存变动自动更新" : "正在连接实时推送...";
+        }
+      };
+      es.onopen = () => {
+        restockState.streamConnected = true;
+        syncStreamDot();
+      };
+      es.onerror = () => {
+        restockState.streamConnected = es.readyState === 1;
+        syncStreamDot();
+      };
       const onEv = (m) => {
         try {
+          restockState.streamConnected = true;
           const ev = JSON.parse(m.data);
           if (!ev) return;
           const seq = Number(ev.seq) || 0;
@@ -530,8 +564,10 @@
             if (idx >= 0) restockState.products[idx] = { ...restockState.products[idx], ...prod };
             else restockState.products.unshift(prod);
           }
-          if (root && root.isConnected && (state.rightPanelMode || "social") === "restock") {
-            renderRestockListOnly(root);
+          const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
+          if (activeRoot && activeRoot.isConnected && (state.rightPanelMode || "social") === "restock") {
+            syncStreamDot();
+            renderRestockListOnly(activeRoot);
           }
         } catch (_) {}
       };
@@ -570,11 +606,16 @@
           <button type="button" class="nsc-ns-switch-item" data-rstab="subs" style="flex:1;">我的订阅</button>
           <button type="button" class="nsc-ns-switch-item" data-rstab="instock" style="flex:1;">全部现货</button>
           <button type="button" class="nsc-ns-switch-item" data-rstab="merchants" style="flex:1;">商家选择</button>
-          <button type="button" class="nsc-ns-switch-item" data-rstab="events" style="flex:1;">实时动态</button>
+          <button type="button" class="nsc-ns-switch-item" data-rstab="events" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;">实时动态<span class="nsc-rs-live-dot" id="nsc-rs-live-dot"></span></button>
         </div>
         <div class="nsc-rs-toolbar">
-          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:110px;height:28px;font-size:11.5px;" />
+          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:96px;height:28px;font-size:11.5px;" />
           <button type="button" class="nsc-mini-btn" id="nsc-rs-only-instock" style="height:28px;flex:0 0 auto;">仅看有货</button>
+          <div class="nsc-ns-switch" id="nsc-rs-merchant-ctrls" style="display:none;flex:0 0 auto;" role="group" aria-label="商家状态筛选">
+            <button type="button" class="nsc-ns-switch-item" data-mstatus="online" title="仅看在线商家">在线</button>
+            <button type="button" class="nsc-ns-switch-item" data-mstatus="offline" title="仅看离线商家">离线</button>
+          </div>
+          <button type="button" class="nsc-mini-btn" id="nsc-rs-merchant-sort" style="display:none;height:28px;flex:0 0 auto;" title="按在线与有货数量排序（已关注优先）">排序</button>
           <button type="button" class="nsc-icon-refresh-btn" id="nsc-rs-refresh-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
         </div>
         <div id="nsc-rs-list-host" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -592,6 +633,20 @@
         const w = getRestockWatch();
         w.onlyInStock = !w.onlyInStock;
         persistRestockWatch();
+        syncRestockControls(root);
+        renderRestockListOnly(root);
+      });
+
+      root.querySelectorAll("#nsc-rs-merchant-ctrls [data-mstatus]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.dataset.mstatus || "online";
+          restockState.merchantStatusFilter = restockState.merchantStatusFilter === val ? "all" : val;
+          syncRestockControls(root);
+          renderRestockListOnly(root);
+        });
+      });
+      root.querySelector("#nsc-rs-merchant-sort").addEventListener("click", () => {
+        restockState.merchantSortByStock = !restockState.merchantSortByStock;
         syncRestockControls(root);
         renderRestockListOnly(root);
       });
@@ -621,7 +676,7 @@
 
     syncRestockControls(root);
     ensureRestockDataAndRender(root);
-    ensureRestockStream(root);
+    ensureRestockStream();
   }
 
   function syncRestockControls(root) {
@@ -629,10 +684,29 @@
     root.querySelectorAll("[data-rstab]").forEach((b) => {
       b.classList.toggle("is-active", b.dataset.rstab === restockState.subTab);
     });
+    const dot = root.querySelector("#nsc-rs-live-dot");
+    if (dot) {
+      const live = Boolean(restockState.streamConnected || (_restockEs && _restockEs.readyState === 1));
+      dot.classList.toggle("is-live", live);
+      dot.title = live ? "SSE 实时推送已连接，打开即自动更新" : "正在连接实时推送...";
+    }
     const onlyBtn = root.querySelector("#nsc-rs-only-instock");
     if (onlyBtn) {
       onlyBtn.classList.toggle("is-active", watch.onlyInStock);
       onlyBtn.style.display = (restockState.subTab === "subs" || restockState.subTab === "events") ? "" : "none";
+    }
+    const mStatusCtrls = root.querySelector("#nsc-rs-merchant-ctrls");
+    const mSortBtn = root.querySelector("#nsc-rs-merchant-sort");
+    const isMerchants = restockState.subTab === "merchants";
+    if (mStatusCtrls) {
+      mStatusCtrls.style.display = isMerchants ? "inline-flex" : "none";
+      mStatusCtrls.querySelectorAll("[data-mstatus]").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.mstatus === restockState.merchantStatusFilter);
+      });
+    }
+    if (mSortBtn) {
+      mSortBtn.style.display = isMerchants ? "" : "none";
+      mSortBtn.classList.toggle("is-active", Boolean(restockState.merchantSortByStock));
     }
     const isLoading =
       (restockState.subTab === "merchants" && restockState.merchantsLoading) ||
@@ -732,13 +806,30 @@
         listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.merchantsError)}</div>`;
         return;
       }
-      const filtered = restockState.merchants.filter((m) => {
+      let filtered = restockState.merchants.filter((m) => {
+        const isOnline = m.online !== false;
+        if (restockState.merchantStatusFilter === "online" && !isOnline) return false;
+        if (restockState.merchantStatusFilter === "offline" && isOnline) return false;
         if (!kw) return true;
         const lines = Array.isArray(m.lines)
           ? m.lines.map((l) => (typeof l === "string" ? l : (l?.id || l?.name || ""))).join(" ")
           : "";
         return `${m.name || ""} ${m.id || ""} ${lines}`.toLowerCase().includes(kw);
       });
+      if (restockState.merchantSortByStock) {
+        filtered = [...filtered].sort((a, b) => {
+          const aWatch = watch.merchants.includes(String(a.id || a.name || "")) ? 1 : 0;
+          const bWatch = watch.merchants.includes(String(b.id || b.name || "")) ? 1 : 0;
+          if (aWatch !== bWatch) return bWatch - aWatch;
+          const aOn = a.online !== false ? 1 : 0;
+          const bOn = b.online !== false ? 1 : 0;
+          if (aOn !== bOn) return bOn - aOn;
+          const aIn = Number(a.in_stock) || 0;
+          const bIn = Number(b.in_stock) || 0;
+          if (aIn !== bIn) return bIn - aIn;
+          return (Number(b.products) || 0) - (Number(a.products) || 0);
+        });
+      }
       if (filtered.length === 0) {
         listHost.innerHTML = `<div class="nsc-rs-empty">没有匹配的商家</div>`;
         return;

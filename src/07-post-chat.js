@@ -47,6 +47,7 @@
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
     const roots = buildThreadedComments(room.flatComments);
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
     const pagerEl = msgsEl.querySelector(".nsc-chat-pager");
     const insertBeforeEl = pagerEl || msgsEl.querySelector("#nsc-waterfall-status") || null;
@@ -591,7 +592,9 @@
           const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`);
           if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
           mergePostPageComments(room, doc, expectedPage);
-          foundDuringLoad = room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+          foundDuringLoad =
+            (targetId === "0" && Boolean(room.opObj)) ||
+            room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
         } catch (_) {}
       }
 
@@ -653,16 +656,140 @@
     target.classList.add("nsc-flash");
   }
 
-  function linkifyFloorReferences(containerEl) {
+  function collectFloorRefsFromHtml(html) {
+    const refs = [];
+    if (!html) return refs;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    for (const a of tpl.content.querySelectorAll('a[href*="#"]')) {
+      const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
+      if (m) refs.push(m[1]);
+    }
+    const text = tpl.content.textContent || "";
+    const re = /(?:^|[^\d#])(\d{1,4})#|#(\d{1,4})(?!\d)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const num = m[1] || m[2];
+      if (num) refs.push(num);
+    }
+    return refs;
+  }
+
+  function computeRoomFloorColorMap(room, roots) {
+    const map = new Map();
+    map.set("0", "op");
+    if (!room) return map;
+
+    const refTargets = new Set();
+    const scanObj = (o) => {
+      if (!o) return;
+      if (o.replyToFloor && o.replyToFloor !== "0") refTargets.add(String(o.replyToFloor));
+      for (const r of collectFloorRefsFromHtml(o.bodyHtml)) {
+        if (r !== String(o.floorId)) refTargets.add(String(r));
+      }
+    };
+    if (room.opObj) scanObj(room.opObj);
+    for (const c of room.flatComments || []) scanObj(c);
+
+    let globalCursor = 0;
+    for (const root of roots || []) {
+      const children = Array.isArray(root.children) ? root.children : [];
+      const rootId = String(root.floorId || "");
+      const hasThread = children.length > 0;
+      const participants = [];
+      const seenP = new Set();
+      const pushP = (fid) => {
+        const s = String(fid || "");
+        if (!s || s === "0" || seenP.has(s)) return;
+        seenP.add(s);
+        participants.push(s);
+      };
+
+      if (hasThread || refTargets.has(rootId)) pushP(rootId);
+      if (root.replyToFloor && root.replyToFloor !== "0") pushP(root.replyToFloor);
+      for (const r of collectFloorRefsFromHtml(root.bodyHtml)) {
+        if (r !== rootId) pushP(r);
+      }
+      for (const ch of children) {
+        const chId = String(ch.floorId || "");
+        pushP(chId);
+        if (ch.replyToFloor && ch.replyToFloor !== "0") pushP(ch.replyToFloor);
+        for (const r of collectFloorRefsFromHtml(ch.bodyHtml)) {
+          if (r !== chId) pushP(r);
+        }
+      }
+
+      if (participants.length === 0) continue;
+      let threadSlot = globalCursor % 8;
+      globalCursor = (globalCursor + 3) % 8;
+      const usedInThread = new Set();
+      for (const fid of participants) {
+        if (map.has(fid)) {
+          usedInThread.add(map.get(fid));
+        }
+      }
+      for (const fid of participants) {
+        if (map.has(fid)) continue;
+        let guard = 0;
+        while (usedInThread.has(threadSlot) && guard < 8) {
+          threadSlot = (threadSlot + 1) % 8;
+          guard++;
+        }
+        map.set(fid, threadSlot);
+        usedInThread.add(threadSlot);
+        threadSlot = (threadSlot + 1) % 8;
+      }
+    }
+
+    for (const r of refTargets) {
+      if (!map.has(r) && r !== "0") {
+        map.set(r, Number(r) % 8);
+      }
+    }
+    return map;
+  }
+
+  function getFloorColorSlot(floorNumStr, floorColorMap = null) {
+    const num = String(floorNumStr || "").replace(/[^\d]/g, "");
+    if (!num) return "";
+    if (num === "0") return "op";
+    const map = floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
+    if (map && map.has(num)) return String(map.get(num));
+    return String(Number(num) % 8);
+  }
+
+  function applyFloorRefMeta(linkEl, num, floorColorMap) {
+    if (!linkEl || !num) return;
+    linkEl.classList.add("nsc-floor-ref");
+    linkEl.dataset.floorTarget = String(num);
+    const slot = getFloorColorSlot(num, floorColorMap);
+    if (slot) linkEl.dataset.floorColor = slot;
+    if (!linkEl.querySelector(".nsc-floor-ref-dot")) {
+      const dot = document.createElement("span");
+      dot.className = "nsc-floor-ref-dot";
+      dot.setAttribute("aria-hidden", "true");
+      linkEl.insertBefore(dot, linkEl.firstChild);
+    }
+    const tagEl = document.querySelector(`#nsc-chat-messages .nsc-floor-tag[data-floor-tag="${CSS.escape(String(num))}"]`);
+    if (tagEl && !tagEl.dataset.floorColor && slot) {
+      tagEl.dataset.floorColor = slot;
+    }
+  }
+
+  function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
+    const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
     for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
       const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
       if (m) {
-        a.classList.add("nsc-floor-ref");
-        a.addEventListener("click", (e) => {
-          e.preventDefault();
-          jumpToFloor(m[1]);
-        });
+        applyFloorRefMeta(a, m[1], floorColorMap);
+        if (a.dataset.nscFloorBound !== "1") {
+          a.dataset.nscFloorBound = "1";
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            jumpToFloor(m[1]);
+          });
+        }
       }
     }
     const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
@@ -690,10 +817,11 @@
         const start = m.index + prefix.length;
         if (start > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, start)));
         const link = document.createElement("a");
-        link.className = "nsc-floor-ref";
         link.href = `#${num}`;
         link.textContent = token;
         link.title = `点击直达 ${num} 楼`;
+        applyFloorRefMeta(link, num, floorColorMap);
+        link.dataset.nscFloorBound = "1";
         link.addEventListener("click", (e) => {
           e.preventDefault();
           jumpToFloor(num);
@@ -769,14 +897,22 @@
 
     const jumpBox = document.createElement("div");
     jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="楼层#" title="输入楼层号回车直达（如 4）" /><button type="button" class="nsc-floor-jump-btn">直达</button>`;
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层号直达（留空默认直达 0 楼主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达指定楼层（留空默认直达主楼）">直达</button>`;
     const jInput = jumpBox.querySelector("input");
     const jBtn = jumpBox.querySelector("button");
-    jBtn.addEventListener("click", () => jumpToFloor(jInput.value));
+    const runJump = () => {
+      const raw = jInput.value.trim();
+      jumpToFloor(raw === "" ? "0" : raw);
+    };
+    jBtn.addEventListener("click", runJump);
     jInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") jumpToFloor(jInput.value);
+      if (e.key === "Enter") runJump();
     });
     actionsEl.appendChild(jumpBox);
+
+    const actionGroup = document.createElement("div");
+    actionGroup.className = "nsc-chat-action-group";
+    actionsEl.appendChild(actionGroup);
 
     const addBtn = (text, active, onClick, iconHtml = "") => {
       const b = document.createElement("button");
@@ -784,7 +920,7 @@
       b.className = "nsc-pill-btn" + (active ? " is-active" : "");
       b.innerHTML = `${iconHtml}<span>${text}</span>`;
       b.addEventListener("click", () => onClick(b));
-      actionsEl.appendChild(b);
+      actionGroup.appendChild(b);
       return b;
     };
 
@@ -842,32 +978,7 @@
     colBtn.innerHTML = `${ICONS.bookmark}<span>${isCollected ? "已收藏" : "收藏"}</span>`;
     colBtn.title = isCollected ? "点击取消收藏该帖子" : "点击收藏该帖子";
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
-    actionsEl.appendChild(colBtn);
-
-    const isRuled = typeof isRulePost === "function" && isRulePost(room.pid);
-    const ruleBtn = document.createElement("button");
-    ruleBtn.type = "button";
-    ruleBtn.id = "nsc-rule-post-btn";
-    ruleBtn.className = "nsc-pill-btn" + (isRuled ? " is-active" : "");
-    ruleBtn.innerHTML = `${ICONS.ruling}<span>${isRuled ? "已标版规" : "版规"}</span>`;
-    ruleBtn.title = isRuled ? "取消标记为版规帖" : "标记为版规帖";
-    ruleBtn.addEventListener("click", () => {
-      if (typeof toggleRulePost !== "function") return;
-      const added = toggleRulePost({
-        postId: room.pid,
-        url: room.url || "/post-" + room.pid + "-1",
-        title: room.title,
-        author: state.opAuthor || "",
-        avatar: (room.opObj && room.opObj.avatar) || "",
-        category: room.catName || "",
-        replies: room.flatComments.length,
-      });
-      ruleBtn.classList.toggle("is-active", added);
-      const lbl = ruleBtn.querySelector("span");
-      if (lbl) lbl.textContent = added ? "已标版规" : "版规";
-      ruleBtn.title = added ? "取消标记为版规帖" : "标记为版规帖";
-    });
-    actionsEl.appendChild(ruleBtn);
+    actionGroup.appendChild(colBtn);
 
     syncComposerMode("post");
 
@@ -909,6 +1020,7 @@
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
     const roots = buildThreadedComments(room.flatComments);
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
     let lastPageShown = room.opObj ? 1 : 0;
     for (const r of roots) {
       if (r.pageNum && r.pageNum !== lastPageShown && room.pages.length > 1) {
@@ -1803,7 +1915,7 @@
     avBtn.type = "button";
     avBtn.className = "nsc-avatar-btn";
     avBtn.title = `查看 ${obj.author} 的名片与签名`;
-    avBtn.innerHTML = `<img src="${obj.avatar || "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" alt="${obj.author}" />`;
+    avBtn.innerHTML = `<img src="${escHtml(obj.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" alt="${escHtml(obj.author)}" />`;
     avBtn.addEventListener("click", () => openUserProfileModal(obj));
     avatarCol.appendChild(avBtn);
 
@@ -1813,13 +1925,15 @@
     const meta = document.createElement("div");
     meta.className = "nsc-msg-meta";
     const objLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(obj.level) : 0;
+    const fMap = state.currentRoom && state.currentRoom.floorColorMap;
+    const objFloorSlot = fMap && fMap.has(String(obj.floorId)) ? String(fMap.get(String(obj.floorId))) : "";
     meta.innerHTML = `
       <button type="button" class="nsc-msg-author"></button>
-      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${objLvNum}"` : ""}>${obj.level}</span>` : ""}
+      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${objLvNum}"` : ""}>${escHtml(obj.level)}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}">#${obj.floorId}楼</span>
+      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}楼</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
-      ${obj.timeText ? `<span title="${obj.timeTitle}">${obj.timeText}</span>` : ""}
+      ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
     `;
     const authorBtn = meta.querySelector(".nsc-msg-author");
     authorBtn.textContent = obj.author;
@@ -1833,13 +1947,14 @@
     bubble.className = "nsc-bubble";
     bubble.innerHTML = obj.bodyHtml;
     for (const bq of bubble.querySelectorAll("blockquote")) {
+      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
       bq.title = "点击展开/收起引用内容";
       bq.addEventListener("click", (e) => {
         if (e.target && e.target.closest("a")) return;
         bq.classList.toggle("is-expanded");
       });
     }
-    runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj });
+    runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj, floorColorMap: fMap });
 
     const reactionsEl = document.createElement("div");
     reactionsEl.className = "nsc-reactions";
@@ -1873,16 +1988,17 @@
         ti.dataset.author = ch.author;
         ti.dataset.uid = ch.uid || "";
         const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
+        const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
         ti.innerHTML = `
-          <img class="nsc-t-avatar" src="${ch.avatar || "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" alt="${ch.author}" />
+          <img class="nsc-t-avatar" src="${escHtml(ch.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
           <div class="nsc-thread-body">
             <div class="nsc-thread-meta">
               <button type="button" class="nsc-msg-author"></button>
-              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${chLvNum}"` : ""}>${ch.level}</span>` : ""}
+              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${chLvNum}"` : ""}>${escHtml(ch.level)}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-              <span class="nsc-floor-tag">#${ch.floorId}楼</span>
+              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}楼</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
-              <span>${ch.timeText || ""}</span>
+              <span>${escHtml(ch.timeText || "")}</span>
             </div>
             <div class="nsc-thread-content">${ch.bodyHtml}</div>
             <div class="nsc-reactions" style="margin-top:3px;"></div>
@@ -1893,7 +2009,7 @@
         ti.querySelector(".nsc-msg-author").addEventListener("click", () => openUserProfileModal(ch));
         ti.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(ch.floorId));
         const tc = ti.querySelector(".nsc-thread-content");
-        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch });
+        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch, floorColorMap: fMap });
         const chReactions = ti.querySelector(".nsc-reactions");
         renderReactionPills(chReactions, ch, isNativePage);
         const chBar = buildHoverBar(ch, isNativePage, chReactions, true);

@@ -1769,254 +1769,44 @@
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
     if (allowRelative && raw.startsWith("/")) return raw;
-    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
+    const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
+      const m = matched.match(/(https?:\/\/)$/i);
+      return m ? m[1].toLowerCase() : "https://";
+    });
+    const withProto = /^https?:\/\//i.test(deduped) ? deduped : `https://${deduped}`;
     try {
       const u = new URL(withProto);
       if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      if (!u.hostname || (!u.hostname.includes(".") && u.hostname !== "localhost")) return "";
       return u.toString();
     } catch (_) {
       return "";
     }
   }
 
-  function requestRemoteText(url) {
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest === "function") {
-        GM_xmlhttpRequest({
-          method: "GET",
-          url,
-          headers: { Accept: "application/json, text/plain, */*", "Cache-Control": "no-cache" },
-          timeout: 12000,
-          onload: (res) => {
-            if (res.status >= 200 && res.status < 300) resolve(res.responseText || "");
-            else reject(new Error(`HTTP ${res.status}`));
-          },
-          onerror: () => reject(new Error("网络请求失败")),
-          ontimeout: () => reject(new Error("请求超时")),
-        });
-        return;
-      }
-      fetch(url, { cache: "no-store" })
-        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then(resolve, reject);
-    });
+  function normalizeBookmarkUrl(rawUrl) {
+    const raw = String(rawUrl || "").trim();
+    if (!raw) return { ok: true, url: "" };
+    const clean = sanitizeExternalHttpUrl(raw, true);
+    if (!clean) return { ok: false, url: "" };
+    return { ok: true, url: clean };
   }
 
-  function normalizeRestockItems(payload) {
-    let rawList = [];
-    if (Array.isArray(payload)) {
-      rawList = payload;
-    } else if (payload && typeof payload === "object") {
-      const candidate =
-        payload.items ||
-        payload.list ||
-        payload.data ||
-        payload.products ||
-        payload.stocks ||
-        payload.plans ||
-        payload.records;
-      if (Array.isArray(candidate)) {
-        rawList = candidate;
-      } else if (candidate && typeof candidate === "object") {
-        rawList = Object.values(candidate);
-      } else {
-        const vals = Object.values(payload).filter((v) => v && typeof v === "object");
-        if (vals.length > 0) rawList = vals;
-      }
-    }
-    return rawList
-      .filter((x) => x && typeof x === "object")
-      .map((it) => {
-        const name = String(it.name || it.title || it.product || it.plan || it.server || it.model || "未命名商品").trim();
-        const provider = String(it.provider || it.merchant || it.vendor || it.host || it.shop || "").trim();
-        const price = String(it.price || it.cost || it.amount || "").trim();
-        const region = String(it.region || it.datacenter || it.location || it.dc || it.node || "").trim();
-        const url = sanitizeExternalHttpUrl(it.url || it.link || it.buy_url || it.href || "", true);
-        const updated = String(it.updated_at || it.updatedAt || it.time || it.checked_at || "").trim();
-        let inStock = null;
-        const boolVal = it.in_stock ?? it.inStock ?? it.available ?? it.is_available;
-        if (typeof boolVal === "boolean") {
-          inStock = boolVal;
-        } else if (typeof it.stock === "number" || typeof it.qty === "number" || typeof it.count === "number") {
-          const n = Number(it.stock ?? it.qty ?? it.count);
-          if (!Number.isNaN(n)) inStock = n > 0;
-        } else {
-          const stText = String(it.status ?? it.stock ?? it.state ?? "").trim();
-          if (/in.?stock|available|有货|充足|现货|true|yes|ok/i.test(stText)) inStock = true;
-          else if (/out|sold.?out|unavail|无货|缺货|售罄|false|no|0/i.test(stText)) inStock = false;
-        }
-        const stockLabel =
-          it.stock_label ||
-          (typeof it.stock === "number" && it.stock > 0 ? `余 ${it.stock}` : inStock === true ? "有货" : inStock === false ? "缺货" : String(it.status || "未知"));
-        return { name, provider, price, region, url, updated, inStock, stockLabel };
-      });
-  }
-
-  async function fetchRestockMonitorData() {
-    const apiUrl = sanitizeExternalHttpUrl(state.restockApiUrl, true);
-    if (!apiUrl) {
-      state.restockData = { items: [], loading: false, error: null, ts: 0 };
-      if ((state.rightPanelMode || "social") === "restock") renderRightBody();
-      return;
-    }
-    if (state.restockData.loading) return;
-    state.restockData.loading = true;
-    state.restockData.error = null;
-    if ((state.rightPanelMode || "social") === "restock") renderRightBody();
-    try {
-      const txt = await requestRemoteText(apiUrl);
-      const parsed = JSON.parse(txt);
-      state.restockData.items = normalizeRestockItems(parsed);
-      state.restockData.ts = Date.now();
-    } catch (err) {
-      state.restockData.error = err.message || "拉取失败";
-    } finally {
-      state.restockData.loading = false;
-      if ((state.rightPanelMode || "social") === "restock") renderRightBody();
-    }
-  }
-
-  function loadSeekMailAliases() {
-    const raw = loadJson("nsc_v7_seekli_aliases", null);
-    if (Array.isArray(raw)) return raw.map((s) => String(s || "").trim()).filter(Boolean);
-    return state.currentUser ? [`${state.currentUser}@seek.li`] : [];
-  }
-
-  function saveSeekMailAliases(list) {
-    saveJson("nsc_v7_seekli_aliases", list);
-  }
+  let _editingBookmarkIdx = -1;
 
   function renderRightPanelModeContent(mode, tabsEl, scrollEl) {
     if (!scrollEl) return;
     if (tabsEl) tabsEl.style.display = "none";
     scrollEl.innerHTML = "";
 
-    if (mode === "restock" && typeof window.nscRenderRestockMonitor === "function") {
+    const rightServicesOn = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-right-services.js");
+    if (rightServicesOn && mode === "restock" && typeof window.nscRenderRestockMonitor === "function") {
       window.nscRenderRestockMonitor(scrollEl);
       return;
     }
-    if (mode === "mail" && typeof window.nscRenderSeekMailPanel === "function") {
+    if (rightServicesOn && mode === "mail" && typeof window.nscRenderSeekMailPanel === "function") {
       window.nscRenderSeekMailPanel(scrollEl);
-      return;
-    }
-
-    if (mode === "restock") {
-      const cfgCard = document.createElement("div");
-      cfgCard.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
-      cfgCard.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.server}</span>
-            补货监控
-          </span>
-          <button type="button" class="nsc-mini-btn" id="nsc-rs-doc-btn" title="查看参考接口说明">post-1088748-1</button>
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-rs-url" placeholder="配置补货 JSON API 地址..." style="flex:1;height:27px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-rs-save" style="height:27px;">保存</button>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:10.5px;color:var(--nsc-muted);" id="nsc-rs-meta">${state.restockData.ts ? `更新于 ${formatRelativeFromMs(state.restockData.ts)}` : "支持标准 JSON 列表接口"}</span>
-          <button type="button" class="nsc-icon-refresh-btn${state.restockData.loading ? " is-spinning" : ""}" id="nsc-rs-refresh" title="刷新" aria-label="刷新" ${state.restockData.loading ? "disabled" : ""}>${ICONS.refresh}</button>
-        </div>
-      `;
-      const urlInput = cfgCard.querySelector("#nsc-rs-url");
-      urlInput.value = state.restockApiUrl || "";
-      cfgCard.querySelector("#nsc-rs-doc-btn").addEventListener("click", () => {
-        openPostInChat({ postId: "1088748", url: "/post-1088748-1", title: "补货监控接口参考 #1088748" });
-      });
-      const saveAndFetch = () => {
-        const nextUrl = sanitizeExternalHttpUrl(urlInput.value, true);
-        if (urlInput.value.trim() && !nextUrl) {
-          const metaEl = cfgCard.querySelector("#nsc-rs-meta");
-          if (metaEl) {
-            metaEl.textContent = "请输入有效的 http(s):// 地址";
-            metaEl.style.color = "#ff3b30";
-          }
-          return;
-        }
-        state.restockApiUrl = nextUrl;
-        localStorage.setItem(LS.RESTOCK_API_URL, nextUrl);
-        state.restockData = { items: [], loading: false, error: null, ts: 0 };
-        fetchRestockMonitorData();
-      };
-      cfgCard.querySelector("#nsc-rs-save").addEventListener("click", saveAndFetch);
-      urlInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          saveAndFetch();
-        }
-      });
-      cfgCard.querySelector("#nsc-rs-refresh").addEventListener("click", () => fetchRestockMonitorData());
-      scrollEl.appendChild(cfgCard);
-
-      if (!state.restockApiUrl) {
-        const tip = document.createElement("div");
-        tip.style.cssText = "padding:18px 10px;text-align:center;font-size:12px;color:var(--nsc-muted);line-height:1.6;";
-        tip.innerHTML = `<div>尚未配置补货监控 API 地址</div><div style="font-size:11px;margin-top:4px;">可参考 <span style="color:var(--nsc-accent);font-weight:600;">post-1088748-1</span> 填入 JSON 数据源</div>`;
-        scrollEl.appendChild(tip);
-        return;
-      }
-
-      if (!state.restockData.ts && !state.restockData.loading && !state.restockData.error) {
-        fetchRestockMonitorData();
-        return;
-      }
-
-      if (state.restockData.loading && state.restockData.items.length === 0) {
-        const tip = document.createElement("div");
-        tip.style.cssText = "padding:20px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        tip.textContent = "正在拉取补货监控数据...";
-        scrollEl.appendChild(tip);
-        return;
-      }
-
-      if (state.restockData.error) {
-        const errEl = document.createElement("div");
-        errEl.style.cssText = "padding:14px 10px;text-align:center;font-size:12px;color:#ff3b30;";
-        errEl.textContent = `拉取失败：${state.restockData.error}`;
-        scrollEl.appendChild(errEl);
-        return;
-      }
-
-      if (state.restockData.items.length === 0) {
-        const empty = document.createElement("div");
-        empty.style.cssText = "padding:18px 10px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        empty.textContent = "接口未返回商品库存条目";
-        scrollEl.appendChild(empty);
-        return;
-      }
-
-      const sortedItems = [...state.restockData.items].sort((a, b) => (a.inStock === true ? 0 : 1) - (b.inStock === true ? 0 : 1));
-      sortedItems.forEach((it) => {
-        const card = document.createElement("div");
-        const isIn = it.inStock === true;
-        const isOut = it.inStock === false;
-        card.style.cssText = `padding:9px 10px;border-radius:10px;margin-bottom:6px;background:var(--nsc-bg-card);border:1px solid ${isIn ? "rgba(52,199,89,0.45)" : "var(--nsc-border)"};opacity:${isOut ? "0.66" : "1"};cursor:${it.url ? "pointer" : "default"};transition:border-color 0.13s ease;`;
-        const badgeStyle = isIn
-          ? "background:rgba(52,199,89,0.14);color:#16a34a;border:1px solid rgba(52,199,89,0.38);"
-          : "background:var(--nsc-hover);color:var(--nsc-muted);border:1px solid var(--nsc-border);";
-        const metaParts = [it.provider, it.region, it.price].filter(Boolean);
-        card.innerHTML = `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <div style="font-size:12.5px;font-weight:600;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.name)}</div>
-            <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;flex:0 0 auto;${badgeStyle}">${escHtml(it.stockLabel)}</span>
-          </div>
-          ${metaParts.length > 0 ? `<div style="font-size:11px;color:var(--nsc-muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(metaParts.join(" · "))}</div>` : ""}
-        `;
-        if (it.url) {
-          card.addEventListener("click", () => {
-            if (it.url.startsWith("/")) {
-              const postMatch = it.url.match(/^\/post-(\d+)/);
-              if (postMatch) openPostInChat({ postId: postMatch[1], url: it.url, title: it.name });
-              else openExternalUrl(it.url);
-            } else {
-              openExternalUrl(it.url);
-            }
-          });
-        }
-        scrollEl.appendChild(card);
-      });
       return;
     }
 
@@ -2027,192 +1817,186 @@
       formBox.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.creditCard}</span>
-            卡网 / VPS 书签
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.bookmark}</span>
+            常用书签
           </span>
           <span style="font-size:10.5px;color:var(--nsc-muted);">共 ${shops.length} 个</span>
         </div>
-        <input type="text" class="nsc-search-input" id="nsc-card-name" placeholder="站点名称（如 某发卡网 / VPS）" style="height:26px;font-size:11.5px;" />
+        <input type="text" class="nsc-search-input" id="nsc-card-name" autocomplete="off" data-lpignore="true" placeholder="书签名称或备忘（如 某发卡网 / VPS / 备注）" style="height:26px;font-size:11.5px;" />
         <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-card-url" placeholder="https://..." style="flex:1;height:26px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-card-add" style="height:26px;">添加</button>
+          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动识别 https:// 重复）" style="flex:1;height:26px;font-size:11.5px;" />
+          <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:26px;padding:0 10px;font-size:11.5px;">添加</button>
         </div>
         <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
       `;
       const nameInput = formBox.querySelector("#nsc-card-name");
       const urlInput = formBox.querySelector("#nsc-card-url");
       const errEl = formBox.querySelector("#nsc-card-err");
+      const isDuplicateBookmark = (name, url, excludeIdx = -1) => {
+        const normUrl = url ? url.replace(/\/+$/, "").toLowerCase() : "";
+        const normName = String(name || "").trim().toLowerCase();
+        return shops.some((s, i) => {
+          if (i === excludeIdx || !s) return false;
+          const sUrl = sanitizeExternalHttpUrl(s.url, true).replace(/\/+$/, "").toLowerCase();
+          if (normUrl && sUrl) return normUrl === sUrl;
+          if (!normUrl && !sUrl) return String(s.name || "").trim().toLowerCase() === normName;
+          return false;
+        });
+      };
       const doAddShop = () => {
         const nm = nameInput.value.trim();
-        const cleanUrl = sanitizeExternalHttpUrl(urlInput.value, true);
-        if (!cleanUrl) {
-          errEl.textContent = "请输入有效的 http(s):// 链接";
+        const urlRes = normalizeBookmarkUrl(urlInput.value);
+        if (!urlRes.ok) {
+          errEl.textContent = "网址格式无效（可留空仅添加名称，或输入如 example.com）";
           errEl.style.display = "block";
           return;
         }
-        errEl.style.display = "none";
+        const cleanUrl = urlRes.url;
+        if (!nm && !cleanUrl) {
+          errEl.textContent = "请至少填写书签名称或网址";
+          errEl.style.display = "block";
+          return;
+        }
         let hostLabel = nm;
         if (!hostLabel) {
           try { hostLabel = new URL(cleanUrl, location.origin).hostname; } catch (_) { hostLabel = cleanUrl; }
         }
+        if (isDuplicateBookmark(hostLabel, cleanUrl, -1)) {
+          errEl.textContent = cleanUrl ? "该网址已存在于书签中" : "该名称书签已存在";
+          errEl.style.display = "block";
+          return;
+        }
+        errEl.style.display = "none";
+        _editingBookmarkIdx = -1;
         state.cardShops = [{ name: hostLabel, url: cleanUrl }, ...shops];
         saveJson(LS.CARD_SHOPS, state.cardShops);
         renderRightBody();
       };
       formBox.querySelector("#nsc-card-add").addEventListener("click", doAddShop);
-      urlInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          doAddShop();
-        }
+      [nameInput, urlInput].forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            doAddShop();
+          }
+        });
       });
       scrollEl.appendChild(formBox);
 
       if (shops.length === 0) {
         const empty = document.createElement("div");
         empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        empty.textContent = "暂无收藏站点，可在上方快速添加";
+        empty.textContent = "暂无书签记录，可在上方输入名称或链接添加";
         scrollEl.appendChild(empty);
         return;
       }
 
       shops.forEach((shop, idx) => {
         const safeUrl = sanitizeExternalHttpUrl(shop.url, true);
-        if (!safeUrl) return;
         const row = document.createElement("div");
         row.className = "nsc-qq-item";
-        row.style.cursor = "pointer";
+        if (_editingBookmarkIdx === idx) {
+          row.style.background = "var(--nsc-hover)";
+          row.style.borderColor = "var(--nsc-accent)";
+          row.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:5px;">
+              <input type="text" class="nsc-search-input nsc-bm-edit-name" autocomplete="off" data-lpignore="true" placeholder="书签名称..." style="height:25px;font-size:11.5px;" />
+              <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选）..." style="height:25px;font-size:11.5px;" />
+              <div class="nsc-bm-edit-err" style="display:none;font-size:10.5px;color:#ff3b30;"></div>
+              <div style="display:flex;justify-content:flex-end;gap:5px;">
+                <button type="button" class="nsc-mini-btn nsc-bm-edit-cancel">取消</button>
+                <button type="button" class="nsc-mac-btn primary nsc-bm-edit-save" style="height:24px;padding:0 10px;font-size:11px;">保存</button>
+              </div>
+            </div>
+          `;
+          const eName = row.querySelector(".nsc-bm-edit-name");
+          const eUrl = row.querySelector(".nsc-bm-edit-url");
+          const eErr = row.querySelector(".nsc-bm-edit-err");
+          eName.value = shop.name || "";
+          eUrl.value = safeUrl || "";
+          const saveEdit = () => {
+            const nextNm = eName.value.trim();
+            const res = normalizeBookmarkUrl(eUrl.value);
+            if (!res.ok) {
+              eErr.textContent = "网址格式无效，请检查或留空";
+              eErr.style.display = "block";
+              return;
+            }
+            const nextUrl = res.url;
+            if (!nextNm && !nextUrl) {
+              eErr.textContent = "请至少填写名称或网址";
+              eErr.style.display = "block";
+              return;
+            }
+            let finalName = nextNm;
+            if (!finalName) {
+              try { finalName = new URL(nextUrl, location.origin).hostname; } catch (_) { finalName = nextUrl; }
+            }
+            if (isDuplicateBookmark(finalName, nextUrl, idx)) {
+              eErr.textContent = nextUrl ? "已存在相同网址的书签" : "已存在同名书签";
+              eErr.style.display = "block";
+              return;
+            }
+            const nextList = [...shops];
+            nextList[idx] = { name: finalName, url: nextUrl };
+            state.cardShops = nextList;
+            _editingBookmarkIdx = -1;
+            saveJson(LS.CARD_SHOPS, state.cardShops);
+            renderRightBody();
+          };
+          row.querySelector(".nsc-bm-edit-cancel").addEventListener("click", () => {
+            _editingBookmarkIdx = -1;
+            renderRightBody();
+          });
+          row.querySelector(".nsc-bm-edit-save").addEventListener("click", saveEdit);
+          [eName, eUrl].forEach((inp) => {
+            inp.addEventListener("keydown", (e) => {
+              if (e.key === "Enter") { e.preventDefault(); saveEdit(); }
+              else if (e.key === "Escape") { _editingBookmarkIdx = -1; renderRightBody(); }
+            });
+          });
+          scrollEl.appendChild(row);
+          return;
+        }
+
+        row.style.cursor = safeUrl ? "pointer" : "default";
         row.innerHTML = `
-          <div class="nsc-qq-main">
+          <div class="nsc-qq-main" style="cursor:${safeUrl ? "pointer" : "default"};">
             <span style="width:28px;height:28px;border-radius:8px;background:var(--nsc-accent-soft);color:var(--nsc-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;">
-              <span style="display:inline-flex;width:14px;height:14px;">${ICONS.links}</span>
+              <span style="display:inline-flex;width:14px;height:14px;">${safeUrl ? ICONS.links : ICONS.bookmark}</span>
             </span>
             <div class="nsc-qq-info">
               <div class="nsc-qq-name"></div>
               <div class="nsc-qq-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
             </div>
-            <a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>
+            ${safeUrl ? `<a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>` : ""}
+            <button type="button" class="nsc-icon-btn nsc-bm-edit-btn" title="编辑书签">${ICONS.edit}</button>
             <button type="button" class="nsc-icon-btn danger" title="删除书签">${ICONS.trash}</button>
           </div>
         `;
         row.querySelector(".nsc-qq-name").textContent = shop.name || safeUrl;
-        row.querySelector(".nsc-qq-sub").textContent = safeUrl;
+        row.querySelector(".nsc-qq-sub").textContent = safeUrl || "纯名称备忘（无链接）";
+        row.querySelector(".nsc-bm-edit-btn").addEventListener("click", (e) => {
+          e.stopPropagation();
+          _editingBookmarkIdx = idx;
+          renderRightBody();
+        });
         row.querySelector(".danger").addEventListener("click", (e) => {
           e.stopPropagation();
+          if (_editingBookmarkIdx === idx) _editingBookmarkIdx = -1;
+          else if (_editingBookmarkIdx > idx) _editingBookmarkIdx -= 1;
           state.cardShops = shops.filter((_, i) => i !== idx);
           saveJson(LS.CARD_SHOPS, state.cardShops);
           renderRightBody();
         });
-        row.addEventListener("click", (e) => {
-          if (e.target.closest("a, button")) return;
-          openExternalUrl(safeUrl);
-        });
+        if (safeUrl) {
+          row.addEventListener("click", (e) => {
+            if (e.target.closest("a, button")) return;
+            openExternalUrl(safeUrl);
+          });
+        }
         scrollEl.appendChild(row);
       });
-      return;
-    }
-
-    if (mode === "mail") {
-      const aliases = loadSeekMailAliases();
-      const launcher = document.createElement("div");
-      launcher.style.cssText = "padding:11px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:8px;";
-      launcher.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.pm}</span>
-            Seek.li 邮箱
-          </span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">@seek.li</span>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-          <a class="nsc-guest-btn is-primary" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">打开收件箱</a>
-          <a class="nsc-guest-btn" href="https://seek.li/login" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">登录 Seek.li</a>
-        </div>
-      `;
-      scrollEl.appendChild(launcher);
-
-      const aliasBox = document.createElement("div");
-      aliasBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
-      aliasBox.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">常用别名（点击即复制）</span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">${aliases.length} 个</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-mail-alias-input" placeholder="输入前缀或完整邮箱..." style="flex:1;height:26px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-mail-alias-add" style="height:26px;">添加</button>
-        </div>
-        <div id="nsc-mail-alias-tags" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-      `;
-      const aliasInput = aliasBox.querySelector("#nsc-mail-alias-input");
-      const tagsHost = aliasBox.querySelector("#nsc-mail-alias-tags");
-      const addAlias = () => {
-        let val = aliasInput.value.trim();
-        if (!val) return;
-        if (!val.includes("@")) val = `${val}@seek.li`;
-        if (!aliases.includes(val)) {
-          const next = [val, ...aliases];
-          saveSeekMailAliases(next);
-        }
-        renderRightBody();
-      };
-      aliasBox.querySelector("#nsc-mail-alias-add").addEventListener("click", addAlias);
-      aliasInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          addAlias();
-        }
-      });
-
-      aliases.forEach((email, idx) => {
-        const chip = document.createElement("div");
-        chip.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:8px;background:var(--nsc-hover);border:1px solid var(--nsc-border);font-size:11.5px;color:var(--nsc-text);cursor:pointer;max-width:100%;transition:border-color 0.12s ease;";
-        chip.title = `点击复制 ${email}`;
-        const label = document.createElement("span");
-        label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-        label.textContent = email;
-        const del = document.createElement("button");
-        del.type = "button";
-        del.title = "移除别名";
-        del.textContent = "×";
-        del.style.cssText = "border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;";
-        del.addEventListener("click", (e) => {
-          e.stopPropagation();
-          saveSeekMailAliases(aliases.filter((_, i) => i !== idx));
-          renderRightBody();
-        });
-        chip.addEventListener("click", async () => {
-          const ok = await copyTextToClipboard(email);
-          if (ok) {
-            label.textContent = `✓ 已复制 ${email}`;
-            chip.style.borderColor = "var(--nsc-green)";
-            setTimeout(() => {
-              if (label.isConnected) label.textContent = email;
-              if (chip.isConnected) chip.style.borderColor = "var(--nsc-border)";
-            }, 1300);
-          }
-        });
-        chip.appendChild(label);
-        chip.appendChild(del);
-        tagsHost.appendChild(chip);
-      });
-      scrollEl.appendChild(aliasBox);
-
-      const noteBox = document.createElement("div");
-      noteBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);display:flex;flex-direction:column;gap:6px;";
-      noteBox.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">邮箱备忘</span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">自动本地保存</span>
-        </div>
-        <textarea id="nsc-mail-memo" rows="4" placeholder="记录各个别名用途、绑定账号或验证码备注..." style="width:100%;box-sizing:border-box;resize:vertical;border-radius:8px;border:1px solid var(--nsc-border);background:var(--nsc-bg);color:var(--nsc-text);padding:7px 8px;font-size:11.5px;line-height:1.45;outline:none;"></textarea>
-      `;
-      const memoEl = noteBox.querySelector("#nsc-mail-memo");
-      memoEl.value = localStorage.getItem("nsc_v7_seekli_notes") || "";
-      memoEl.addEventListener("input", () => {
-        try { localStorage.setItem("nsc_v7_seekli_notes", memoEl.value); } catch (_) {}
-      });
-      scrollEl.appendChild(noteBox);
       return;
     }
   }
@@ -3510,7 +3294,6 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <button type="button" class="nsc-mini-btn" id="nsc-hub-open-base" title="打开工作台基座设置">工作台设置</button>
             <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版页面<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-hub-close" style="padding:3px 9px;">✕</button>
           </div>
@@ -3520,10 +3303,6 @@
         <div class="nsc-hub-body" id="nsc-hub-body"></div>
       `;
       modal.querySelector("#nsc-hub-close").addEventListener("click", () => bd.classList.remove("is-open"));
-      modal.querySelector("#nsc-hub-open-base")?.addEventListener("click", () => {
-        bd.classList.remove("is-open");
-        if (typeof state._openWorkbenchBase === "function") state._openWorkbenchBase();
-      });
       const persistentBody = modal.querySelector("#nsc-hub-body");
       let hubScrollRaf = 0;
       persistentBody.addEventListener("scroll", () => {
@@ -4034,8 +3813,10 @@
 
     if (state.hubTab === "credit") {
       const st = state.hubData.credit;
-      const creditSubView = state.registry.hubSubViews && state.registry.hubSubViews.credit;
+      const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
+      const creditSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.credit) : null;
       const isAnalytics = Boolean(creditSubView && state.hubCreditView === "analytics");
+      if (!analyticsEnabled && state.hubCreditView === "analytics") state.hubCreditView = "list";
 
       if (creditSubView) {
         const seg = document.createElement("div");
@@ -4130,8 +3911,10 @@
 
     if (state.hubTab === "stardust") {
       const st = state.hubData.stardust;
-      const stardustSubView = state.registry.hubSubViews && state.registry.hubSubViews.stardust;
+      const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
+      const stardustSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.stardust) : null;
       const isAnalytics = Boolean(stardustSubView && state.hubStardustView === "analytics");
+      if (!analyticsEnabled && state.hubStardustView === "analytics") state.hubStardustView = "list";
 
       const seg = document.createElement("div");
       seg.className = "nsc-ns-switch";
@@ -4577,10 +4360,6 @@
               <div class="nsc-ns-switch" id="nsc-progress-style-switch" role="group" aria-label="等级卡片风格">
                 ${lvPresets.map((p) => `<button type="button" class="nsc-ns-switch-item${curLvStyle === p.id ? " is-active" : ""}" data-lvstyle="${p.id}">${p.label}</button>`).join("")}
               </div>
-              <button type="button" class="nsc-mini-btn" id="nsc-progress-custom-btn" title="自定义外观与排版" style="display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;font-size:11px;">
-                <span style="display:inline-flex;width:12px;height:12px;">${ICONS.sliders}</span>
-                <span>自定义</span>
-              </button>
               <button type="button" class="nsc-icon-refresh-btn${st.loading ? " is-spinning" : ""}" id="nsc-progress-ref-btn" title="刷新" aria-label="刷新" ${st.loading ? "disabled" : ""}>${ICONS.refresh}</button>
             </div>
           </div>
@@ -4606,10 +4385,6 @@
             b.classList.toggle("is-active", b === btn);
           });
         });
-      });
-      body.querySelector("#nsc-progress-custom-btn")?.addEventListener("click", () => {
-        if (typeof state._openWorkbenchBase === "function") state._openWorkbenchBase("chat");
-        else if (typeof openWorkbenchBase === "function") openWorkbenchBase("chat");
       });
       body.querySelector("#nsc-progress-ref-btn")?.addEventListener("click", () => loadHubProgress(true));
       return;

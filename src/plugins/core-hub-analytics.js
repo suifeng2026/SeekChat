@@ -151,7 +151,7 @@
       if (snap.running) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
-        stopBtn.className = "nsc-checkin-btn";
+        stopBtn.className = "nsc-mac-btn";
         stopBtn.style.color = "#ff3b30";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => creditEngine.abort());
@@ -159,7 +159,7 @@
       } else {
         const startBtn = document.createElement("button");
         startBtn.type = "button";
-        startBtn.className = "nsc-checkin-btn primary";
+        startBtn.className = "nsc-mac-btn primary";
         startBtn.textContent = items.length > 0 ? "重新统计" : "开始 100 页统计";
         startBtn.addEventListener("click", () => {
           creditEngine.runBatch({ maxPages: CREDIT_MAX_PAGES, delayMs: 150 });
@@ -259,8 +259,11 @@
 
       signCard.innerHTML = `
         <div class="nsc-ana-card-title">
-          <span>🎲 签到手气分布</span>
-          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);">共 ${stats.signDays} 天 · 均 ${escHtml(stats.avgSign)}/天</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.leg}</span>
+            <span>签到手气分布</span>
+          </span>
+          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">共 ${stats.signDays} 天 · 均 ${escHtml(stats.avgSign)}/天</span>
         </div>
         <div>${signBodyHtml}</div>
       `;
@@ -273,8 +276,11 @@
 
       feederCard.innerHTML = `
         <div class="nsc-ana-card-title">
-          <span>🏆 投喂大佬排行榜</span>
-          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);">共 ${sortedFeeders.length} 位${sortedFeeders.length > 20 ? " (Top 20)" : ""}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.award}</span>
+            <span>投喂大佬排行榜</span>
+          </span>
+          <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">共 ${sortedFeeders.length} 位${sortedFeeders.length > 20 ? " (Top 20)" : ""}</span>
         </div>
         <div class="nsc-ana-feeder-list"></div>
       `;
@@ -285,21 +291,25 @@
       } else {
         topFeeders.forEach(([user, count], idx) => {
           const rank = idx + 1;
-          const rankLabel = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `#${rank}`;
+          const rankCls = rank === 1 ? "rank1" : rank === 2 ? "rank2" : rank === 3 ? "rank3" : "";
+          const cachedUid = findCachedUidByName(user);
+          const avatarHtml = cachedUid
+            ? `<img src="/avatar/${escHtml(cachedUid)}.png" loading="lazy" decoding="async" style="width:26px;height:26px;border-radius:7px;object-fit:cover;flex:0 0 26px;background:var(--nsc-hover);" />`
+            : `<span style="width:26px;height:26px;border-radius:7px;background:var(--nsc-accent-soft);color:var(--nsc-accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;">${escHtml((user || "S").slice(0, 1).toUpperCase())}</span>`;
           const row = document.createElement("div");
           row.className = "nsc-hub-row";
           row.style.marginBottom = "0";
           row.style.padding = "7px 10px";
-          row.title = "点击查看资料或复制用户名";
+          row.title = cachedUid ? "点击查看个人名片" : "点击复制用户名";
           row.innerHTML = `
-            <span style="width:28px;text-align:center;font-weight:700;font-size:12px;flex:0 0 28px;">${rankLabel}</span>
+            <span class="nsc-board-rank ${rankCls}">${rank}</span>
+            ${avatarHtml}
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(user)}</div>
             </div>
-            <span class="nsc-hub-delta pos" data-feeder-amt>+${count} 🍗</span>
+            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "#16a34a"};" data-feeder-amt>+${count}</span>
           `;
           row.addEventListener("click", async () => {
-            const cachedUid = findCachedUidByName(user);
             if (cachedUid && typeof openUserProfileModal === "function") {
               openUserProfileModal({ uid: cachedUid, name: user });
               return;
@@ -309,7 +319,7 @@
               const badge = row.querySelector("[data-feeder-amt]");
               if (badge) {
                 const orig = badge.textContent;
-                badge.textContent = "已复制用户名";
+                badge.textContent = "已复制";
                 setTimeout(() => {
                   badge.textContent = orig;
                 }, 1400);
@@ -1222,21 +1232,21 @@
     }
 
     function formatCategoryMeta(category) {
-      if (category === "upvote_in") return { badge: `<span class="nsc-ana-badge in">💖 收到点赞</span>` };
-      if (category === "upvote_out") return { badge: `<span class="nsc-ana-badge star">👍 送出点赞</span>` };
-      if (category === "transfer_in") return { badge: `<span class="nsc-ana-badge star">💰 收到转账</span>` };
-      return { badge: `<span class="nsc-ana-badge out">💸 送出转账</span>` };
+      if (category === "upvote_in") return { badge: `<span class="nsc-ana-badge in">收到点赞</span>` };
+      if (category === "upvote_out") return { badge: `<span class="nsc-ana-badge star">送出点赞</span>` };
+      if (category === "transfer_in") return { badge: `<span class="nsc-ana-badge star">收到转账</span>` };
+      return { badge: `<span class="nsc-ana-badge out">送出转账</span>` };
     }
 
     function formatAmountHtml(item) {
       if (item.category === "upvote_out") {
-        return `<span style="color:var(--nsc-muted);font-weight:600;">👍 赞</span>`;
+        return `<span style="color:var(--nsc-muted);font-weight:600;">赞</span>`;
       }
       if (item.amount > 0) {
-        return `<span style="color:#16a34a;font-weight:700;">+${item.amount}</span>`;
+        return `<span style="color:#16a34a;font-weight:700;font-variant-numeric:tabular-nums;">+${item.amount}</span>`;
       }
       if (item.amount < 0) {
-        return `<span style="color:#ff3b30;font-weight:700;">${item.amount}</span>`;
+        return `<span style="color:#ff3b30;font-weight:700;font-variant-numeric:tabular-nums;">${item.amount}</span>`;
       }
       return `<span>0</span>`;
     }
@@ -1297,7 +1307,7 @@
         const nativePostHref = `https://www.nodeseek.com/post-${encodeURIComponent(postId)}-1`;
         postCard.innerHTML = `
           <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
-            <span id="nsc-sd-drawer-post-title">📄 帖子 #${escHtml(postId)}</span>
+            <span id="nsc-sd-drawer-post-title">帖子 #${escHtml(postId)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
               <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版链接<span class="nsc-ext-ico">${ICONS.external}</span></a>
@@ -1410,7 +1420,7 @@
         biCard.className = "nsc-ana-card";
         biCard.innerHTML = `
           <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
-            <span>🤝 双向星辰往来记录（共 ${bilateral.length} 条）</span>
+            <span>双向星辰往来记录（共 ${bilateral.length} 条）</span>
             <button type="button" class="nsc-mini-btn" id="nsc-sd-drawer-profile">查看名片</button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;">
@@ -1455,7 +1465,7 @@
                 <div class="nsc-hub-row-sub" style="margin-top:4px;flex-wrap:wrap;">
                   ${r.refId ? `<span>Ref #${escHtml(r.refId)}</span>` : ""}
                   ${r.postId ? `<button type="button" class="nsc-mini-btn" data-sd-bi-post="${escHtml(r.postId)}" style="padding:0 5px;font-size:10.5px;">帖子 #${escHtml(r.postId)}</button>` : ""}
-                  ${r.memo ? `<span style="color:var(--nsc-text);">📝 ${escHtml(r.memo)}</span>` : ""}
+                  ${r.memo ? `<span style="color:var(--nsc-text);">备注：${escHtml(r.memo)}</span>` : ""}
                 </div>
               </div>
             `;
@@ -1576,7 +1586,7 @@
           detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button>`);
         }
         if (item.memo) {
-          detailParts.push(`<span style="color:var(--nsc-text);">📝 ${escHtml(item.memo)}</span>`);
+          detailParts.push(`<span style="color:var(--nsc-text);">备注：${escHtml(item.memo)}</span>`);
         }
 
         return `
@@ -1769,7 +1779,7 @@
       if (isRunningForTarget) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
-        stopBtn.className = "nsc-checkin-btn";
+        stopBtn.className = "nsc-mac-btn";
         stopBtn.style.color = "#ff3b30";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
@@ -1777,23 +1787,23 @@
       } else if (records.length > 0) {
         const incBtn = document.createElement("button");
         incBtn.type = "button";
-        incBtn.className = "nsc-checkin-btn primary";
-        incBtn.textContent = "⚡ 增量更新";
+        incBtn.className = "nsc-mac-btn primary";
+        incBtn.textContent = "增量更新";
         incBtn.disabled = !activeUid || snap.running;
         incBtn.addEventListener("click", () => startStardustSync(activeUid, "incremental"));
         btnGroup.appendChild(incBtn);
 
         const fullBtn = document.createElement("button");
         fullBtn.type = "button";
-        fullBtn.className = "nsc-checkin-btn";
-        fullBtn.textContent = "🔄 重新全量";
+        fullBtn.className = "nsc-mac-btn";
+        fullBtn.textContent = "重新全量";
         fullBtn.disabled = !activeUid || snap.running;
         fullBtn.addEventListener("click", () => startStardustSync(activeUid, "full"));
         btnGroup.appendChild(fullBtn);
       } else {
         const fetchBtn = document.createElement("button");
         fetchBtn.type = "button";
-        fetchBtn.className = "nsc-checkin-btn primary";
+        fetchBtn.className = "nsc-mac-btn primary";
         fetchBtn.textContent = "开始全量拉取";
         fetchBtn.disabled = !activeUid || snap.running;
         fetchBtn.addEventListener("click", async () => {
@@ -1805,8 +1815,8 @@
 
       const exportBtn = document.createElement("button");
       exportBtn.type = "button";
-      exportBtn.className = "nsc-checkin-btn";
-      exportBtn.textContent = "📋 复制统计排行";
+      exportBtn.className = "nsc-mac-btn";
+      exportBtn.textContent = "复制统计排行";
       exportBtn.disabled = records.length === 0 || isRunningForTarget;
       exportBtn.addEventListener("click", () => exportStardustSummaryMarkdown(records, exportBtn, activeUid));
       btnGroup.appendChild(exportBtn);
@@ -1924,10 +1934,10 @@
       rankCard.className = "nsc-ana-card";
       rankCard.style.marginBottom = "12px";
       const rankCats = [
-        { id: "upvote_in", label: "💖 获赞排行", unit: "星辰", sign: "+" },
-        { id: "upvote_out", label: "👍 送赞排行", unit: "次", sign: "" },
-        { id: "transfer_in", label: "💰 收到转账", unit: "星辰", sign: "+" },
-        { id: "transfer_out", label: "💸 送出转账", unit: "星辰", sign: "-" },
+        { id: "upvote_in", label: "获赞排行", unit: "星辰", sign: "+" },
+        { id: "upvote_out", label: "送赞排行", unit: "次", sign: "" },
+        { id: "transfer_in", label: "收到转账", unit: "星辰", sign: "+" },
+        { id: "transfer_out", label: "送出转账", unit: "星辰", sign: "-" },
       ];
       const activeRankDef = rankCats.find((c) => c.id === stardustUi.rankCat) || rankCats[0];
       const rankList = buildStardustRankList(records, activeRankDef.id);
@@ -1944,7 +1954,10 @@
 
       rankCard.innerHTML = `
         <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
-          <span>🏆 星辰互动排行榜（点击用户直达其明细记录）</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.award}</span>
+            <span>星辰互动排行榜</span>
+          </span>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <div class="nsc-ns-switch" id="nsc-sd-rank-tabs"></div>
             <div class="nsc-ns-switch" id="nsc-sd-rank-layout-switch" role="group" aria-label="排行榜布局">
@@ -2027,12 +2040,12 @@
           topRank.forEach((u, idx) => {
             rankUidsToResolve.push(u.uid);
             const rank = idx + 1;
-            const rankLabel = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `#${rank}`;
+            const rankCls = rank === 1 ? "rank1" : rank === 2 ? "rank2" : rank === 3 ? "rank3" : "";
             const handle = getDisplayUserHandle(u.uid);
             const valText = activeRankDef.id === "upvote_out"
               ? `${u.count} 次`
-              : `${activeRankDef.sign}${u.totalAmount} (${u.count}次)`;
-            const badgeCls = activeRankDef.sign === "-" ? "neg" : "pos";
+              : `${activeRankDef.sign}${u.totalAmount} · ${u.count}次`;
+            const valColor = rank <= 3 ? "" : (activeRankDef.sign === "-" ? "#ff3b30" : "#16a34a");
 
             const row = document.createElement("div");
             row.className = "nsc-hub-row";
@@ -2040,13 +2053,13 @@
             row.style.padding = "7px 10px";
             row.title = "点击筛选并跳转到该用户的星辰往来明细";
             row.innerHTML = `
-              <span style="width:26px;text-align:center;font-weight:700;font-size:12px;flex:0 0 26px;">${rankLabel}</span>
+              <span class="nsc-board-rank ${rankCls}">${rank}</span>
               <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(u.uid)}.png" alt="" loading="lazy" decoding="async" />
               <div class="nsc-hub-row-main">
                 <div class="nsc-hub-row-title" data-nsc-sd-uid="${escHtml(u.uid)}">${escHtml(handle)}</div>
                 <div class="nsc-hub-row-sub"><span>UID: ${escHtml(u.uid)}</span><button type="button" class="nsc-mini-btn" data-sd-rank-preview="${escHtml(u.uid)}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button></div>
               </div>
-              <span class="nsc-hub-delta ${badgeCls}">${escHtml(valText)}</span>
+              <span class="nsc-board-gain ${rankCls}"${valColor ? ` style="color:${valColor};"` : ""}>${escHtml(valText)}</span>
             `;
             row.querySelector("[data-sd-rank-preview]").addEventListener("click", (e) => {
               e.stopPropagation();

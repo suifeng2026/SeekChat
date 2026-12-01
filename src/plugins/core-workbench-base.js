@@ -1,12 +1,16 @@
-  // 官方内置基座配置中心插件：主题中心 / 四区皮肤透明度基座 / 组件调序基座 / 排版与自定义表情基座 / 插槽探测
+  // 工作台配置中心插件：外观主题 / 悬浮球个性化 / 分区皮肤 / 栏位布局 / 版规精选 / 排版交互 / 原版样式 / 插件 / 流水线 / 兼容 / 鸣谢
   (function initWorkbenchBasePlugin() {
     const SECTIONS = [
-      { id: "theme", label: "外观主题", desc: "切换浅色、黄昏护眼、分层暗黑及自定义主题包", icon: () => ICONS.palette },
+      { id: "theme", label: "外观主题", desc: "切换浅色、黄昏护眼、暗黑、自定义配色与悬浮球个性化图标", icon: () => ICONS.palette },
       { id: "skin", label: "分区皮肤", desc: "为工作台四个分区独立设置背景图、透明度与模糊度", icon: () => ICONS.photo },
-      { id: "layout", label: "导航与栏位", desc: "自定义左侧导航及右侧热榜/好友/粉丝/黑名单排序与显隐", icon: () => ICONS.layers },
-      { id: "chat", label: "排版与交互", desc: "调节阅读行高、图片上限、外链跳转、名片记录与自定义表情", icon: () => ICONS.sliders },
-      { id: "ext", label: "原版扩展", desc: "管理原版论坛「自定义 style」CSS 预设与一键引导", icon: () => ICONS.edit },
-      { id: "slots", label: "扩展与兼容", desc: "按需开关正文增强功能，查看共存插件与运行环境兼容状态", icon: () => ICONS.tools },
+      { id: "layout", label: "栏位布局", desc: "自定义左侧导航及右侧热榜/好友/粉丝/黑名单排序与显隐", icon: () => ICONS.layers },
+      { id: "rules", label: "版规与精选", desc: "官方预置版规、智能收纳管理层帖子与常用规则一键直达", icon: () => ICONS.ruling },
+      { id: "chat", label: "排版与交互", desc: "调节样式预设、行高、图片上限、外链跳转、名片记录与自定义表情", icon: () => ICONS.sliders },
+      { id: "ext", label: "原版样式", desc: "管理原版论坛「自定义 style」CSS 预设与一键引导", icon: () => ICONS.edit },
+      { id: "plugins", label: "插件管理", desc: "查看已挂载的主题包与功能插件，支持按需启用或停用", icon: () => ICONS.puzzle },
+      { id: "pipeline", label: "正文流水线", desc: "按执行权重开关正文增强处理能力，新打开帖子立即生效", icon: () => ICONS.bolt },
+      { id: "compat", label: "环境兼容", desc: "自动识别共存油猴脚本与浏览器扩展，自动启用万金油隔离保护", icon: () => ICONS.shieldCheck },
+      { id: "credits", label: "鸣谢", desc: "致谢为社区与本项目提供灵感、插件及接口支持的优秀开发者", icon: () => ICONS.heart },
     ];
 
     const DEFAULT_STYLE_PRESETS = [
@@ -332,6 +336,104 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       }
       body.appendChild(sec);
 
+      // 悬浮球个性化外观设置
+      const orbApp = (state.baseOrbAppearance && typeof state.baseOrbAppearance === "object")
+        ? state.baseOrbAppearance
+        : { mode: "icon", uid: "", url: "" };
+      if (!["icon", "uid", "url"].includes(orbApp.mode)) orbApp.mode = "icon";
+      state.baseOrbAppearance = orbApp;
+
+      const orbBox = document.createElement("div");
+      orbBox.className = "nsc-base-section";
+      const myUidStr = state.currentUserId ? String(state.currentUserId) : "";
+      orbBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>悬浮球个性化图标</span>
+          <div class="nsc-ns-switch" id="nsc-orb-mode-seg">
+            <button type="button" class="nsc-ns-switch-item ${orbApp.mode === "icon" ? "is-active" : ""}" data-orbmode="icon">默认图标</button>
+            <button type="button" class="nsc-ns-switch-item ${orbApp.mode === "uid" ? "is-active" : ""}" data-orbmode="uid">UID 头像</button>
+            <button type="button" class="nsc-ns-switch-item ${orbApp.mode === "url" ? "is-active" : ""}" data-orbmode="url">自定义图片</button>
+          </div>
+        </div>
+        <div class="nsc-base-sub">支持使用任意 NodeSeek UID 头像或自定义图片链接作为桌面工作台悬浮按钮图标（支持按住拖动位置）。</div>
+        <div id="nsc-orb-cfg-body"></div>
+      `;
+      const orbCfgBody = orbBox.querySelector("#nsc-orb-cfg-body");
+      const saveOrbApp = (rerender = false) => {
+        saveJson(LS.BASE_ORB_APPEARANCE, state.baseOrbAppearance);
+        syncOrbAppearanceToDom();
+        if (rerender) renderBaseModalIfOpen();
+      };
+      if (orbApp.mode === "uid") {
+        const curUid = String(orbApp.uid || myUidStr || "").replace(/[^\d]/g, "");
+        orbCfgBody.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="nsc-orb-preview-box">${curUid ? `<img src="/avatar/${escHtml(curUid)}.png" alt="" />` : ICONS.sliders}</span>
+            <input type="text" class="nsc-search-input" id="nsc-orb-uid-inp" autocomplete="off" data-lpignore="true" placeholder="输入 NodeSeek 数字 UID..." value="${escHtml(orbApp.uid || "")}" style="flex:1;min-width:140px;height:28px;" />
+            ${myUidStr ? `<button type="button" class="nsc-mini-btn" id="nsc-orb-use-mine" style="height:28px;">填入我的 (${escHtml(myUidStr)})</button>` : ""}
+            <button type="button" class="nsc-mac-btn primary" id="nsc-orb-uid-apply" style="height:28px;">应用</button>
+          </div>
+        `;
+        const uInp = orbCfgBody.querySelector("#nsc-orb-uid-inp");
+        const applyUid = () => {
+          state.baseOrbAppearance.uid = uInp.value.trim().replace(/[^\d]/g, "");
+          saveOrbApp(true);
+        };
+        orbCfgBody.querySelector("#nsc-orb-uid-apply").addEventListener("click", applyUid);
+        uInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyUid(); } });
+        orbCfgBody.querySelector("#nsc-orb-use-mine")?.addEventListener("click", () => {
+          state.baseOrbAppearance.uid = myUidStr;
+          saveOrbApp(true);
+        });
+      } else if (orbApp.mode === "url") {
+        const curUrl = String(orbApp.url || "").trim();
+        orbCfgBody.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="nsc-orb-preview-box">${curUrl ? `<img src="${escHtml(curUrl)}" alt="" />` : ICONS.sliders}</span>
+            <input type="text" class="nsc-search-input" id="nsc-orb-url-inp" autocomplete="off" data-lpignore="true" placeholder="粘贴图片 URL（https://...）或上传本地小图" value="${escHtml(curUrl)}" style="flex:1;min-width:160px;height:28px;" />
+            <button type="button" class="nsc-mini-btn" id="nsc-orb-pick-file" style="height:28px;">本地图</button>
+            <input type="file" accept="image/*" id="nsc-orb-file-inp" style="display:none;" />
+            <button type="button" class="nsc-mac-btn primary" id="nsc-orb-url-apply" style="height:28px;">应用</button>
+          </div>
+        `;
+        const urlInp = orbCfgBody.querySelector("#nsc-orb-url-inp");
+        const fileInp = orbCfgBody.querySelector("#nsc-orb-file-inp");
+        const applyUrl = () => {
+          state.baseOrbAppearance.url = urlInp.value.trim();
+          saveOrbApp(true);
+        };
+        orbCfgBody.querySelector("#nsc-orb-url-apply").addEventListener("click", applyUrl);
+        urlInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyUrl(); } });
+        orbCfgBody.querySelector("#nsc-orb-pick-file").addEventListener("click", () => fileInp.click());
+        fileInp.addEventListener("change", () => {
+          const f = fileInp.files && fileInp.files[0];
+          fileInp.value = "";
+          if (!f || f.size > 600 * 1024) {
+            if (f) urlInp.placeholder = "图片建议 ≤ 600KB，大图请先传图床后粘贴直链";
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              state.baseOrbAppearance.url = reader.result;
+              saveOrbApp(true);
+            }
+          };
+          reader.readAsDataURL(f);
+        });
+      }
+      orbBox.querySelectorAll("[data-orbmode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const m = btn.dataset.orbmode || "icon";
+          state.baseOrbAppearance.mode = m;
+          if (m === "uid" && !state.baseOrbAppearance.uid && myUidStr) {
+            state.baseOrbAppearance.uid = myUidStr;
+          }
+          saveOrbApp(true);
+        });
+      });
+      body.appendChild(orbBox);
+
       const ui = ensureUiPresets();
       const ct = ui.customTheme;
       const COLOR_FIELDS = [
@@ -499,7 +601,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       intro.className = "nsc-base-section";
       intro.innerHTML = `
         <div class="nsc-base-title">
-          <span>四分区背景皮肤与透明度调节基座</span>
+          <span>四分区背景皮肤与透明度调节</span>
           <button type="button" class="nsc-mini-btn" id="nsc-skin-clear-all">一键还原默认磨砂</button>
         </div>
         <div class="nsc-base-sub">未设置背景图时保持原版 macOS 半透明磨砂效果；支持为导航、帖子、聊天底图、个人信息四个区域分别输入图片 URL 或上传本地图片，并独立微调透明度与模糊度。</div>
@@ -674,20 +776,33 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           },
         })
       );
+    }
 
+    let _rulesFilterQuery = "";
+    let _rulesScanStatus = "";
+
+    function renderRulesSection(body) {
+      if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
       const rulePosts = Array.isArray(state.rulePosts) ? state.rulePosts : [];
       const ruleBox = document.createElement("div");
       ruleBox.className = "nsc-base-section";
       ruleBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>版规帖子收集管理（推荐阅读 / 版规标签）</span>
-          <span class="nsc-badge-read">共 ${rulePosts.length} 篇</span>
+          <span>版规与管理层重要帖（共 ${rulePosts.length} 篇）</span>
+          <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="nsc-mac-btn primary" id="nsc-rule-smart-scan" style="height:26px;font-size:11.5px;">智能收纳管理帖</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-rule-restore-presets" style="height:26px;">恢复官方预置</button>
+          </div>
         </div>
-        <div class="nsc-base-sub">添加常用版规帖至推荐阅读与版规标签，支持粘贴帖子 URL 或纯帖子 ID（留空标题将自动拉取帖子标题）。</div>
+        <div class="nsc-base-sub">已预置 NodeSeek 核心站规与交易/推广细则；点击「智能收纳管理帖」可自动扫描 Dev/内版及本地已浏览列表中的管理层规则帖，也可在下方粘贴链接或 ID 手动添加，点击即可直接在群聊窗口阅读。</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-          <input type="text" id="nsc-rule-url-input" class="nsc-search-input" placeholder="粘贴版规帖子链接或 ID，如 https://www.nodeseek.com/post-12345-1" style="flex:2;min-width:220px;height:27px;" />
-          <input type="text" id="nsc-rule-title-input" class="nsc-search-input" placeholder="自定义标题（可选）" style="flex:1;min-width:140px;height:27px;" />
-          <button type="button" class="nsc-send-btn" id="nsc-rule-add-btn" style="height:27px;">添加版规</button>
+          <input type="text" id="nsc-rule-url-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="粘贴帖子链接或 ID，如 https://www.nodeseek.com/post-2-1" style="flex:2;min-width:210px;height:28px;" />
+          <input type="text" id="nsc-rule-title-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="自定义标题（留空自动抓取）" style="flex:1;min-width:130px;height:28px;" />
+          <button type="button" class="nsc-mac-btn" id="nsc-rule-add-btn" style="height:28px;">添加</button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <input type="text" id="nsc-rule-filter-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="筛选已收纳版规标题、作者或版块..." value="${escHtml(_rulesFilterQuery)}" style="flex:1;height:26px;font-size:11.5px;" />
+          ${_rulesScanStatus ? `<span id="nsc-rule-scan-msg" style="font-size:11px;color:var(--nsc-accent);flex:0 0 auto;">${escHtml(_rulesScanStatus)}</span>` : ""}
         </div>
         <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:8px;"></div>
         <div class="nsc-base-order-list" id="nsc-rule-list"></div>
@@ -697,7 +812,30 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const titleInput = ruleBox.querySelector("#nsc-rule-title-input");
       const addBtn = ruleBox.querySelector("#nsc-rule-add-btn");
       const errEl = ruleBox.querySelector("#nsc-rule-err");
+      const filterInput = ruleBox.querySelector("#nsc-rule-filter-input");
       const ruleListEl = ruleBox.querySelector("#nsc-rule-list");
+
+      const scanBtn = ruleBox.querySelector("#nsc-rule-smart-scan");
+      scanBtn.addEventListener("click", async () => {
+        if (typeof scanSmartRulePosts !== "function") return;
+        scanBtn.disabled = true;
+        scanBtn.textContent = "扫描中...";
+        try {
+          const added = await scanSmartRulePosts({ fetchRemote: true });
+          _rulesScanStatus = added.length > 0 ? `已智能收纳 ${added.length} 篇新帖` : "已是最新，暂无新增管理层帖子";
+        } catch (_) {
+          _rulesScanStatus = "扫描部分失败，请稍后重试";
+        }
+        renderBaseModalIfOpen();
+      });
+
+      ruleBox.querySelector("#nsc-rule-restore-presets").addEventListener("click", () => {
+        if (typeof restorePresetRulePosts === "function") {
+          const added = restorePresetRulePosts();
+          _rulesScanStatus = added > 0 ? `已恢复 ${added} 篇官方预置版规` : "官方预置版规均已在列表中";
+          renderBaseModalIfOpen();
+        }
+      });
 
       const submitRulePost = async () => {
         const raw = urlInput.value.trim();
@@ -720,10 +858,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         titleInput.disabled = true;
         try {
           await addRulePostByInput(raw, customTitle);
+          _rulesScanStatus = "已添加至版规列表";
           renderBaseModalIfOpen();
         } catch (err) {
           addBtn.disabled = false;
-          addBtn.textContent = "添加版规";
+          addBtn.textContent = "添加";
           urlInput.disabled = false;
           titleInput.disabled = false;
           errEl.textContent = (err && err.message) ? err.message : "添加失败，请检查链接或 ID";
@@ -741,38 +880,59 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         });
       });
 
-      if (rulePosts.length === 0) {
-        ruleListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);">暂无收集的版规帖子，可在上方输入链接或 ID 添加。</div>`;
-      } else {
-        rulePosts.forEach((item) => {
+      const renderFilteredRuleRows = () => {
+        const kw = _rulesFilterQuery.trim().toLowerCase();
+        const visible = rulePosts.filter((item) => {
+          if (!kw) return true;
+          const hay = `${item.title || ""} ${item.author || ""} ${item.category || ""} ${item.tag || ""} ${item.postId || ""}`.toLowerCase();
+          return hay.includes(kw);
+        });
+        ruleListEl.innerHTML = "";
+        if (visible.length === 0) {
+          ruleListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);padding:8px 2px;">${rulePosts.length === 0 ? "暂无收纳的版规帖子，可点击「恢复官方预置」或上方手动添加。" : "没有匹配的版规帖子"}</div>`;
+          return;
+        }
+        visible.forEach((item) => {
           const pid = String((item && item.postId) || "").trim();
           const title = String((item && item.title) || `版规帖 #${pid}`).trim();
           const category = String((item && item.category) || "").trim();
+          const author = String((item && item.author) || "").trim();
+          const tag = String((item && item.tag) || "").trim();
           const row = document.createElement("div");
           row.className = "nsc-base-order-row";
           row.innerHTML = `
             <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
-              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(title)}">${escHtml(title)}</span>
-              <span class="nsc-badge-read">#${escHtml(pid)}</span>
+              ${tag ? `<span class="nsc-compat-tag" style="color:var(--nsc-accent);border-color:var(--nsc-accent-soft);">${escHtml(tag)}</span>` : ""}
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" class="nsc-rule-title-link" title="${escHtml(title)}">${escHtml(title)}</span>
+              ${author ? `<span class="nsc-badge-read">${escHtml(author)}</span>` : ""}
               ${category ? `<span class="nsc-badge-read">${escHtml(category)}</span>` : ""}
+              <span class="nsc-badge-read">#${escHtml(pid)}</span>
             </div>
             <div class="nsc-base-order-ops">
-              <button type="button" class="nsc-mini-btn nsc-rule-open-btn">打开</button>
+              <button type="button" class="nsc-mini-btn nsc-rule-open-btn">阅读</button>
               <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:#ff3b30;">移除</button>
             </div>
           `;
-          row.querySelector(".nsc-rule-open-btn").addEventListener("click", () => {
+          const openRule = () => {
             const bd = document.getElementById("nsc-base-backdrop");
             if (bd) bd.classList.remove("is-open");
             if (typeof openPostInChat === "function") openPostInChat(item);
-          });
+          };
+          row.querySelector(".nsc-rule-open-btn").addEventListener("click", openRule);
+          row.querySelector(".nsc-rule-title-link").addEventListener("click", openRule);
           row.querySelector(".nsc-rule-del-btn").addEventListener("click", () => {
             if (typeof toggleRulePost === "function") toggleRulePost(item);
             renderBaseModalIfOpen();
           });
           ruleListEl.appendChild(row);
         });
-      }
+      };
+
+      filterInput.addEventListener("input", () => {
+        _rulesFilterQuery = filterInput.value;
+        renderFilteredRuleRows();
+      });
+      renderFilteredRuleRows();
       body.appendChild(ruleBox);
     }
 
@@ -910,7 +1070,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       typoBox.className = "nsc-base-section";
       typoBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>聊天区排版与图片尺寸基座</span>
+          <span>聊天区排版与图片尺寸</span>
           <button type="button" class="nsc-mini-btn" id="nsc-chat-pref-reset">恢复默认</button>
         </div>
         <div class="nsc-base-sub">实时调整消息行高、楼层间距及聊天框内普通图片显示上限（不影响灯箱原图查看与魔术标签页长图）。</div>
@@ -958,7 +1118,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       stkBox.className = "nsc-base-section";
       stkBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>回复区自定义表情分组基座</span>
+          <span>回复区自定义表情分组</span>
           <span class="nsc-badge-read">共 ${state.customStickers.length} 个自定义分组</span>
         </div>
         <div class="nsc-base-sub">新增的表情分组会自动同步至发帖、编辑与评论回复表情选择器中（格式为标准 Markdown 图片，支持外链贴图与 NodeImage 图床链接）。</div>
@@ -1028,7 +1188,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const cachedCount = Object.keys(state.rulingCache || {}).length;
       interBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>外链跳转与名片管理记录基座</span>
+          <span>外链跳转与名片管理记录</span>
         </div>
         <div class="nsc-base-sub">控制 /jump 外链的页内确认交互，以及点击头像打开单个用户名片时的管理记录查询行为（仅按次按人查询，不作批量预拉取）。</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
@@ -1139,7 +1299,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         notes.forEach((n) => {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "nsc-pill-btn" + (cur && cur.id === n.id ? " is-active" : "");
+          b.className = "nsc-mac-btn" + (cur && cur.id === n.id ? " primary" : "");
+          b.style.cssText = "height:26px;font-size:11.5px;";
           b.textContent = n.title || "未命名扩展";
           b.addEventListener("click", () => {
             selectedExtId = n.id;
@@ -1256,55 +1417,84 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       images: { name: "宫格画廊与灯箱", desc: "连续多图自动排列宫格并支持原图缩放灯箱" },
     };
 
-    const PLUGIN_NAME_MAP = {
-      "plugins/core-hub-analytics.js": "鸡腿百页统计与星辰账本分析",
-      "plugins/core-workbench-base.js": "工作台基座与独立悬浮设置",
-      "themes/mac-default.js": "macOS 浅色 / 黄昏 / 暗黑默认主题包",
+    const PLUGIN_META_MAP = {
+      "plugins/core-hub-analytics.js": {
+        name: "鸡腿百页统计与星辰账本分析",
+        desc: "在个人中心「鸡腿」「星辰」页提供百页明细统计、全量账本分析与互动排行榜",
+        toggleable: true,
+      },
+      "plugins/core-right-services.js": {
+        name: "右栏补货监控、Seek.li 邮箱与官方中介",
+        desc: "在右侧栏提供库存补货监控、OpenAPI 收件箱及快捷栏官方中介交易助手",
+        toggleable: true,
+      },
+      "plugins/core-workbench-base.js": {
+        name: "工作台设置中心与悬浮球",
+        desc: "承载主题外观、皮肤、布局、版规、插件与兼容调度界面（工作台核心，不可停用）",
+        toggleable: false,
+      },
+      "themes/mac-default.js": {
+        name: "macOS 浅色 / 黄昏 / 暗黑默认主题包",
+        desc: "默认三套 macOS 外观视觉令牌",
+        toggleable: false,
+      },
     };
 
-    function renderSlotsSection(body) {
+    function renderPluginsSection(body) {
       const manifest = typeof NSC_DISCOVERED_MODULES !== "undefined" ? NSC_DISCOVERED_MODULES : { mode: "unknown", themes: [], plugins: [] };
-      const reg = state.registry;
-      const extEnv = typeof detectThirdPartyEnv === "function" ? detectThirdPartyEnv() : [];
-
+      const allMods = [...(manifest.themes || []), ...(manifest.plugins || [])];
       const modBox = document.createElement("div");
       modBox.className = "nsc-base-section";
-      const allMods = [...(manifest.themes || []), ...(manifest.plugins || [])];
       modBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>已挂载主题与扩展模块</span>
+          <span>已挂载主题与功能插件</span>
           <span class="nsc-badge-read">${escHtml(manifest.mode === "local" ? "本地构建" : "正式构建")} · ${allMods.length} 个模块</span>
         </div>
-        <div class="nsc-base-sub">二开或自研文件放入 src/themes/custom-*.js 或 src/plugins/custom-*.js 后打包即可自动识别挂载，升级主线时不冲突。</div>
-        <div class="nsc-base-order-list">
-          ${allMods.map((f) => {
-            const label = PLUGIN_NAME_MAP[f] || (f.includes("custom-") ? "自定义扩展模块" : f);
-            const isTheme = f.startsWith("themes/");
-            return `
-              <div class="nsc-compat-row">
-                <div class="nsc-compat-left">
-                  <div class="nsc-compat-title">
-                    <span>${escHtml(label)}</span>
-                    <span class="nsc-compat-tag">${isTheme ? "主题" : "插件"}</span>
-                  </div>
-                  <div class="nsc-compat-desc">${escHtml(f)}</div>
-                </div>
-                ${isTheme
-                  ? `<button type="button" class="nsc-mini-btn nsc-mod-go-theme">切换主题</button>`
-                  : `<span class="nsc-compat-status">已启用</span>`}
-              </div>
-            `;
-          }).join("")}
-        </div>
+        <div class="nsc-base-sub">二开或自研文件放入 src/themes/custom-*.js 或 src/plugins/custom-*.js 后打包即可自动识别挂载，支持下方独立开关按需启用或停用。</div>
+        <div class="nsc-base-order-list" id="nsc-plugins-list"></div>
       `;
-      modBox.querySelectorAll(".nsc-mod-go-theme").forEach((b) => {
-        b.addEventListener("click", () => {
+      const listEl = modBox.querySelector("#nsc-plugins-list");
+      allMods.forEach((f) => {
+        const meta = PLUGIN_META_MAP[f] || {
+          name: f.includes("custom-") ? `自定义模块 (${f})` : f,
+          desc: f,
+          toggleable: !f.startsWith("themes/"),
+        };
+        const isTheme = f.startsWith("themes/");
+        const enabled = isTheme || (typeof isPluginEnabled === "function" ? isPluginEnabled(f) : true);
+        const row = document.createElement("div");
+        row.className = "nsc-compat-row";
+        row.innerHTML = `
+          <div class="nsc-compat-left">
+            <div class="nsc-compat-title">
+              <span>${escHtml(meta.name)}</span>
+              <span class="nsc-compat-tag">${isTheme ? "主题" : "插件"}</span>
+            </div>
+            <div class="nsc-compat-desc">${escHtml(meta.desc)} · ${escHtml(f)}</div>
+          </div>
+          ${isTheme
+            ? `<button type="button" class="nsc-mini-btn nsc-mod-go-theme">切换主题</button>`
+            : meta.toggleable
+              ? `<button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}" title="${enabled ? "点击停用此插件" : "点击启用此插件"}"><span class="nsc-switch-knob"></span></button>`
+              : `<span class="nsc-compat-status">核心常驻</span>`}
+        `;
+        row.querySelector(".nsc-mod-go-theme")?.addEventListener("click", () => {
           state.workbenchSection = "theme";
           renderBaseModalIfOpen();
         });
+        row.querySelector(".nsc-switch")?.addEventListener("click", () => {
+          if (typeof setPluginEnabled === "function") {
+            setPluginEnabled(f, !enabled);
+          }
+          renderBaseModalIfOpen();
+        });
+        listEl.appendChild(row);
       });
       body.appendChild(modBox);
+    }
 
+    function renderPipelineSection(body) {
+      const reg = state.registry;
       const enhBox = document.createElement("div");
       enhBox.className = "nsc-base-section";
       const enhancers = reg.bubbleEnhancers || [];
@@ -1313,7 +1503,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <span>正文增强流水线（按需独立开关）</span>
           <span class="nsc-badge-read">共 ${enhancers.length} 项能力</span>
         </div>
-        <div class="nsc-base-sub">每一项正文处理能力按顺序依次执行；关闭暂不需要的模块可进一步降低渲染开销，新打开帖子立即生效。</div>
+        <div class="nsc-base-sub">每一项正文处理能力按权重顺序依次执行；关闭暂不需要的模块可进一步降低渲染开销，新打开帖子立即生效。</div>
         <div class="nsc-base-order-list" id="nsc-enh-switch-list"></div>
       `;
       const enhListEl = enhBox.querySelector("#nsc-enh-switch-list");
@@ -1341,15 +1531,21 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         enhListEl.appendChild(row);
       }
       body.appendChild(enhBox);
+    }
 
+    function renderCompatSection(body) {
+      const extEnv = typeof detectThirdPartyEnv === "function" ? detectThirdPartyEnv() : [];
       const compatBox = document.createElement("div");
       compatBox.className = "nsc-base-section";
       compatBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>共存脚本与浏览器扩展兼容状态</span>
-          <span class="nsc-badge-read">${extEnv.length > 0 ? `已识别 ${extEnv.length} 项` : "纯净环境"}</span>
+          <span>共存脚本与浏览器扩展兼容状态（自动识别 + 万金油隔离）</span>
+          <div style="display:inline-flex;align-items:center;gap:6px;">
+            <span class="nsc-badge-read">${extEnv.length > 0 ? `已识别 ${extEnv.length} 项` : "纯净环境"}</span>
+            <button type="button" class="nsc-icon-refresh-btn" id="nsc-compat-rescan" title="重新扫描当前页面扩展" aria-label="重新扫描">${ICONS.refresh}</button>
+          </div>
         </div>
-        <div class="nsc-base-sub">仅在打开此面板时按需检测当前页面上的其他扩展与样式特征，自动隔离干扰节点，不在后台轮询占用资源。</div>
+        <div class="nsc-base-sub">无需手动申报第三方插件：SeekChat 自动探测页面上的未知自定义 Web Components、Shadow DOM 浮层、翻译插件与油猴脚本，并在引用抓取、DOM 监听与样式作用域上进行万金油隔离保护。</div>
         <div class="nsc-base-order-list">
           ${extEnv.length === 0
             ? `<div class="nsc-compat-row"><div class="nsc-compat-left"><div class="nsc-compat-title">运行环境纯净</div><div class="nsc-compat-desc">当前页面未检测到可能互相干扰的第三方脚本或浏览器扩展浮层。</div></div><span class="nsc-compat-status">正常</span></div>`
@@ -1367,7 +1563,60 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             `).join("")}
         </div>
       `;
+      compatBox.querySelector("#nsc-compat-rescan")?.addEventListener("click", () => {
+        renderBaseModalIfOpen();
+      });
       body.appendChild(compatBox);
+    }
+
+    const CREDITS_LIST = [
+      {
+        name: "参考借鉴插件与作者鸣谢区（预留席位）",
+        author: "待补充作者列表",
+        desc: "后续将在此统一展示 SeekChat 在设计、功能、接口或思路上参考借鉴的优秀社区插件作者与开源仓库链接。",
+        url: "",
+        tag: "预留",
+      },
+      {
+        name: "NodeImage 官方图床 / StockPing / Seek.li / NodeSeek 中介",
+        author: "NodeSeek 社区生态",
+        desc: "感谢社区生态服务为站内图床直传、VPS 补货追踪、OpenAPI 临时邮箱与官方担保交易提供稳定支持。",
+        url: "https://www.nodeseek.com",
+        tag: "生态支持",
+      },
+    ];
+
+    function renderCreditsSection(body) {
+      const box = document.createElement("div");
+      box.className = "nsc-base-section";
+      box.innerHTML = `
+        <div class="nsc-base-title">
+          <span>鸣谢 · 优秀插件作者与灵感来源</span>
+          <span class="nsc-badge-read">Open Source & Community</span>
+        </div>
+        <div class="nsc-base-sub">尊重每一位开源创作者与社区开发者的劳动成果；以下为参考借鉴的插件作者及项目链接展示区（当前已预留席位，可持续补充完善）。</div>
+        <div class="nsc-base-order-list" id="nsc-credits-list"></div>
+      `;
+      const listEl = box.querySelector("#nsc-credits-list");
+      CREDITS_LIST.forEach((c) => {
+        const row = document.createElement("div");
+        row.className = "nsc-compat-row";
+        row.innerHTML = `
+          <div class="nsc-compat-left">
+            <div class="nsc-compat-title">
+              <span>${escHtml(c.name)}</span>
+              <span class="nsc-compat-tag">${escHtml(c.tag || "致谢")}</span>
+              ${c.author ? `<span class="nsc-badge-read">${escHtml(c.author)}</span>` : ""}
+            </div>
+            <div class="nsc-compat-desc">${escHtml(c.desc)}</div>
+          </div>
+          ${c.url
+            ? `<a class="nsc-mini-btn" href="${escHtml(c.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问<span class="nsc-ext-ico">${ICONS.external}</span></a>`
+            : `<span class="nsc-badge-read">预留中</span>`}
+        `;
+        listEl.appendChild(row);
+      });
+      body.appendChild(box);
     }
 
     function renderBaseModal() {
@@ -1388,7 +1637,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
                 <span class="nsc-mac-dot yellow"></span>
                 <span class="nsc-mac-dot green"></span>
               </div>
-              <span class="nsc-base-side-title">工作台基座</span>
+              <span class="nsc-base-side-title">工作台</span>
             </div>
             <div class="nsc-base-nav-list" id="nsc-base-nav-list"></div>
             <div class="nsc-base-side-foot">
@@ -1452,9 +1701,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         if (curSec.id === "theme") renderThemeSection(body);
         else if (curSec.id === "skin") renderSkinSection(body);
         else if (curSec.id === "layout") renderLayoutSection(body);
+        else if (curSec.id === "rules") renderRulesSection(body);
         else if (curSec.id === "chat") renderChatAndComposerSection(body);
         else if (curSec.id === "ext") renderExtSection(body);
-        else renderSlotsSection(body);
+        else if (curSec.id === "plugins") renderPluginsSection(body);
+        else if (curSec.id === "pipeline") renderPipelineSection(body);
+        else if (curSec.id === "compat") renderCompatSection(body);
+        else renderCreditsSection(body);
         if (prevTop > 0) body.scrollTop = prevTop;
       }
     }
@@ -1470,7 +1723,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       if (!bd) {
         bd = document.createElement("div");
         bd.id = "nsc-base-backdrop";
-        bd.innerHTML = `<div class="nsc-base-modal" role="dialog" aria-label="工作台基座设置"></div>`;
+        bd.innerHTML = `<div class="nsc-base-modal" role="dialog" aria-label="工作台设置"></div>`;
         if (typeof bindBackdropSafeClose === "function") {
           bindBackdropSafeClose(bd, () => bd.classList.remove("is-open"));
         } else {
@@ -1484,6 +1737,36 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       renderBaseModal();
     }
     state._openWorkbenchBase = openWorkbenchBaseModal;
+
+    function syncOrbAppearanceToDom() {
+      const orb = document.getElementById("nsc-base-orb");
+      if (!orb) return;
+      const app = (state.baseOrbAppearance && typeof state.baseOrbAppearance === "object")
+        ? state.baseOrbAppearance
+        : { mode: "icon", uid: "", url: "" };
+      let imgSrc = "";
+      if (app.mode === "uid") {
+        const cleanUid = String(app.uid || state.currentUserId || "").replace(/[^\d]/g, "");
+        if (cleanUid) imgSrc = `/avatar/${cleanUid}.png`;
+      } else if (app.mode === "url") {
+        const raw = String(app.url || "").trim();
+        if (/^(?:https?:\/\/|data:image\/)/i.test(raw)) imgSrc = raw;
+      }
+      if (imgSrc) {
+        orb.classList.add("has-custom-avatar");
+        orb.innerHTML = `<img class="nsc-orb-avatar" src="${escHtml(imgSrc)}" alt="工作台" />`;
+        const imgEl = orb.querySelector("img.nsc-orb-avatar");
+        if (imgEl) {
+          imgEl.addEventListener("error", () => {
+            orb.classList.remove("has-custom-avatar");
+            orb.innerHTML = ICONS.sliders;
+          }, { once: true });
+        }
+      } else {
+        orb.classList.remove("has-custom-avatar");
+        orb.innerHTML = ICONS.sliders;
+      }
+    }
 
     function syncBaseOrbVisibility() {
       const orb = document.getElementById("nsc-base-orb");
@@ -1499,7 +1782,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const orb = document.createElement("button");
       orb.id = "nsc-base-orb";
       orb.type = "button";
-      orb.title = "工作台基座设置（按住可拖动位置）";
+      orb.title = "工作台设置（按住可拖动位置）";
       orb.innerHTML = ICONS.sliders;
       const saved = state.baseOrbPos || { right: 20, bottom: 136 };
       const rVal = Math.max(10, Math.min((window.innerWidth || 1200) - 52, Number(saved.right) || 20));
@@ -1563,6 +1846,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
 
       document.body.appendChild(orb);
+      state._syncOrbAppearance = syncOrbAppearanceToDom;
+      syncOrbAppearanceToDom();
     }
 
     mountBaseFloatingOrb();

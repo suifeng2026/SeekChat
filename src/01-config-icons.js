@@ -35,7 +35,9 @@
     COMPOSER_PREFS: "nsc_v7_composer_prefs",
     BASE_ORB_POS: "nsc_v7_base_orb_pos",
     BASE_ORB_VISIBLE: "nsc_v7_base_orb_visible",
+    BASE_ORB_APPEARANCE: "nsc_v7_base_orb_appearance",
     DISABLED_ENHANCERS: "nsc_v7_disabled_enhancers",
+    DISABLED_PLUGINS: "nsc_v7_disabled_plugins",
     SYS_NOTICE_FILTER: "nsc_v7_sys_notice_filter",
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
@@ -44,6 +46,7 @@
     SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
     RULE_POSTS: "nsc_v7_rule_posts",
+    RULE_PRESETS_INIT: "nsc_v7_rule_presets_init",
     UI_PRESETS: "nsc_v7_ui_presets",
   };
 
@@ -174,6 +177,9 @@
     creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
     shieldCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
     key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
+    puzzle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
+    bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+    heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
   };
 
   const STICKER_GROUPS = [
@@ -349,7 +355,9 @@
     composerPrefs: loadJson(LS.COMPOSER_PREFS, { pinned: false, size: "md" }),
     baseOrbPos: loadJson(LS.BASE_ORB_POS, { right: 20, bottom: 136 }),
     baseOrbVisible: localStorage.getItem(LS.BASE_ORB_VISIBLE) !== "0",
+    baseOrbAppearance: loadJson(LS.BASE_ORB_APPEARANCE, { mode: "icon", uid: "", url: "" }),
     disabledEnhancers: new Set(loadJson(LS.DISABLED_ENHANCERS, [])),
+    disabledPlugins: new Set(loadJson(LS.DISABLED_PLUGINS, [])),
     navConfig: loadJson(LS.NAV_CONFIG, { order: [], hidden: [] }),
     rightConfig: loadJson(LS.RIGHT_CONFIG, { order: [], hidden: [] }),
     chatPrefs: loadJson(LS.CHAT_PREFS, { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 }),
@@ -373,7 +381,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.6",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.25.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,

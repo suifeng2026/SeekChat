@@ -773,6 +773,178 @@
     return Number.isInteger(n) && n >= 1 && n <= 6 ? n : (n > 6 ? 6 : 0);
   }
 
+  const PRESET_RULE_POSTS = [
+    {
+      postId: "2",
+      url: "/post-2-1",
+      title: "论坛内容限制与违规处罚 2.0",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "全站版规",
+      isPreset: true,
+    },
+    {
+      postId: "3",
+      url: "/post-3-1",
+      title: "【新手必看】论坛运行机制",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "新手必看",
+      isPreset: true,
+    },
+    {
+      postId: "673",
+      url: "/post-673-1",
+      title: "交易版块规定及中介索引",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "交易",
+      tag: "交易版规",
+      isPreset: true,
+    },
+    {
+      postId: "736085",
+      url: "/post-736085-1",
+      title: "『新规试行』用户交易/拼车等级限制",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "交易/拼车",
+      isPreset: true,
+    },
+    {
+      postId: "11214",
+      url: "/post-11214-1",
+      title: "关于 Aff 推广的规定（试行）",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "推广版规",
+      isPreset: true,
+    },
+    {
+      postId: "6800",
+      url: "/post-6800-1",
+      title: "推广板块规定与合作商家申请说明",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "推广",
+      tag: "推广版规",
+      isPreset: true,
+    },
+    {
+      postId: "1",
+      url: "/post-1-1",
+      title: "隐私协议和服务条款",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "站点条款",
+      isPreset: true,
+    },
+  ];
+
+  const OFFICIAL_STAFF_AUTHORS = new Set(["lloyd", "酒神", "dajie000", "admin", "administrator", "nodeseek"]);
+  const RULE_TITLE_RE = /(?:版规|规定|规则|新规|处罚|运行机制|违规|公告|声明|中介索引|条款|申诉|新手必看)/i;
+
+  function ensurePresetRulePostsInit() {
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    if (localStorage.getItem(LS.RULE_PRESETS_INIT) === "1") return;
+    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
+    const merged = [...state.rulePosts];
+    for (const p of PRESET_RULE_POSTS) {
+      if (!existing.has(p.postId)) {
+        merged.push({ ...p, replies: 0, addedAt: Date.now() });
+      }
+    }
+    state.rulePosts = merged;
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    try { localStorage.setItem(LS.RULE_PRESETS_INIT, "1"); } catch (_) {}
+  }
+  ensurePresetRulePostsInit();
+
+  function restorePresetRulePosts() {
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
+    let added = 0;
+    for (const p of PRESET_RULE_POSTS) {
+      if (!existing.has(p.postId)) {
+        state.rulePosts.push({ ...p, replies: 0, addedAt: Date.now() });
+        added++;
+      }
+    }
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    try { localStorage.setItem(LS.RULE_PRESETS_INIT, "1"); } catch (_) {}
+    return added;
+  }
+
+  function isLikelyOfficialRulePost(it) {
+    if (!it || !it.postId) return false;
+    const title = String(it.title || "").trim();
+    const author = String(it.author || "").trim().toLowerCase();
+    const isStaff = Boolean(author && OFFICIAL_STAFF_AUTHORS.has(author));
+    const hasRuleKw = RULE_TITLE_RE.test(title);
+    if (isStaff && (hasRuleKw || /^(?:Dev|内版|交易|推广|日常)$/i.test(String(it.category || "")))) return true;
+    return hasRuleKw && /(?:论坛|板块|版块|社区|交易|拼车|推广|aff|管理|等级|处罚)/i.test(title);
+  }
+
+  async function scanSmartRulePosts({ fetchRemote = true } = {}) {
+    ensurePresetRulePostsInit();
+    const pool = new Map();
+    const pushItem = (it) => {
+      if (!it || !it.postId) return;
+      const pid = String(it.postId);
+      if (!pool.has(pid)) pool.set(pid, it);
+    };
+    for (const ch of Object.values(state.channelData || {})) {
+      if (ch && Array.isArray(ch.items)) ch.items.forEach(pushItem);
+    }
+    for (const h of Object.values(state.hotCache || {})) {
+      if (h && Array.isArray(h.items)) h.items.forEach(pushItem);
+    }
+    for (const rec of Object.values(state.readMap || {})) {
+      pushItem(rec);
+    }
+    if (fetchRemote && typeof parsePostListFromDoc === "function") {
+      for (const path of ["/categories/dev", "/categories/inside"]) {
+        try {
+          const resp = await fetch(path, { credentials: "include" });
+          if (resp.ok) {
+            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            parsePostListFromDoc(doc).forEach(pushItem);
+          }
+        } catch (_) {}
+      }
+    }
+    const existing = new Set((state.rulePosts || []).map((r) => String(r && r.postId)));
+    const addedItems = [];
+    for (const it of pool.values()) {
+      const pid = String(it.postId);
+      if (existing.has(pid) || !isLikelyOfficialRulePost(it)) continue;
+      const isStaff = OFFICIAL_STAFF_AUTHORS.has(String(it.author || "").trim().toLowerCase());
+      const entry = {
+        postId: pid,
+        url: it.url || `/post-${pid}-1`,
+        title: String(it.title || `管理帖 #${pid}`).trim(),
+        author: String(it.author || "").trim(),
+        avatar: String(it.avatar || "").trim(),
+        category: String(it.category || "").trim(),
+        tag: isStaff ? "管理层" : "智能收纳",
+        replies: Number(it.replies) || 0,
+        addedAt: Date.now(),
+      };
+      state.rulePosts.unshift(entry);
+      existing.add(pid);
+      addedItems.push(entry);
+    }
+    if (addedItems.length > 0) {
+      saveJson(LS.RULE_POSTS, state.rulePosts);
+    }
+    return addedItems;
+  }
+
   function isRulePost(postId) {
     const pid = String(postId || "").trim();
     if (!pid) return false;
@@ -796,6 +968,7 @@
         author: String(meta.author || "").trim(),
         avatar: String(meta.avatar || "").trim(),
         category: String(meta.category || "").trim(),
+        tag: String(meta.tag || "已收藏").trim(),
         replies: Number(meta.replies) || 0,
         addedAt: Date.now(),
       });
@@ -839,6 +1012,7 @@
       author,
       avatar,
       category,
+      tag: OFFICIAL_STAFF_AUTHORS.has(author.toLowerCase()) ? "管理层" : "手动收藏",
       replies: 0,
       addedAt: Date.now(),
     };
@@ -1297,6 +1471,23 @@
     saveJson(LS.DISABLED_ENHANCERS, Array.from(state.disabledEnhancers));
   }
 
+  function isPluginEnabled(pluginId) {
+    const key = String(pluginId || "");
+    if (!key || key === "plugins/core-workbench-base.js") return true;
+    return !(state.disabledPlugins && state.disabledPlugins.has(key));
+  }
+
+  function setPluginEnabled(pluginId, enabled) {
+    const key = String(pluginId || "");
+    if (!key || key === "plugins/core-workbench-base.js") return;
+    if (!state.disabledPlugins) state.disabledPlugins = new Set();
+    if (enabled) state.disabledPlugins.delete(key);
+    else state.disabledPlugins.add(key);
+    saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
   function runBubbleEnhancers(containerEl, ctx = {}) {
     if (!containerEl) return;
     for (const enh of state.registry.bubbleEnhancers) {
@@ -1631,10 +1822,20 @@
       items.push({
         id: "hanabi",
         name: "花火表情面板",
-        kind: "脚本共存",
+        kind: "油猴脚本",
         status: "已兼容",
-        detail: "支持直接向回复框插入表情，引用正文自动过滤冗余节点",
+        detail: "支持向回复框协同输入，正文引用与编辑还原自动剔除注入节点",
         techHint: "检测到 #hanabi-toggle-btn / #hanabi-emoji-panel",
+      });
+    }
+    if (document.querySelector('[id*="ns-pro"], [class*="ns-pro"], [id*="nodeseek-pro"], [id*="nodeseek-plus"], [data-ns-pro]')) {
+      items.push({
+        id: "ns-pro",
+        name: "NodeSeek Pro / 社区增强脚本",
+        kind: "油猴脚本",
+        status: "已兼容",
+        detail: "工作台隔离容器与原站节点独立渲染，互不抢占样式与事件",
+        techHint: "检测到 ns-pro / nodeseek-pro 特征节点",
       });
     }
     const userCss = Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="/userstyle/"]'));
@@ -1657,14 +1858,50 @@
         detail: "已屏蔽翻译浮层对列表刷新与引用抓取的干扰",
         techHint: "已过滤 <read-frog> 浮层与辅助样式表",
       });
-    } else if (document.querySelector("[wxt-shadow-root-document-styles], [data-wxt-shadow-root]")) {
+    }
+    if (document.querySelector('immersive-translate-root, [class*="immersive-translate"], [data-immersive-translate-walked]')) {
       items.push({
-        id: "browser-ext",
-        name: "页面划词 / 翻译扩展",
+        id: "immersive-translate",
+        name: "沉浸式翻译",
         kind: "浏览扩展",
         status: "已隔离",
-        detail: "已屏蔽扩展悬浮层对正文排版与引用的干扰",
-        techHint: "检测到 Shadow DOM 扩展注入节点",
+        detail: "已排除翻译标签节点，确保回复引用与 Markdown 还原纯净",
+        techHint: "检测到 immersive-translate 节点",
+      });
+    }
+    if (document.querySelector("[wxt-shadow-root-document-styles], [data-wxt-shadow-root], plasmo-csui, [id^='crx-']")) {
+      items.push({
+        id: "browser-ext",
+        name: "Shadow DOM 浏览器扩展",
+        kind: "浏览扩展",
+        status: "已隔离",
+        detail: "已忽略 Shadow DOM 挂载与 DOM 变更，避免重复触发重绘",
+        techHint: "检测到 WXT / Plasmo / Shadow DOM 扩展容器",
+      });
+    }
+    // 万金油自动扫描：识别未知自定义 Web Components（含连字符标签）与 body 外部浮层
+    const unknownCustomTags = new Set();
+    try {
+      for (const el of document.querySelectorAll("body > *")) {
+        if (!el || !el.tagName) continue;
+        const tag = el.tagName.toLowerCase();
+        const id = el.id || "";
+        if (id.startsWith("nsc-") || id.startsWith("nsk-") || id === "fast-nav-button-group") continue;
+        if (tag === "read-frog" || tag === "immersive-translate-root" || tag === "plasmo-csui") continue;
+        if (tag.includes("-") || el.shadowRoot) {
+          unknownCustomTags.add(`<${tag}>`);
+        }
+      }
+    } catch (_) {}
+    if (unknownCustomTags.size > 0) {
+      const tagList = Array.from(unknownCustomTags);
+      items.push({
+        id: "generic-custom-elements",
+        name: `通用外部扩展组件 (${tagList.length})`,
+        kind: "万金油适配",
+        status: "已隔离",
+        detail: `已自动对 ${tagList.slice(0, 4).join("、")}${tagList.length > 4 ? " 等" : ""} 启用 DOM 变更忽略与层级保护`,
+        techHint: tagList.join(", "),
       });
     }
     const extScripts = Array.from(document.querySelectorAll('script[src^="http"]'))
@@ -1682,7 +1919,7 @@
         id: "ext-scripts",
         name: `外部功能脚本 (${hosts.length})`,
         kind: "外部脚本",
-        status: "已观测",
+        status: "已兼容",
         detail: hosts.join(" · "),
         techHint: extScripts.join("\n"),
       });
@@ -1693,8 +1930,11 @@
   function stripThirdPartyArtifacts(rootEl) {
     if (!rootEl) return;
     rootEl.querySelectorAll(
-      '[id^="hanabi-"], [class*="hanabi-"], read-frog, [data-wxt-shadow-root], .nsc-hover-bar, .nsc-copy-code-btn'
+      '[id^="hanabi-"], [class*="hanabi-"], [id^="ns-pro-"], [class*="ns-pro-"], read-frog, immersive-translate-root, [class*="immersive-translate"], [data-immersive-translate-walked], [data-wxt-shadow-root], plasmo-csui, [id^="crx-"], .nsc-hover-bar, .nsc-copy-code-btn'
     ).forEach((n) => n.remove());
+    for (const el of Array.from(rootEl.querySelectorAll("*"))) {
+      if (el.shadowRoot) el.remove();
+    }
   }
 
   const JUMP_WHITELIST = new Set([
