@@ -269,4 +269,59 @@ test("sanitizeNavIconHtml accepts clean SVG and rejects unsafe HTML/events", () 
   assert.equal(ctx.sanitizeNavIconHtml(`<img src=x onerror=alert(1)>`), "");
   assert.equal(ctx.sanitizeNavIconHtml(`<svg onload="alert(1)"><script>alert(1)</script></svg>`), "");
   assert.equal(ctx.sanitizeNavIconHtml(`<svg><a xlink:href="javascript:alert(1)"></a></svg>`), "");
+  // 绕过向量：引号后无空格属性、HTML5 命名实体、高危 SVG 子标签
+  const noSpaceEvt = ctx.sanitizeNavIconHtml(`<svg id="x"onload="alert(1)"><path d="M0 0"onmouseover="alert(2)"/></svg>`);
+  assert.equal(/on(?:load|mouseover)/i.test(noSpaceEvt), false);
+  assert.equal(ctx.sanitizeNavIconHtml(`<svg><style>body{display:none}</style></svg>`), "");
+  assert.equal(ctx.sanitizeNavIconHtml(`<svg><animate attributeName="href" values="javascript&colon;alert(1)"/></svg>`), "");
+  assert.equal(ctx.sanitizeNavIconHtml(`<svg><set attributeName="xlink:href" to="javascript:alert(1)"/></svg>`), "");
+  assert.equal(ctx.sanitizeNavIconHtml(`<svg><use href="javascript&colon;alert(1)"/></svg>`), "");
+});
+
+test("sanitizeExternalHttpUrl blocks // and /\\ pseudo-relative redirects", () => {
+  const fnSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "08-profile-right.js"), "utf8");
+  const match = fnSrc.match(/function sanitizeExternalHttpUrl\([\s\S]*?\n  \}/);
+  assert.ok(match, "sanitizeExternalHttpUrl must exist in 08-profile-right.js");
+  const localCtx = { URL, location: { origin: "https://www.nodeseek.com" } };
+  vm.runInNewContext(match[0], localCtx);
+  assert.equal(localCtx.sanitizeExternalHttpUrl("//evil.com", true), "");
+  assert.equal(localCtx.sanitizeExternalHttpUrl("/\\evil.com", true), "");
+  assert.equal(localCtx.sanitizeExternalHttpUrl("javascript:alert(1)", true), "");
+  assert.equal(localCtx.sanitizeExternalHttpUrl("/post-123-1", true), "/post-123-1");
+  assert.equal(localCtx.sanitizeExternalHttpUrl("https://https://example.com/a", true), "https://example.com/a");
+});
+
+test("hydrateSecureStorage migrates legacy localStorage keys to GM_setValue and removes plaintext", () => {
+  const lsData = new Map([
+    ["nsc_v7_seek_mail_key", "sk_test_123"],
+    ["nsc_nodeimage_api_key", "ni_test_456"],
+    ["nsc_v7_user_plugins", JSON.stringify([{ id: "p1", name: "t", code: "// ok" }])],
+  ]);
+  const gmData = new Map();
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, Error, Promise,
+    TextDecoder, TextEncoder, setTimeout, clearTimeout,
+    GM_getValue: (k, d) => (gmData.has(k) ? gmData.get(k) : d),
+    GM_setValue: (k, v) => { gmData.set(k, v); },
+    localStorage: {
+      getItem: (k) => (lsData.has(k) ? lsData.get(k) : null),
+      setItem: (k, v) => lsData.set(k, String(v)),
+      removeItem: (k) => lsData.delete(k),
+    },
+    location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
+    window: {},
+    document: ctx.document,
+    LS: { ...ctx.LS, SEEK_MAIL_KEY: "nsc_v7_seek_mail_key" },
+    CHANNELS: ctx.CHANNELS,
+    state: { ...ctx.state, seekMailKey: "", userPlugins: [] },
+  };
+  sbox.window = sbox;
+  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+  sbox.hydrateSecureStorage();
+  assert.equal(gmData.get("nsc_v7_seek_mail_key"), "sk_test_123");
+  assert.equal(gmData.get("nsc_nodeimage_api_key"), "ni_test_456");
+  assert.equal(lsData.has("nsc_v7_seek_mail_key"), false);
+  assert.equal(lsData.has("nsc_nodeimage_api_key"), false);
+  assert.equal(lsData.has("nsc_v7_user_plugins"), false);
 });

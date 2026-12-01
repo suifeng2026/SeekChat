@@ -330,6 +330,7 @@
   function syncActivePageFromScroll() {
     const room = state.currentRoom;
     if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
+    if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
     const totalPages = getRoomTotalPages(room);
     if (totalPages <= 1) return;
     const msgsEl = document.getElementById("nsc-chat-messages");
@@ -375,6 +376,10 @@
       if (state._prevPageAbortCtrl) {
         try { state._prevPageAbortCtrl.abort(); } catch (_) {}
         state._prevPageAbortCtrl = null;
+      }
+      if (state._crossPageAbortCtrl) {
+        try { state._crossPageAbortCtrl.abort(); } catch (_) {}
+        state._crossPageAbortCtrl = null;
       }
       state.loadingNextPage = false;
       state.loadingPrevPage = false;
@@ -448,10 +453,12 @@
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
     abortInFlightPageLoads();
+    const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
-      const doc = await fetchPostPageDoc(targetUrl);
-      if (navSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid) return;
+      const doc = await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
+      if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
         doc,
@@ -461,7 +468,8 @@
         { bumpSeq: false, preservePages: preservedPages }
       );
       saveCurrentRoomToCache();
-    } catch (_) {
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
       if (navSeq === state.chatViewSeq) {
         msgsEl.classList.remove("is-switching");
         if (!state.activePmPeer && state.currentPostId === room.pid) {
@@ -475,6 +483,8 @@
           }
         }
       }
+    } finally {
+      if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
     }
   }
 
@@ -1756,9 +1766,8 @@
             node.remove();
             continue;
           }
-          const hasVideoWhitelistFn = typeof resolveSafeVideoIframeUrl === "function";
-          const resolvedIframeUrl = hasVideoWhitelistFn ? resolveSafeVideoIframeUrl(safeSrc) : "";
-          if (hasVideoWhitelistFn && !resolvedIframeUrl) {
+          const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function" ? resolveSafeVideoIframeUrl(safeSrc) : "";
+          if (!resolvedIframeUrl) {
             if (/^https?:\/\//i.test(safeSrc)) {
               const link = document.createElement("a");
               link.setAttribute("href", safeSrc);
@@ -1771,12 +1780,11 @@
             }
             continue;
           }
-          const finalSrc = resolvedIframeUrl || safeSrc;
           const w = node.getAttribute("width") || "";
           const h = node.getAttribute("height") || "";
           const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
           for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          node.setAttribute("src", finalSrc);
+          node.setAttribute("src", resolvedIframeUrl);
           node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
           node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
           if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());

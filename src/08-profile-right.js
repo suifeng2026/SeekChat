@@ -1942,11 +1942,17 @@
   }
 
   function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
-    const raw = String(rawUrl || "").trim();
+    const raw = String(rawUrl || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
-    if (raw.startsWith("//")) return "";
-    if (allowRelative && raw.startsWith("/")) return raw;
+    if (raw.startsWith("//") || raw.startsWith("/\\")) return "";
+    if (allowRelative && raw.startsWith("/")) {
+      try {
+        const relUrl = new URL(raw, location.origin);
+        if (relUrl.origin === location.origin) return raw;
+      } catch (_) {}
+      return "";
+    }
     // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
     const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
       const m = matched.match(/(https?:\/\/)$/i);
@@ -4835,6 +4841,10 @@
         body.innerHTML = `<div class="nsc-empty-state">正在读取账号进度...</div>`;
         return;
       }
+      if (!st.data && st.error) {
+        body.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">读取账号进度失败：${escHtml(st.error)}</div>`;
+        return;
+      }
       const info = (st.data && st.data.info) || {};
       const quota = (st.data && st.data.quota) || {};
       const extras = (st.data && Array.isArray(st.data.extras) && st.data.extras) || [];
@@ -4870,7 +4880,7 @@
           if (i < fullCells) {
             cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
           } else if (i === fullCells && remPct >= 8) {
-            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;"></span>`);
+            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
           } else {
             cells.push(`<span class="nsc-lv-cell"></span>`);
           }

@@ -2705,6 +2705,7 @@
       if (!mdeToolbar.dataset.nscNoBlur) {
         mdeToolbar.dataset.nscNoBlur = "1";
         mdeToolbar.addEventListener("mousedown", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
           e.preventDefault();
           if (editor.closest("#nsc-composer-dock")) {
             _composerEngaged = true;
@@ -2880,7 +2881,7 @@
 
         if (anchor && anchorNeedsSep) {
           const sep2 = document.createElement("div");
-          sep2.className = "sep";
+          sep2.className = "sep nsc-mde-extra-sep";
           insertItem(sep2);
         }
 

@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.6-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.7-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.6
+// @version      7.29.7
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -463,7 +463,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.6",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.7",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2176,39 +2176,155 @@
     }
   }
 
+  const _SAFE_SVG_TAGS = new Set(["svg", "g", "path", "circle", "rect", "line", "polyline", "polygon", "ellipse"]);
+  const _SAFE_SVG_ATTRS = new Set([
+    "viewbox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
+    "d", "cx", "cy", "r", "rx", "ry", "x", "y", "x1", "y1", "x2", "y2", "points", "transform",
+    "opacity", "fill-rule", "clip-rule",
+  ]);
+  const _SVG_ATTR_CANON = {
+    viewbox: "viewBox",
+    "stroke-width": "stroke-width",
+    "stroke-linecap": "stroke-linecap",
+    "stroke-linejoin": "stroke-linejoin",
+    "fill-rule": "fill-rule",
+    "clip-rule": "clip-rule",
+  };
+
+  function isSafeSvgAttrVal(val) {
+    const v = String(val || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    if (!v || v.length > 2048) return false;
+    if (/(?:url\s*\(|javascript\s*:|vbscript\s*:|data\s*:|expression\s*\(|[<>])/i.test(v)) return false;
+    return true;
+  }
+
   function sanitizeNavIconHtml(rawIcon) {
     if (typeof rawIcon !== "string") return "";
-    const s = rawIcon
-      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, "")
-      .trim();
-    if (!s) return "";
-    if (!/^<svg(?:\s[^>]*)?>[\s\S]*<\/svg\s*>$/i.test(s)) return "";
-    const openMatches = s.match(/<svg(?:\s|>|\/)/gi);
-    const closeMatches = s.match(/<\/svg\s*>/gi);
-    if (!openMatches || openMatches.length !== 1 || !closeMatches || closeMatches.length !== 1) {
-      return "";
+    const s = rawIcon.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, "").trim();
+    if (!s || s.length > 16384 || !s.startsWith("<")) return "";
+
+    if (typeof DOMParser === "function") {
+      try {
+        const doc = new DOMParser().parseFromString(s, "image/svg+xml");
+        if (!doc || doc.querySelector("parsererror")) return "";
+        const root = doc.documentElement;
+        if (!root || String(root.tagName || "").toLowerCase() !== "svg") return "";
+        const serializeSvgNode = (node) => {
+          if (!node || node.nodeType !== 1) return "";
+          const tag = String(node.localName || node.tagName || "").toLowerCase();
+          if (!_SAFE_SVG_TAGS.has(tag)) return null;
+          const attrs = [];
+          for (const attr of Array.from(node.attributes || [])) {
+            const lname = String(attr.localName || attr.name || "").toLowerCase();
+            if (!_SAFE_SVG_ATTRS.has(lname)) continue;
+            if (!isSafeSvgAttrVal(attr.value)) continue;
+            const outName = _SVG_ATTR_CANON[lname] || lname;
+            attrs.push(`${outName}="${escHtml(String(attr.value).trim())}"`);
+          }
+          const childParts = [];
+          for (const ch of Array.from(node.childNodes || [])) {
+            if (ch.nodeType === 1) {
+              const serialized = serializeSvgNode(ch);
+              if (serialized === null) return null;
+              childParts.push(serialized);
+            }
+          }
+          return `<${tag}${attrs.length ? " " + attrs.join(" ") : ""}>${childParts.join("")}</${tag}>`;
+        };
+        const out = serializeSvgNode(root);
+        return out || "";
+      } catch (_) {
+        return "";
+      }
     }
-    const decoded = s
-      .replace(/&#(\d+);?/g, (_, d) => {
-        const cp = Number(d);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&#x([0-9a-f]+);?/gi, (_, h) => {
-        const cp = parseInt(h, 16);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      });
-    const hasDanger = (txt) => (
-      /<(?:script|foreignObject|iframe|object|embed)\b/i.test(txt) ||
-      /<[a-z0-9:-]+\/[^\s>]/i.test(txt) ||
-      /(?:javascript|vbscript|data)\s*:/i.test(txt) ||
-      /<[^>]*?(?:\s|["']\/)on[a-z]+\s*=/i.test(txt)
-    );
-    if (hasDanger(s) || hasDanger(decoded)) return "";
-    const cleaned = s.replace(
-      /\s+(?:on[a-z]+|style|src|formaction|action|(?:xlink:)?href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
-      ""
-    );
-    return /^<svg(?:\s[^>]*)?>[\s\S]*<\/svg\s*>$/i.test(cleaned) ? cleaned : "";
+
+    // 纯词法白名单回退解析器（供无 DOMParser 环境使用）：无黑名单正则绕过
+    let idx = 0;
+    const len = s.length;
+    const stack = [];
+    const tokens = [];
+    let rootClosed = false;
+    while (idx < len) {
+      const ch = s[idx];
+      if (ch !== "<") {
+        const nextLt = s.indexOf("<", idx);
+        const textSlice = nextLt === -1 ? s.slice(idx) : s.slice(idx, nextLt);
+        if (stack.length === 0 && textSlice.trim() !== "") return "";
+        idx = nextLt === -1 ? len : nextLt;
+        continue;
+      }
+      if (rootClosed) return "";
+      if (s.startsWith("<!--", idx) || s.startsWith("<!", idx) || s.startsWith("<?", idx)) return "";
+      idx += 1;
+      const isClose = s[idx] === "/";
+      if (isClose) idx += 1;
+      const nameStart = idx;
+      while (idx < len && /[a-zA-Z0-9_-]/.test(s[idx])) idx += 1;
+      const tag = s.slice(nameStart, idx).toLowerCase();
+      if (!tag || !_SAFE_SVG_TAGS.has(tag)) return "";
+      if (isClose) {
+        while (idx < len && /\s/.test(s[idx])) idx += 1;
+        if (s[idx] !== ">") return "";
+        idx += 1;
+        if (stack.pop() !== tag) return "";
+        tokens.push(`</${tag}>`);
+        if (stack.length === 0) rootClosed = true;
+        continue;
+      }
+      if (stack.length === 0 && tag !== "svg") return "";
+      const attrs = [];
+      let selfClose = false;
+      while (idx < len) {
+        while (idx < len && /\s/.test(s[idx])) idx += 1;
+        if (s[idx] === "/" && s[idx + 1] === ">") {
+          selfClose = true;
+          idx += 2;
+          break;
+        }
+        if (s[idx] === ">") {
+          idx += 1;
+          break;
+        }
+        const aStart = idx;
+        while (idx < len && /[a-zA-Z0-9:_-]/.test(s[idx])) idx += 1;
+        const aName = s.slice(aStart, idx).toLowerCase();
+        if (!aName) return "";
+        while (idx < len && /\s/.test(s[idx])) idx += 1;
+        let aVal = "";
+        if (s[idx] === "=") {
+          idx += 1;
+          while (idx < len && /\s/.test(s[idx])) idx += 1;
+          const q = s[idx];
+          if (q === '"' || q === "'") {
+            idx += 1;
+            const vStart = idx;
+            const qEnd = s.indexOf(q, idx);
+            if (qEnd === -1) return "";
+            aVal = s.slice(vStart, qEnd);
+            idx = qEnd + 1;
+          } else {
+            const vStart = idx;
+            while (idx < len && !/[\s>]/.test(s[idx])) idx += 1;
+            aVal = s.slice(vStart, idx);
+          }
+        }
+        if (_SAFE_SVG_ATTRS.has(aName) && !/&\w+;/.test(aVal) && isSafeSvgAttrVal(aVal)) {
+          const outName = _SVG_ATTR_CANON[aName] || aName;
+          attrs.push(`${outName}="${escHtml(aVal.trim())}"`);
+        }
+      }
+      if (stack.length === 0 && !attrs.some((a) => /^viewBox=/i.test(a))) {
+        attrs.unshift(`viewBox="0 0 24 24"`);
+      }
+      if (selfClose) {
+        tokens.push(`<${tag}${attrs.length ? " " + attrs.join(" ") : ""}></${tag}>`);
+        if (stack.length === 0) rootClosed = true;
+      } else {
+        stack.push(tag);
+        tokens.push(`<${tag}${attrs.length ? " " + attrs.join(" ") : ""}>`);
+      }
+    }
+    return rootClosed && stack.length === 0 ? tokens.join("") : "";
   }
 
   function sanitizeThemeTokens(rawTokens) {
@@ -4796,8 +4912,8 @@
       }
 
       /* 帖子/评论正文超链接绿色高亮（排除楼层引用、卡片与图片链接） */
-      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
         color: #047857;
         background: rgba(16, 185, 129, 0.11);
         padding: 0 4px;
@@ -4808,19 +4924,19 @@
         font-weight: 500;
         transition: background 0.12s ease, color 0.12s ease;
       }
-      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
         color: #065f46;
         background: rgba(16, 185, 129, 0.18);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      body.nsc-app-active.dark-layout .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
         color: #34d399;
         background: rgba(52, 211, 153, 0.14);
         text-decoration-color: rgba(52, 211, 153, 0.45);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      body.nsc-app-active.dark-layout .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
         color: #6ee7b7;
         background: rgba(52, 211, 153, 0.24);
       }
@@ -4835,8 +4951,8 @@
       .nsc-thread-content a.nsc-mention-link:hover {
         background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-mention-link,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-mention-link {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-mention-link,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-mention-link {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20));
         color: var(--nsc-bubble-self-text, #ffffff) !important;
       }
@@ -4850,19 +4966,25 @@
       .nsc-thread-content a.nsc-decoded-email:hover {
         text-decoration: underline;
       }
-      body.nsc-app-active :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      body.nsc-app-active :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      body.nsc-app-active .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active.dark-layout .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active.dark-layout .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.18));
         text-decoration-color: currentColor;
       }
-      body.nsc-app-active :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      body.nsc-app-active :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      body.nsc-app-active .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      body.nsc-app-active.dark-layout .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      body.nsc-app-active.dark-layout .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.28));
       }
       body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
-      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href] {
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
+      body.nsc-app-active.dark-layout .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
+      body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href] {
         color: var(--nsc-accent);
         background: var(--nsc-accent-soft);
         text-decoration-color: currentColor;
@@ -5281,33 +5403,33 @@
       body.nsc-app-active.dark-layout .nsc-thread-content h1,
       body.nsc-app-active.dark-layout .nsc-thread-content h2,
       body.nsc-app-active.dark-layout .nsc-thread-content h3 { color: #34d399; }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h3,
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h4,
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h5,
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h6,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h3,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h4,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h5,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h3,
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h4,
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h5,
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h6,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h3,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h4,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h5,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
       .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6),
       .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6) {
         color: var(--nsc-text) !important;
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2 {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2 {
         border-bottom-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble hr, .nsc-thread-content hr {
         border: none; border-top: 1px solid var(--nsc-border); margin: 10px 0;
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) hr,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) hr {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) hr,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) hr {
         border-top-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
       .nsc-bubble ul, .nsc-thread-content ul,
@@ -5355,14 +5477,14 @@
       .nsc-thread-item.is-self-thread .nsc-thread-content mark {
         background: #fde047; color: #1d1d1f;
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) blockquote,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) blockquote {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) blockquote,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) blockquote {
         color: var(--nsc-bubble-self-text, #ffffff);
         background: var(--nsc-bubble-self-quote-bg, rgba(0, 0, 0, 0.18));
         border-left-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.85));
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) code:not(pre code),
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) code:not(pre code) {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) code:not(pre code),
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) code:not(pre code) {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20)) !important;
         color: var(--nsc-bubble-self-text, #ffffff) !important;
         padding: 1px 5px;
@@ -5373,8 +5495,8 @@
         background: var(--nsc-hover) !important;
         color: var(--nsc-text) !important;
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) pre:not(.nsc-ansi-pre),
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) pre:not(.nsc-ansi-pre) {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) pre:not(.nsc-ansi-pre),
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) pre:not(.nsc-ansi-pre) {
         background: rgba(15, 23, 42, 0.42) !important;
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
@@ -5392,10 +5514,15 @@
         font-weight: 600; font-size: 12px; text-decoration: none !important; cursor: pointer;
         transition: box-shadow 0.14s ease, filter 0.14s ease;
       }
-      :where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-floor-ref,
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-floor-ref {
+      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-floor-ref,
+      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-floor-ref {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.22));
         color: var(--nsc-bubble-self-text, #ffffff) !important;
+      }
+      .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a.nsc-floor-ref,
+      .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a.nsc-floor-ref {
+        background: var(--nsc-fc-bg, var(--nsc-accent-soft));
+        color: var(--nsc-fc-fg, var(--nsc-accent)) !important;
       }
       a.nsc-floor-ref:hover,
       a.nsc-floor-ref.is-floor-hover {
@@ -11488,6 +11615,7 @@
       if (!mdeToolbar.dataset.nscNoBlur) {
         mdeToolbar.dataset.nscNoBlur = "1";
         mdeToolbar.addEventListener("mousedown", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
           e.preventDefault();
           if (editor.closest("#nsc-composer-dock")) {
             _composerEngaged = true;
@@ -11663,7 +11791,7 @@
 
         if (anchor && anchorNeedsSep) {
           const sep2 = document.createElement("div");
-          sep2.className = "sep";
+          sep2.className = "sep nsc-mde-extra-sep";
           insertItem(sep2);
         }
 
@@ -13444,8 +13572,18 @@
       }
       delete ed.dataset.nscTbObs;
       delete ed.dataset.nscEnhanced;
-      ed.classList.remove("is-wide");
+      ed.classList.remove("fullscreen", "is-wide");
       delete ed.dataset.nscScreen;
+      ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
+        delete fsBtn.dataset.nscScreenBound;
+        delete fsBtn.dataset.nscScreen;
+        fsBtn.title = "全屏";
+        fsBtn.style.cssText = "";
+        fsBtn.querySelectorAll(".nsc-screen-badge").forEach((b) => b.remove());
+        if (typeof ICONS === "object" && ICONS.fullscreen) {
+          fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+        }
+      });
       ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
       const editorBody = ed.querySelector("#editor-body");
       const expr = ed.querySelector(".expression");
@@ -16061,6 +16199,7 @@
   function syncActivePageFromScroll() {
     const room = state.currentRoom;
     if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
+    if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
     const totalPages = getRoomTotalPages(room);
     if (totalPages <= 1) return;
     const msgsEl = document.getElementById("nsc-chat-messages");
@@ -16106,6 +16245,10 @@
       if (state._prevPageAbortCtrl) {
         try { state._prevPageAbortCtrl.abort(); } catch (_) {}
         state._prevPageAbortCtrl = null;
+      }
+      if (state._crossPageAbortCtrl) {
+        try { state._crossPageAbortCtrl.abort(); } catch (_) {}
+        state._crossPageAbortCtrl = null;
       }
       state.loadingNextPage = false;
       state.loadingPrevPage = false;
@@ -16179,10 +16322,12 @@
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
     abortInFlightPageLoads();
+    const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
-      const doc = await fetchPostPageDoc(targetUrl);
-      if (navSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid) return;
+      const doc = await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
+      if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
         doc,
@@ -16192,7 +16337,8 @@
         { bumpSeq: false, preservePages: preservedPages }
       );
       saveCurrentRoomToCache();
-    } catch (_) {
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
       if (navSeq === state.chatViewSeq) {
         msgsEl.classList.remove("is-switching");
         if (!state.activePmPeer && state.currentPostId === room.pid) {
@@ -16206,6 +16352,8 @@
           }
         }
       }
+    } finally {
+      if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
     }
   }
 
@@ -17487,9 +17635,8 @@
             node.remove();
             continue;
           }
-          const hasVideoWhitelistFn = typeof resolveSafeVideoIframeUrl === "function";
-          const resolvedIframeUrl = hasVideoWhitelistFn ? resolveSafeVideoIframeUrl(safeSrc) : "";
-          if (hasVideoWhitelistFn && !resolvedIframeUrl) {
+          const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function" ? resolveSafeVideoIframeUrl(safeSrc) : "";
+          if (!resolvedIframeUrl) {
             if (/^https?:\/\//i.test(safeSrc)) {
               const link = document.createElement("a");
               link.setAttribute("href", safeSrc);
@@ -17502,12 +17649,11 @@
             }
             continue;
           }
-          const finalSrc = resolvedIframeUrl || safeSrc;
           const w = node.getAttribute("width") || "";
           const h = node.getAttribute("height") || "";
           const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
           for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          node.setAttribute("src", finalSrc);
+          node.setAttribute("src", resolvedIframeUrl);
           node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
           node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
           if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
@@ -20712,11 +20858,17 @@
   }
 
   function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
-    const raw = String(rawUrl || "").trim();
+    const raw = String(rawUrl || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
-    if (raw.startsWith("//")) return "";
-    if (allowRelative && raw.startsWith("/")) return raw;
+    if (raw.startsWith("//") || raw.startsWith("/\\")) return "";
+    if (allowRelative && raw.startsWith("/")) {
+      try {
+        const relUrl = new URL(raw, location.origin);
+        if (relUrl.origin === location.origin) return raw;
+      } catch (_) {}
+      return "";
+    }
     // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
     const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
       const m = matched.match(/(https?:\/\/)$/i);
@@ -23605,6 +23757,10 @@
         body.innerHTML = `<div class="nsc-empty-state">正在读取账号进度...</div>`;
         return;
       }
+      if (!st.data && st.error) {
+        body.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">读取账号进度失败：${escHtml(st.error)}</div>`;
+        return;
+      }
       const info = (st.data && st.data.info) || {};
       const quota = (st.data && st.data.quota) || {};
       const extras = (st.data && Array.isArray(st.data.extras) && st.data.extras) || [];
@@ -23640,7 +23796,7 @@
           if (i < fullCells) {
             cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
           } else if (i === fullCells && remPct >= 8) {
-            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;"></span>`);
+            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
           } else {
             cells.push(`<span class="nsc-lv-cell"></span>`);
           }
@@ -30918,7 +31074,10 @@ sdk.registerUserAction({
         <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:150px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
         <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <span style="font-size:11px;color:var(--nsc-muted);">代码存储于油猴私有空间，与工作台共享页面会话权限，请仅粘贴可信代码</span>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
+            <input type="checkbox" id="nsc-up-trust-chk" ${editingItem ? "checked" : ""} style="accent-color:var(--nsc-accent);cursor:pointer;" />
+            <span>我确认该脚本来源可信（与工作台共享页面会话权限）</span>
+          </label>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
             <button type="button" class="nsc-mac-btn primary" id="nsc-up-save" style="height:26px;font-size:11.5px;">${editingItem ? "保存并重载" : "安装并启用"}</button>
@@ -30951,6 +31110,10 @@ sdk.registerUserAction({
       sdkBox.querySelector("#nsc-up-save").addEventListener("click", () => {
         upErrEl.style.display = "none";
         try {
+          const trustChk = sdkBox.querySelector("#nsc-up-trust-chk");
+          if (trustChk && !trustChk.checked) {
+            throw new Error("请先勾选确认该插件代码来源可信");
+          }
           if (typeof upsertUserPlugin !== "function") throw new Error("插件管理器尚未就绪");
           upsertUserPlugin({
             id: editingItem ? editingItem.id : "",

@@ -1979,7 +1979,10 @@ sdk.registerUserAction({
         <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:150px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
         <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <span style="font-size:11px;color:var(--nsc-muted);">代码存储于油猴私有空间，与工作台共享页面会话权限，请仅粘贴可信代码</span>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
+            <input type="checkbox" id="nsc-up-trust-chk" ${editingItem ? "checked" : ""} style="accent-color:var(--nsc-accent);cursor:pointer;" />
+            <span>我确认该脚本来源可信（与工作台共享页面会话权限）</span>
+          </label>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
             <button type="button" class="nsc-mac-btn primary" id="nsc-up-save" style="height:26px;font-size:11.5px;">${editingItem ? "保存并重载" : "安装并启用"}</button>
@@ -2012,6 +2015,10 @@ sdk.registerUserAction({
       sdkBox.querySelector("#nsc-up-save").addEventListener("click", () => {
         upErrEl.style.display = "none";
         try {
+          const trustChk = sdkBox.querySelector("#nsc-up-trust-chk");
+          if (trustChk && !trustChk.checked) {
+            throw new Error("请先勾选确认该插件代码来源可信");
+          }
           if (typeof upsertUserPlugin !== "function") throw new Error("插件管理器尚未就绪");
           upsertUserPlugin({
             id: editingItem ? editingItem.id : "",

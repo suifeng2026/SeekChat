@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.6`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.7`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -233,7 +233,7 @@ node build.mjs --local
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.6`）
+### 6.1 已完成能力清单（基线：`v7.29.7`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -263,10 +263,10 @@ node build.mjs --local
 
 ---
 
-- [x] **零依赖纯函数回归测试套件（`node:test`）、阅读区分页索引与安全架构加固（`v7.29.0` – `v7.29.6`）**
-  - 新增 `tests/core.test.mjs` 与 `npm test` 脚本（零外部依赖 `node:test`），覆盖阅读区分页窗口 `computePagerWindow`、侧边索引锚点 `computeRailAnchors` 及 `escHtml`/`safeUrl`/`isSafePaneSkinUrl`/`sanitizePluginCss`/`resolveSafeVideoIframeUrl`/`sanitizeNavIconHtml` 与自定义配色 Token 派生回归；
-  - 升级阅读区底部 macOS 分段页码栏（`首页 | ‹ | 纯数字页码 | › | 尾页`），以及总页数 `> 5` 时动态显现的右侧 macOS 极简页码索引条（支持点击与垂直滑动直达，含并发锁与在途请求中止）；
-  - 全仓落地 macOS 分段控件去胶囊、编辑器三态屏宽（默认/中屏/宽屏）、`Nodeseek Max-iSen` 工具栏兼容、工作台「分区微调」与 5 维对比度实时预览、书签分组与置顶悬停栏、鸡腿/星辰极简双栏默认、`sanitizePostHtml` 内置 `iframe` 白名单与沙箱、`cleanupNativeEditor` 完整事件回收及 `:where(...)` `.is-self` 特异性防倒挂。
+- [x] **零依赖纯函数回归测试套件（`node:test`）、阅读区分页索引与安全架构加固（`v7.29.0` – `v7.29.7`）**
+  - 新增 `tests/core.test.mjs` 与 `npm test` 脚本（零外部依赖 `node:test`），覆盖分页窗口、侧边索引锚点、`escHtml`/`safeUrl`/`isSafePaneSkinUrl`/`sanitizePluginCss`/`resolveSafeVideoIframeUrl`、词法/DOM 白名单 `sanitizeNavIconHtml`（含无空格事件与 SVG 子标签绕过回归）、`sanitizeExternalHttpUrl` 伪相对路径防御、`hydrateSecureStorage` 凭据迁移及自定义配色 Token 派生；
+  - 升级阅读区底部 macOS 分段页码栏（`首页 | ‹ | 纯数字页码 | › | 尾页`），以及总页数 `> 5` 时动态显现的右侧 macOS 极简页码索引条（支持点击与垂直滑动直达，含并发锁与在途 `AbortController` 中止）；
+  - 全仓落地 macOS 分段控件去胶囊、编辑器三态屏宽（默认/中屏/宽屏）、`Nodeseek Max-iSen` 工具栏兼容、工作台「分区微调」与 5 维对比度实时预览、书签分组与置顶悬停栏、鸡腿/星辰极简双栏默认、`sanitizePostHtml` 内置 fail-closed `iframe` 沙箱白名单、`cleanupNativeEditor` 完整事件/全屏复位与 `.nsc-bubble:where(...)` 特异性精准防倒挂。
 
 ### 6.2 待开发路线图（Backlog）
 

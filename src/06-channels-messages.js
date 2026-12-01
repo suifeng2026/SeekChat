@@ -364,8 +364,18 @@
       }
       delete ed.dataset.nscTbObs;
       delete ed.dataset.nscEnhanced;
-      ed.classList.remove("is-wide");
+      ed.classList.remove("fullscreen", "is-wide");
       delete ed.dataset.nscScreen;
+      ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
+        delete fsBtn.dataset.nscScreenBound;
+        delete fsBtn.dataset.nscScreen;
+        fsBtn.title = "全屏";
+        fsBtn.style.cssText = "";
+        fsBtn.querySelectorAll(".nsc-screen-badge").forEach((b) => b.remove());
+        if (typeof ICONS === "object" && ICONS.fullscreen) {
+          fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+        }
+      });
       ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
       const editorBody = ed.querySelector("#editor-body");
       const expr = ed.querySelector(".expression");
