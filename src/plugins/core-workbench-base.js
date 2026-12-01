@@ -606,7 +606,10 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         </div>
         <div class="nsc-base-sub">未设置背景图时保持原版 macOS 半透明磨砂效果；支持为导航、帖子、聊天底图、个人信息四个区域分别输入图片 URL 或上传本地图片，并独立微调透明度与模糊度。</div>
       `;
-      intro.querySelector("#nsc-skin-clear-all").addEventListener("click", () => {
+      intro.querySelector("#nsc-skin-clear-all").addEventListener("click", async () => {
+        if (typeof deletePaneSkinLocalImage === "function") {
+          await Promise.all(PANE_SKIN_SPECS.map((s) => deletePaneSkinLocalImage(s.id)));
+        }
         state.paneSkins = {};
         saveJson(LS.PANE_SKINS, state.paneSkins);
         applyPaneSkinsToDom();
@@ -626,13 +629,16 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         const card = document.createElement("div");
         card.className = "nsc-base-section";
         card.style.marginBottom = "0";
+        const urlPlaceholder = cfg.hasLocalImg
+          ? "已使用本地图片 (IndexedDB)，可输入 URL 覆盖或点清除"
+          : "输入背景图 URL（支持图床直链）...";
         card.innerHTML = `
           <div class="nsc-base-title">
             <span>${escHtml(spec.label)}</span>
             <span class="nsc-badge-read" title="推荐图片尺寸与比例">${escHtml(spec.ratio)} · ${escHtml(spec.recSize)}</span>
           </div>
           <div style="display:flex;gap:5px;align-items:center;">
-            <input type="text" class="nsc-search-input nsc-skin-url" placeholder="输入背景图 URL（支持图床直链）..." value="${escHtml(cfg.url || "")}" style="flex:1;height:27px;" />
+            <input type="text" class="nsc-search-input nsc-skin-url" placeholder="${escHtml(urlPlaceholder)}" value="${escHtml(cfg.hasLocalImg ? "" : (cfg.url || ""))}" style="flex:1;height:27px;" />
             <button type="button" class="nsc-mini-btn nsc-skin-pick">本地图</button>
             <button type="button" class="nsc-mini-btn nsc-skin-clear">清除</button>
             <input type="file" accept="image/*" class="nsc-skin-file" style="display:none;" />
@@ -656,7 +662,12 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         };
 
         const urlInp = card.querySelector(".nsc-skin-url");
-        urlInp.addEventListener("change", () => updatePaneSkin({ url: urlInp.value.trim() }));
+        urlInp.addEventListener("change", async () => {
+          if (typeof deletePaneSkinLocalImage === "function") {
+            await deletePaneSkinLocalImage(spec.id);
+          }
+          updatePaneSkin({ url: urlInp.value.trim(), hasLocalImg: false });
+        });
 
         const fileInp = card.querySelector(".nsc-skin-file");
         card.querySelector(".nsc-skin-pick").addEventListener("click", () => fileInp.click());
@@ -664,22 +675,37 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           const f = fileInp.files && fileInp.files[0];
           fileInp.value = "";
           if (!f) return;
-          if (f.size > 1.5 * 1024 * 1024) {
+          if (f.size > 3 * 1024 * 1024) {
             urlInp.value = "";
-            urlInp.placeholder = "图片超过 1.5MB，建议先上传图床后粘贴直链";
+            urlInp.placeholder = "图片超过 3MB，建议压缩后重试或粘贴图床直链";
             return;
           }
           const reader = new FileReader();
-          reader.onload = () => {
+          reader.onload = async () => {
             if (typeof reader.result === "string") {
-              urlInp.value = reader.result;
-              updatePaneSkin({ url: reader.result });
+              if (typeof savePaneSkinLocalImage === "function") {
+                await savePaneSkinLocalImage(spec.id, reader.result);
+              }
+              const cur = state.paneSkins[spec.id] || {};
+              state.paneSkins[spec.id] = {
+                hasLocalImg: true,
+                url: "",
+                opacity: cur.opacity ?? 0.25,
+                blur: cur.blur ?? 0,
+                fit: cur.fit || "cover",
+              };
+              saveJson(LS.PANE_SKINS, state.paneSkins);
+              applyPaneSkinsToDom();
+              renderBaseModalIfOpen();
             }
           };
           reader.readAsDataURL(f);
         });
 
-        card.querySelector(".nsc-skin-clear").addEventListener("click", () => {
+        card.querySelector(".nsc-skin-clear").addEventListener("click", async () => {
+          if (typeof deletePaneSkinLocalImage === "function") {
+            await deletePaneSkinLocalImage(spec.id);
+          }
           delete state.paneSkins[spec.id];
           saveJson(LS.PANE_SKINS, state.paneSkins);
           applyPaneSkinsToDom();
@@ -1219,13 +1245,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       interBox.querySelectorAll("[data-jmode]").forEach((b) => {
         b.addEventListener("click", () => {
           state.jumpLinkMode = b.dataset.jmode || "modal";
-          localStorage.setItem(LS.JUMP_MODE, state.jumpLinkMode);
+          safeSetLs(LS.JUMP_MODE, state.jumpLinkMode);
           renderBaseModalIfOpen();
         });
       });
       interBox.querySelector("#nsc-ruling-auto-sw").addEventListener("click", () => {
         state.rulingAutoQuery = !state.rulingAutoQuery;
-        localStorage.setItem(LS.RULING_AUTO, state.rulingAutoQuery ? "1" : "0");
+        safeSetLs(LS.RULING_AUTO, state.rulingAutoQuery ? "1" : "0");
         renderBaseModalIfOpen();
       });
       interBox.querySelector("#nsc-ruling-clear-cache").addEventListener("click", () => {
@@ -1235,7 +1261,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
       interBox.querySelector("#nsc-auto-native-collapse-sw").addEventListener("click", () => {
         state.autoNativeOnDoubleCollapse = !state.autoNativeOnDoubleCollapse;
-        localStorage.setItem(LS.AUTO_NATIVE_ON_COLLAPSE, state.autoNativeOnDoubleCollapse ? "1" : "0");
+        safeSetLs(LS.AUTO_NATIVE_ON_COLLAPSE, state.autoNativeOnDoubleCollapse ? "1" : "0");
         renderBaseModalIfOpen();
       });
       body.appendChild(interBox);
@@ -1545,7 +1571,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <span class="nsc-badge-read">已安装 ${userPlugins.length + extPlugins.length} 个</span>
         </div>
         <div class="nsc-base-sub">
-          无需克隆仓库或重新打包：可直接粘贴基于 <code>sdk</code> 的插件代码动态挂载（支持导航入口、个人中心页签、名片动作、正文增强、主题样式），也可由其他外部油猴脚本通过 <code>window.SeekChatSDK.registerExternalPlugin(...)</code> 自动接入。
+          无需克隆仓库或重新打包：可直接粘贴基于 <code>sdk</code> 的插件代码动态挂载（支持导航入口、个人中心页签、名片动作、正文增强、主题样式），所有代码经安全隔离存储于油猴私有空间并受独立开关管控。
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           <span style="font-size:11.5px;color:var(--nsc-muted);">快速填入示例：</span>
@@ -1977,7 +2003,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         const orbSw = modal.querySelector("#nsc-base-orb-sw");
         orbSw.addEventListener("click", () => {
           state.baseOrbVisible = !state.baseOrbVisible;
-          localStorage.setItem(LS.BASE_ORB_VISIBLE, state.baseOrbVisible ? "1" : "0");
+          safeSetLs(LS.BASE_ORB_VISIBLE, state.baseOrbVisible ? "1" : "0");
           orbSw.classList.toggle("is-on", state.baseOrbVisible);
           syncBaseOrbVisibility();
         });

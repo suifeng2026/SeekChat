@@ -1,16 +1,41 @@
+  let _niMemKey = "";
+  const NI_KEY_STORAGE = "nsc_nodeimage_api_key";
+
+  function migrateLegacyNiKey() {
+    try {
+      const legacy = localStorage.getItem(NI_KEY_STORAGE);
+      if (legacy !== null) {
+        const clean = String(legacy || "").trim();
+        if (clean) {
+          _niMemKey = clean;
+          try {
+            if (typeof GM_setValue === "function") GM_setValue(NI_KEY_STORAGE, clean);
+          } catch (_) {}
+        }
+        try { localStorage.removeItem(NI_KEY_STORAGE); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  migrateLegacyNiKey();
+
   const NodeImage = {
     getKey() {
+      migrateLegacyNiKey();
       try {
-        if (typeof GM_getValue === "function") return GM_getValue("nsc_nodeimage_api_key", "") || "";
+        if (typeof GM_getValue === "function") {
+          const v = GM_getValue(NI_KEY_STORAGE, "");
+          if (v) return String(v);
+        }
       } catch (_) {}
-      return localStorage.getItem("nsc_nodeimage_api_key") || "";
+      return _niMemKey;
     },
     setKey(key) {
       const k = String(key || "").trim();
+      _niMemKey = k;
       try {
-        if (typeof GM_setValue === "function") GM_setValue("nsc_nodeimage_api_key", k);
+        if (typeof GM_setValue === "function") GM_setValue(NI_KEY_STORAGE, k);
       } catch (_) {}
-      try { localStorage.setItem("nsc_nodeimage_api_key", k); } catch (_) {}
+      try { localStorage.removeItem(NI_KEY_STORAGE); } catch (_) {}
       NodeImage.syncDots();
     },
     syncDots() {
@@ -369,10 +394,14 @@
       });
 
       const getImgUrls = (im) => {
-        const directUrl = (im.links && im.links.direct) || im.url || `https://cdn.nodeimage.com/i/${im.image_id}.png`;
-        const apiThumb = (im.links && (im.links.thumb || im.links.thumbnail)) || im.thumbnail_url || im.thumb_url || "";
-        const md = (im.links && im.links.markdown) || `![image](${directUrl})`;
-        const htmlTag = (im.links && im.links.html) || `<img src="${directUrl}" alt="image" />`;
+        const safeId = encodeURIComponent(String((im && im.image_id) || ""));
+        const fallbackDirect = `https://cdn.nodeimage.com/i/${safeId}.png`;
+        const rawDirect = (im && im.links && im.links.direct) || (im && im.url) || fallbackDirect;
+        const directUrl = (typeof safeUrl === "function" ? safeUrl(rawDirect, false) : "") || fallbackDirect;
+        const rawThumb = (im && im.links && (im.links.thumb || im.links.thumbnail)) || (im && (im.thumbnail_url || im.thumb_url)) || "";
+        const apiThumb = rawThumb ? (typeof safeUrl === "function" ? safeUrl(rawThumb, false) : "") : "";
+        const md = (im && im.links && im.links.markdown) || `![image](${directUrl})`;
+        const htmlTag = (im && im.links && im.links.html) || `<img src="${escHtml(directUrl)}" alt="image" />`;
         return { directUrl, apiThumb, md, htmlTag };
       };
 
@@ -509,7 +538,7 @@
           const remain = _niImages.length - _niDisplayCount;
           const moreRow = document.createElement("div");
           moreRow.className = "nsc-ni-more-row";
-          moreRow.innerHTML = `<button type="button" class="nsc-mini-btn" id="nsc-ni-more-btn">显示更多（再加载 ${Math.min(12, remain)} 张 · 剩余 ${remain} 张）</button>`;
+          moreRow.innerHTML = `<button type="button" class="nsc-mini-btn" id="nsc-ni-more-btn">显示更多（再加载 ${escHtml(String(Math.min(12, remain)))} 张 · 剩余 ${escHtml(String(remain))} 张）</button>`;
           moreRow.querySelector("#nsc-ni-more-btn").addEventListener("click", () => {
             _niDisplayCount += 12;
             renderNiGrid();

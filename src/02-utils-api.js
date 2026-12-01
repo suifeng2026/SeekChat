@@ -1,3 +1,21 @@
+  function safeSetLs(key, val) {
+    try {
+      localStorage.setItem(key, String(val));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function safeRemoveLs(key) {
+    try {
+      localStorage.removeItem(key);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function loadJson(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -9,8 +27,134 @@
 
   function saveJson(key, val) {
     try {
-      localStorage.setItem(key, JSON.stringify(val));
+      return safeSetLs(key, JSON.stringify(val));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const _secureMemStore = new Map();
+
+  function secureGet(key, fallback = "") {
+    const k = String(key || "");
+    if (!k) return fallback;
+    try {
+      if (typeof GM_getValue === "function") {
+        const val = GM_getValue(k, undefined);
+        if (val !== undefined && val !== null) return val;
+      }
     } catch (_) {}
+    if (_secureMemStore.has(k)) return _secureMemStore.get(k);
+    return fallback;
+  }
+
+  function secureSet(key, val) {
+    const k = String(key || "");
+    if (!k) return false;
+    _secureMemStore.set(k, val);
+    try {
+      if (typeof GM_setValue === "function") {
+        GM_setValue(k, val);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function secureDelete(key) {
+    const k = String(key || "");
+    if (!k) return false;
+    _secureMemStore.delete(k);
+    try {
+      if (typeof GM_deleteValue === "function") {
+        GM_deleteValue(k);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  let _secureHydrated = false;
+  function hydrateSecureStorage(force = false) {
+    if (_secureHydrated && !force) return;
+    _secureHydrated = true;
+    const readLegacyLs = (key) => {
+      try {
+        return localStorage.getItem(key);
+      } catch (_) {
+        return null;
+      }
+    };
+
+    let mailKey = String(secureGet(LS.SEEK_MAIL_KEY, "") || "");
+    const legacyMailKey = readLegacyLs(LS.SEEK_MAIL_KEY);
+    if (legacyMailKey !== null) {
+      const cleanMail = String(legacyMailKey || "").trim();
+      if (cleanMail && (!mailKey || cleanMail !== mailKey)) {
+        mailKey = cleanMail;
+        secureSet(LS.SEEK_MAIL_KEY, cleanMail);
+      }
+      safeRemoveLs(LS.SEEK_MAIL_KEY);
+    }
+    state.seekMailKey = mailKey;
+
+    let niKey = String(secureGet("nsc_nodeimage_api_key", "") || "");
+    const legacyNiKey = readLegacyLs("nsc_nodeimage_api_key");
+    if (legacyNiKey !== null) {
+      const cleanNi = String(legacyNiKey || "").trim();
+      if (cleanNi && (!niKey || cleanNi !== niKey)) {
+        niKey = cleanNi;
+        secureSet("nsc_nodeimage_api_key", cleanNi);
+      }
+      safeRemoveLs("nsc_nodeimage_api_key");
+    }
+
+    let plugins = secureGet(LS.USER_PLUGINS, null);
+    if (typeof plugins === "string") {
+      try { plugins = JSON.parse(plugins); } catch (_) { plugins = null; }
+    }
+    if (!Array.isArray(plugins)) plugins = [];
+    const legacyPluginsRaw = readLegacyLs(LS.USER_PLUGINS);
+    if (legacyPluginsRaw !== null) {
+      let parsedLegacy = null;
+      try { parsedLegacy = JSON.parse(legacyPluginsRaw); } catch (_) {}
+      if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0 && plugins.length === 0) {
+        plugins = parsedLegacy;
+        secureSet(LS.USER_PLUGINS, plugins);
+      }
+      safeRemoveLs(LS.USER_PLUGINS);
+    }
+    state.userPlugins = plugins;
+  }
+  hydrateSecureStorage();
+
+  function safeUrl(raw, allowRelative = false) {
+    const s = String(raw || "").replace(/[\u0000-\u001F\u007F]/g, "").trim();
+    if (!s) return "";
+    if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
+    if (allowRelative && s.startsWith("/") && !s.startsWith("//")) {
+      try {
+        const u = new URL(s, location.origin);
+        if (u.origin === location.origin) return `${u.pathname}${u.search}${u.hash}`;
+      } catch (_) {
+        return "";
+      }
+      return "";
+    }
+    try {
+      const u = new URL(s);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      return u.toString();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function openExternalUrl(raw) {
+    const url = safeUrl(raw, true);
+    if (!url) return false;
+    window.open(url, "_blank", "noopener,noreferrer");
+    return true;
   }
 
   const _saveJsonTimers = new Map();
@@ -86,6 +230,24 @@
         resolve(false);
       }
     });
+  }
+
+  const _paneSkinLocalCache = new Map();
+
+  async function savePaneSkinLocalImage(paneId, dataUrl) {
+    const id = String(paneId || "").trim();
+    if (!id) return false;
+    const val = String(dataUrl || "");
+    if (!val) return deletePaneSkinLocalImage(id);
+    _paneSkinLocalCache.set(id, val);
+    return nscIdbSet(`pane_skin_img_${id}`, val);
+  }
+
+  async function deletePaneSkinLocalImage(paneId) {
+    const id = String(paneId || "").trim();
+    if (!id) return false;
+    _paneSkinLocalCache.delete(id);
+    return nscIdbDelete(`pane_skin_img_${id}`);
   }
 
   function sanitizeMarkdownBeforeSubmit(md) {
@@ -553,7 +715,8 @@
 
   async function fetchServerBlockList(silent = false, force = false) {
     if (state.blockListState.loading) return state.blacklist;
-    const lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0;
+    let lastSyncTs = 0;
+    try { lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0; } catch (_) {}
     if (silent && !force && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
       state.blockListState.items = state.blacklist;
       state.blockListState.loaded = true;
@@ -594,7 +757,7 @@
       state.blacklist = mapped;
       rebuildBlacklistSet();
       saveJson(LS.BLACKLIST, state.blacklist);
-      localStorage.setItem(LS.BLACKLIST_TS, String(Date.now()));
+      safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
       renderTopicList();
       applyMessageFilters();
     } catch (err) {
@@ -732,7 +895,20 @@
     return state.readMap;
   }
 
+  let _readMapIdbTimer = 0;
+  function scheduleSaveReadMapIdb(delayMs = 1500) {
+    if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
+    _readMapIdbTimer = setTimeout(() => {
+      _readMapIdbTimer = 0;
+      nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+    }, delayMs);
+  }
+
   function clearReadMapAll() {
+    if (_readMapIdbTimer) {
+      clearTimeout(_readMapIdbTimer);
+      _readMapIdbTimer = 0;
+    }
     state.readMap = {};
     saveJson(LS.READ_MAP, {});
     nscIdbDelete(READ_MAP_IDB_KEY);
@@ -754,7 +930,7 @@
     };
     pruneReadMapInPlace(state.readMap);
     scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
-    nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+    scheduleSaveReadMapIdb();
     renderLeftNav();
   }
 
@@ -851,7 +1027,9 @@
 
   function ensurePresetRulePostsInit() {
     if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
-    if (localStorage.getItem(LS.RULE_PRESETS_INIT) === "1") return;
+    let isInit = false;
+    try { isInit = localStorage.getItem(LS.RULE_PRESETS_INIT) === "1"; } catch (_) {}
+    if (isInit) return;
     const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
     const merged = [...state.rulePosts];
     for (const p of PRESET_RULE_POSTS) {
@@ -861,7 +1039,7 @@
     }
     state.rulePosts = merged;
     saveJson(LS.RULE_POSTS, state.rulePosts);
-    try { localStorage.setItem(LS.RULE_PRESETS_INIT, "1"); } catch (_) {}
+    safeSetLs(LS.RULE_PRESETS_INIT, "1");
   }
   ensurePresetRulePostsInit();
 
@@ -876,7 +1054,7 @@
       }
     }
     saveJson(LS.RULE_POSTS, state.rulePosts);
-    try { localStorage.setItem(LS.RULE_PRESETS_INIT, "1"); } catch (_) {}
+    safeSetLs(LS.RULE_PRESETS_INIT, "1");
     return added;
   }
 
@@ -1408,14 +1586,49 @@
     return false;
   }
 
+  const BUILTIN_THEME_IDS = new Set(["light", "dusk", "dark"]);
+
+  function sanitizePluginCss(cssText) {
+    return String(cssText || "")
+      .replace(/@import\b[^;]*(?:;|$)/gi, "/* blocked @import */")
+      .replace(/expression\s*\(/gi, "/* blocked */(")
+      .replace(/behavior\s*:/gi, "/* blocked */:")
+      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
+  }
+
+  function sanitizeThemeTokens(rawTokens) {
+    const out = {};
+    if (!rawTokens || typeof rawTokens !== "object") return out;
+    const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+|1\.0+))?\s*\))$/;
+    for (const [k, v] of Object.entries(rawTokens)) {
+      const key = String(k || "").trim();
+      const val = String(v || "").trim();
+      if (/^--[a-z0-9-]+$/i.test(key) && safeColorRe.test(val)) {
+        out[key] = val;
+      }
+    }
+    return out;
+  }
+
   function registerTheme(manifest) {
     if (!manifest || !manifest.id || !manifest.name) return;
+    const themeId = String(manifest.id).trim();
+    if (
+      BUILTIN_THEME_IDS.has(themeId.toLowerCase()) &&
+      Array.isArray(state.registry.themes) &&
+      state.registry.themes.some((t) => t && t.id === themeId)
+    ) {
+      return;
+    }
     upsertRegistryItem(state.registry.themes, {
-      baseScheme: "light",
-      tokens: {},
-      extraCss: "",
+      baseScheme: manifest.baseScheme === "dark" ? "dark" : "light",
+      tokens: sanitizeThemeTokens(manifest.tokens),
+      extraCss: sanitizePluginCss(manifest.extraCss || ""),
       order: 50,
       ...manifest,
+      id: themeId,
+      tokens: sanitizeThemeTokens(manifest.tokens),
+      extraCss: sanitizePluginCss(manifest.extraCss || ""),
     }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
   }
@@ -1499,7 +1712,7 @@
       const rec = Array.isArray(state.userPlugins) ? state.userPlugins.find((p) => p && p.id === uid) : null;
       if (rec) {
         rec.enabled = Boolean(enabled);
-        saveJson(LS.USER_PLUGINS, state.userPlugins);
+        secureSet(LS.USER_PLUGINS, state.userPlugins);
         if (enabled) activateUserPluginSpec(rec);
         else deactivateUserPluginSpec(rec.id);
       }
@@ -1537,11 +1750,21 @@
         version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
         pluginId,
         registerTheme(manifest) {
-          if (!manifest || !manifest.id) return;
-          registerTheme(manifest);
+          if (!manifest || !manifest.id || !manifest.name) return;
+          const themeId = String(manifest.id).trim();
+          if (!themeId || BUILTIN_THEME_IDS.has(themeId.toLowerCase())) return;
+          const safeManifest = {
+            ...manifest,
+            id: themeId,
+            tokens: sanitizeThemeTokens(manifest.tokens),
+            extraCss: sanitizePluginCss(manifest.extraCss || ""),
+          };
+          registerTheme(safeManifest);
           cleanups.push(() => {
-            removeRegistryItem(state.registry.themes, manifest.id);
-            if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
+            if (!BUILTIN_THEME_IDS.has(themeId.toLowerCase())) {
+              removeRegistryItem(state.registry.themes, themeId);
+              if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
+            }
           });
         },
         registerNavItem(spec) {
@@ -1579,7 +1802,7 @@
         injectCss(cssText) {
           const styleEl = document.createElement("style");
           styleEl.dataset.nscUserPluginStyle = pluginId;
-          styleEl.textContent = String(cssText || "");
+          styleEl.textContent = sanitizePluginCss(cssText);
           (document.head || document.documentElement).appendChild(styleEl);
           cleanups.push(() => styleEl.remove());
           return styleEl;
@@ -1588,7 +1811,7 @@
           if (typeof openPostInChat === "function") openPostInChat(meta);
         },
         openExternalUrl(url) {
-          window.open(url, "_blank", "noopener,noreferrer");
+          return openExternalUrl(url);
         },
         escHtml,
         copyText: copyTextToClipboard,
@@ -1620,14 +1843,42 @@
     deactivateUserPluginSpec(spec.id);
     if (spec.enabled === false) return { ok: true, skipped: true };
     const { sdk, cleanups } = buildScopedSdkApi(spec.id);
+    const frozenSdk = Object.freeze(sdk);
+    const frozenIcons = Object.freeze({ ...ICONS });
     try {
       const code = String(spec.code || "").trim();
       if (code) {
-        const fn = new Function("sdk", "ICONS", code);
-        const ret = fn(sdk, ICONS);
+        const fn = new Function(
+          "sdk",
+          "ICONS",
+          "GM_xmlhttpRequest",
+          "GM_getValue",
+          "GM_setValue",
+          "GM_deleteValue",
+          "GM_info",
+          "GM_openInTab",
+          "unsafeWindow",
+          "localStorage",
+          "sessionStorage",
+          `"use strict";\n${code}`
+        );
+        const ret = fn.call(
+          undefined,
+          frozenSdk,
+          frozenIcons,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined
+        );
         if (typeof ret === "function") cleanups.push(ret);
       } else if (typeof spec.setup === "function") {
-        const ret = spec.setup(sdk, ICONS);
+        const ret = spec.setup(frozenSdk, frozenIcons);
         if (typeof ret === "function") cleanups.push(ret);
       }
       _userPluginCleanupMap.set(spec.id, cleanups);
@@ -1668,7 +1919,7 @@
     const idx = state.userPlugins.findIndex((p) => p && p.id === id);
     if (idx >= 0) state.userPlugins[idx] = entry;
     else state.userPlugins.push(entry);
-    saveJson(LS.USER_PLUGINS, state.userPlugins);
+    secureSet(LS.USER_PLUGINS, state.userPlugins);
     if (entry.enabled) {
       const res = activateUserPluginSpec(entry);
       if (!res.ok) throw new Error(res.error || "插件运行报错");
@@ -1684,7 +1935,7 @@
     deactivateUserPluginSpec(id);
     if (Array.isArray(state.userPlugins)) {
       state.userPlugins = state.userPlugins.filter((p) => p && p.id !== id);
-      saveJson(LS.USER_PLUGINS, state.userPlugins);
+      secureSet(LS.USER_PLUGINS, state.userPlugins);
     }
     if (state.disabledPlugins && state.disabledPlugins.delete(`user-plugin:${id}`)) {
       saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
@@ -1692,10 +1943,19 @@
   }
 
   function initGlobalSeekChatSdk() {
-    const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     const sdkObj = {
       version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
-      registerTheme,
+      registerTheme(manifest) {
+        if (!manifest || !manifest.id || !manifest.name) return;
+        const themeId = String(manifest.id).trim();
+        if (!themeId || BUILTIN_THEME_IDS.has(themeId.toLowerCase())) return;
+        registerTheme({
+          ...manifest,
+          id: themeId,
+          tokens: sanitizeThemeTokens(manifest.tokens),
+          extraCss: sanitizePluginCss(manifest.extraCss || ""),
+        });
+      },
       registerHubTab,
       registerHubSubView,
       registerBubbleEnhancer,
@@ -1734,10 +1994,7 @@
         };
       },
     };
-    window.SeekChatSDK = sdkObj;
-    try {
-      if (pageWin && pageWin !== window) pageWin.SeekChatSDK = sdkObj;
-    } catch (_) {}
+    window.SeekChatSDK = Object.freeze(sdkObj);
     try {
       window.dispatchEvent(new CustomEvent("seekchat:ready", { detail: { version: sdkObj.version } }));
     } catch (_) {}
@@ -1968,21 +2225,29 @@
     return api;
   }
 
-  function bindWaterfallScroll(scrollEl, getEngineFn, thresholdPx = 200) {
-    if (!scrollEl || scrollEl.dataset.nscWfBound === "1") return;
-    scrollEl.dataset.nscWfBound = "1";
-    let rafId = 0;
-    scrollEl.addEventListener("scroll", () => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        const eng = typeof getEngineFn === "function" ? getEngineFn() : getEngineFn;
-        if (!eng) return;
-        if (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < thresholdPx) {
-          eng.loadNext();
-        }
-      });
-    });
+  function isSafePaneSkinUrl(raw) {
+    const u = String(raw || "").trim();
+    if (!u) return false;
+    if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(u)) return true;
+    return Boolean(safeUrl(u, true));
+  }
+
+  function applyPaneSkinCssToEl(el, rawUrl, cfg) {
+    if (!el) return;
+    const validUrl = isSafePaneSkinUrl(rawUrl) ? String(rawUrl).trim() : "";
+    const safeCssUrl = validUrl
+      ? `url("${validUrl.replace(/["\\\n\r]/g, (ch) => encodeURIComponent(ch))}")`
+      : "none";
+    const opacity = validUrl ? Math.min(1, Math.max(0, Number(cfg.opacity ?? 0.25))) : 0;
+    const blur = Math.min(24, Math.max(0, Number(cfg.blur ?? 0)));
+    const fit = cfg.fit === "contain" ? "contain" : cfg.fit === "repeat" ? "auto" : "cover";
+    const rep = cfg.fit === "repeat" ? "repeat" : "no-repeat";
+    el.classList.toggle("has-pane-skin", Boolean(validUrl && opacity > 0));
+    el.style.setProperty("--nsc-pane-bg-img", validUrl ? safeCssUrl : "none");
+    el.style.setProperty("--nsc-pane-bg-opacity", String(opacity));
+    el.style.setProperty("--nsc-pane-bg-blur", `${blur}px`);
+    el.style.setProperty("--nsc-pane-bg-size", fit);
+    el.style.setProperty("--nsc-pane-bg-repeat", rep);
   }
 
   function applyPaneSkinsToDom() {
@@ -1991,18 +2256,27 @@
       const el = document.querySelector(spec.selector);
       if (!el) continue;
       const cfg = skins[spec.id] || {};
+      if (cfg.hasLocalImg) {
+        const cached = _paneSkinLocalCache.get(spec.id);
+        if (cached) {
+          applyPaneSkinCssToEl(el, cached, cfg);
+          continue;
+        }
+        applyPaneSkinCssToEl(el, "", cfg);
+        nscIdbGet(`pane_skin_img_${spec.id}`).then((dataUrl) => {
+          if (typeof dataUrl === "string" && dataUrl) {
+            _paneSkinLocalCache.set(spec.id, dataUrl);
+            const curCfg = (state.paneSkins && state.paneSkins[spec.id]) || {};
+            if (curCfg.hasLocalImg) {
+              const targetEl = document.querySelector(spec.selector);
+              if (targetEl) applyPaneSkinCssToEl(targetEl, dataUrl, curCfg);
+            }
+          }
+        }).catch(() => {});
+        continue;
+      }
       const url = String(cfg.url || "").trim();
-      const safeCssUrl = url && !/[()"'\n\r]/.test(url) ? `url("${url}")` : (url ? `url("${url.replace(/"/g, "%22")}")` : "none");
-      const opacity = url ? Math.min(1, Math.max(0, Number(cfg.opacity ?? 0.25))) : 0;
-      const blur = Math.min(24, Math.max(0, Number(cfg.blur ?? 0)));
-      const fit = cfg.fit === "contain" ? "contain" : cfg.fit === "repeat" ? "auto" : "cover";
-      const rep = cfg.fit === "repeat" ? "repeat" : "no-repeat";
-      el.classList.toggle("has-pane-skin", Boolean(url && opacity > 0));
-      el.style.setProperty("--nsc-pane-bg-img", url ? safeCssUrl : "none");
-      el.style.setProperty("--nsc-pane-bg-opacity", String(opacity));
-      el.style.setProperty("--nsc-pane-bg-blur", `${blur}px`);
-      el.style.setProperty("--nsc-pane-bg-size", fit);
-      el.style.setProperty("--nsc-pane-bg-repeat", rep);
+      applyPaneSkinCssToEl(el, url, cfg);
     }
   }
 
@@ -2040,33 +2314,60 @@
 
     const ct = ui.customTheme || {};
     const customVars = [
-      "--nsc-bg", "--nsc-bg-elev", "--nsc-bg-card", "--nsc-text",
-      "--nsc-accent", "--nsc-bubble-self", "--nsc-bubble-self-text",
+      "--nsc-bg", "--nsc-bg-elev", "--nsc-bg-card", "--nsc-bg-nav",
+      "--nsc-bg-list", "--nsc-bg-chat", "--nsc-bg-right", "--nsc-bubble-other",
+      "--nsc-text", "--nsc-accent", "--nsc-bubble-self", "--nsc-bubble-self-text",
       "--nsc-code-bg", "--nsc-code-text",
     ];
+    let ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
       const safeColor = (v, fb) => (/^#[0-9a-fA-F]{3,8}$|^rgba?\([^)]+\)$/.test(String(v || "").trim()) ? String(v).trim() : fb);
       const isDarkBase = ct.baseScheme === "dark";
       const bg = safeColor(ct.bg, isDarkBase ? "#181a1f" : "#f5f5f7");
       const cardBg = safeColor(ct.cardBg, isDarkBase ? "#22252c" : "#ffffff");
+      const navBg = safeColor(ct.navBg, bg);
+      const listBg = safeColor(ct.listBg, cardBg);
+      const chatBg = safeColor(ct.chatBg, bg);
+      const rightBg = safeColor(ct.rightBg, cardBg);
+      const otherBubble = safeColor(ct.otherBg, cardBg);
       const text = safeColor(ct.text, isDarkBase ? "#e5e7eb" : "#1d1d1f");
       const accent = safeColor(ct.accent, "#007aff");
       const selfBg = safeColor(ct.selfBg, accent);
       const selfText = safeColor(ct.selfText, "#ffffff");
       const codeBg = safeColor(ct.codeBg, isDarkBase ? "rgba(15,23,42,0.72)" : "#f1f5f9");
       const codeText = safeColor(ct.codeText, isDarkBase ? "#e2e8f0" : "#1e293b");
-      root.style.setProperty("--nsc-bg", bg);
-      root.style.setProperty("--nsc-bg-elev", cardBg);
-      root.style.setProperty("--nsc-bg-card", cardBg);
-      root.style.setProperty("--nsc-text", text);
-      root.style.setProperty("--nsc-accent", accent);
-      root.style.setProperty("--nsc-bubble-self", selfBg);
-      root.style.setProperty("--nsc-bubble-self-text", selfText);
-      root.style.setProperty("--nsc-code-bg", codeBg);
-      root.style.setProperty("--nsc-code-text", codeText);
+      if (!ctStyle && document.head) {
+        ctStyle = document.createElement("style");
+        ctStyle.id = "nsc-custom-theme-style";
+        document.head.appendChild(ctStyle);
+      }
+      if (ctStyle) {
+        ctStyle.textContent = `
+          body.nsc-app-active.nsc-custom-theme-on,
+          body.nsc-app-active.dark-layout.nsc-custom-theme-on,
+          body.nsc-app-active.nsc-theme-dusk.nsc-custom-theme-on {
+            --nsc-bg: ${bg};
+            --nsc-bg-elev: ${cardBg};
+            --nsc-bg-card: ${cardBg};
+            --nsc-bg-nav: ${navBg};
+            --nsc-bg-list: ${listBg};
+            --nsc-bg-chat: ${chatBg};
+            --nsc-bg-right: ${rightBg};
+            --nsc-bubble-other: ${otherBubble};
+            --nsc-text: ${text};
+            --nsc-accent: ${accent};
+            --nsc-bubble-self: ${selfBg};
+            --nsc-bubble-self-text: ${selfText};
+            --nsc-code-bg: ${codeBg};
+            --nsc-code-text: ${codeText};
+          }
+        `;
+      }
+      for (const v of customVars) root.style.removeProperty(v);
     } else {
       if (body) body.classList.remove("nsc-custom-theme-on");
+      if (ctStyle) ctStyle.textContent = "";
       for (const v of customVars) root.style.removeProperty(v);
     }
   }
@@ -2569,7 +2870,7 @@
         headers: opts.headers || {},
         data: opts.data,
         timeout: opts.timeout || 12000,
-        anonymous: false,
+        anonymous: Boolean(opts.anonymous),
         onload: (res) => resolve(res),
         onerror: () => reject(new Error("网络请求失败")),
         ontimeout: () => reject(new Error("请求超时")),
@@ -2676,14 +2977,13 @@
         retryAfter: Math.max(1, Math.ceil((_xxboxxCooldownUntil - Date.now()) / 1000)),
       };
     }
-    const viewer = getSeekViewerIdentity();
-    const url = `https://api.xxboxx.de/api/seek?username=${encodeURIComponent(username)}&limit=100000&viewer=${encodeURIComponent(viewer.username)}&viewer_uid=${encodeURIComponent(viewer.uid)}`;
+    const url = `https://api.xxboxx.de/api/seek?username=${encodeURIComponent(username)}&limit=100000`;
     let data = null;
     try {
-      const resp = await fetch(url, { cache: "no-store" });
+      const resp = await fetch(url, { cache: "no-store", credentials: "omit" });
       data = await resp.json();
     } catch (_) {
-      const res = await gmHttpRequest({ method: "GET", url, headers: { Accept: "application/json" } });
+      const res = await gmHttpRequest({ method: "GET", url, headers: { Accept: "application/json" }, anonymous: true });
       data = JSON.parse(res.responseText || "{}");
     }
     if (!data || !data.ok) {

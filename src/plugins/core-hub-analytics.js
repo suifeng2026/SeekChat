@@ -119,7 +119,7 @@
       },
     });
 
-    function renderCreditAnalytics(body, subbar) {
+    function renderCreditAnalytics(body) {
       const snap = creditEngine.getState();
       const items = snap.items || [];
       const donePages = snap.progress ? snap.progress.done : snap.page;
@@ -343,8 +343,8 @@
     }
 
     registerHubSubView("credit", {
-      render(body, subbar) {
-        renderCreditAnalytics(body, subbar);
+      render(body) {
+        renderCreditAnalytics(body);
       },
     });
 
@@ -1044,7 +1044,10 @@
           if (!name) {
             stardustUi.failedUids.add(uid);
           } else {
-            document.querySelectorAll(`[data-nsc-sd-uid="${CSS.escape(uid)}"]`).forEach((el) => {
+            const escapedUid = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+              ? CSS.escape(uid)
+              : String(uid).replace(/["\\]/g, "\\$&");
+            document.querySelectorAll(`[data-nsc-sd-uid="${escapedUid}"]`).forEach((el) => {
               el.textContent = `@${name}`;
             });
           }
@@ -1243,10 +1246,10 @@
         return `<span style="color:var(--nsc-muted);font-weight:600;">赞</span>`;
       }
       if (item.amount > 0) {
-        return `<span style="color:#16a34a;font-weight:700;font-variant-numeric:tabular-nums;">+${item.amount}</span>`;
+        return `<span style="color:#16a34a;font-weight:700;font-variant-numeric:tabular-nums;">+${escHtml(String(item.amount))}</span>`;
       }
       if (item.amount < 0) {
-        return `<span style="color:#ff3b30;font-weight:700;font-variant-numeric:tabular-nums;">${item.amount}</span>`;
+        return `<span style="color:#ff3b30;font-weight:700;font-variant-numeric:tabular-nums;">${escHtml(String(item.amount))}</span>`;
       }
       return `<span>0</span>`;
     }
@@ -1310,7 +1313,7 @@
             <span id="nsc-sd-drawer-post-title">帖子 #${escHtml(postId)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
-              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版链接<span class="nsc-ext-ico">${ICONS.external}</span></a>
+              <a class="nsc-mini-btn" href="${escHtml(nativePostHref)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版链接<span class="nsc-ext-ico">${ICONS.external}</span></a>
             </div>
           </div>
           <div id="nsc-sd-drawer-post-content" style="font-size:12px;color:var(--nsc-muted);line-height:1.55;">正在加载帖子与楼层摘要...</div>
@@ -1361,9 +1364,9 @@
 
               const renderObjExcerpt = (label, obj) => {
                 if (!obj) return "";
-                const tmp = document.createElement("div");
-                tmp.innerHTML = obj.bodyHtml || "";
-                const plain = (tmp.textContent || "").replace(/\s+/g, " ").trim();
+                const tpl = document.createElement("template");
+                tpl.innerHTML = obj.bodyHtml || "";
+                const plain = (tpl.content.textContent || "").replace(/\s+/g, " ").trim();
                 const snippet = plain.length > 360 ? `${plain.slice(0, 360)}...` : (plain || "（无纯文本正文，可点击「在群聊中打开」查看完整内容）");
                 return `
                   <div style="padding:8px 10px;border-radius:8px;background:var(--nsc-hover);border:1px solid var(--nsc-border);margin-top:6px;">
@@ -1574,16 +1577,16 @@
           visibleUids.push(item.targetUid);
           const handle = getDisplayUserHandle(item.targetUid);
           const spaceUrl = `https://www.nodeseek.com/space/${encodeURIComponent(item.targetUid)}#/general`;
-          uidCellHtml = `<a href="${spaceUrl}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);text-decoration:none;font-family:ui-monospace,monospace;">UID: ${escHtml(item.targetUid)}</a>`;
-          detailParts.push(`<a href="${spaceUrl}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" data-nsc-sd-uid="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;">${escHtml(handle)}</a>`);
+          uidCellHtml = `<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);text-decoration:none;font-family:ui-monospace,monospace;">UID: ${escHtml(item.targetUid)}</a>`;
+          detailParts.push(`<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" data-nsc-sd-uid="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;">${escHtml(handle)}</a>`);
         }
         if (item.balance !== null && item.balance !== undefined) {
           detailParts.push(`<span class="nsc-badge-read">余额: ${escHtml(String(item.balance))}</span>`);
         }
         if (item.postId) {
-          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">帖子 #${escHtml(item.postId)} ▸</button>`);
+          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${escHtml(String(idx))}" style="padding:0 6px;font-size:10.5px;">帖子 #${escHtml(item.postId)} ▸</button>`);
         } else if (item.targetUid) {
-          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button>`);
+          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${escHtml(String(idx))}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button>`);
         }
         if (item.memo) {
           detailParts.push(`<span style="color:var(--nsc-text);">备注：${escHtml(item.memo)}</span>`);
@@ -1671,7 +1674,7 @@
       resolveVisibleStardustUids(visibleUids);
     }
 
-    function renderStardustAnalytics(body, subbar) {
+    function renderStardustAnalytics(body) {
       let activeUid = getActiveStardustUid();
       if (!activeUid && !stardustUi.resolvingSelfUid) {
         stardustUi.resolvingSelfUid = true;
@@ -1744,7 +1747,7 @@
         targetBadge.innerHTML = `
           <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(activeUid)}.png" alt="" loading="lazy" />
           <span style="font-weight:600;color:var(--nsc-text);" data-nsc-sd-uid="${escHtml(activeUid)}">${escHtml(activeHandle)}</span>
-          <span>UID:${escHtml(activeUid)}${selfFlag}</span>
+          <span>UID:${escHtml(activeUid)}${escHtml(selfFlag)}</span>
         `;
       } else {
         targetBadge.textContent = "正在识别当前用户...";
@@ -1961,12 +1964,12 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <div class="nsc-ns-switch" id="nsc-sd-rank-tabs"></div>
             <div class="nsc-ns-switch" id="nsc-sd-rank-layout-switch" role="group" aria-label="排行榜布局">
-              ${boardLayouts.map((l) => `<button type="button" class="nsc-ns-switch-item ${curBoardLayout === l.id ? "is-active" : ""}" data-boardlayout="${l.id}">${l.label}</button>`).join("")}
+              ${boardLayouts.map((l) => `<button type="button" class="nsc-ns-switch-item ${curBoardLayout === l.id ? "is-active" : ""}" data-boardlayout="${escHtml(l.id)}">${escHtml(l.label)}</button>`).join("")}
             </div>
             <button type="button" class="nsc-mini-btn" id="nsc-sd-rank-toggle">${stardustUi.showRank ? "收起" : "展开"}</button>
           </div>
         </div>
-        <div id="nsc-sd-rank-list" class="is-layout-${curBoardLayout}"></div>
+        <div id="nsc-sd-rank-list" class="is-layout-${escHtml(curBoardLayout)}"></div>
       `;
       const applyRankListLayout = (listEl, layout) => {
         if (!listEl) return;
@@ -2094,8 +2097,8 @@
     }
 
     registerHubSubView("stardust", {
-      render(body, subbar) {
-        renderStardustAnalytics(body, subbar);
+      render(body) {
+        renderStardustAnalytics(body);
       },
       onScrollEnd() {
         if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") return;

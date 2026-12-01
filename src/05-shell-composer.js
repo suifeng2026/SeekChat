@@ -426,13 +426,15 @@
     btn.addEventListener("click", () => {
       if (!isForumBrowseRoute()) {
         state.enabled = true;
-        localStorage.setItem(LS.ENABLED, "1");
+        if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "1");
+        else try { localStorage.setItem(LS.ENABLED, "1"); } catch (_) {}
         location.href = "/";
         return;
       }
       const isAppActive = document.body.classList.contains("nsc-app-active");
       state.enabled = !isAppActive;
-      localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0");
+      if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, state.enabled ? "1" : "0");
+      else try { localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0"); } catch (_) {}
       toggleAppMode(state.enabled);
       syncLabel();
       syncHeaderNativePostBtn();
@@ -475,7 +477,8 @@
   function applyThemeMode(mode) {
     const targetMode = String(mode || "auto");
     state.themeMode = targetMode;
-    localStorage.setItem(LS.THEME, targetMode);
+    if (typeof safeSetLs === "function") safeSetLs(LS.THEME, targetMode);
+    else try { localStorage.setItem(LS.THEME, targetMode); } catch (_) {}
     const headThemeBtn = document.querySelector("#nsk-head .color-theme-switcher");
     const isDark = document.body.classList.contains("dark-layout");
     const regTheme = (state.registry.themes || []).find((t) => t.id === targetMode);
@@ -508,7 +511,7 @@
 
   function openWorkbenchBase(section = "theme") {
     state.workbenchSection = section || "theme";
-    if (typeof openUserHubModal === "function") openUserHubModal("workbench");
+    if (typeof state._openWorkbenchBase === "function") state._openWorkbenchBase(section || "theme");
   }
 
   function renderRightTabs() {
@@ -518,7 +521,8 @@
     const tabs = getOrderedRightTabs(false);
     if (tabs.length > 0 && !tabs.some((t) => t.id === state.rightTab)) {
       state.rightTab = tabs[0].id;
-      localStorage.setItem(LS.RIGHT_TAB, state.rightTab);
+      if (typeof safeSetLs === "function") safeSetLs(LS.RIGHT_TAB, state.rightTab);
+      else try { localStorage.setItem(LS.RIGHT_TAB, state.rightTab); } catch (_) {}
     }
     host.innerHTML = tabs
       .map((t) => `<button type="button" class="nsc-right-tab ${state.rightTab === t.id ? "is-active" : ""}" data-rtab="${escHtml(t.id)}">${escHtml(t.name)}</button>`)
@@ -526,7 +530,8 @@
     host.querySelectorAll(".nsc-right-tab").forEach((b) => {
       b.addEventListener("click", () => {
         state.rightTab = b.dataset.rtab;
-        localStorage.setItem(LS.RIGHT_TAB, state.rightTab);
+        if (typeof safeSetLs === "function") safeSetLs(LS.RIGHT_TAB, state.rightTab);
+        else try { localStorage.setItem(LS.RIGHT_TAB, state.rightTab); } catch (_) {}
         host.querySelectorAll(".nsc-right-tab").forEach((x) => x.classList.toggle("is-active", x === b));
         if (state.rightTab === "hot" && !state.hotCache[state.hotTab] && !state.hotLoading) {
           fetchHotPosts(state.hotTab);
@@ -1079,7 +1084,8 @@
       const skip = Boolean(jumpBackdrop.querySelector("#nsc-jump-skip-chk")?.checked);
       if (skip) {
         state.jumpLinkMode = "direct";
-        localStorage.setItem(LS.JUMP_MODE, "direct");
+        if (typeof safeSetLs === "function") safeSetLs(LS.JUMP_MODE, "direct");
+        else try { localStorage.setItem(LS.JUMP_MODE, "direct"); } catch (_) {}
         if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       }
       closeJumpModal();
@@ -1428,7 +1434,8 @@
           const nextMode = b.dataset.rmode || "social";
           if (state.rightPanelMode === nextMode) return;
           state.rightPanelMode = nextMode;
-          localStorage.setItem(LS.RIGHT_PANEL_MODE, nextMode);
+          if (typeof safeSetLs === "function") safeSetLs(LS.RIGHT_PANEL_MODE, nextMode);
+          else try { localStorage.setItem(LS.RIGHT_PANEL_MODE, nextMode); } catch (_) {}
           syncRightPanelModeUi();
           if (typeof renderRightBody === "function") renderRightBody();
         });
@@ -1613,12 +1620,17 @@
       renderStickers(activeId);
       pop.classList.toggle("is-open");
     });
-    document.addEventListener("pointerdown", (e) => {
+    const onDocPointerDown = (e) => {
+      if (!pop.isConnected) {
+        document.removeEventListener("pointerdown", onDocPointerDown, true);
+        return;
+      }
       if (!pop.classList.contains("is-open")) return;
       if (!pop.contains(e.target) && e.target !== btnEl && !btnEl.contains(e.target)) {
         pop.classList.remove("is-open");
       }
-    }, true);
+    };
+    document.addEventListener("pointerdown", onDocPointerDown, true);
     hostEl.appendChild(pop);
   }
 
@@ -2289,14 +2301,19 @@
       }
     });
 
-    document.addEventListener("pointerdown", (e) => {
+    const onDocPointerDown = (e) => {
+      if (!box.isConnected) {
+        document.removeEventListener("pointerdown", onDocPointerDown, true);
+        return;
+      }
       if (!activeStickerGroup) return;
       const t = e.target;
       if (t && t.closest && (t.closest(".nsc-u-exp-tabs") || t.closest(".exp-container") || t.closest(".nsc-u-app-pop"))) {
         if (box.contains(t)) return;
       }
       closePopovers();
-    }, true);
+    };
+    document.addEventListener("pointerdown", onDocPointerDown, true);
 
     box.querySelector('[data-role="ni-btn"]').addEventListener("click", () => {
       openNodeImageModal(prefix === "nsc-np" ? "newpost" : (state.activePmPeer ? "pm" : "chat"));
@@ -2452,6 +2469,10 @@
     const restockOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:restock"));
     const mailOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:mail"));
     const agentOn = rightPluginLoaded && rightGroupOn && (typeof isPluginEnabled !== "function" || isPluginEnabled("feature:agent"));
+    if (!restockOn) {
+      if (typeof state._closeRestockStream === "function") state._closeRestockStream();
+      else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
+    }
 
     const qbAgent = document.getElementById("nsc-qb-agent");
     const qbBar = document.getElementById("nsc-right-quickbar");
@@ -2468,7 +2489,8 @@
       });
       if ((!restockOn && state.rightPanelMode === "restock") || (!mailOn && state.rightPanelMode === "mail")) {
         state.rightPanelMode = "social";
-        try { localStorage.setItem(LS.RIGHT_PANEL_MODE, "social"); } catch (_) {}
+        if (typeof safeSetLs === "function") safeSetLs(LS.RIGHT_PANEL_MODE, "social");
+        else try { localStorage.setItem(LS.RIGHT_PANEL_MODE, "social"); } catch (_) {}
       }
       modeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
         b.classList.toggle("is-active", b.dataset.rmode === (state.rightPanelMode || "social"));
@@ -2860,12 +2882,9 @@
     const lb = document.getElementById("nsc-lightbox");
     const img = document.getElementById("nsc-lightbox-img");
     const raw = document.getElementById("nsc-lightbox-raw");
-    const cnt = document.getElementById("nsc-lb-count");
     const topBadge = document.getElementById("nsc-lb-top-badge");
     const prevBtn = document.getElementById("nsc-lb-prev");
     const nextBtn = document.getElementById("nsc-lb-next");
-    const barPrev = document.getElementById("nsc-lb-bar-prev");
-    const barNext = document.getElementById("nsc-lb-bar-next");
     if (!lb || !img || !raw || _lbGallery.length === 0) return;
     _lbIndex = Math.max(0, Math.min(idx, _lbGallery.length - 1));
     const src = _lbGallery[_lbIndex];
@@ -2877,12 +2896,9 @@
     raw.href = src;
     const multi = _lbGallery.length > 1;
     const countStr = multi ? `第 ${_lbIndex + 1} 张 / 共 ${_lbGallery.length} 张` : "";
-    if (cnt) cnt.textContent = multi ? `${_lbIndex + 1} / ${_lbGallery.length}` : "";
     if (topBadge) topBadge.textContent = countStr;
     if (prevBtn) { prevBtn.style.display = multi ? "flex" : "none"; prevBtn.disabled = _lbIndex <= 0; }
     if (nextBtn) { nextBtn.style.display = multi ? "flex" : "none"; nextBtn.disabled = _lbIndex >= _lbGallery.length - 1; }
-    if (barPrev) { barPrev.style.display = multi ? "inline-block" : "none"; barPrev.disabled = _lbIndex <= 0; }
-    if (barNext) { barNext.style.display = multi ? "inline-block" : "none"; barNext.disabled = _lbIndex >= _lbGallery.length - 1; }
     lb.classList.add("is-open");
     if (typeof _applyLbTransform === "function") _applyLbTransform();
   }
@@ -2894,16 +2910,22 @@
   }
 
   function openLightbox(src, scopeUrls = null) {
+    const cleanSrc = typeof safeUrl === "function" ? safeUrl(src, true) : String(src || "");
+    if (!cleanSrc) return;
     if (Array.isArray(scopeUrls) && scopeUrls.length > 0) {
-      _lbGallery = Array.from(new Set(scopeUrls));
+      const cleanedList = scopeUrls
+        .map((u) => (typeof safeUrl === "function" ? safeUrl(u, true) : String(u || "")))
+        .filter(Boolean);
+      _lbGallery = Array.from(new Set(cleanedList.length > 0 ? cleanedList : [cleanSrc]));
     } else {
-      const imgs = Array.from(document.querySelectorAll("#nsc-chat-messages img.nsc-zoomable-img")).map(
-        (el) => el.currentSrc || el.getAttribute("src") || ""
-      ).filter(Boolean);
+      const imgs = Array.from(document.querySelectorAll("#nsc-chat-messages img.nsc-zoomable-img"))
+        .map((el) => el.currentSrc || el.getAttribute("src") || "")
+        .map((u) => (typeof safeUrl === "function" ? safeUrl(u, true) : String(u || "")))
+        .filter(Boolean);
       const uniqueImgs = Array.from(new Set(imgs));
-      _lbGallery = uniqueImgs.includes(src) ? uniqueImgs : [src];
+      _lbGallery = uniqueImgs.includes(cleanSrc) ? uniqueImgs : [cleanSrc];
     }
-    const idx = _lbGallery.indexOf(src);
+    const idx = _lbGallery.indexOf(cleanSrc);
     showLightboxAt(idx >= 0 ? idx : 0);
   }
 
@@ -3342,19 +3364,65 @@
       }
       if (el.tagName === "IFRAME") {
         el.removeAttribute("onload");
+        el.removeAttribute("srcdoc");
+        for (const attr of Array.from(el.attributes)) {
+          if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        }
         el.removeAttribute("width");
         el.removeAttribute("height");
         el.style.width = "";
         el.style.height = "";
-        const rawSrc = el.getAttribute("src") || "";
-        if (rawSrc.startsWith("//player.bilibili.com/")) {
-          el.setAttribute("src", `https:${rawSrc}`);
+        let rawSrc = (el.getAttribute("src") || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+        if (rawSrc.startsWith("//")) rawSrc = `https:${rawSrc}`;
+        const safeVideoSrc = typeof safeUrl === "function" ? safeUrl(rawSrc, false) : "";
+        let parsedVideoUrl = null;
+        if (safeVideoSrc) {
+          try {
+            parsedVideoUrl = new URL(safeVideoSrc);
+          } catch (_) {
+            parsedVideoUrl = null;
+          }
         }
+        const host = parsedVideoUrl ? parsedVideoUrl.hostname.toLowerCase() : "";
+        const allowedHosts = [
+          "bilibili.com",
+          "youtube.com",
+          "youtube-nocookie.com",
+          "player.vimeo.com",
+          "vimeo.com",
+          "v.qq.com",
+          "iqiyi.com",
+          "youku.com",
+          "dailymotion.com",
+          "twitch.tv",
+        ];
+        const isAllowedVideoHost = Boolean(
+          parsedVideoUrl &&
+          (parsedVideoUrl.protocol === "https:" || parsedVideoUrl.protocol === "http:") &&
+          allowedHosts.some((d) => host === d || host.endsWith("." + d))
+        );
+        if (!isAllowedVideoHost) {
+          if (safeVideoSrc) {
+            const card = document.createElement("div");
+            card.className = "nsc-ext-card";
+            card.style.cssText = "margin:6px 0;padding:8px 12px;font-size:12px;";
+            card.innerHTML = `<div style="color:var(--nsc-muted);font-size:11px;">已拦截非白名单嵌入框架（仅保留安全外链）：</div><a href="${escHtml(safeVideoSrc)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all;color:var(--nsc-accent);">${escHtml(safeVideoSrc)}</a>`;
+            el.replaceWith(card);
+          } else {
+            el.remove();
+          }
+          continue;
+        }
+        el.setAttribute("src", parsedVideoUrl.toString());
+        el.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
         el.setAttribute("allowfullscreen", "true");
         if (!el.getAttribute("allow")) {
           el.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture");
         }
       } else {
+        for (const attr of Array.from(el.attributes)) {
+          if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        }
         el.style.width = "";
         el.style.height = "";
       }

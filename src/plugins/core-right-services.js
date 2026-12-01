@@ -293,6 +293,16 @@
         font-size: 13px; line-height: 1.6; word-break: break-word; overflow-x: auto;
       }
       .nsc-sm-body-frame img { max-width: 100%; height: auto; }
+      .nsc-sm-mail-iframe {
+        width: 100%;
+        min-height: 320px;
+        height: 52vh;
+        max-height: 520px;
+        border: 0;
+        display: block;
+        background: transparent;
+        border-radius: 6px;
+      }
       .nsc-sm-body-pre {
         margin: 0; white-space: pre-wrap; word-break: break-word;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.55;
@@ -419,6 +429,12 @@
     productsLoading: false,
     productsError: "",
     productsLoaded: false,
+    productsScope: "",
+    productsFullLoaded: false,
+    productsInstockLoaded: false,
+    productsInFlightPromise: null,
+    productsInFlightScope: "",
+    productsRequestSeq: 0,
     events: [],
     eventsLoading: false,
     eventsError: "",
@@ -475,24 +491,55 @@
     }
   }
 
-  async function fetchRestockProducts(force = false) {
-    if (restockState.productsLoading) return;
-    if (restockState.productsLoaded && !force) return;
+  async function fetchRestockProducts(force = false, scopeOverride = "") {
+    const watch = getRestockWatch();
+    const wantInstock = scopeOverride
+      ? scopeOverride === "instock"
+      : (restockState.subTab === "instock" && watch.merchants.length === 0 && watch.products.length === 0);
+    const scope = wantInstock ? "instock" : "full";
+
+    if (!force) {
+      if (scope === "full" && restockState.productsFullLoaded) return;
+      if (scope === "instock" && (restockState.productsFullLoaded || restockState.productsInstockLoaded)) return;
+      if (restockState.productsLoading && restockState.productsInFlightScope === scope && restockState.productsInFlightPromise) {
+        return restockState.productsInFlightPromise;
+      }
+    }
+
+    const seq = ++restockState.productsRequestSeq;
     restockState.productsLoading = true;
     restockState.productsError = "";
-    try {
-      const query = restockState.subTab === "instock" && getRestockWatch().merchants.length === 0 && getRestockWatch().products.length === 0
-        ? "?in_stock=1"
-        : "";
-      const res = await gmRequestJson(`${RESTOCK_BASE}/products${query}`, { anonymous: true });
-      const list = Array.isArray(res?.products) ? res.products : Array.isArray(res) ? res : [];
-      restockState.products = list;
-      if (!query) restockState.productsLoaded = true;
-    } catch (err) {
-      restockState.productsError = err.message || "加载商品失败";
-    } finally {
-      restockState.productsLoading = false;
-    }
+    restockState.productsInFlightScope = scope;
+
+    const reqPromise = (async () => {
+      try {
+        const query = scope === "instock" ? "?in_stock=1" : "";
+        const res = await gmRequestJson(`${RESTOCK_BASE}/products${query}`, { anonymous: true });
+        if (seq !== restockState.productsRequestSeq) return;
+        const list = Array.isArray(res?.products) ? res.products : Array.isArray(res) ? res : [];
+        restockState.products = list;
+        restockState.productsScope = scope;
+        if (scope === "full") {
+          restockState.productsFullLoaded = true;
+          restockState.productsLoaded = true;
+        } else {
+          restockState.productsInstockLoaded = true;
+        }
+      } catch (err) {
+        if (seq === restockState.productsRequestSeq) {
+          restockState.productsError = err.message || "加载商品失败";
+        }
+      } finally {
+        if (seq === restockState.productsRequestSeq) {
+          restockState.productsLoading = false;
+          restockState.productsInFlightPromise = null;
+          restockState.productsInFlightScope = "";
+        }
+      }
+    })();
+
+    restockState.productsInFlightPromise = reqPromise;
+    return reqPromise;
   }
 
   async function fetchRestockEvents(force = false) {
@@ -525,8 +572,32 @@
   }
 
   let _restockEs = null;
+
+  function closeRestockStream() {
+    if (_restockEs) {
+      try { _restockEs.close(); } catch (_) {}
+      _restockEs = null;
+    }
+    restockState.streamConnected = false;
+    const dot = document.querySelector("#nsc-rs-live-dot");
+    if (dot) {
+      dot.classList.remove("is-live");
+      dot.title = "实时推送已断开";
+    }
+  }
+
+  function isRestockPanelActive() {
+    if ((state.rightPanelMode || "social") !== "restock") return false;
+    const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
+    return Boolean(activeRoot && activeRoot.isConnected);
+  }
+
   function ensureRestockStream() {
     if (typeof EventSource !== "function") return;
+    if (!isRestockPanelActive()) {
+      closeRestockStream();
+      return;
+    }
     if (_restockEs && _restockEs.readyState !== 2) return;
     try {
       const streamUrl = restockState.lastSeq
@@ -541,15 +612,27 @@
         }
       };
       es.onopen = () => {
+        if (!isRestockPanelActive()) {
+          closeRestockStream();
+          return;
+        }
         restockState.streamConnected = true;
         syncStreamDot();
       };
       es.onerror = () => {
+        if (!isRestockPanelActive()) {
+          closeRestockStream();
+          return;
+        }
         restockState.streamConnected = es.readyState === 1;
         syncStreamDot();
       };
       const onEv = (m) => {
         try {
+          if (!isRestockPanelActive()) {
+            closeRestockStream();
+            return;
+          }
           restockState.streamConnected = true;
           const ev = JSON.parse(m.data);
           if (!ev) return;
@@ -658,6 +741,8 @@
           await fetchRestockEvents(true);
         } else {
           restockState.productsLoaded = false;
+          restockState.productsFullLoaded = false;
+          restockState.productsInstockLoaded = false;
           await fetchRestockProducts(true);
         }
         syncRestockControls(root);
@@ -742,12 +827,10 @@
       if (restockState.subTab === "subs" && watch.merchants.length === 0 && watch.products.length === 0) {
         return;
       }
-      if (!restockState.productsLoaded && !restockState.productsLoading) {
-        await fetchRestockProducts(false);
-        if (root.isConnected) {
-          syncRestockControls(root);
-          renderRestockListOnly(root);
-        }
+      await fetchRestockProducts(false);
+      if (root.isConnected) {
+        syncRestockControls(root);
+        renderRestockListOnly(root);
       }
     }
   }
@@ -900,9 +983,9 @@
           prodBox.style.display = opening ? "flex" : "none";
           expandBtn.textContent = opening ? "收起 ▴" : "单品 ▾";
           if (!opening) return;
-          if (!restockState.productsLoaded && !restockState.productsLoading) {
+          if (!restockState.productsFullLoaded) {
             prodBox.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:4px 2px;">正在加载商家套餐...</div>`;
-            await fetchRestockProducts(true);
+            await fetchRestockProducts(false, "full");
           }
           if (prodBox.isConnected) renderMerchantSubProducts();
         });
@@ -1035,7 +1118,6 @@
     showSettings: false,
     showCreatePopover: false,
     createAddress: "",
-    createCheckResult: null,
     createBusy: false,
     detailMail: null,
     detailViewMode: "html", // html | text
@@ -1043,8 +1125,16 @@
     detailError: "",
   };
 
+  function getSeekMailKey() {
+    if (!state.seekMailKey && typeof secureGet === "function") {
+      const stored = String(secureGet(LS.SEEK_MAIL_KEY, "") || "").trim();
+      if (stored) state.seekMailKey = stored;
+    }
+    return String(state.seekMailKey || "").trim();
+  }
+
   async function seekMailFetch(path, { method = "GET", body = null } = {}) {
-    const key = String(state.seekMailKey || "").trim();
+    const key = getSeekMailKey();
     if (!key) throw new Error("请先配置 Seek.li API Key");
     return gmRequestJson(`${SEEKMAIL_BASE}${path}`, {
       method,
@@ -1221,7 +1311,21 @@
     const frame = document.createElement("div");
     frame.className = "nsc-sm-body-frame";
     if (seekMailState.detailViewMode === "html" && htmlRaw) {
-      frame.innerHTML = typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(htmlRaw) : escHtml(textRaw);
+      const safeHtml = typeof sanitizeSignatureHtml === "function"
+        ? sanitizeSignatureHtml(htmlRaw)
+        : escHtml(textRaw);
+      const isDark = document.body.classList.contains("dark-layout");
+      const isDusk = document.body.classList.contains("nsc-theme-dusk");
+      const bgCol = isDark ? "#22252c" : isDusk ? "#faf4e8" : "#ffffff";
+      const textCol = isDark ? "#f2f2f7" : isDusk ? "#3a3025" : "#1d1d1f";
+      const linkCol = isDark ? "#38bdf8" : "#007aff";
+      const borderCol = isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
+      const iframe = document.createElement("iframe");
+      iframe.className = "nsc-sm-mail-iframe";
+      iframe.setAttribute("sandbox", "");
+      iframe.setAttribute("referrerpolicy", "no-referrer");
+      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank" rel="noopener noreferrer"><style>html,body{margin:0;padding:4px 2px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}a{color:${linkCol};}img{max-width:100%;height:auto;}table{max-width:100%;border-collapse:collapse;}pre,code{white-space:pre-wrap;word-break:break-word;}blockquote{margin:8px 0;padding-left:10px;border-left:3px solid ${borderCol};}</style></head><body>${safeHtml}</body></html>`;
+      frame.appendChild(iframe);
     } else {
       const pre = document.createElement("pre");
       pre.className = "nsc-sm-body-pre";
@@ -1264,6 +1368,7 @@
   }
 
   function renderSeekMailSetupCard(host, isSettingsEdit = false) {
+    const curKey = getSeekMailKey();
     const scopeHint = "Seek.li 网页端受雷池保护，站内收件箱固定使用 OpenAPI Key 直连。建议勾选：mail:read + mailbox:read（如需新建邮箱再加 mailbox:write）";
     const card = document.createElement("div");
     card.className = "nsc-rs-card";
@@ -1275,7 +1380,7 @@
           <button type="button" class="nsc-icon-btn" id="nsc-sm-help-btn" title="${escHtml(scopeHint)}" aria-label="权限说明" style="width:20px;height:20px;color:var(--nsc-muted);">${ICONS.note}</button>
         </span>
         <div style="display:inline-flex;align-items:center;gap:2px;">
-          ${state.seekMailKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:#ff3b30;">${ICONS.trash}</button>` : ""}
+          ${curKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:#ff3b30;">${ICONS.trash}</button>` : ""}
           ${isSettingsEdit ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-cancel-cfg" title="返回" style="width:24px;height:24px;">${ICONS.close}</button>` : ""}
         </div>
       </div>
@@ -1293,11 +1398,16 @@
       if (helpBox) helpBox.style.display = helpBox.style.display === "none" ? "block" : "none";
     });
     const keyInp = card.querySelector("#nsc-sm-key-input");
-    keyInp.value = state.seekMailKey || "";
+    keyInp.value = curKey;
     const doSave = () => {
       const next = keyInp.value.trim();
       state.seekMailKey = next;
-      try { localStorage.setItem(LS.SEEK_MAIL_KEY, next); } catch (_) {}
+      if (next) {
+        if (typeof secureSet === "function") secureSet(LS.SEEK_MAIL_KEY, next);
+      } else {
+        if (typeof secureDelete === "function") secureDelete(LS.SEEK_MAIL_KEY);
+      }
+      if (typeof safeRemoveLs === "function") safeRemoveLs(LS.SEEK_MAIL_KEY);
       seekMailState.showSettings = false;
       seekMailState.mails = [];
       seekMailState.mailboxes = [];
@@ -1314,7 +1424,8 @@
     if (clearBtn) {
       clearBtn.addEventListener("click", () => {
         state.seekMailKey = "";
-        try { localStorage.removeItem(LS.SEEK_MAIL_KEY); } catch (_) {}
+        if (typeof secureDelete === "function") secureDelete(LS.SEEK_MAIL_KEY);
+        if (typeof safeRemoveLs === "function") safeRemoveLs(LS.SEEK_MAIL_KEY);
         seekMailState.showSettings = false;
         seekMailState.mails = [];
         seekMailState.mailboxes = [];
@@ -1336,11 +1447,12 @@
     const host = container || document.getElementById("nsc-right-scroll");
     if (!host) return;
 
-    if (!state.seekMailKey || seekMailState.showSettings) {
+    const mailKey = getSeekMailKey();
+    if (!mailKey || seekMailState.showSettings) {
       host.innerHTML = "";
       const wrap = document.createElement("div");
       wrap.className = "nsc-sm-wrap";
-      wrap.appendChild(renderSeekMailSetupCard(host, Boolean(state.seekMailKey)));
+      wrap.appendChild(renderSeekMailSetupCard(host, Boolean(mailKey)));
       host.appendChild(wrap);
       return;
     }
@@ -1396,7 +1508,6 @@
 
       root.querySelector("#nsc-sm-new-btn").addEventListener("click", () => {
         seekMailState.showCreatePopover = !seekMailState.showCreatePopover;
-        seekMailState.createCheckResult = null;
         renderSeekMailPopover(root, host);
       });
 
@@ -1780,11 +1891,32 @@
   }
 
   let _activeAuthMessageHandler = null;
+  let _activeAuthCloseTimer = 0;
   function cleanupAuthListener() {
     if (_activeAuthMessageHandler) {
       window.removeEventListener("message", _activeAuthMessageHandler);
       _activeAuthMessageHandler = null;
     }
+    if (_activeAuthCloseTimer) {
+      clearInterval(_activeAuthCloseTimer);
+      _activeAuthCloseTimer = 0;
+    }
+  }
+
+  function resetAgentSession() {
+    cleanupAuthListener();
+    agentState.me = null;
+    agentState.signKey = null;
+    agentState.cauthTarget = "";
+    agentState.authChecked = false;
+    agentState.authBusy = false;
+    agentState.authError = "";
+    agentState.conversations = [];
+    agentState.messages = [];
+    agentState.activeConversationId = "";
+    agentState.tradePopoverAgentId = "";
+    renderAgentAuthStrip();
+    renderAgentModalBody();
   }
 
   async function startNodeSeekCauthLogin() {
@@ -1806,6 +1938,7 @@
 
       cleanupAuthListener();
       _activeAuthMessageHandler = async (e) => {
+        if (e.source !== popup) return;
         if (!/^https:\/\/([a-z0-9-]+\.)*nodeseek\.com$/.test(e.origin)) return;
         if (!e.data || e.data.source !== "ns-connect") return;
 
@@ -1836,6 +1969,21 @@
         }
       };
       window.addEventListener("message", _activeAuthMessageHandler);
+      _activeAuthCloseTimer = setInterval(() => {
+        let isClosed = false;
+        try {
+          isClosed = Boolean(!popup || popup.closed);
+        } catch (_) {
+          isClosed = true;
+        }
+        if (isClosed) {
+          cleanupAuthListener();
+          if (agentState.authBusy) {
+            agentState.authBusy = false;
+            renderAgentAuthStrip();
+          }
+        }
+      }, 400);
     } catch (err) {
       agentState.authError = err.message || "启动授权失败";
       agentState.authBusy = false;
@@ -1884,22 +2032,28 @@
     }
   }
 
+  let _agMsgFetchSeq = 0;
   async function fetchConversationMessages(convId) {
-    if (!convId || agentState.messagesLoading) return;
+    if (!convId) return;
+    const seq = ++_agMsgFetchSeq;
     agentState.messagesLoading = true;
     agentState.messagesError = "";
     renderAgentModalBody();
     try {
       const res = await agentSignedRequest(`/api/common/conversations/${encodeURIComponent(String(convId))}/messages?limit=50`);
+      if (seq !== _agMsgFetchSeq || String(agentState.activeConversationId) !== String(convId)) return;
       const list = Array.isArray(res?.messages) ? res.messages : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       agentState.messages = list;
     } catch (err) {
+      if (seq !== _agMsgFetchSeq || String(agentState.activeConversationId) !== String(convId)) return;
       agentState.messagesError = err.message || "加载消息失败";
     } finally {
-      agentState.messagesLoading = false;
-      renderAgentModalBody();
-      const msgBox = document.getElementById("nsc-ag-room-msgs");
-      if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+      if (seq === _agMsgFetchSeq) {
+        agentState.messagesLoading = false;
+        renderAgentModalBody();
+        const msgBox = document.getElementById("nsc-ag-room-msgs");
+        if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+      }
     }
   }
 
@@ -2051,10 +2205,26 @@
           <span style="font-weight:600;">${escHtml(uname)}</span>
           ${agentState.me.uid ? `<span style="color:var(--nsc-muted);">NS #${escHtml(agentState.me.uid)}</span>` : ""}
         </div>
-        <button type="button" class="nsc-mini-btn" id="nsc-ag-recheck-auth">刷新登录态</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="nsc-mini-btn" id="nsc-ag-recheck-auth">刷新登录态</button>
+          <button type="button" class="nsc-mini-btn" id="nsc-ag-logout-btn" style="color:#ff3b30;">退出</button>
+        </div>
       `;
       strip.querySelector("#nsc-ag-recheck-auth").addEventListener("click", async () => {
         await refreshAgentAuthStatus();
+        renderAgentAuthStrip();
+        renderAgentModalBody();
+      });
+      strip.querySelector("#nsc-ag-logout-btn").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          await agentSignedRequest("/api/auth/logout", { method: "POST" }).catch(() => null);
+        } catch (_) {}
+        agentState.me = null;
+        agentState.conversations = [];
+        agentState.messages = [];
+        agentState.activeConversationId = "";
         renderAgentAuthStrip();
         renderAgentModalBody();
       });
@@ -2614,4 +2784,10 @@
   window.nscRenderRestockMonitor = renderRestockMonitor;
   window.nscRenderSeekMailPanel = renderSeekMailPanel;
   window.nscOpenAgentModal = openAgentModal;
+  window.nscCloseRestockStream = closeRestockStream;
+  window.nscResetAgentSession = resetAgentSession;
+  if (typeof state === "object" && state) {
+    state._closeRestockStream = closeRestockStream;
+    state._resetAgentSession = resetAgentSession;
+  }
 })();

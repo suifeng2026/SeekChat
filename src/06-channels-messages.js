@@ -203,8 +203,10 @@
       } else if (!rightUserHost.querySelector(".nsc-guest-card")) {
         const signInSrc = document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]');
         const regSrc = document.querySelector('#nsk-right-panel-container a[href*="register"], header a[href*="register"]');
-        const signInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
-        const regHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+        const rawSignInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
+        const rawRegHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+        const signInHref = (typeof safeUrl === "function" ? safeUrl(rawSignInHref, true) : rawSignInHref) || "/signIn.html";
+        const regHref = (typeof safeUrl === "function" ? safeUrl(rawRegHref, true) : rawRegHref) || "/register.html";
         rightUserHost.innerHTML = `
           <div class="nsc-guest-card">
             <div class="nsc-guest-head">
@@ -234,7 +236,8 @@
           const nextMode = document.body.classList.contains("dark-layout") ? "dark" : "light";
           state.themeMode = nextMode;
           document.body.dataset.nscTheme = nextMode;
-          localStorage.setItem(LS.THEME, nextMode);
+          if (typeof safeSetLs === "function") safeSetLs(LS.THEME, nextMode);
+          else try { localStorage.setItem(LS.THEME, nextMode); } catch (_) {}
           syncThemeButtons();
         }, 40);
       });
@@ -303,10 +306,18 @@
   }
 
   function restoreNativeWidgets() {
-    document.body.classList.remove("nsc-theme-dusk");
+    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on");
     delete document.body.dataset.nscTheme;
+    const ctStyle = document.getElementById("nsc-custom-theme-style");
+    if (ctStyle) ctStyle.remove();
+    if (typeof state._closeRestockStream === "function") state._closeRestockStream();
+    else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
+
     const rightPanel = document.getElementById("nsk-right-panel-container");
     const userCard = document.querySelector("#nsc-right-user .user-card");
+    if (userCard) {
+      userCard.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
+    }
     if (rightPanel && userCard) {
       const legacyThemeBtn = userCard.querySelector('a[title="切换主题模式"][data-nsc-theme-fixed="1"]');
       if (legacyThemeBtn) {
@@ -315,19 +326,42 @@
       }
       rightPanel.insertBefore(userCard, rightPanel.firstChild);
     }
+    if (rightPanel) {
+      rightPanel.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
+    }
+
     const npBd = document.getElementById("nsc-newpost-backdrop");
     if (npBd && typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
+
+    const cleanupNativeEditor = (ed) => {
+      if (!ed) return;
+      ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
+      const editorBody = ed.querySelector("#editor-body");
+      const expr = ed.querySelector(".expression");
+      if (editorBody && expr && !editorBody.contains(expr)) {
+        const cmWrap = editorBody.querySelector("#cm-editor-wrapper, .content-area, .split-view-container");
+        if (cmWrap) editorBody.insertBefore(expr, cmWrap);
+        else editorBody.insertBefore(expr, editorBody.firstChild);
+      }
+    };
+
     const commentContainer = document.querySelector("#nsk-frame .comment-container");
     const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor), #nsc-np-editor-host .md-editor:not(.nsc-unified-editor)");
-    if (commentContainer && nativeEditor) {
-      const submitBtn = nativeEditor.querySelector("button.submit.btn");
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "发布评论";
+    if (nativeEditor) {
+      cleanupNativeEditor(nativeEditor);
+      if (commentContainer) {
+        const submitBtn = nativeEditor.querySelector("button.submit.btn");
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "发布评论";
+        }
+        nativeEditor.style.display = "block";
+        commentContainer.appendChild(nativeEditor);
       }
-      nativeEditor.style.display = "block";
-      commentContainer.appendChild(nativeEditor);
     }
+    document.querySelectorAll("#nsk-frame .md-editor:not(.nsc-unified-editor)").forEach((ed) => {
+      cleanupNativeEditor(ed);
+    });
   }
 
   let _tempNativeSwitchHooked = false;
@@ -430,9 +464,17 @@
     }
     if (state.activeChannel !== channelId) {
       state.readFilterMode = "all";
+      for (const [cid, data] of Object.entries(state.channelData || {})) {
+        if (cid !== channelId && data && data._abortCtrl) {
+          try { data._abortCtrl.abort(); } catch (_) {}
+          data._abortCtrl = null;
+          data.loading = false;
+        }
+      }
     }
     state.activeChannel = channelId;
-    localStorage.setItem(LS.ACTIVE_CHANNEL, channelId);
+    if (typeof safeSetLs === "function") safeSetLs(LS.ACTIVE_CHANNEL, channelId);
+    else try { localStorage.setItem(LS.ACTIVE_CHANNEL, channelId); } catch (_) {}
     renderLeftNav();
     renderListToolbar();
 
@@ -664,7 +706,11 @@
       if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     }
 
+    const prevPromise = state._markingNotif[kind];
     const workPromise = (async () => {
+      if (prevPromise) {
+        try { await prevPromise; } catch (_) {}
+      }
       try {
         const serverBefore = await readServerUnreadCountFor(countKey);
         const beforeCount = serverBefore !== null ? serverBefore : (Number(state.unreadCounts[countKey]) || 0);
@@ -717,7 +763,7 @@
             candidates.push({ name: "postFloorQuery", run: () => fetch(`${api}?postId=${postIdNum}&floorId=${floorIdNum}`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders() }) });
           }
 
-          const cachedName = localStorage.getItem(strategyKey) || "";
+          const cachedName = typeof safeGetLs === "function" ? safeGetLs(strategyKey, "") : "";
           if (cachedName) {
             const hitCand = candidates.find((c) => c.name === cachedName);
             if (hitCand) {
@@ -729,13 +775,16 @@
                   if (after !== null && after < beforeCount) {
                     ok = true;
                   } else {
-                    localStorage.removeItem(strategyKey);
+                    if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
+                    else try { localStorage.removeItem(strategyKey); } catch (_) {}
                   }
                 } else {
-                  localStorage.removeItem(strategyKey);
+                  if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
+                  else try { localStorage.removeItem(strategyKey); } catch (_) {}
                 }
               } catch (_) {
-                localStorage.removeItem(strategyKey);
+                if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
+                else try { localStorage.removeItem(strategyKey); } catch (_) {}
               }
             }
           }
@@ -749,7 +798,8 @@
                 if (!resp.ok || (resJson && resJson.success === false)) continue;
                 const after = await readServerUnreadCountFor(countKey);
                 if (after !== null && after < beforeCount) {
-                  localStorage.setItem(strategyKey, cand.name);
+                  if (typeof safeSetLs === "function") safeSetLs(strategyKey, cand.name);
+                  else try { localStorage.setItem(strategyKey, cand.name); } catch (_) {}
                   ok = true;
                   break;
                 }
@@ -783,8 +833,11 @@
     })();
 
     state._markingNotif[kind] = workPromise;
-    await workPromise;
-    if (state._markingNotif[kind] === workPromise) delete state._markingNotif[kind];
+    try {
+      await workPromise;
+    } finally {
+      if (state._markingNotif[kind] === workPromise) delete state._markingNotif[kind];
+    }
   }
 
   async function fetchPmList(silent = false) {
@@ -893,6 +946,14 @@
   }
 
   function clearPostRoomState() {
+    if (state._nextPageAbortCtrl) {
+      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+      state._nextPageAbortCtrl = null;
+    }
+    if (state._prevPageAbortCtrl) {
+      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+      state._prevPageAbortCtrl = null;
+    }
     state.currentRoom = null;
     state.loadedPages.clear();
     state.loadingNextPage = false;
@@ -1021,17 +1082,18 @@
     const wrap = document.createElement("div");
     wrap.className = "nsc-msg" + (isMine ? " is-self" : "");
     if (m.id) wrap.dataset.pmId = String(m.id);
-    const av = isMine ? (myId ? `/avatar/${myId}.png` : "/static/image/favicon/android-chrome-192x192.png") : peer.avatar;
+    const rawAv = isMine ? (myId ? `/avatar/${myId}.png` : "/static/image/favicon/android-chrome-192x192.png") : peer.avatar;
+    const av = (typeof safeUrl === "function" ? safeUrl(rawAv, true) : rawAv) || "/static/image/favicon/android-chrome-192x192.png";
     const nm = isMine ? (state.currentUser || "我") : peer.name;
     const tm = formatChineseTime("", m.created_at, "");
     wrap.innerHTML = `
       <div class="nsc-avatar-col">
-        <button type="button" class="nsc-avatar-btn"><img src="${av}" loading="lazy" decoding="async" alt="" /></button>
+        <button type="button" class="nsc-avatar-btn"><img src="${escHtml(av)}" loading="lazy" decoding="async" alt="" /></button>
       </div>
       <div class="nsc-msg-main">
         <div class="nsc-msg-meta">
           <button type="button" class="nsc-msg-author"></button>
-          ${tm ? `<span>${tm}</span>` : ""}
+          ${tm ? `<span>${escHtml(tm)}</span>` : ""}
         </div>
         <div class="nsc-bubble-row">
           <div class="nsc-bubble">${renderSimpleMarkdown(m.content || "")}</div>
@@ -1141,8 +1203,10 @@
       uid
         ? `<span class="nsc-sn-user" data-uid="${escHtml(uid)}">${escHtml(name)}</span>`
         : `<span class="nsc-sn-user">${escHtml(name)}</span>`;
-    const makePostHtml = (post) =>
-      `<a class="nsc-sn-post" href="${escHtml(post.url)}" data-pid="${escHtml(post.postId)}">${escHtml(post.title)}</a>`;
+    const makePostHtml = (post) => {
+      const safePostHref = (typeof safeUrl === "function" ? safeUrl(post.url, true) : post.url) || "/";
+      return `<a class="nsc-sn-post" href="${escHtml(safePostHref)}" data-pid="${escHtml(post.postId)}">${escHtml(post.title)}</a>`;
+    };
 
     // 模板 1：关注的人发了新帖
     if (/新的帖子|发布了?一篇新/.test(src)) {
@@ -1698,7 +1762,8 @@
         b.textContent = opt.label;
         b.addEventListener("click", () => {
           state.sysNoticeFilter = opt.id;
-          localStorage.setItem(LS.SYS_NOTICE_FILTER, opt.id);
+          if (typeof safeSetLs === "function") safeSetLs(LS.SYS_NOTICE_FILTER, opt.id);
+          else try { localStorage.setItem(LS.SYS_NOTICE_FILTER, opt.id); } catch (_) {}
           renderListToolbar();
           renderTopicList();
         });
@@ -1720,7 +1785,8 @@
 
     if (state.sortMode !== "reply" && state.sortMode !== "post") {
       state.sortMode = "reply";
-      localStorage.setItem(LS.SORT, "reply");
+      if (typeof safeSetLs === "function") safeSetLs(LS.SORT, "reply");
+      else try { localStorage.setItem(LS.SORT, "reply"); } catch (_) {}
     }
     const seg = document.createElement("div");
     seg.className = "nsc-ns-switch";
@@ -1739,7 +1805,8 @@
       b.addEventListener("click", () => {
         const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
         state.sortMode = nextMode;
-        localStorage.setItem(LS.SORT, nextMode);
+        if (typeof safeSetLs === "function") safeSetLs(LS.SORT, nextMode);
+        else try { localStorage.setItem(LS.SORT, nextMode); } catch (_) {}
         state.readFilterMode = "all";
         renderListToolbar();
         fetchChannelData(state.activeChannel, 1, true, false);
@@ -1869,8 +1936,23 @@
     const ch = CHANNELS.find((c) => c.id === channelId);
     if (!ch || ch.path.startsWith("__")) return;
 
-    const cur = state.channelData[channelId] || { items: [], page: 0, loading: false, error: null, noMore: false };
-    if (cur.loading) return;
+    const cur = state.channelData[channelId] || {
+      items: [],
+      page: 0,
+      loading: false,
+      error: null,
+      noMore: false,
+      _fetchSeq: 0,
+      _abortCtrl: null,
+    };
+    if (!reset && cur.loading) return;
+    if (cur._abortCtrl) {
+      try { cur._abortCtrl.abort(); } catch (_) {}
+      cur._abortCtrl = null;
+    }
+    const fetchSeq = (cur._fetchSeq = (cur._fetchSeq || 0) + 1);
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    cur._abortCtrl = ctrl;
     cur.loading = true;
     cur.error = null;
     if (reset || page === 1) cur.noMore = false;
@@ -1884,9 +1966,15 @@
       const base = ch.path === "/" ? "" : ch.path;
       const pagePart = page > 1 ? `${base}/page-${page}` : ch.path;
       const sortQuery = ch.id === "award" ? "" : state.sortMode === "post" ? "?sortBy=postTime" : "";
-      const resp = await fetch(pagePart + sortQuery, { credentials: "include" });
+      const resp = await fetch(pagePart + sortQuery, {
+        credentials: "include",
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted)) return;
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+      const htmlText = await resp.text();
+      if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted) || state.activeChannel !== channelId) return;
+      const doc = new DOMParser().parseFromString(htmlText, "text/html");
       const parsed = parsePostListFromDoc(doc);
       if (parsed.length === 0) cur.noMore = true;
       if (reset || page === 1) {
@@ -1905,13 +1993,17 @@
       }
       cur.page = page;
     } catch (err) {
+      if ((err && err.name === "AbortError") || fetchSeq !== cur._fetchSeq) return;
       cur.error = err.message;
     } finally {
-      cur.loading = false;
-      renderLeftNav();
-      if (state.activeChannel === channelId) {
-        renderTopicList();
-        if (topicScroll && page > 1) topicScroll.scrollTop = prevTop;
+      if (cur._abortCtrl === ctrl) cur._abortCtrl = null;
+      if (fetchSeq === cur._fetchSeq) {
+        cur.loading = false;
+        renderLeftNav();
+        if (state.activeChannel === channelId) {
+          renderTopicList();
+          if (topicScroll && page > 1) topicScroll.scrollTop = prevTop;
+        }
       }
     }
   }
@@ -2051,8 +2143,9 @@
         const rowKey = `${kind}:${it.id}:${it.postId}:${it.floorId}`;
         const row = document.createElement("div");
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
+        const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
-          ${it.avatar ? `<img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />` : `<div class="nsc-topic-avatar-fb">${(it.author || "S").slice(0, 1).toUpperCase()}</div>`}
+          ${safeAv ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />` : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`}
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title"></div>
@@ -2060,7 +2153,7 @@
             </div>
             <div class="nsc-topic-meta">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
-              <span>#${it.floorId || 0}楼${it.timeText ? " · " + it.timeText : ""}</span>
+              <span>#${escHtml(String(it.floorId || 0))}楼${it.timeText ? " · " + escHtml(it.timeText) : ""}</span>
             </div>
           </div>
         `;
@@ -2113,12 +2206,13 @@
         const row = document.createElement("div");
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
         row.className = "nsc-topic-item" + (isSel ? " is-selected" : "");
+        const safeAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : it.avatar) || "/static/image/favicon/android-chrome-192x192.png";
         row.innerHTML = `
-          <img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />
+          <img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title" style="-webkit-line-clamp:1;"></div>
-              ${it.unread ? `<span class="nsc-badge-dot" title="未读私信"></span>` : `<span class="nsc-badge-read">${it.timeText || ""}</span>`}
+              ${it.unread ? `<span class="nsc-badge-dot" title="未读私信"></span>` : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`}
             </div>
             <div class="nsc-pm-preview"></div>
           </div>
@@ -2162,17 +2256,19 @@
       list.forEach((it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         const rowKey = `sys:${ids.join(",") || it.id}`;
-        const actorAvatar = it.actorAvatar || "/avatar/5230.png";
+        const rawActorAvatar = it.actorAvatar || "/avatar/5230.png";
+        const actorAvatar = (typeof safeUrl === "function" ? safeUrl(rawActorAvatar, true) : rawActorAvatar) || "/avatar/5230.png";
         const actorName = it.actorName || "系统通知";
         const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
         const badgesHtml = isMergedLikeLeg
           ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
-          : `<span class="${it.tag.cls}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${it.tag.label}</span>`;
+          : `<span class="${escHtml(it.tag.cls)}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${escHtml(it.tag.label)}</span>`;
         const actorHtml = it.actorUid
           ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
           : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
+        const safePostUrl = it.firstPost ? ((typeof safeUrl === "function" ? safeUrl(it.firstPost.url, true) : it.firstPost.url) || "/") : "/";
         const bottomHtml = it.firstPost
-          ? `<a class="nsc-sn-post" href="${escHtml(it.firstPost.url)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
+          ? `<a class="nsc-sn-post" href="${escHtml(safePostUrl)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
           : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
 
         const card = document.createElement("div");
@@ -2377,17 +2473,18 @@
         (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
         (state.currentPostId === it.postId ? " is-selected" : "");
 
-      const avatarHtml = it.avatar
-        ? `<img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />`
-        : `<div class="nsc-topic-avatar-fb">${(it.author || "S").slice(0, 1).toUpperCase()}</div>`;
+      const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
+      const avatarHtml = safeAv
+        ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
+        : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
 
       let badgeHtml = "";
       if (isHistoryChannel || isBoardReadView) {
-        badgeHtml = `<span class="nsc-badge-read">${formatRelativeFromMs(it.ts)}</span>`;
+        badgeHtml = `<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span>`;
       } else if (rs.status === "unread") {
         badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
       } else if (rs.status === "updated") {
-        badgeHtml = `<span class="nsc-badge-delta" title="有 ${rs.delta} 条新回复">+${rs.delta}</span>`;
+        badgeHtml = `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`;
       } else {
         badgeHtml = `<span class="nsc-badge-read">已读</span>`;
       }

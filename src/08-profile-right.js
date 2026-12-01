@@ -1,7 +1,13 @@
+  const _profileInFlight = new Map();
+
   async function fetchUserProfile(uid, nameFallback) {
     const cached = uid ? state.userCache[uid] : null;
     if (cached && cached.v >= 2 && Date.now() - cached.ts < 12 * 3600000) {
       return cached;
+    }
+    const uidKey = uid ? String(uid) : "";
+    if (uidKey && _profileInFlight.has(uidKey)) {
+      return _profileInFlight.get(uidKey);
     }
     const info = {
       v: 2,
@@ -20,37 +26,43 @@
       readme: "",
       ts: Date.now(),
     };
-    if (!uid) return info;
+    if (!uidKey) return info;
 
-    try {
-      const resp = await fetch(`/api/account/getInfo/${uid}?readme=1`, { credentials: "include" });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.success && data.detail) {
-          const d = data.detail;
-          info.name = d.member_name || info.name;
-          info.level = d.rank !== undefined ? `Lv ${d.rank}` : "--";
-          info.legs = d.coin !== undefined ? String(d.coin) : "--";
-          info.stars = d.stardust !== undefined ? String(d.stardust) : "--";
-          info.posts = d.nPost !== undefined ? String(d.nPost) : "--";
-          info.comments = d.nComment !== undefined ? String(d.nComment) : "--";
-          info.fans = d.fans !== undefined ? String(d.fans) : "--";
-          info.bio = d.bio || "";
-          info.signature = d.signature || d.sign || "";
-          info.readme = d.readme || "";
-          if (d.created_at) {
-            const days = Math.max(1, Math.floor((Date.now() - new Date(d.created_at).getTime()) / 86400000));
-            info.days = `${days}天`;
+    const reqPromise = (async () => {
+      try {
+        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, { credentials: "include" });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && data.success && data.detail) {
+            const d = data.detail;
+            info.name = d.member_name || info.name;
+            info.level = d.rank !== undefined ? `Lv ${d.rank}` : "--";
+            info.legs = d.coin !== undefined ? String(d.coin) : "--";
+            info.stars = d.stardust !== undefined ? String(d.stardust) : "--";
+            info.posts = d.nPost !== undefined ? String(d.nPost) : "--";
+            info.comments = d.nComment !== undefined ? String(d.nComment) : "--";
+            info.fans = d.fans !== undefined ? String(d.fans) : "--";
+            info.bio = d.bio || "";
+            info.signature = d.signature || d.sign || "";
+            info.readme = d.readme || "";
+            if (d.created_at) {
+              const days = Math.max(1, Math.floor((Date.now() - new Date(d.created_at).getTime()) / 86400000));
+              info.days = `${days}天`;
+            }
+            state.userCache[uidKey] = info;
+            pruneTimedCache(state.userCache, 400, 300);
+            scheduleSaveJson(LS.USER_CACHE, state.userCache);
+            return info;
           }
-          state.userCache[uid] = info;
-          pruneTimedCache(state.userCache, 400, 300);
-          scheduleSaveJson(LS.USER_CACHE, state.userCache);
-          return info;
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+      return info;
+    })().finally(() => {
+      _profileInFlight.delete(uidKey);
+    });
 
-    return info;
+    _profileInFlight.set(uidKey, reqPromise);
+    return reqPromise;
   }
 
   function extractUsersFromTempScript(doc) {
@@ -397,6 +409,8 @@
     st.fullProgress = runMode === "sync" ? "增量同步中..." : "正在准备全量索引...";
     if (typeof onUpdate === "function") onUpdate();
 
+    let pagesProcessed = 0;
+    let idbDirty = false;
     try {
       if (runMode === "sync") {
         const existingKeys = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
@@ -410,6 +424,7 @@
             if (existingKeys.size === 0 && !isStale()) {
               st.noMore = true;
               st.fullIndexed = true;
+              idbDirty = true;
             }
             break;
           }
@@ -430,21 +445,26 @@
             insertOffset += pageNew.length;
             newlyTotal += pageNew.length;
             syncCollectionsCacheIfNeeded(kind, pageNew);
+            idbDirty = true;
           }
-          await saveContentIndexToIdb(uid, kind, st);
+          pagesProcessed++;
+          if (pagesProcessed % 5 === 0 && idbDirty) {
+            idbDirty = false;
+            await saveContentIndexToIdb(uid, kind, st);
+          }
           st.fullProgress = `增量同步第 ${page} 页 (+${newlyTotal})`;
           if (!isStale() && typeof onUpdate === "function") onUpdate();
           if (hitExisting || rows.length < 15 || isStale()) {
             if (existingKeys.size === 0 && rows.length < 15 && !isStale()) {
               st.noMore = true;
               st.fullIndexed = true;
+              idbDirty = true;
             }
             break;
           }
           page++;
           await new Promise((r) => setTimeout(r, 150));
         }
-        await saveContentIndexToIdb(uid, kind, st);
       } else {
         if (mode === "full" && (st.fullIndexed || st.noMore)) {
           st.page = 0;
@@ -490,13 +510,20 @@
                   st.items.push(...pageNew);
                 }
                 syncCollectionsCacheIfNeeded(kind, pageNew);
+                idbDirty = true;
               }
               completedPages.add(curPage);
               while (completedPages.has(contiguousPage + 1)) {
                 contiguousPage++;
               }
-              st.page = Math.max(st.page || 0, contiguousPage);
-              await saveContentIndexToIdb(uid, kind, st);
+              const nextContig = Math.max(st.page || 0, contiguousPage);
+              if (nextContig !== st.page) idbDirty = true;
+              st.page = nextContig;
+              pagesProcessed++;
+              if (pagesProcessed % 5 === 0 && idbDirty) {
+                idbDirty = false;
+                await saveContentIndexToIdb(uid, kind, st);
+              }
               st.fullProgress = `全量索引第 ${curPage} 页 · 已获取 ${st.items.length} 条`;
               if (!isStale() && typeof onUpdate === "function") onUpdate();
               if (rows.length < 15) {
@@ -517,12 +544,15 @@
         if (!hasError && done && !isStale()) {
           st.noMore = true;
           st.fullIndexed = true;
-          await saveContentIndexToIdb(uid, kind, st);
+          idbDirty = true;
         }
       }
     } catch (err) {
       if (!isStale()) st.error = err.message || "索引失败";
     } finally {
+      if (idbDirty) {
+        await saveContentIndexToIdb(uid, kind, st);
+      }
       st.fullLoading = false;
       st.fullProgress = "";
       st._indexMode = "";
@@ -1412,20 +1442,20 @@
         </div>
         <div class="nsc-profile-body">
           <div class="nsc-profile-head">
-            <img src="${info.avatar || "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" />
+            <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
               <div style="font-size:16px;font-weight:700;"></div>
-              <div style="font-size:12px;color:var(--nsc-muted);">ID: ${info.uid || "-"} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${info.days}${loading ? " (读取中...)" : ""}</div>
+              <div style="font-size:12px;color:var(--nsc-muted);">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
             </div>
           </div>
           <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           <div class="nsc-profile-stats">
-            <div><div class="nsc-stat-val">${info.legs}</div><div class="nsc-stat-lbl">鸡腿</div></div>
-            <div><div class="nsc-stat-val">${info.stars}</div><div class="nsc-stat-lbl">星辰</div></div>
-            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-posts" title="${info.uid ? "点击查看 TA 的主题帖" : ""}"><div class="nsc-stat-val">${info.posts}</div><div class="nsc-stat-lbl">主题</div></div>
-            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-comments" title="${info.uid ? "点击查看 TA 的历史评论" : ""}"><div class="nsc-stat-val">${info.comments}</div><div class="nsc-stat-lbl">评论</div></div>
+            <div><div class="nsc-stat-val">${escHtml(info.legs)}</div><div class="nsc-stat-lbl">鸡腿</div></div>
+            <div><div class="nsc-stat-val">${escHtml(info.stars)}</div><div class="nsc-stat-lbl">星辰</div></div>
+            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-posts" title="${info.uid ? "点击查看 TA 的主题帖" : ""}"><div class="nsc-stat-val">${escHtml(info.posts)}</div><div class="nsc-stat-lbl">主题</div></div>
+            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-comments" title="${info.uid ? "点击查看 TA 的历史评论" : ""}"><div class="nsc-stat-val">${escHtml(info.comments)}</div><div class="nsc-stat-lbl">评论</div></div>
           </div>
-          ${info.bio ? `<div class="nsc-profile-bio">简介：${info.bio.replace(/</g, "&lt;")}</div>` : ""}
+          ${info.bio ? `<div class="nsc-profile-bio">简介：${escHtml(info.bio)}</div>` : ""}
           <div class="nsc-profile-sig">
             <div class="nsc-profile-sig-label">个性签名</div>
             <div class="nsc-profile-sig-body">${sigContent || `<span style="color:var(--nsc-muted);">暂无签名</span>`}</div>
@@ -1444,13 +1474,21 @@
       `;
       const btnsEl = modal.querySelector(".nsc-profile-btns");
       for (const act of state.registry.userActions || []) {
-        if (!act.places || !act.places.includes("profile")) continue;
-        if (typeof act.visibleFn === "function" && !act.visibleFn(info)) continue;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = typeof act.labelFn === "function" ? act.labelFn(info) : (act.label || act.id);
-        b.addEventListener("click", () => act.onClick(info, { refresh: () => renderModal(info, false) }));
-        btnsEl.appendChild(b);
+        try {
+          if (!act || !act.places || !act.places.includes("profile")) continue;
+          if (typeof act.visibleFn === "function" && !act.visibleFn(info)) continue;
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = typeof act.labelFn === "function" ? act.labelFn(info) : (act.label || act.id);
+          b.addEventListener("click", () => {
+            try {
+              if (typeof act.onClick === "function") {
+                Promise.resolve(act.onClick(info, { refresh: () => renderModal(info, false) })).catch(() => {});
+              }
+            } catch (_) {}
+          });
+          btnsEl.appendChild(b);
+        } catch (_) {}
       }
       modal.querySelector(".nsc-profile-head div div:first-child").textContent = info.name;
       modal.querySelector("#nsc-p-close").addEventListener("click", () => backdrop.classList.remove("is-open"));
@@ -1677,20 +1715,21 @@
 
     for (const u of items) {
       const cachedSpeak = u.uid ? state.lastSpeakCache[u.uid] : null;
+      const avatarSrc = u.avatar || (u.uid ? `/avatar/${u.uid}.png` : "/static/image/favicon/android-chrome-192x192.png");
       const row = document.createElement("div");
       row.className = "nsc-qq-item";
       row.innerHTML = `
         <div class="nsc-qq-main">
-          <img class="nsc-qq-avatar" src="${u.avatar || (u.uid ? `/avatar/${u.uid}.png` : "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
+          <img class="nsc-qq-avatar" src="${escHtml(avatarSrc)}" loading="lazy" decoding="async" />
           <div class="nsc-qq-info">
             <div class="nsc-qq-name"></div>
-            <div class="nsc-qq-sub">${cachedSpeak ? `最后发言: ${cachedSpeak.timeStr}` : "点右侧眼睛查最后发言"}</div>
+            <div class="nsc-qq-sub">${cachedSpeak ? `最后发言: ${escHtml(cachedSpeak.timeStr)}` : "点右侧眼睛查最后发言"}</div>
           </div>
           <button type="button" class="nsc-eye-btn" title="查询最后发言时间">${ICONS.eye}</button>
           <button type="button" class="nsc-icon-btn nsc-u-pm" title="发送私信">${ICONS.pm}</button>
           <button type="button" class="nsc-icon-btn danger nsc-u-rm" title="移除">${ICONS.trash}</button>
         </div>
-        ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" title="点击在聊天窗口打开该帖子"><div class="nsc-last-speak-title">${cachedSpeak.title}</div></div>` : ""}
+        ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" title="点击在聊天窗口打开该帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
       `;
       row.querySelector(".nsc-qq-name").textContent = u.name;
 
@@ -2005,6 +2044,9 @@
     const container = document.getElementById("nsc-right-scroll");
     if (!container) return;
     const panelMode = state.rightPanelMode || "social";
+    if (panelMode !== "restock" && typeof state._closeRestockStream === "function") {
+      state._closeRestockStream();
+    }
     const tabsEl = document.getElementById("nsc-right-tabs");
     if (tabsEl) tabsEl.style.display = panelMode === "social" ? "" : "none";
     if (panelMode !== "social") {
@@ -2029,7 +2071,7 @@
         b.textContent = opt.label;
         b.addEventListener("click", () => {
           state.hotTab = opt.id;
-          localStorage.setItem(LS.HOT_TAB, opt.id);
+          safeSetLs(LS.HOT_TAB, opt.id);
           if (!state.hotCache[opt.id]) fetchHotPosts(opt.id);
           else renderRightBody();
         });
@@ -2073,7 +2115,7 @@
           <span class="nsc-hot-rank ${rankCls}">${idx + 1}</span>
           <div style="flex:1;min-width:0;">
             <div class="nsc-hot-title"></div>
-            <div style="font-size:10.5px;color:var(--nsc-muted);margin-top:2px;">${it.author} · 回复 ${it.replies} · 热度 ${it.score}</div>
+            <div style="font-size:10.5px;color:var(--nsc-muted);margin-top:2px;">${escHtml(it.author)} · 回复 ${escHtml(String(it.replies))} · 热度 ${escHtml(String(it.score))}</div>
           </div>
         `;
         row.querySelector(".nsc-hot-title").textContent = it.title;
@@ -2179,14 +2221,15 @@
       return;
     }
     for (const b of state.blacklist) {
+      const bAvatar = b.avatar || (b.uid ? `/avatar/${b.uid}.png` : "/static/image/favicon/android-chrome-192x192.png");
       const row = document.createElement("div");
       row.className = "nsc-qq-item";
       row.innerHTML = `
         <div class="nsc-qq-main">
-          <img class="nsc-qq-avatar" src="${b.avatar || (b.uid ? `/avatar/${b.uid}.png` : "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
+          <img class="nsc-qq-avatar" src="${escHtml(bAvatar)}" loading="lazy" decoding="async" />
           <div class="nsc-qq-info">
             <div class="nsc-qq-name"></div>
-            <div class="nsc-qq-sub">${b.uid ? `UID: ${b.uid} · 已屏蔽` : "已屏蔽"}</div>
+            <div class="nsc-qq-sub">${b.uid ? `UID: ${escHtml(String(b.uid))} · 已屏蔽` : "已屏蔽"}</div>
           </div>
           <button type="button" class="nsc-mini-btn">解除</button>
         </div>
@@ -2852,7 +2895,7 @@
       state.checkinToday = localHit;
       saveJson(LS.CHECKIN_TODAY, localHit);
       state.autoCheckinDate = today;
-      localStorage.setItem(LS.AUTO_CHECKIN_DATE, today);
+      safeSetLs(LS.AUTO_CHECKIN_DATE, today);
       renderUserHubIfOpen();
       return localHit;
     }
@@ -2866,7 +2909,7 @@
         state.checkinToday = hit;
         saveJson(LS.CHECKIN_TODAY, hit);
         state.autoCheckinDate = today;
-        localStorage.setItem(LS.AUTO_CHECKIN_DATE, today);
+        safeSetLs(LS.AUTO_CHECKIN_DATE, today);
         renderUserHubIfOpen();
         return hit;
       }
@@ -2901,7 +2944,7 @@
       if (ok || alreadyDone) {
         const today = getBeijingDateStr();
         state.autoCheckinDate = today;
-        localStorage.setItem(LS.AUTO_CHECKIN_DATE, today);
+        safeSetLs(LS.AUTO_CHECKIN_DATE, today);
         if (ok && json && json.gain !== undefined) {
           state.checkinToday = {
             date: today,
@@ -3284,7 +3327,7 @@
       modal.innerHTML = `
         <div class="nsc-hub-head">
           <div class="nsc-hub-user">
-            <img id="nsc-hub-avatar" src="${avatarUrl}" alt="" />
+            <img id="nsc-hub-avatar" src="${escHtml(avatarUrl)}" alt="" />
             <div style="min-width:0;">
               <div style="font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:6px;">
                 <span id="nsc-hub-uname"></span>
@@ -3316,16 +3359,20 @@
             else if (state.hubTab === "credit") loadHubCredit(false);
             else if (state.hubTab === "stardust") {
               if (state.hubStardustView === "analytics") {
-                const sv = state.registry.hubSubViews && state.registry.hubSubViews.stardust;
-                if (sv && typeof sv.onScrollEnd === "function") sv.onScrollEnd(persistentBody);
+                try {
+                  const sv = state.registry.hubSubViews && state.registry.hubSubViews.stardust;
+                  if (sv && typeof sv.onScrollEnd === "function") sv.onScrollEnd(persistentBody);
+                } catch (_) {}
               } else {
                 loadHubStardust(false);
               }
             }
             else if (state.hubTab === "attendance") loadHubAttendanceBoard(false);
             else {
-              const regTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
-              if (regTab && typeof regTab.onScrollEnd === "function") regTab.onScrollEnd(persistentBody);
+              try {
+                const regTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
+                if (regTab && typeof regTab.onScrollEnd === "function") regTab.onScrollEnd(persistentBody);
+              } catch (_) {}
             }
           }
         });
@@ -3382,7 +3429,16 @@
       btn.classList.toggle("is-active", state.hubTab === tid);
       const cntEl = btn.querySelector(".nsc-hub-tab-cnt");
       if (cntEl) {
-        const cntVal = tid === "notif" ? totalNotif : (tSpec && typeof tSpec.badgeFn === "function" ? Number(tSpec.badgeFn()) || 0 : 0);
+        let cntVal = 0;
+        if (tid === "notif") {
+          cntVal = totalNotif;
+        } else if (tSpec && typeof tSpec.badgeFn === "function") {
+          try {
+            cntVal = Number(tSpec.badgeFn()) || 0;
+          } catch (_) {
+            cntVal = 0;
+          }
+        }
         if (cntVal > 0) {
           cntEl.textContent = cntVal > 99 ? "99+" : String(cntVal);
           cntEl.style.display = "inline-block";
@@ -3447,7 +3503,7 @@
         const curFilter = ["all", "post", "feed"].includes(normFilter) ? normFilter : "all";
         if (rawFilter !== curFilter) {
           state.sysNoticeFilter = curFilter;
-          localStorage.setItem(LS.SYS_NOTICE_FILTER, curFilter);
+          safeSetLs(LS.SYS_NOTICE_FILTER, curFilter);
         }
         const filterSeg = document.createElement("div");
         filterSeg.className = "nsc-ns-switch";
@@ -3464,7 +3520,7 @@
           b.textContent = opt.label;
           b.addEventListener("click", () => {
             state.sysNoticeFilter = opt.id;
-            localStorage.setItem(LS.SYS_NOTICE_FILTER, opt.id);
+            safeSetLs(LS.SYS_NOTICE_FILTER, opt.id);
             renderUserHub();
           });
           filterSeg.appendChild(b);
@@ -3535,12 +3591,12 @@
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
           row.innerHTML = `
-            <img src="${it.avatar || "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+            <img src="${escHtml(it.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
               <div class="nsc-hub-row-sub">
                 <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
-                <span>#${it.floorId || 0}楼</span>
+                <span>#${escHtml(String(it.floorId || 0))}楼</span>
                 ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
               </div>
             </div>
@@ -3576,7 +3632,7 @@
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
           row.innerHTML = `
-            <img src="${it.avatar}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+            <img src="${escHtml(it.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(it.name)}</div>
               <div class="nsc-hub-row-sub"><span>${escHtml(it.content || "(无正文)")}</span><span>${escHtml(it.timeText || "")}</span></div>
@@ -3617,7 +3673,7 @@
           const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
           const badgesHtml = isMergedLikeLeg
             ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
-            : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
+            : `<span class="${escHtml(it.tag.cls)}">${escHtml(it.tag.label)}</span>`;
           const actorHtml = it.actorUid
             ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
             : `<span class="nsc-sn-user" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
@@ -3839,8 +3895,10 @@
       }
 
       if (isAnalytics) {
-        if (typeof creditSubView.render === "function") creditSubView.render(body, subbar);
-        else if (typeof creditSubView === "function") creditSubView(body, subbar);
+        try {
+          if (typeof creditSubView.render === "function") creditSubView.render(body, subbar);
+          else if (typeof creditSubView === "function") creditSubView(body, subbar);
+        } catch (_) {}
         restoreHubScroll();
         return;
       }
@@ -3900,7 +3958,7 @@
             <div class="nsc-hub-row-title">${escHtml(reason)}</div>
             <div class="nsc-hub-row-sub"><span>余额 ${escHtml(String(bal))}</span>${tm ? `<span>${escHtml(formatChineseTime("", tm, ""))}</span>` : ""}</div>
           </div>
-          <span class="nsc-hub-delta ${delta >= 0 ? "pos" : "neg"}">${delta >= 0 ? `+${delta}` : delta}</span>
+          <span class="nsc-hub-delta ${delta >= 0 ? "pos" : "neg"}">${escHtml(delta >= 0 ? `+${delta}` : String(delta))}</span>
         `;
         body.appendChild(row);
       });
@@ -3946,8 +4004,10 @@
       subbar.appendChild(seg);
 
       if (isAnalytics) {
-        if (typeof stardustSubView.render === "function") stardustSubView.render(body, subbar);
-        else if (typeof stardustSubView === "function") stardustSubView(body, subbar);
+        try {
+          if (typeof stardustSubView.render === "function") stardustSubView.render(body, subbar);
+          else if (typeof stardustSubView === "function") stardustSubView(body, subbar);
+        } catch (_) {}
         restoreHubScroll();
         return;
       }
@@ -4199,7 +4259,7 @@
       ckCard.querySelector("#nsc-board-ref-btn")?.addEventListener("click", () => loadHubAttendanceBoard(true));
       ckCard.querySelector("#nsc-auto-ck-toggle").addEventListener("click", () => {
         state.autoCheckin = !state.autoCheckin;
-        localStorage.setItem(LS.AUTO_CHECKIN, state.autoCheckin ? "1" : "0");
+        safeSetLs(LS.AUTO_CHECKIN, state.autoCheckin ? "1" : "0");
         renderUserHub();
         if (state.autoCheckin) maybeRunAutoCheckin();
       });
@@ -4207,7 +4267,7 @@
         b.addEventListener("click", () => {
           const curMode = state.autoCheckinMode === "random" ? "random" : "fixed";
           state.autoCheckinMode = curMode === "random" ? "fixed" : "random";
-          localStorage.setItem(LS.AUTO_CHECKIN_MODE, state.autoCheckinMode);
+          safeSetLs(LS.AUTO_CHECKIN_MODE, state.autoCheckinMode);
           renderUserHub();
         });
       });
@@ -4255,7 +4315,7 @@
         row.style.marginBottom = "0";
         row.innerHTML = `
           <span class="nsc-board-rank ${rankCls}">${rank}</span>
-          <img src="${uidStr ? `/avatar/${uidStr}.png` : "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" style="width:30px;height:30px;border-radius:7px;object-fit:cover;flex:0 0 30px;" />
+          <img src="${uidStr ? `/avatar/${escHtml(uidStr)}.png` : "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" style="width:30px;height:30px;border-radius:7px;object-fit:cover;flex:0 0 30px;" />
           <div class="nsc-hub-row-main">
             <div class="nsc-hub-row-title">${escHtml(it.member_name || `用户 #${uidStr}`)}</div>
             <div class="nsc-hub-row-sub">${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}</div>
@@ -4391,8 +4451,12 @@
     }
 
     if (customHubTab) {
-      if (typeof customHubTab.renderSubbar === "function") customHubTab.renderSubbar(subbar, body);
-      if (typeof customHubTab.renderBody === "function") customHubTab.renderBody(body, subbar);
+      try {
+        if (typeof customHubTab.renderSubbar === "function") customHubTab.renderSubbar(subbar, body);
+      } catch (_) {}
+      try {
+        if (typeof customHubTab.renderBody === "function") customHubTab.renderBody(body, subbar);
+      } catch (_) {}
       restoreHubScroll();
     }
   }
@@ -4440,8 +4504,10 @@
     } else if (tab === "progress") {
       loadHubProgress(false);
     } else {
-      const customTab = (state.registry.hubTabs || []).find((t) => t.id === tab);
-      if (customTab && typeof customTab.onOpen === "function") customTab.onOpen();
+      try {
+        const customTab = (state.registry.hubTabs || []).find((t) => t.id === tab);
+        if (customTab && typeof customTab.onOpen === "function") customTab.onOpen();
+      } catch (_) {}
     }
 
     renderUserHub();

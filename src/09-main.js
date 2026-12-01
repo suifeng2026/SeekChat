@@ -1,3 +1,24 @@
+  let _lastAuthUid = Number(state.currentUserId) || 0;
+
+  function checkAuthStateChange() {
+    const hasUserEl = Boolean(document.querySelector('#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*="/space/"]'));
+    const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+    if (!hasUserEl && hasSignInEl) {
+      if (state.currentUserId) {
+        state.currentUserId = 0;
+        state.currentUser = "";
+      }
+    } else if (typeof detectCurrentUser === "function") {
+      detectCurrentUser();
+    }
+    const nextUid = Number(state.currentUserId) || 0;
+    if (_lastAuthUid !== 0 && nextUid !== _lastAuthUid) {
+      if (typeof state._resetAgentSession === "function") state._resetAgentSession();
+      if (typeof state._closeRestockStream === "function") state._closeRestockStream();
+    }
+    _lastAuthUid = nextUid;
+  }
+
   function hookSpaRouteDetection() {
     const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     let lastPath = location.pathname;
@@ -8,6 +29,7 @@
           lastPath = location.pathname;
           toggleAppMode(state.enabled);
         }
+        checkAuthStateChange();
       }, 120);
     };
     window.addEventListener("popstate", onRouteCheck);
@@ -27,21 +49,30 @@
 
   function startApp() {
     injectStyles();
+    if (typeof hydrateSecureStorage === "function") hydrateSecureStorage();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
     if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
     if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
+    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);
+    checkAuthStateChange();
 
     setTimeout(() => {
+      checkAuthStateChange();
       if (!state.enabled || !isForumBrowseRoute()) return;
       const needUserCard = !document.querySelector("#nsc-right-user .user-card") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"));
       const needEditor = !document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") && Boolean(document.querySelector("#nsk-frame .md-editor"));
       if (needUserCard || needEditor) {
         mountNativeWidgetsIntoApp();
+        checkAuthStateChange();
       }
     }, 450);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkAuthStateChange();
+    });
 
     const isIgnoredMutationNode = (node) => {
       if (!node || node.nodeType !== 1) return true;
@@ -77,6 +108,7 @@
           const needEditor = !document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") && Boolean(document.querySelector("#nsk-frame .md-editor"));
           if (needUserCard || needEditor) mountNativeWidgetsIntoApp();
         }
+        checkAuthStateChange();
       }, 180);
     });
     obs.observe(document.body, { childList: true });

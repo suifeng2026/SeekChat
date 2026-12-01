@@ -1,5 +1,7 @@
-  async function fetchPostPageDoc(url) {
-    const resp = await fetch(url, { credentials: "include" });
+  async function fetchPostPageDoc(url, opts = {}) {
+    const fetchOpts = { credentials: "include" };
+    if (opts && opts.signal) fetchOpts.signal = opts.signal;
+    const resp = await fetch(url, fetchOpts);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return new DOMParser().parseFromString(await resp.text(), "text/html");
   }
@@ -175,6 +177,14 @@
 
   async function openPostInChat(itemMeta) {
     saveCurrentRoomToCache();
+    if (state._nextPageAbortCtrl) {
+      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+      state._nextPageAbortCtrl = null;
+    }
+    if (state._prevPageAbortCtrl) {
+      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+      state._prevPageAbortCtrl = null;
+    }
     const prevPid = state.currentPostId;
     const reqSeq = ++state.chatViewSeq;
     state.activePmPeer = null;
@@ -299,7 +309,32 @@
     if (article) {
       const artClone = article.cloneNode(true);
       if (typeof stripThirdPartyArtifacts === "function") stripThirdPartyArtifacts(artClone);
-      bodyHtml = artClone.innerHTML;
+      for (const sdPanel of artClone.querySelectorAll(".stardust-panel")) {
+        if (!sdPanel.querySelector('a[href^="nsapp://"], a[data-href^="nsapp://"]') && typeof extractStardustFromNativePanel === "function") {
+          const sd = extractStardustFromNativePanel(sdPanel);
+          if (sd && sd.rawUrl) {
+            const a = document.createElement("a");
+            a.setAttribute("href", sd.rawUrl);
+            a.textContent = sd.rawUrl;
+            sdPanel.innerHTML = "";
+            sdPanel.appendChild(a);
+          }
+        }
+      }
+      for (const vPanel of artClone.querySelectorAll(".vote-panel")) {
+        if (!vPanel.querySelector('a[href^="nsapp://"], a[data-href^="nsapp://"]') && typeof extractVoteIdFromNativePanel === "function") {
+          const vid = extractVoteIdFromNativePanel(vPanel);
+          if (vid) {
+            const a = document.createElement("a");
+            const vUrl = `nsapp://vote?id=${vid}`;
+            a.setAttribute("href", vUrl);
+            a.textContent = vUrl;
+            vPanel.innerHTML = "";
+            vPanel.appendChild(a);
+          }
+        }
+      }
+      bodyHtml = sanitizePostHtml(artClone.innerHTML);
     }
 
     const sigEl = el.querySelector(":scope > .signature, .signature");
@@ -307,7 +342,7 @@
     if (sigEl) {
       const sigClone = sigEl.cloneNode(true);
       if (typeof stripThirdPartyArtifacts === "function") stripThirdPartyArtifacts(sigClone);
-      signatureHtml = sigClone.innerHTML.trim();
+      signatureHtml = sanitizeSignatureHtml(sigClone.innerHTML.trim());
     }
     if (signatureHtml) {
       if (uid) state.signatureCache[`uid:${uid}`] = signatureHtml;
@@ -416,7 +451,17 @@
   }
 
   function renderPostDocument(doc, url, isNativePage, itemHint = null, opts = {}) {
-    if (opts.bumpSeq !== false) ++state.chatViewSeq;
+    if (opts.bumpSeq !== false) {
+      ++state.chatViewSeq;
+      if (state._nextPageAbortCtrl) {
+        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+        state._nextPageAbortCtrl = null;
+      }
+      if (state._prevPageAbortCtrl) {
+        try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+        state._prevPageAbortCtrl = null;
+      }
+    }
     state.activePmPeer = null;
     const pid = getPostIdFromPath(url);
     const pageNum = parsePageNumFromUrl(url);
@@ -488,21 +533,31 @@
     const nextPageObj = room.pages.find((p) => p.num === maxLoaded + 1);
     if (!nextPageObj) return;
 
+    const reqSeq = state.chatViewSeq;
+    if (state._nextPageAbortCtrl) {
+      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._nextPageAbortCtrl = ctrl;
     state.loadingNextPage = true;
     const footerTip = document.getElementById("nsc-waterfall-status");
     if (footerTip) footerTip.textContent = `正在瀑布流预加载第 ${nextPageObj.num} 页...`;
 
     try {
-      const doc = await fetchPostPageDoc(nextPageObj.href);
-      if (state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      const doc = await fetchPostPageDoc(nextPageObj.href, ctrl ? { signal: ctrl.signal } : {});
+      if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const added = appendRoomCommentsIncrementally(room, doc, nextPageObj.num);
       if (added === 0 && footerTip) {
         footerTip.textContent = `已加载第 ${Array.from(state.loadedPages).join("/")} 页`;
       }
-    } catch (_) {
-      if (!state.activePmPeer && state.currentRoom === room && footerTip) footerTip.textContent = "加载下一页失败";
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (reqSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && footerTip) footerTip.textContent = "加载下一页失败";
     } finally {
-      state.loadingNextPage = false;
+      if (state._nextPageAbortCtrl === ctrl) state._nextPageAbortCtrl = null;
+      if (reqSeq === state.chatViewSeq && state.currentRoom === room) {
+        state.loadingNextPage = false;
+      }
     }
   }
 
@@ -517,13 +572,19 @@
       href: `/post-${room.pid}-${minLoaded - 1}`,
     };
 
+    const reqSeq = state.chatViewSeq;
+    if (state._prevPageAbortCtrl) {
+      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._prevPageAbortCtrl = ctrl;
     state.loadingPrevPage = true;
     const prevTip = document.getElementById("nsc-prev-waterfall-status");
     if (prevTip) prevTip.textContent = `正在瀑布流加载第 ${prevPageObj.num} 页...`;
 
     try {
-      const doc = await fetchPostPageDoc(prevPageObj.href);
-      if (state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      const doc = await fetchPostPageDoc(prevPageObj.href, ctrl ? { signal: ctrl.signal } : {});
+      if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const hadOp = Boolean(room.opObj);
       const added = mergePostPageComments(room, doc, prevPageObj.num);
       room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
@@ -562,10 +623,14 @@
       } else if (prevTip) {
         prevTip.textContent = `已加载至第 ${prevPageObj.num} 页`;
       }
-    } catch (_) {
-      if (!state.activePmPeer && state.currentRoom === room && prevTip) prevTip.textContent = "加载上一页失败，点击重试";
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (reqSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && prevTip) prevTip.textContent = "加载上一页失败，点击重试";
     } finally {
-      state.loadingPrevPage = false;
+      if (state._prevPageAbortCtrl === ctrl) state._prevPageAbortCtrl = null;
+      if (reqSeq === state.chatViewSeq && state.currentRoom === room) {
+        state.loadingPrevPage = false;
+      }
     }
   }
 
@@ -577,8 +642,9 @@
     _activeJumpTarget = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now() };
 
     const msgsEl = document.getElementById("nsc-chat-messages");
+    const escTargetId = CSS.escape(targetId);
     let target =
-      (msgsEl && (msgsEl.querySelector(`[data-floor="${targetId}"]`) || msgsEl.querySelector(`[data-comment-id="${targetId}"]`))) ||
+      (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
       document.getElementById(`nsc-floor-${targetId}`);
 
     if (!target && state.currentRoom) {
@@ -617,7 +683,7 @@
       if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       renderChatRoom(room, true);
       target =
-        (msgsEl && (msgsEl.querySelector(`[data-floor="${targetId}"]`) || msgsEl.querySelector(`[data-comment-id="${targetId}"]`))) ||
+        (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
         document.getElementById(`nsc-floor-${targetId}`);
     }
 
@@ -918,7 +984,7 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "nsc-pill-btn" + (active ? " is-active" : "");
-      b.innerHTML = `${iconHtml}<span>${text}</span>`;
+      b.innerHTML = `${iconHtml}<span>${escHtml(text)}</span>`;
       b.addEventListener("click", () => onClick(b));
       actionGroup.appendChild(b);
       return b;
@@ -1173,7 +1239,7 @@
     if (!uid || !info || !info.level || info.level === "--") return;
     const text = info.days && info.days !== "--" ? `${info.level} · ${info.days}` : info.level;
     const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
-    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${uid}"], .nsc-thread-item[data-uid="${uid}"]`)) {
+    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${CSS.escape(String(uid))}"], .nsc-thread-item[data-uid="${CSS.escape(String(uid))}"]`)) {
       const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
       if (!meta) continue;
       let pill = meta.querySelector(".nsc-lv-pill");
@@ -1190,25 +1256,226 @@
     }
   }
 
-  function sanitizeSignatureHtml(html) {
+  const _SAFE_HTML_BASE_TAGS = new Set([
+    "P", "BR", "DIV", "SPAN", "STRONG", "B", "EM", "I", "U", "S", "DEL",
+    "CODE", "PRE", "BLOCKQUOTE", "UL", "OL", "LI",
+    "H1", "H2", "H3", "H4", "H5", "H6", "HR",
+    "TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD",
+    "A", "IMG", "DETAILS", "SUMMARY", "KBD", "MARK", "SUB", "SUP", "INPUT",
+  ]);
+  const _DROP_HTML_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OBJECT", "EMBED", "APPLET",
+    "SVG", "MATH", "FORM", "TEXTAREA", "SELECT", "BUTTON", "OPTION",
+    "LINK", "META", "BASE", "FRAME", "FRAMESET", "AUDIO", "CANVAS",
+    "MAP", "AREA", "TITLE", "HEAD", "HTML", "BODY",
+  ]);
+
+  function _sanitizeHtmlUrl(raw, { allowMailto = false, allowNsapp = false, allowHash = false, allowProtocolRelative = false } = {}) {
+    const rawStr = String(raw || "").trim();
+    if (!rawStr) return "";
+    let compact = rawStr.replace(/[\u0000-\u001f\u007f\s]+/g, "");
+    if (!compact) return "";
+    let cleanVal = rawStr.replace(/[\u0000-\u001f\u007f]+/g, "");
+    if (allowHash && compact.startsWith("#")) {
+      return cleanVal;
+    }
+    if (compact.startsWith("/") && !compact.startsWith("//")) {
+      try {
+        const u = new URL(cleanVal, location.origin);
+        if (u.origin === location.origin) return cleanVal;
+      } catch (_) {}
+      return "";
+    }
+    if (allowProtocolRelative && compact.startsWith("//")) {
+      compact = `https:${compact}`;
+      cleanVal = `https:${cleanVal}`;
+    }
+    if (allowMailto && /^mailto:/i.test(compact)) {
+      try {
+        const u = new URL(cleanVal);
+        if (u.protocol === "mailto:") return cleanVal;
+      } catch (_) {}
+      return "";
+    }
+    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|$)/i.test(compact)) {
+      return cleanVal;
+    }
+    if (/^https?:/i.test(compact)) {
+      try {
+        const u = new URL(cleanVal);
+        if (u.protocol === "http:" || u.protocol === "https:") return cleanVal;
+      } catch (_) {}
+    }
+    return "";
+  }
+
+  function _sanitizeHtmlWithWhitelist(html, { allowVideoTags = false } = {}) {
     if (!html) return "";
     const tpl = document.createElement("template");
-    tpl.innerHTML = html;
-    tpl.content.querySelectorAll("script, iframe, object, embed, style").forEach((n) => n.remove());
-    tpl.content.querySelectorAll("*").forEach((el) => {
-      for (const attr of Array.from(el.attributes)) {
-        const nm = attr.name.toLowerCase();
-        const val = (attr.value || "").trim().toLowerCase();
-        if (nm.startsWith("on") || ((nm === "href" || nm === "src") && val.startsWith("javascript:"))) {
-          el.removeAttribute(attr.name);
+    tpl.innerHTML = String(html);
+
+    const walkClean = (parentNode) => {
+      for (const node of Array.from(parentNode.childNodes)) {
+        if (node.nodeType === 8) {
+          node.remove();
+          continue;
         }
+        if (node.nodeType !== 1) continue;
+        const tag = node.tagName.toUpperCase();
+        const isVideoTag = allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE");
+        if (_DROP_HTML_TAGS.has(tag) || (!allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE"))) {
+          node.remove();
+          continue;
+        }
+        if (!_SAFE_HTML_BASE_TAGS.has(tag) && !isVideoTag) {
+          walkClean(node);
+          while (node.firstChild) parentNode.insertBefore(node.firstChild, node);
+          node.remove();
+          continue;
+        }
+
+        if (tag === "INPUT") {
+          const inpType = (node.getAttribute("type") || "").toLowerCase();
+          if (inpType !== "checkbox") {
+            node.remove();
+            continue;
+          }
+          const isChecked = node.hasAttribute("checked");
+          for (const attr of Array.from(node.attributes)) {
+            node.removeAttribute(attr.name);
+          }
+          node.setAttribute("type", "checkbox");
+          node.setAttribute("disabled", "");
+          if (isChecked) node.setAttribute("checked", "");
+          continue;
+        }
+
+        if (tag === "IFRAME") {
+          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
+          if (!safeSrc) {
+            node.remove();
+            continue;
+          }
+          const w = node.getAttribute("width") || "";
+          const h = node.getAttribute("height") || "";
+          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
+          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+          node.setAttribute("src", safeSrc);
+          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
+          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
+          if (cls) node.setAttribute("class", cls);
+          while (node.firstChild) node.firstChild.remove();
+          continue;
+        }
+
+        if (tag === "VIDEO") {
+          const rawSrc = node.getAttribute("src");
+          const safeSrc = rawSrc ? _sanitizeHtmlUrl(rawSrc, { allowProtocolRelative: true }) : "";
+          const rawPoster = node.getAttribute("poster");
+          const safePoster = rawPoster ? _sanitizeHtmlUrl(rawPoster, { allowProtocolRelative: true }) : "";
+          const w = node.getAttribute("width") || "";
+          const h = node.getAttribute("height") || "";
+          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
+          const hasControls = node.hasAttribute("controls");
+          const hasLoop = node.hasAttribute("loop");
+          const hasMuted = node.hasAttribute("muted");
+          const hasPlaysinline = node.hasAttribute("playsinline");
+          const preload = (node.getAttribute("preload") || "").toLowerCase();
+          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+          if (safeSrc) node.setAttribute("src", safeSrc);
+          if (safePoster) node.setAttribute("poster", safePoster);
+          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
+          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
+          if (hasControls) node.setAttribute("controls", "");
+          if (hasLoop) node.setAttribute("loop", "");
+          if (hasMuted) node.setAttribute("muted", "");
+          if (hasPlaysinline) node.setAttribute("playsinline", "");
+          if (preload === "none" || preload === "metadata" || preload === "auto") node.setAttribute("preload", preload);
+          if (cls) node.setAttribute("class", cls);
+          walkClean(node);
+          continue;
+        }
+
+        if (tag === "SOURCE") {
+          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
+          const mime = (node.getAttribute("type") || "").trim();
+          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
+          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+          if (safeSrc) node.setAttribute("src", safeSrc);
+          if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:\s*;\s*codecs=[^;]+)?$/i.test(mime)) node.setAttribute("type", mime);
+          if (cls) node.setAttribute("class", cls);
+          continue;
+        }
+
+        for (const attr of Array.from(node.attributes)) {
+          const nm = attr.name.toLowerCase();
+          const val = attr.value || "";
+          if (nm === "class") {
+            const cleanCls = val.split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
+            if (cleanCls) node.setAttribute("class", cleanCls);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "id") {
+            const trimId = val.trim();
+            if (/^[a-zA-Z_][a-zA-Z0-9_:-]*$/.test(trimId) && !/^on/i.test(trimId) && !/^nsc-/i.test(trimId)) {
+              node.setAttribute("id", trimId);
+            } else {
+              node.removeAttribute(attr.name);
+            }
+          } else if (nm === "data-ansicode") {
+            if (/^\d+$/.test(val.trim())) node.setAttribute("data-ansicode", val.trim());
+            else node.removeAttribute(attr.name);
+          } else if (nm === "data-cfemail") {
+            if (/^[0-9a-fA-F]+$/.test(val.trim())) node.setAttribute("data-cfemail", val.trim());
+            else node.removeAttribute(attr.name);
+          } else if (nm === "alt" || nm === "title") {
+            // 保留文本提示属性
+          } else if ((nm === "colspan" || nm === "rowspan") && (tag === "TH" || tag === "TD")) {
+            if (/^\d+$/.test(val.trim())) node.setAttribute(nm, val.trim());
+            else node.removeAttribute(attr.name);
+          } else if (nm === "loading" && tag === "IMG") {
+            const lv = val.trim().toLowerCase();
+            if (lv === "lazy" || lv === "eager") node.setAttribute("loading", lv);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "decoding" && tag === "IMG") {
+            const dv = val.trim().toLowerCase();
+            if (dv === "async" || dv === "sync" || dv === "auto") node.setAttribute("decoding", dv);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "open" && tag === "DETAILS") {
+            node.setAttribute("open", "");
+          } else if (nm === "href" && tag === "A") {
+            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowNsapp: true, allowHash: true });
+            if (safeHref) node.setAttribute("href", safeHref);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "src" && tag === "IMG") {
+            const safeImgSrc = _sanitizeHtmlUrl(val, {});
+            if (safeImgSrc) node.setAttribute("src", safeImgSrc);
+            else node.removeAttribute(attr.name);
+          } else {
+            node.removeAttribute(attr.name);
+          }
+        }
+
+        if (tag === "A") {
+          const finalHref = node.getAttribute("href") || "";
+          if (finalHref && !finalHref.startsWith("#")) {
+            node.setAttribute("target", "_blank");
+            node.setAttribute("rel", "noopener noreferrer");
+          }
+        }
+        walkClean(node);
       }
-      if (el.tagName === "A") {
-        el.setAttribute("target", "_blank");
-        el.setAttribute("rel", "noopener noreferrer");
-      }
-    });
+    };
+
+    walkClean(tpl.content);
     return tpl.innerHTML.trim();
+  }
+
+  function sanitizeSignatureHtml(html) {
+    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: false });
+  }
+
+  function sanitizePostHtml(html) {
+    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: true });
   }
 
   let _nscMdParser = null;
@@ -1226,7 +1493,8 @@
     let s = src
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
     s = s.replace(/```([\s\S]*?)```/g, (_, code) => `<pre><code>${code.replace(/^\n+|\n+$/g, "")}</code></pre>`);
     s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
     s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" />');
@@ -1235,7 +1503,7 @@
     s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
     s = s.replace(/^&gt;\s?(.*)$/gm, "<blockquote>$1</blockquote>");
     s = s.replace(/\n/g, "<br>");
-    return s;
+    return sanitizeSignatureHtml(s);
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -1640,8 +1908,9 @@
                 state.currentRoom.opObj = updatedOp;
               }
             } else {
-              const updatedEl = pDoc.querySelector(`ul.comments li.content-item[id="${curObj.floorId}"]`) ||
-                pDoc.querySelector(`ul.comments li.content-item[data-comment-id="${curObj.commentId}"]`);
+              const updatedEl =
+                (curObj.floorId ? pDoc.querySelector(`ul.comments li.content-item[id="${CSS.escape(String(curObj.floorId))}"]`) : null) ||
+                (curObj.commentId ? pDoc.querySelector(`ul.comments li.content-item[data-comment-id="${CSS.escape(String(curObj.commentId))}"]`) : null);
               if (updatedEl) {
                 const updatedObj = extractCommentObject(updatedEl, false, targetPage, tempMetaMap);
                 const idx = state.currentRoom.flatComments.findIndex((c) => c.floorId === curObj.floorId);
@@ -1754,7 +2023,7 @@
       pollMs: 220,
       timeoutMs: 7000,
       onPoll(idoc, attempts, finish) {
-        const li = idoc.querySelector(`[id="${floorId}"].content-item`);
+        const li = floorId ? idoc.querySelector(`[id="${CSS.escape(String(floorId))}"].content-item`) : null;
         const pinItem = findNativePinMenuItem(li);
         if (pinItem) {
           const wasPinned = (pinItem.textContent || "").trim() === "取消置顶";
@@ -1770,7 +2039,7 @@
   async function togglePinComment(obj, isNativePage, pinBtn) {
     if (!obj || !obj.floorId || obj.floorId === "0") return;
     if (isNativePage) {
-      const nativeLi = document.querySelector(`#nsk-frame [id="${obj.floorId}"].content-item`);
+      const nativeLi = document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
       const pinItem = findNativePinMenuItem(nativeLi);
       if (pinItem) {
         const wasPinned = (pinItem.textContent || "").trim() === "取消置顶" || obj.pinned;
@@ -1836,7 +2105,7 @@
     const isMyPost = Boolean(state.currentUser && state.opAuthor && state.currentUser === state.opAuthor && !isOpCard && obj.floorId !== "0");
     let hasNativePin = false;
     if (isNativePage && !isOpCard && obj.floorId !== "0") {
-      const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${obj.floorId}"].content-item`);
+      const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
       hasNativePin = Boolean(findNativePinMenuItem(nativeLi));
     }
 
@@ -1918,7 +2187,8 @@
     avBtn.type = "button";
     avBtn.className = "nsc-avatar-btn";
     avBtn.title = `查看 ${obj.author} 的名片与签名`;
-    avBtn.innerHTML = `<img src="${escHtml(obj.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" alt="${escHtml(obj.author)}" />`;
+    const safeAv = (obj.avatar && typeof safeUrl === "function" ? safeUrl(obj.avatar, true) : obj.avatar) || "/static/image/favicon/android-chrome-192x192.png";
+    avBtn.innerHTML = `<img src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="${escHtml(obj.author)}" />`;
     avBtn.addEventListener("click", () => openUserProfileModal(obj));
     avatarCol.appendChild(avBtn);
 
@@ -1932,7 +2202,7 @@
     const objFloorSlot = fMap && fMap.has(String(obj.floorId)) ? String(fMap.get(String(obj.floorId))) : "";
     meta.innerHTML = `
       <button type="button" class="nsc-msg-author"></button>
-      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${objLvNum}"` : ""}>${escHtml(obj.level)}</span>` : ""}
+      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${escHtml(String(objLvNum))}"` : ""}>${escHtml(obj.level)}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
       <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}楼</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
@@ -1992,12 +2262,13 @@
         ti.dataset.uid = ch.uid || "";
         const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
         const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
+        const safeChAv = (ch.avatar && typeof safeUrl === "function" ? safeUrl(ch.avatar, true) : ch.avatar) || "/static/image/favicon/android-chrome-192x192.png";
         ti.innerHTML = `
-          <img class="nsc-t-avatar" src="${escHtml(ch.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
+          <img class="nsc-t-avatar" src="${escHtml(safeChAv)}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
           <div class="nsc-thread-body">
             <div class="nsc-thread-meta">
               <button type="button" class="nsc-msg-author"></button>
-              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${chLvNum}"` : ""}>${escHtml(ch.level)}</span>` : ""}
+              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
               <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}楼</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
@@ -2077,21 +2348,8 @@
     };
     if (room.opObj) syncObjFromEl(room.opObj, floorIdx.get("0") || document.querySelector("#nsk-frame .nsk-post .content-item"));
     for (const c of room.flatComments) {
-      syncObjFromEl(c, floorIdx.get(String(c.floorId)) || document.querySelector(`#nsk-frame ul.comments li.content-item[id="${c.floorId}"]`));
+      syncObjFromEl(c, floorIdx.get(String(c.floorId)) || (c.floorId ? document.querySelector(`#nsk-frame ul.comments li.content-item[id="${CSS.escape(String(c.floorId))}"]`) : null));
     }
-  }
-
-  const _origScrollIntoView = Element.prototype.scrollIntoView;
-  let _suppressComposerScrollUntil = 0;
-  if (typeof _origScrollIntoView === "function" && !Element.prototype._nscScrollGuardInstalled) {
-    Element.prototype._nscScrollGuardInstalled = true;
-    Element.prototype.scrollIntoView = function () {
-      if (Date.now() < _suppressComposerScrollUntil) {
-        const dockEl = document.getElementById("nsc-composer-dock");
-        if (dockEl && dockEl.contains(this)) return;
-      }
-      return _origScrollIntoView.apply(this, arguments);
-    };
   }
 
   function buildQuoteSnippetForFloor(obj, actionTitle) {
@@ -2216,15 +2474,23 @@
     };
 
     if (actionTitle === "引用" || actionTitle === "回复") {
+      const msgsEl = document.getElementById("nsc-chat-messages");
+      const prevScrollTop = msgsEl ? msgsEl.scrollTop : 0;
       syncComposerMode("post");
       const snippet = buildQuoteSnippetForFloor(obj, actionTitle);
       if (typeof insertTextToActiveComposer === "function" && insertTextToActiveComposer(snippet, { asLine: true })) {
+        if (msgsEl) {
+          msgsEl.scrollTop = prevScrollTop;
+          requestAnimationFrame(() => {
+            if (msgsEl.isConnected) msgsEl.scrollTop = prevScrollTop;
+          });
+        }
         return;
       }
     }
 
     if (isNativePage) {
-      const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${obj.floorId}"].content-item`);
+      const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
       if (nativeLi) {
         const menuItems = Array.from(nativeLi.querySelectorAll(".comment-menu .menu-item"));
         const target = menuItems.find(

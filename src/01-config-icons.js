@@ -42,7 +42,6 @@
     SYS_NOTICE_FILTER: "nsc_v7_sys_notice_filter",
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
-    RESTOCK_API_URL: "nsc_v7_restock_api_url",
     RESTOCK_WATCH: "nsc_v7_restock_watch",
     SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
@@ -50,6 +49,15 @@
     RULE_PRESETS_INIT: "nsc_v7_rule_presets_init",
     UI_PRESETS: "nsc_v7_ui_presets",
   };
+
+  function safeGetLs(key, fallback = "") {
+    try {
+      const v = localStorage.getItem(key);
+      return v === null ? fallback : v;
+    } catch (_) {
+      return fallback;
+    }
+  }
 
   function isBrowsePath(pathname) {
     const p = String(pathname || location.pathname);
@@ -61,7 +69,7 @@
   try {
     _isTempNativePostInit = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && /^\/post-\d+/.test(location.pathname));
   } catch (_) {}
-  if (localStorage.getItem(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top && !_isTempNativePostInit) {
+  if (safeGetLs(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top && !_isTempNativePostInit) {
     const preStyle = document.createElement("style");
     preStyle.id = "nsc-preflash-guard";
     preStyle.textContent = `
@@ -93,7 +101,7 @@
     return;
   }
 
-  const ICONS = {
+  const ICONS = Object.freeze({
     home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>`,
     history: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
     daily: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/></svg>`,
@@ -181,7 +189,7 @@
     puzzle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
     bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
     heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
-  };
+  });
 
   const STICKER_GROUPS = [
     {
@@ -250,17 +258,17 @@
 
 
   const state = {
-    enabled: localStorage.getItem(LS.ENABLED) !== "0",
-    themeMode: localStorage.getItem(LS.THEME) || "auto",
+    enabled: safeGetLs(LS.ENABLED) !== "0",
+    themeMode: safeGetLs(LS.THEME) || "auto",
     activeChannel: "home",
-    sortMode: localStorage.getItem(LS.SORT) === "post" ? "post" : "reply",
-    hotTab: localStorage.getItem(LS.HOT_TAB) || "realtime",
+    sortMode: safeGetLs(LS.SORT) === "post" ? "post" : "reply",
+    hotTab: safeGetLs(LS.HOT_TAB) || "realtime",
     readMap: loadJson(LS.READ_MAP, {}),
     friends: loadJson(LS.FRIENDS, []),
     removedFriends: new Set(loadJson(LS.REMOVED_FRIENDS, [])),
     blacklist: loadJson(LS.BLACKLIST, []),
     blacklistNameSet: new Set(),
-    rightTab: localStorage.getItem(LS.RIGHT_TAB) || "hot",
+    rightTab: safeGetLs(LS.RIGHT_TAB) || "hot",
     userCache: loadJson(LS.USER_CACHE, {}),
     lastSpeakCache: loadJson(LS.LAST_SPEAK_CACHE, {}),
     postTitleCache: loadJson(LS.POST_TITLE_CACHE, {}),
@@ -295,18 +303,16 @@
     pmList: { items: [], loading: false, loaded: false, error: null },
     sysNoticeList: { items: [], loading: false, loaded: false, error: null },
     sysNoticeFilter: (function () {
-      const raw = localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all";
+      const raw = safeGetLs(LS.SYS_NOTICE_FILTER, "all") || "all";
       return raw === "upvote" || raw === "reward" ? "feed" : raw;
     })(),
     notifSortUnreadFirst: true,
     notifFilterReadOnly: false,
     rulePosts: loadJson(LS.RULE_POSTS, []),
-    autoNativeOnDoubleCollapse: localStorage.getItem(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
-    rightPanelMode: localStorage.getItem(LS.RIGHT_PANEL_MODE) || "social",
-    restockApiUrl: localStorage.getItem(LS.RESTOCK_API_URL) || "",
+    autoNativeOnDoubleCollapse: safeGetLs(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
+    rightPanelMode: safeGetLs(LS.RIGHT_PANEL_MODE) || "social",
     restockWatch: loadJson(LS.RESTOCK_WATCH, { merchants: [], products: [], onlyInStock: true }),
-    restockData: { items: [], loading: false, error: null, ts: 0 },
-    seekMailKey: localStorage.getItem(LS.SEEK_MAIL_KEY) || "",
+    seekMailKey: "",
     uiPresets: loadJson(LS.UI_PRESETS, {
       levelStyle: "card",
       levelCustom: { radius: 10, align: "center", showIcon: true, topBar: true, barStyle: "solid" },
@@ -355,19 +361,19 @@
     paneCollapsed: loadJson(LS.PANE_COLLAPSED, { nav: false, list: false, right: false }),
     composerPrefs: loadJson(LS.COMPOSER_PREFS, { pinned: false, size: "md" }),
     baseOrbPos: loadJson(LS.BASE_ORB_POS, { right: 20, bottom: 136 }),
-    baseOrbVisible: localStorage.getItem(LS.BASE_ORB_VISIBLE) !== "0",
+    baseOrbVisible: safeGetLs(LS.BASE_ORB_VISIBLE) !== "0",
     baseOrbAppearance: loadJson(LS.BASE_ORB_APPEARANCE, { mode: "icon", uid: "", url: "" }),
     disabledEnhancers: new Set(loadJson(LS.DISABLED_ENHANCERS, [])),
     disabledPlugins: new Set(loadJson(LS.DISABLED_PLUGINS, [])),
-    userPlugins: loadJson(LS.USER_PLUGINS, []),
+    userPlugins: [],
     runtimeUserPlugins: [],
     navConfig: loadJson(LS.NAV_CONFIG, { order: [], hidden: [] }),
     rightConfig: loadJson(LS.RIGHT_CONFIG, { order: [], hidden: [] }),
     chatPrefs: loadJson(LS.CHAT_PREFS, { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 }),
     customStickers: loadJson(LS.CUSTOM_STICKERS, []),
     customStyleNotes: loadJson(LS.CUSTOM_STYLE_NOTES, null),
-    jumpLinkMode: localStorage.getItem(LS.JUMP_MODE) || "modal",
-    rulingAutoQuery: localStorage.getItem(LS.RULING_AUTO) !== "0",
+    jumpLinkMode: safeGetLs(LS.JUMP_MODE) || "modal",
+    rulingAutoQuery: safeGetLs(LS.RULING_AUTO) !== "0",
     rulingCache: loadJson(LS.RULING_CACHE, {}),
     seekViewerCache: loadJson(LS.SEEK_VIEWER_CACHE, { username: "", uid: "" }),
     registry: {
@@ -378,13 +384,13 @@
       userActions: [],
       navItems: [],
     },
-    autoCheckin: localStorage.getItem(LS.AUTO_CHECKIN) === "1",
-    autoCheckinMode: localStorage.getItem(LS.AUTO_CHECKIN_MODE) || "fixed",
-    autoCheckinDate: localStorage.getItem(LS.AUTO_CHECKIN_DATE) || "",
+    autoCheckin: safeGetLs(LS.AUTO_CHECKIN) === "1",
+    autoCheckinMode: safeGetLs(LS.AUTO_CHECKIN_MODE) || "fixed",
+    autoCheckinDate: safeGetLs(LS.AUTO_CHECKIN_DATE) || "",
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.26.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.27.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -404,4 +410,3 @@
       checkinLoading: false,
     },
   };
-
