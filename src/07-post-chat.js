@@ -1060,6 +1060,7 @@
   function syncUserBadgeToChatDom(uid, info) {
     if (!uid || !info || !info.level || info.level === "--") return;
     const text = info.days && info.days !== "--" ? `${info.level} · ${info.days}` : info.level;
+    const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
     for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${uid}"], .nsc-thread-item[data-uid="${uid}"]`)) {
       const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
       if (!meta) continue;
@@ -1072,6 +1073,8 @@
         else meta.appendChild(pill);
       }
       pill.textContent = text;
+      if (lvNum > 0) pill.dataset.lv = String(lvNum);
+      else delete pill.dataset.lv;
     }
   }
 
@@ -1809,9 +1812,10 @@
 
     const meta = document.createElement("div");
     meta.className = "nsc-msg-meta";
+    const objLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(obj.level) : 0;
     meta.innerHTML = `
       <button type="button" class="nsc-msg-author"></button>
-      ${obj.level ? `<span class="nsc-lv-pill">${obj.level}</span>` : ""}
+      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${objLvNum}"` : ""}>${obj.level}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
       <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}">#${obj.floorId}楼</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
@@ -1868,12 +1872,13 @@
         if (ch.commentId) ti.dataset.commentId = String(ch.commentId);
         ti.dataset.author = ch.author;
         ti.dataset.uid = ch.uid || "";
+        const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
         ti.innerHTML = `
           <img class="nsc-t-avatar" src="${ch.avatar || "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" alt="${ch.author}" />
           <div class="nsc-thread-body">
             <div class="nsc-thread-meta">
               <button type="button" class="nsc-msg-author"></button>
-              ${ch.level ? `<span class="nsc-lv-pill">${ch.level}</span>` : ""}
+              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${chLvNum}"` : ""}>${ch.level}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
               <span class="nsc-floor-tag">#${ch.floorId}楼</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}

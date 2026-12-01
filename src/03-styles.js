@@ -168,7 +168,7 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board.is-active { background: #b8621c; color: #fff; }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin { color: #7b6750; }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: #9c4e12; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill { background: rgba(68, 104, 158, 0.12); color: #3d6094; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: rgba(68, 104, 158, 0.12); color: #3d6094; }
 
       #nsc-mode-switch-btn {
         font-family: var(--mac-font);
@@ -691,6 +691,24 @@
       .nsc-msg-author { font-weight: 600; color: var(--nsc-text); cursor: pointer; border: none; background: transparent; padding: 0; font-size: 12.5px; }
       .nsc-msg-author:hover { color: var(--nsc-accent); text-decoration: underline; }
       .nsc-lv-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(0, 122, 255, 0.09); color: var(--nsc-accent); font-weight: 600; }
+      .nsc-lv-pill[data-lv="1"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="1"],
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="1"] { background: linear-gradient(135deg, #ef4444, #dc2626) !important; color: #fff !important; }
+      .nsc-lv-pill[data-lv="2"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="2"],
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="2"] { background: linear-gradient(135deg, #fb923c, #ea580c) !important; color: #fff !important; }
+      .nsc-lv-pill[data-lv="3"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="3"],
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="3"] { background: linear-gradient(135deg, #10b981, #059669) !important; color: #fff !important; }
+      .nsc-lv-pill[data-lv="4"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="4"],
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="4"] { background: linear-gradient(135deg, #3b82f6, #2563eb) !important; color: #fff !important; }
+      .nsc-lv-pill[data-lv="5"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="5"],
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="5"] { background: linear-gradient(135deg, #fbbf24, #d97706) !important; color: #fff !important; }
+      .nsc-lv-pill[data-lv="6"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="6"],
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="6"] { background: linear-gradient(135deg, #c026d3, #4f46e5) !important; color: #fff !important; }
       .nsc-op-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(245, 158, 11, 0.14); color: #d97706; font-weight: 700; }
       .nsc-pin-pill {
         font-size: 10px; padding: 1px 6px; border-radius: 5px;
@@ -2460,6 +2478,14 @@
         max-width: 660px; margin: 0 auto;
         display: flex; flex-direction: column; gap: 6px;
       }
+      .nsc-board-rank { min-width: 20px; text-align: center; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nsc-muted); flex: 0 0 auto; }
+      .nsc-board-rank.rank1 { color: #ef4444; }
+      .nsc-board-rank.rank2 { color: #f97316; }
+      .nsc-board-rank.rank3 { color: #eab308; }
+      .nsc-board-gain { font-size: 13px; font-weight: 700; color: var(--nsc-text); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+      .nsc-board-gain.rank1 { color: #ef4444; }
+      .nsc-board-gain.rank2 { color: #f97316; }
+      .nsc-board-gain.rank3 { color: #eab308; }
       .nsc-progress-card {
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
         border-radius: 12px; padding: 12px 14px;
@@ -2478,6 +2504,20 @@
       .nsc-corner-icon-btn:hover {
         color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft);
       }
+      @keyframes nsc-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+      .nsc-icon-refresh-btn {
+        width: 26px; height: 26px; padding: 0; border: none !important; background: transparent !important;
+        color: var(--nsc-muted); border-radius: 6px;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; flex: 0 0 auto; box-shadow: none !important;
+        transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
+      }
+      .nsc-icon-refresh-btn svg { width: 15px; height: 15px; }
+      .nsc-icon-refresh-btn:hover:not(:disabled) { background: var(--nsc-hover) !important; color: var(--nsc-accent); }
+      .nsc-icon-refresh-btn:active:not(:disabled) { transform: scale(0.92); }
+      .nsc-icon-refresh-btn:disabled { opacity: 0.7; cursor: wait; }
+      .nsc-icon-refresh-btn.is-spinning svg,
+      .nsc-icon-refresh-btn:disabled svg { animation: nsc-spin 0.8s linear infinite; color: var(--nsc-accent); }
       .nsc-hub-kpi-strip {
         display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px;
       }
@@ -2486,7 +2526,7 @@
       }
       .nsc-hub-kpi-chip {
         position: relative; overflow: hidden;
-        display: flex; flex-direction: column; gap: 4px;
+        display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px;
         padding: 10px 10px 9px; border-radius: 10px;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
         transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
@@ -2507,7 +2547,7 @@
         box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
       }
       .nsc-hub-kpi-chip-top {
-        display: flex; align-items: center; gap: 5px; min-width: 0;
+        display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0;
         font-size: 11px; color: var(--nsc-muted); font-weight: 500;
       }
       .nsc-hub-kpi-chip-top svg { width: 13px; height: 13px; flex: 0 0 13px; color: var(--nsc-accent); }
@@ -2515,6 +2555,7 @@
       .nsc-hub-kpi-chip-val {
         font-size: 15px; font-weight: 700; color: var(--nsc-text);
         line-height: 1.2; font-variant-numeric: tabular-nums;
+        text-align: center; width: 100%;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       .nsc-hub-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }

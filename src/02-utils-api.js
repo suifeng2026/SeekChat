@@ -766,6 +766,13 @@
     return { status: "read", delta: 0 };
   }
 
+  function getLevelTierNumber(levelText) {
+    const m = String(levelText || "").match(/(\d+)/);
+    if (!m) return 0;
+    const n = Number(m[1]);
+    return Number.isInteger(n) && n >= 1 && n <= 6 ? n : (n > 6 ? 6 : 0);
+  }
+
   function isRulePost(postId) {
     const pid = String(postId || "").trim();
     if (!pid) return false;

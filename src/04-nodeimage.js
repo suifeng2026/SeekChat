@@ -272,7 +272,7 @@
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-mini-btn" id="nsc-ni-toggle-settings">设置</button>
-              <button type="button" class="nsc-mini-btn" id="nsc-ni-load-list">刷新</button>
+              <button type="button" class="nsc-icon-refresh-btn" id="nsc-ni-load-list" title="刷新图库" aria-label="刷新图库">${ICONS.refresh}</button>
               <button type="button" id="nsc-ni-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
           </div>

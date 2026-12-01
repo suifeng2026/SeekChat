@@ -1552,8 +1552,10 @@
     if (state.activeChannel === "pm") {
       const btnRef = document.createElement("button");
       btnRef.type = "button";
-      btnRef.className = "nsc-mini-btn";
-      btnRef.textContent = "刷新会话";
+      btnRef.className = "nsc-icon-refresh-btn" + (state.pmList.loading ? " is-spinning" : "");
+      btnRef.title = "刷新会话";
+      btnRef.setAttribute("aria-label", "刷新会话");
+      btnRef.innerHTML = ICONS.refresh;
       btnRef.addEventListener("click", () => {
         fetchPmList();
         fetchUnreadCounts();
