@@ -478,6 +478,12 @@
         color: var(--nsc-switch-active-text, #1d1d1f);
         box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
       }
+      .nsc-ext-ico {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 11px; height: 11px; margin-left: 3px; vertical-align: -1.5px;
+        opacity: 0.85; flex: 0 0 auto;
+      }
+      .nsc-ext-ico svg { width: 100%; height: 100%; display: block; }
       .nsc-mini-btn {
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-muted);
         font-size: 11px; padding: 3px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap;

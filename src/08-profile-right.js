@@ -841,7 +841,7 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex:0 0 auto;">
-            <a class="nsc-mini-btn" id="nsc-space-native-link" href="/space/${escHtml(uid)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">访问原版 ↗</a>
+            <a class="nsc-mini-btn" id="nsc-space-native-link" href="/space/${escHtml(uid)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问原版<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-space-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -1308,7 +1308,7 @@
             <div class="nsc-ruling-post-row">
               ${r.postTarget
                 ? `<button type="button" class="nsc-ruling-post-btn" data-rpost-idx="${idx}">关联内容：${escHtml(r.postTarget.label)}</button>
-                   <a href="${escHtml(r.postTarget.href)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--nsc-muted);text-decoration:none;">原帖 ↗</a>`
+                   <a href="${escHtml(r.postTarget.href)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--nsc-muted);text-decoration:none;display:inline-flex;align-items:center;">原帖<span class="nsc-ext-ico">${ICONS.external}</span></a>`
                 : `<span style="font-size:11px;color:var(--nsc-muted);">无关联内容</span>`}
             </div>
           </div>
@@ -2339,7 +2339,7 @@
       <span id="nsc-blk-status" style="font-size:11px;color:var(--nsc-muted);">共 ${state.blacklist.length} 人</span>
       <div style="display:inline-flex;align-items:center;gap:5px;">
         <button type="button" class="nsc-icon-refresh-btn${state.blockListState.loading ? " is-spinning" : ""}" id="nsc-blk-ref" title="刷新" aria-label="刷新" ${state.blockListState.loading ? "disabled" : ""}>${ICONS.refresh}</button>
-        <a class="nsc-mini-btn" href="/setting#block" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">设置 ↗</a>
+        <a class="nsc-mini-btn" href="/setting#block" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">设置<span class="nsc-ext-ico">${ICONS.external}</span></a>
       </div>
     `;
     container.appendChild(toolbar);
@@ -3511,7 +3511,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <button type="button" class="nsc-mini-btn" id="nsc-hub-open-base" title="打开工作台基座设置">工作台设置</button>
-            <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原版页面 ↗</a>
+            <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版页面<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-hub-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>

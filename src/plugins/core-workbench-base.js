@@ -1186,7 +1186,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             <div style="font-weight:700;margin-bottom:4px;">CSS 代码已复制到剪贴板</div>
             <div>请点击下方确认按钮进入个人设置，在左侧选择「<strong>论坛扩展</strong>」，将代码粘贴到「<strong>自定义style</strong>」输入框后点击绿色「<strong>确定</strong>」即可生效（该入口受站点社区等级限制，未达等级时原版设置页不会显示该项）。</div>
             <div style="display:flex;gap:8px;margin-top:8px;">
-              <button type="button" class="nsc-send-btn" id="nsc-ext-go-setting">确认前往「论坛扩展」配置 ↗</button>
+              <button type="button" class="nsc-send-btn" id="nsc-ext-go-setting" style="display:inline-flex;align-items:center;">确认前往「论坛扩展」配置<span class="nsc-ext-ico">${ICONS.external}</span></button>
               <button type="button" class="nsc-mini-btn" id="nsc-ext-hide-guide">暂不跳转</button>
             </div>
           </div>

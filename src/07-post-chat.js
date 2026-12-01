@@ -1403,7 +1403,7 @@
           <div class="nsc-newpost-head">
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
             <div style="display:flex;align-items:center;gap:10px;">
-              <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;">原帖查看 ↗</a>
+              <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
           </div>

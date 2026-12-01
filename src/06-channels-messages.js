@@ -1565,7 +1565,9 @@
       linkOrig.style.textDecoration = "none";
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
-      linkOrig.textContent = "原版私信 ↗";
+      linkOrig.style.display = "inline-flex";
+      linkOrig.style.alignItems = "center";
+      linkOrig.innerHTML = `原版私信<span class="nsc-ext-ico">${ICONS.external}</span>`;
       bar.appendChild(btnRef);
       bar.appendChild(linkOrig);
       return;

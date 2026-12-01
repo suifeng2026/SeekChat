@@ -1115,7 +1115,7 @@
         <div class="nsc-newpost-head">
           <span style="font-size:14.5px;font-weight:700;">发表新主题</span>
           <div style="display:flex;align-items:center;gap:10px;">
-            <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;">原版编辑器 ↗</a>
+            <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" id="nsc-np-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
           </div>
         </div>
@@ -2249,7 +2249,7 @@
       if (prefix === "nsc-np") {
         const lnk = document.getElementById("nsc-np-native-link");
         if (statusEl) {
-          statusEl.innerHTML = `点击右上角 <a href="${escHtml((lnk && lnk.href) || "/new-discussion")}" style="color:var(--nsc-accent);font-weight:600;">原版编辑器 ↗</a> 可在发帖页发起官方投票`;
+          statusEl.innerHTML = `点击右上角 <a href="${escHtml((lnk && lnk.href) || "/new-discussion")}" style="color:var(--nsc-accent);font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a> 可在发帖页发起官方投票`;
         }
         return;
       }
@@ -3497,7 +3497,7 @@
       <div class="nsc-sd-foot">
         <div class="nsc-sd-status">
           <span class="nsc-sd-status-text">正在读取收款记录...</span>
-          <a class="nsc-sd-link" href="${ledgerHref}" target="_blank" rel="noopener noreferrer" title="查看此 Ref ID 星辰流水">明细 ↗</a>
+          <a class="nsc-sd-link" href="${ledgerHref}" target="_blank" rel="noopener noreferrer" title="查看此 Ref ID 星辰流水" style="display:inline-flex;align-items:center;">明细<span class="nsc-ext-ico">${ICONS.external}</span></a>
           <button type="button" class="nsc-sd-refresh" title="刷新收款状态">${ICONS.refresh}</button>
         </div>
         <button type="button" class="nsc-sd-pay-btn"${validAmount ? "" : " disabled"}>
@@ -3660,7 +3660,7 @@
           <div class="nsc-vote-note is-error">${escHtml(errorMsg)}</div>
           <div class="nsc-vote-foot">
             <button type="button" class="nsc-mini-btn nsc-vote-retry">重试加载</button>
-            <a class="nsc-mini-btn" href="${postHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原帖查看 ↗</a>
+            <a class="nsc-mini-btn" href="${postHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
           </div>
         `;
         card.querySelector(".nsc-sd-refresh").addEventListener("click", () => loadVote(true));

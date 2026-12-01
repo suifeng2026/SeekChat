@@ -282,7 +282,7 @@
                 <span style="font-size:12px;">状态：<strong id="nsc-ni-auth-state">检测中...</strong></span>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button type="button" class="nsc-mini-btn" id="nsc-ni-detect">自动检测授权</button>
-                  <a class="nsc-mini-btn" href="https://www.nodeimage.com/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">去 NodeImage 登录授权 ↗</a>
+                  <a class="nsc-mini-btn" href="https://www.nodeimage.com/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">去 NodeImage 登录授权<span class="nsc-ext-ico">${ICONS.external}</span></a>
                 </div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">

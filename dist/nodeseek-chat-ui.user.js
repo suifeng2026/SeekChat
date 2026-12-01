@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.24.3
+// @version      7.24.4
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -411,7 +411,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.3",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.4",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -3144,6 +3144,12 @@
         color: var(--nsc-switch-active-text, #1d1d1f);
         box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
       }
+      .nsc-ext-ico {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 11px; height: 11px; margin-left: 3px; vertical-align: -1.5px;
+        opacity: 0.85; flex: 0 0 auto;
+      }
+      .nsc-ext-ico svg { width: 100%; height: 100%; display: block; }
       .nsc-mini-btn {
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-muted);
         font-size: 11px; padding: 3px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap;
@@ -6360,7 +6366,7 @@
                 <span style="font-size:12px;">状态：<strong id="nsc-ni-auth-state">检测中...</strong></span>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button type="button" class="nsc-mini-btn" id="nsc-ni-detect">自动检测授权</button>
-                  <a class="nsc-mini-btn" href="https://www.nodeimage.com/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">去 NodeImage 登录授权 ↗</a>
+                  <a class="nsc-mini-btn" href="https://www.nodeimage.com/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">去 NodeImage 登录授权<span class="nsc-ext-ico">${ICONS.external}</span></a>
                 </div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
@@ -7877,7 +7883,7 @@
         <div class="nsc-newpost-head">
           <span style="font-size:14.5px;font-weight:700;">发表新主题</span>
           <div style="display:flex;align-items:center;gap:10px;">
-            <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;">原版编辑器 ↗</a>
+            <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" id="nsc-np-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
           </div>
         </div>
@@ -9011,7 +9017,7 @@
       if (prefix === "nsc-np") {
         const lnk = document.getElementById("nsc-np-native-link");
         if (statusEl) {
-          statusEl.innerHTML = `点击右上角 <a href="${escHtml((lnk && lnk.href) || "/new-discussion")}" style="color:var(--nsc-accent);font-weight:600;">原版编辑器 ↗</a> 可在发帖页发起官方投票`;
+          statusEl.innerHTML = `点击右上角 <a href="${escHtml((lnk && lnk.href) || "/new-discussion")}" style="color:var(--nsc-accent);font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a> 可在发帖页发起官方投票`;
         }
         return;
       }
@@ -10259,7 +10265,7 @@
       <div class="nsc-sd-foot">
         <div class="nsc-sd-status">
           <span class="nsc-sd-status-text">正在读取收款记录...</span>
-          <a class="nsc-sd-link" href="${ledgerHref}" target="_blank" rel="noopener noreferrer" title="查看此 Ref ID 星辰流水">明细 ↗</a>
+          <a class="nsc-sd-link" href="${ledgerHref}" target="_blank" rel="noopener noreferrer" title="查看此 Ref ID 星辰流水" style="display:inline-flex;align-items:center;">明细<span class="nsc-ext-ico">${ICONS.external}</span></a>
           <button type="button" class="nsc-sd-refresh" title="刷新收款状态">${ICONS.refresh}</button>
         </div>
         <button type="button" class="nsc-sd-pay-btn"${validAmount ? "" : " disabled"}>
@@ -10422,7 +10428,7 @@
           <div class="nsc-vote-note is-error">${escHtml(errorMsg)}</div>
           <div class="nsc-vote-foot">
             <button type="button" class="nsc-mini-btn nsc-vote-retry">重试加载</button>
-            <a class="nsc-mini-btn" href="${postHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原帖查看 ↗</a>
+            <a class="nsc-mini-btn" href="${postHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
           </div>
         `;
         card.querySelector(".nsc-sd-refresh").addEventListener("click", () => loadVote(true));
@@ -12257,7 +12263,9 @@
       linkOrig.style.textDecoration = "none";
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
-      linkOrig.textContent = "原版私信 ↗";
+      linkOrig.style.display = "inline-flex";
+      linkOrig.style.alignItems = "center";
+      linkOrig.innerHTML = `原版私信<span class="nsc-ext-ico">${ICONS.external}</span>`;
       bar.appendChild(btnRef);
       bar.appendChild(linkOrig);
       return;
@@ -14483,7 +14491,7 @@
           <div class="nsc-newpost-head">
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
             <div style="display:flex;align-items:center;gap:10px;">
-              <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;">原帖查看 ↗</a>
+              <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
           </div>
@@ -16127,7 +16135,7 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex:0 0 auto;">
-            <a class="nsc-mini-btn" id="nsc-space-native-link" href="/space/${escHtml(uid)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">访问原版 ↗</a>
+            <a class="nsc-mini-btn" id="nsc-space-native-link" href="/space/${escHtml(uid)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问原版<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-space-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -16594,7 +16602,7 @@
             <div class="nsc-ruling-post-row">
               ${r.postTarget
                 ? `<button type="button" class="nsc-ruling-post-btn" data-rpost-idx="${idx}">关联内容：${escHtml(r.postTarget.label)}</button>
-                   <a href="${escHtml(r.postTarget.href)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--nsc-muted);text-decoration:none;">原帖 ↗</a>`
+                   <a href="${escHtml(r.postTarget.href)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--nsc-muted);text-decoration:none;display:inline-flex;align-items:center;">原帖<span class="nsc-ext-ico">${ICONS.external}</span></a>`
                 : `<span style="font-size:11px;color:var(--nsc-muted);">无关联内容</span>`}
             </div>
           </div>
@@ -17625,7 +17633,7 @@
       <span id="nsc-blk-status" style="font-size:11px;color:var(--nsc-muted);">共 ${state.blacklist.length} 人</span>
       <div style="display:inline-flex;align-items:center;gap:5px;">
         <button type="button" class="nsc-icon-refresh-btn${state.blockListState.loading ? " is-spinning" : ""}" id="nsc-blk-ref" title="刷新" aria-label="刷新" ${state.blockListState.loading ? "disabled" : ""}>${ICONS.refresh}</button>
-        <a class="nsc-mini-btn" href="/setting#block" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">设置 ↗</a>
+        <a class="nsc-mini-btn" href="/setting#block" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">设置<span class="nsc-ext-ico">${ICONS.external}</span></a>
       </div>
     `;
     container.appendChild(toolbar);
@@ -18797,7 +18805,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <button type="button" class="nsc-mini-btn" id="nsc-hub-open-base" title="打开工作台基座设置">工作台设置</button>
-            <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原版页面 ↗</a>
+            <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版页面<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-hub-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -21300,7 +21308,9 @@
         extLink.target = "_blank";
         extLink.rel = "noopener noreferrer";
         extLink.style.textDecoration = "none";
-        extLink.textContent = "原版流水 ↗";
+        extLink.style.display = "inline-flex";
+        extLink.style.alignItems = "center";
+        extLink.innerHTML = `原版流水<span class="nsc-ext-ico">${ICONS.external}</span>`;
         actionsEl.appendChild(extLink);
       }
       const closeBtn = document.createElement("button");
@@ -21325,7 +21335,7 @@
             <span id="nsc-sd-drawer-post-title">📄 帖子 #${escHtml(postId)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
-              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原版链接 ↗</a>
+              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版链接<span class="nsc-ext-ico">${ICONS.external}</span></a>
             </div>
           </div>
           <div id="nsc-sd-drawer-post-content" style="font-size:12px;color:var(--nsc-muted);line-height:1.55;">正在加载帖子与楼层摘要...</div>
@@ -21407,7 +21417,7 @@
               contentSlot.innerHTML = `<div style="font-size:12px;color:#ff3b30;">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
             });
         } else {
-          contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接 ↗」查看。";
+          contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接」查看。";
         }
       }
 
@@ -23129,7 +23139,7 @@
               <button type="button" class="nsc-ns-switch-item is-active" data-smmode="html">HTML</button>
               <button type="button" class="nsc-ns-switch-item" data-smmode="text">纯文本</button>
             </div>
-            <a class="nsc-mini-btn" id="nsc-sm-modal-ext" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">在 Seek.li 打开 ↗</a>
+            <a class="nsc-mini-btn" id="nsc-sm-modal-ext" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">在 Seek.li 打开<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-sm-modal-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -23283,9 +23293,8 @@
         <button type="button" class="nsc-mini-btn" id="nsc-sm-save-key" style="height:28px;white-space:nowrap;flex:0 0 auto;">保存 Key</button>
       </div>
       ${state.seekMailKey ? `<div style="display:flex;justify-content:flex-end;"><button type="button" class="nsc-mini-btn" id="nsc-sm-clear-key" style="color:#ff3b30;">清除 Key</button></div>` : ""}
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;">
-        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">获取 API Key ↗</a>
-        <a class="nsc-guest-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">网页邮箱 ↗</a>
+      <div style="margin-top:2px;">
+        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="width:100%;height:28px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;">获取 API Key<span class="nsc-ext-ico">${ICONS.external}</span></a>
       </div>
     `;
     const keyInp = card.querySelector("#nsc-sm-key-input");
@@ -23988,7 +23997,7 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">完整网页版 ↗</a>
+            <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">完整网页版<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-ag-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -24065,7 +24074,7 @@
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
         <button type="button" class="nsc-mac-btn primary" id="nsc-ag-cauth-btn" style="height:28px;font-size:12px;" ${agentState.authBusy ? "disabled" : ""}>${agentState.authBusy ? "等待授权中..." : "使用 NodeSeek 一键授权登录"}</button>
-        <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/login" target="_blank" rel="noopener noreferrer" style="text-decoration:none;height:28px;display:inline-flex;align-items:center;">前往网页登录 ↗</a>
+        <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/login" target="_blank" rel="noopener noreferrer" style="text-decoration:none;height:28px;display:inline-flex;align-items:center;">前往网页登录<span class="nsc-ext-ico">${ICONS.external}</span></a>
       </div>
     `;
     strip.querySelector("#nsc-ag-cauth-btn").addEventListener("click", startNodeSeekCauthLogin);
@@ -24196,7 +24205,7 @@
       const tgRaw = String(ag.telegram_username ? `@${ag.telegram_username}` : (prof.telegram || ag.tg || "")).trim();
       const tgClean = tgRaw.replace(/^@+/, "").replace(/^https?:\/\/t\.me\//i, "");
       const tgHtml = tgClean && tgClean !== "--"
-        ? `<a href="https://t.me/${encodeURIComponent(tgClean)}" target="_blank" rel="noopener noreferrer" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;" title="点击打开 Telegram 对话">@${escHtml(tgClean)} ↗</a>`
+        ? `<a href="https://t.me/${encodeURIComponent(tgClean)}" target="_blank" rel="noopener noreferrer" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;display:inline-flex;align-items:center;" title="点击打开 Telegram 对话">@${escHtml(tgClean)}<span class="nsc-ext-ico">${ICONS.external}</span></a>`
         : `<strong>--</strong>`;
 
       const card = document.createElement("div");
@@ -24343,7 +24352,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex:0 0 auto;">
           <button type="button" class="nsc-icon-refresh-btn${agentState.messagesLoading ? " is-spinning" : ""}" id="nsc-ag-msg-ref" title="刷新消息" aria-label="刷新">${ICONS.refresh}</button>
-          <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/chat/room/${encodeURIComponent(agentState.activeConversationId)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">完整版 ↗</a>
+          <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/chat/room/${encodeURIComponent(agentState.activeConversationId)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">完整版<span class="nsc-ext-ico">${ICONS.external}</span></a>
         </div>
       </div>
       <div class="nsc-ag-room-msgs" id="nsc-ag-room-msgs"></div>
@@ -25803,7 +25812,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             <div style="font-weight:700;margin-bottom:4px;">CSS 代码已复制到剪贴板</div>
             <div>请点击下方确认按钮进入个人设置，在左侧选择「<strong>论坛扩展</strong>」，将代码粘贴到「<strong>自定义style</strong>」输入框后点击绿色「<strong>确定</strong>」即可生效（该入口受站点社区等级限制，未达等级时原版设置页不会显示该项）。</div>
             <div style="display:flex;gap:8px;margin-top:8px;">
-              <button type="button" class="nsc-send-btn" id="nsc-ext-go-setting">确认前往「论坛扩展」配置 ↗</button>
+              <button type="button" class="nsc-send-btn" id="nsc-ext-go-setting" style="display:inline-flex;align-items:center;">确认前往「论坛扩展」配置<span class="nsc-ext-ico">${ICONS.external}</span></button>
               <button type="button" class="nsc-mini-btn" id="nsc-ext-hide-guide">暂不跳转</button>
             </div>
           </div>

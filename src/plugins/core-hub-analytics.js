@@ -1273,7 +1273,9 @@
         extLink.target = "_blank";
         extLink.rel = "noopener noreferrer";
         extLink.style.textDecoration = "none";
-        extLink.textContent = "原版流水 ↗";
+        extLink.style.display = "inline-flex";
+        extLink.style.alignItems = "center";
+        extLink.innerHTML = `原版流水<span class="nsc-ext-ico">${ICONS.external}</span>`;
         actionsEl.appendChild(extLink);
       }
       const closeBtn = document.createElement("button");
@@ -1298,7 +1300,7 @@
             <span id="nsc-sd-drawer-post-title">📄 帖子 #${escHtml(postId)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
-              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原版链接 ↗</a>
+              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版链接<span class="nsc-ext-ico">${ICONS.external}</span></a>
             </div>
           </div>
           <div id="nsc-sd-drawer-post-content" style="font-size:12px;color:var(--nsc-muted);line-height:1.55;">正在加载帖子与楼层摘要...</div>
@@ -1380,7 +1382,7 @@
               contentSlot.innerHTML = `<div style="font-size:12px;color:#ff3b30;">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
             });
         } else {
-          contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接 ↗」查看。";
+          contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接」查看。";
         }
       }
 

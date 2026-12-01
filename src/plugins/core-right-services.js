@@ -988,7 +988,7 @@
               <button type="button" class="nsc-ns-switch-item is-active" data-smmode="html">HTML</button>
               <button type="button" class="nsc-ns-switch-item" data-smmode="text">纯文本</button>
             </div>
-            <a class="nsc-mini-btn" id="nsc-sm-modal-ext" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">在 Seek.li 打开 ↗</a>
+            <a class="nsc-mini-btn" id="nsc-sm-modal-ext" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">在 Seek.li 打开<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-sm-modal-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -1142,9 +1142,8 @@
         <button type="button" class="nsc-mini-btn" id="nsc-sm-save-key" style="height:28px;white-space:nowrap;flex:0 0 auto;">保存 Key</button>
       </div>
       ${state.seekMailKey ? `<div style="display:flex;justify-content:flex-end;"><button type="button" class="nsc-mini-btn" id="nsc-sm-clear-key" style="color:#ff3b30;">清除 Key</button></div>` : ""}
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;">
-        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">获取 API Key ↗</a>
-        <a class="nsc-guest-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">网页邮箱 ↗</a>
+      <div style="margin-top:2px;">
+        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="width:100%;height:28px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;">获取 API Key<span class="nsc-ext-ico">${ICONS.external}</span></a>
       </div>
     `;
     const keyInp = card.querySelector("#nsc-sm-key-input");
@@ -1847,7 +1846,7 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">完整网页版 ↗</a>
+            <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">完整网页版<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" class="nsc-mini-btn" id="nsc-ag-close" style="padding:3px 9px;">✕</button>
           </div>
         </div>
@@ -1924,7 +1923,7 @@
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
         <button type="button" class="nsc-mac-btn primary" id="nsc-ag-cauth-btn" style="height:28px;font-size:12px;" ${agentState.authBusy ? "disabled" : ""}>${agentState.authBusy ? "等待授权中..." : "使用 NodeSeek 一键授权登录"}</button>
-        <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/login" target="_blank" rel="noopener noreferrer" style="text-decoration:none;height:28px;display:inline-flex;align-items:center;">前往网页登录 ↗</a>
+        <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/login" target="_blank" rel="noopener noreferrer" style="text-decoration:none;height:28px;display:inline-flex;align-items:center;">前往网页登录<span class="nsc-ext-ico">${ICONS.external}</span></a>
       </div>
     `;
     strip.querySelector("#nsc-ag-cauth-btn").addEventListener("click", startNodeSeekCauthLogin);
@@ -2055,7 +2054,7 @@
       const tgRaw = String(ag.telegram_username ? `@${ag.telegram_username}` : (prof.telegram || ag.tg || "")).trim();
       const tgClean = tgRaw.replace(/^@+/, "").replace(/^https?:\/\/t\.me\//i, "");
       const tgHtml = tgClean && tgClean !== "--"
-        ? `<a href="https://t.me/${encodeURIComponent(tgClean)}" target="_blank" rel="noopener noreferrer" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;" title="点击打开 Telegram 对话">@${escHtml(tgClean)} ↗</a>`
+        ? `<a href="https://t.me/${encodeURIComponent(tgClean)}" target="_blank" rel="noopener noreferrer" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;display:inline-flex;align-items:center;" title="点击打开 Telegram 对话">@${escHtml(tgClean)}<span class="nsc-ext-ico">${ICONS.external}</span></a>`
         : `<strong>--</strong>`;
 
       const card = document.createElement("div");
@@ -2202,7 +2201,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex:0 0 auto;">
           <button type="button" class="nsc-icon-refresh-btn${agentState.messagesLoading ? " is-spinning" : ""}" id="nsc-ag-msg-ref" title="刷新消息" aria-label="刷新">${ICONS.refresh}</button>
-          <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/chat/room/${encodeURIComponent(agentState.activeConversationId)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">完整版 ↗</a>
+          <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/chat/room/${encodeURIComponent(agentState.activeConversationId)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">完整版<span class="nsc-ext-ico">${ICONS.external}</span></a>
         </div>
       </div>
       <div class="nsc-ag-room-msgs" id="nsc-ag-room-msgs"></div>
