@@ -1927,8 +1927,56 @@
     return items;
   }
 
+  function decodeCfEmailHex(hexStr) {
+    const s = String(hexStr || "").trim().replace(/[^0-9a-fA-F]/g, "");
+    if (s.length < 4 || s.length % 2 !== 0) return "";
+    try {
+      const key = parseInt(s.slice(0, 2), 16);
+      if (Number.isNaN(key)) return "";
+      const bytes = [];
+      for (let i = 2; i < s.length; i += 2) {
+        const b = parseInt(s.slice(i, i + 2), 16);
+        if (Number.isNaN(b)) return "";
+        bytes.push(b ^ key);
+      }
+      return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function decodeCfEmailsInRoot(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    const nodes = rootEl.querySelectorAll('[data-cfemail], .__cf_email__, a[href*="/cdn-cgi/l/email-protection"]');
+    for (const el of Array.from(nodes)) {
+      let hex = el.getAttribute("data-cfemail") || "";
+      if (!hex) {
+        const href = el.getAttribute("href") || "";
+        const hm = href.match(/\/cdn-cgi\/l\/email-protection#([0-9a-fA-F]+)/i);
+        if (hm) hex = hm[1];
+      }
+      if (!hex) continue;
+      const decoded = decodeCfEmailHex(hex);
+      if (!decoded) continue;
+      const safeEmail = decoded.trim();
+      if (el.tagName === "A") {
+        el.textContent = safeEmail;
+        el.classList.remove("__cf_email__");
+        el.classList.add("nsc-decoded-email");
+        el.removeAttribute("data-cfemail");
+        el.setAttribute("href", `mailto:${safeEmail}`);
+        el.removeAttribute("target");
+        el.title = `邮箱：${safeEmail}`;
+      } else {
+        const txt = document.createTextNode(safeEmail);
+        el.replaceWith(txt);
+      }
+    }
+  }
+
   function stripThirdPartyArtifacts(rootEl) {
     if (!rootEl) return;
+    decodeCfEmailsInRoot(rootEl);
     rootEl.querySelectorAll(
       '[id^="hanabi-"], [class*="hanabi-"], [id^="ns-pro-"], [class*="ns-pro-"], read-frog, immersive-translate-root, [class*="immersive-translate"], [data-immersive-translate-walked], [data-wxt-shadow-root], plasmo-csui, [id^="crx-"], .nsc-hover-bar, .nsc-copy-code-btn'
     ).forEach((n) => n.remove());

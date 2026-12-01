@@ -1381,6 +1381,9 @@
         return `${ticks}${pad}${codeTxt}${pad}${ticks}`;
       }
       if (tag === "a") {
+        if (node.classList && node.classList.contains("nsc-decoded-email")) {
+          return (node.textContent || "").trim();
+        }
         let href = (node.getAttribute("href") || "").trim();
         if (typeof parseJumpTargetUrl === "function") {
           const jumpInfo = parseJumpTargetUrl(href);

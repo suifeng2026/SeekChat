@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.25.1
+// @version      7.25.2
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -420,7 +420,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.25.1",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.25.2",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2373,8 +2373,56 @@
     return items;
   }
 
+  function decodeCfEmailHex(hexStr) {
+    const s = String(hexStr || "").trim().replace(/[^0-9a-fA-F]/g, "");
+    if (s.length < 4 || s.length % 2 !== 0) return "";
+    try {
+      const key = parseInt(s.slice(0, 2), 16);
+      if (Number.isNaN(key)) return "";
+      const bytes = [];
+      for (let i = 2; i < s.length; i += 2) {
+        const b = parseInt(s.slice(i, i + 2), 16);
+        if (Number.isNaN(b)) return "";
+        bytes.push(b ^ key);
+      }
+      return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function decodeCfEmailsInRoot(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    const nodes = rootEl.querySelectorAll('[data-cfemail], .__cf_email__, a[href*="/cdn-cgi/l/email-protection"]');
+    for (const el of Array.from(nodes)) {
+      let hex = el.getAttribute("data-cfemail") || "";
+      if (!hex) {
+        const href = el.getAttribute("href") || "";
+        const hm = href.match(/\/cdn-cgi\/l\/email-protection#([0-9a-fA-F]+)/i);
+        if (hm) hex = hm[1];
+      }
+      if (!hex) continue;
+      const decoded = decodeCfEmailHex(hex);
+      if (!decoded) continue;
+      const safeEmail = decoded.trim();
+      if (el.tagName === "A") {
+        el.textContent = safeEmail;
+        el.classList.remove("__cf_email__");
+        el.classList.add("nsc-decoded-email");
+        el.removeAttribute("data-cfemail");
+        el.setAttribute("href", `mailto:${safeEmail}`);
+        el.removeAttribute("target");
+        el.title = `邮箱：${safeEmail}`;
+      } else {
+        const txt = document.createTextNode(safeEmail);
+        el.replaceWith(txt);
+      }
+    }
+  }
+
   function stripThirdPartyArtifacts(rootEl) {
     if (!rootEl) return;
+    decodeCfEmailsInRoot(rootEl);
     rootEl.querySelectorAll(
       '[id^="hanabi-"], [class*="hanabi-"], [id^="ns-pro-"], [class*="ns-pro-"], read-frog, immersive-translate-root, [class*="immersive-translate"], [data-immersive-translate-walked], [data-wxt-shadow-root], plasmo-csui, [id^="crx-"], .nsc-hover-bar, .nsc-copy-code-btn'
     ).forEach((n) => n.remove());
@@ -3752,8 +3800,8 @@
       }
 
       /* 帖子/评论正文超链接绿色高亮（排除楼层引用、卡片与图片链接） */
-      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link),
-      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link) {
+      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
         color: #059669;
         background: rgba(16, 185, 129, 0.10);
         padding: 0 4px;
@@ -3764,21 +3812,31 @@
         font-weight: 500;
         transition: background 0.12s ease, color 0.12s ease;
       }
-      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):hover,
-      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):hover {
+      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
         color: #047857;
         background: rgba(16, 185, 129, 0.18);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link),
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link) {
+      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
         color: #34d399;
         background: rgba(52, 211, 153, 0.14);
         text-decoration-color: rgba(52, 211, 153, 0.45);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):hover,
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):hover {
+      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
         color: #6ee7b7;
         background: rgba(52, 211, 153, 0.24);
+      }
+      .nsc-bubble a.nsc-decoded-email,
+      .nsc-thread-content a.nsc-decoded-email {
+        color: var(--nsc-accent);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      .nsc-bubble a.nsc-decoded-email:hover,
+      .nsc-thread-content a.nsc-decoded-email:hover {
+        text-decoration: underline;
       }
       body.nsc-app-active .nsc-msg.is-self .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link),
       body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link) {
@@ -11085,6 +11143,12 @@
     }
   }
 
+  function enhanceCfEmails(containerEl) {
+    if (!containerEl) return;
+    if (typeof decodeCfEmailsInRoot === "function") decodeCfEmailsInRoot(containerEl);
+  }
+
+  registerBubbleEnhancer({ id: "cf-email", priority: 5, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
   registerBubbleEnhancer({ id: "magic-tabs", priority: 30, run: enhanceMagicTabs });
   registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, run: enhanceAnsiBlocks });
@@ -14921,6 +14985,9 @@
         return `${ticks}${pad}${codeTxt}${pad}${ticks}`;
       }
       if (tag === "a") {
+        if (node.classList && node.classList.contains("nsc-decoded-email")) {
+          return (node.textContent || "").trim();
+        }
         let href = (node.getAttribute("href") || "").trim();
         if (typeof parseJumpTargetUrl === "function") {
           const jumpInfo = parseJumpTargetUrl(href);
@@ -26486,6 +26553,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
     }
 
     const ENHANCER_META = {
+      "cf-email": { name: "Cloudflare 邮箱还原", desc: "自动解码并还原动态加载楼层中被 Cloudflare 混淆隐藏的邮箱地址" },
       nsapp: { name: "协议卡片解析", desc: "将星辰打赏与投票链接转为工作台内交互卡片" },
       "floor-ref": { name: "楼层直达引用", desc: "将正文里的 #楼层 与 12# 转为可点击定位链接" },
       "magic-tabs": { name: "测评标签页", desc: "保留并激活测评帖的多标签页切换排版" },

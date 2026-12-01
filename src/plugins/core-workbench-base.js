@@ -1407,6 +1407,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
     }
 
     const ENHANCER_META = {
+      "cf-email": { name: "Cloudflare 邮箱还原", desc: "自动解码并还原动态加载楼层中被 Cloudflare 混淆隐藏的邮箱地址" },
       nsapp: { name: "协议卡片解析", desc: "将星辰打赏与投票链接转为工作台内交互卡片" },
       "floor-ref": { name: "楼层直达引用", desc: "将正文里的 #楼层 与 12# 转为可点击定位链接" },
       "magic-tabs": { name: "测评标签页", desc: "保留并激活测评帖的多标签页切换排版" },

@@ -4003,6 +4003,12 @@
     }
   }
 
+  function enhanceCfEmails(containerEl) {
+    if (!containerEl) return;
+    if (typeof decodeCfEmailsInRoot === "function") decodeCfEmailsInRoot(containerEl);
+  }
+
+  registerBubbleEnhancer({ id: "cf-email", priority: 5, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
   registerBubbleEnhancer({ id: "magic-tabs", priority: 30, run: enhanceMagicTabs });
   registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, run: enhanceAnsiBlocks });
