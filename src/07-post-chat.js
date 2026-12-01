@@ -220,19 +220,15 @@
       rail.innerHTML = `
         <div class="nsc-page-rail-loupe" id="nsc-page-rail-loupe">
           <span class="nsc-page-rail-loupe-num"></span>
-          <span class="nsc-page-rail-loupe-sub"></span>
         </div>
       `;
       const loupe = rail.querySelector("#nsc-page-rail-loupe");
       const loupeNum = loupe.querySelector(".nsc-page-rail-loupe-num");
-      const loupeSub = loupe.querySelector(".nsc-page-rail-loupe-sub");
 
       const showLoupe = (pageNum, clientY = null) => {
         const curRoom = state.currentRoom;
         if (!curRoom || curRoom.pid !== room.pid) return;
-        const loaded = state.loadedPages.has(pageNum);
         loupeNum.textContent = `${pageNum} / ${totalPages}`;
-        loupeSub.textContent = loaded ? "已加载" : "跳转";
         if (clientY !== null) {
           const rRect = rail.getBoundingClientRect();
           const relY = Math.max(10, Math.min(rRect.height - 10, clientY - rRect.top));
@@ -250,8 +246,8 @@
         btn.className = "nsc-rail-item";
         btn.dataset.page = String(pNum);
         btn.textContent = String(pNum);
-        btn.title = `第 ${pNum} 页`;
-        btn.addEventListener("mouseenter", (e) => {
+        btn.setAttribute("aria-label", `第 ${pNum} 页`);
+        btn.addEventListener("mouseenter", () => {
           if (rail.classList.contains("is-scrubbing")) return;
           const bRect = btn.getBoundingClientRect();
           showLoupe(pNum, bRect.top + bRect.height / 2);
@@ -275,6 +271,7 @@
       let startY = 0;
       let moved = false;
       let scrubPage = curPage;
+      let capturedPid = null;
 
       const calcPageFromY = (clientY) => {
         const rRect = rail.getBoundingClientRect();
@@ -289,14 +286,18 @@
         scrubbing = true;
         moved = false;
         startY = e.clientY;
+        capturedPid = null;
         scrubPage = calcPageFromY(e.clientY);
-        try { rail.setPointerCapture(e.pointerId); } catch (_) {}
       };
       rail.onpointermove = (e) => {
         if (!scrubbing) return;
-        if (Math.abs(e.clientY - startY) > 4) {
+        if (!moved && Math.abs(e.clientY - startY) > 4) {
           moved = true;
           rail.classList.add("is-scrubbing");
+          try {
+            rail.setPointerCapture(e.pointerId);
+            capturedPid = e.pointerId;
+          } catch (_) {}
         }
         if (moved) {
           scrubPage = calcPageFromY(e.clientY);
@@ -307,6 +308,14 @@
         if (!scrubbing) return;
         scrubbing = false;
         rail.classList.remove("is-scrubbing");
+        if (capturedPid !== null) {
+          try {
+            if (rail.hasPointerCapture && rail.hasPointerCapture(capturedPid)) {
+              rail.releasePointerCapture(capturedPid);
+            }
+          } catch (_) {}
+          capturedPid = null;
+        }
         hideLoupe();
         if (moved) {
           rail.dataset.justScrubbed = "1";
@@ -386,7 +395,7 @@
       }
       const escP = CSS.escape(String(pageNum));
       const div = msgsEl.querySelector(`.nsc-page-divider[data-page="${escP}"]`);
-      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"]`);
+      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"], .nsc-thread-item[data-page="${escP}"]`);
       const anchor = div || firstMsg;
       if (anchor) {
         anchor.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2651,6 +2660,7 @@
           (chIsSelf && chIsRight ? " is-self-thread" : "");
         ti.id = `nsc-floor-${ch.floorId}`;
         ti.dataset.floor = ch.floorId;
+        ti.dataset.page = String(ch.pageNum || obj.pageNum || 1);
         if (ch.commentId) ti.dataset.commentId = String(ch.commentId);
         ti.dataset.author = ch.author;
         ti.dataset.uid = ch.uid || "";
