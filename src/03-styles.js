@@ -3188,30 +3188,39 @@
       }
       body[data-nsc-kpi-icon="0"] .nsc-hub-kpi-chip-top svg { display: none; }
       body[data-nsc-kpi-topbar="0"] .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip {
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         border: none; border-right: 1px solid var(--nsc-border);
         border-radius: 0; background: transparent; box-shadow: none; padding: 6px 8px;
       }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:last-child { border-right: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:hover {
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip::before,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before { display: none; }
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:last-child,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:last-child { border-right: none; }
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:hover,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
         transform: none; box-shadow: none; background: var(--nsc-hover);
       }
-      body[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip {
+      body[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         background: rgba(255, 255, 255, 0.52);
         backdrop-filter: blur(10px);
         border-color: rgba(255, 255, 255, 0.45);
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip {
+      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
+      body.dark-layout[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         background: rgba(255, 255, 255, 0.06);
         border-color: rgba(255, 255, 255, 0.12);
       }
       body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
-      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip,
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row,
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
         background: rgba(250, 244, 232, 0.62);
         border-color: rgba(184, 98, 28, 0.18);
       }
-      body[data-nsc-kpi-style="neon"] .nsc-hub-kpi-chip {
+      body[data-nsc-kpi-style="neon"] .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         border: 1px solid rgba(0, 122, 255, 0.42);
         background: linear-gradient(180deg, rgba(0, 122, 255, 0.08), transparent);
         box-shadow: 0 2px 14px rgba(0, 122, 255, 0.12);
@@ -3404,18 +3413,18 @@
         border: 1px solid var(--nsc-border); background: var(--nsc-accent-soft); color: var(--nsc-accent);
         font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
       }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
         background: transparent; border-top: none; border-right: none; border-radius: 0;
         border-bottom: 1px dashed var(--nsc-border); box-shadow: none;
       }
-      body[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+      body[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
         background: rgba(255, 255, 255, 0.54); backdrop-filter: blur(10px);
         border-color: rgba(255, 255, 255, 0.48);
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+      body.dark-layout[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
         background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.13);
       }
-      body[data-nsc-kpi-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
         border-color: rgba(0, 122, 255, 0.36);
         background: linear-gradient(180deg, rgba(0, 122, 255, 0.06), transparent);
         box-shadow: 0 2px 10px rgba(0, 122, 255, 0.10);

@@ -2366,6 +2366,8 @@
     root.style.setProperty("--nsc-kpi-text-align", lc.align === "left" ? "left" : "center");
     if (body) {
       body.dataset.nscKpiStyle = ui.levelStyle || "card";
+      body.dataset.nscFeedStyle = ui.feedStyle || "minimal";
+      body.dataset.nscFeedLayout = ui.feedLayout || "grid";
       body.dataset.nscKpiIcon = lc.showIcon === false ? "0" : "1";
       body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
       body.dataset.nscKpiBar = lc.barStyle || "solid";

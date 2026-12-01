@@ -4130,13 +4130,15 @@
         return;
       }
 
-      const curCreditStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
-      const curCreditLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
-        ? state.uiPresets.boardLayout
-        : "center";
+      const curCreditStyle = ["minimal", "card", "glass", "neon"].includes(state.uiPresets && state.uiPresets.feedStyle)
+        ? state.uiPresets.feedStyle
+        : "minimal";
+      const curCreditLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.feedLayout)
+        ? state.uiPresets.feedLayout
+        : "grid";
       const styleOpts = [
-        { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
+        { id: "card", label: "卡片" },
         { id: "glass", label: "玻璃" },
         { id: "neon", label: "霓虹" },
       ];
@@ -4157,7 +4159,7 @@
         b.textContent = p.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.levelStyle = p.id;
+          state.uiPresets.feedStyle = p.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -4173,7 +4175,7 @@
         b.textContent = l.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.boardLayout = l.id;
+          state.uiPresets.feedLayout = l.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -4212,7 +4214,7 @@
         else if (delta < 0) spend += Math.abs(delta);
       });
       const kpi = document.createElement("div");
-      kpi.className = "nsc-hub-kpi-strip";
+      kpi.className = "nsc-hub-kpi-strip is-feed-kpi";
       kpi.style.cssText = "grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px;";
       kpi.innerHTML = `
         <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.leg}<span class="nsc-hub-kpi-chip-lbl">当前余额</span></div><div class="nsc-hub-kpi-chip-val">${escHtml(latestBal)}</div></div>
@@ -4368,17 +4370,19 @@
         return;
       }
 
-      const curSdStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
-      const curSdLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
-        ? state.uiPresets.boardLayout
-        : "center";
+      const curSdStyle = ["minimal", "card", "glass", "neon"].includes(state.uiPresets && state.uiPresets.feedStyle)
+        ? state.uiPresets.feedStyle
+        : "minimal";
+      const curSdLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.feedLayout)
+        ? state.uiPresets.feedLayout
+        : "grid";
       const sdRightOps = document.createElement("div");
       sdRightOps.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
       const sdStyleSeg = document.createElement("div");
       sdStyleSeg.className = "nsc-ns-switch";
       [
-        { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
+        { id: "card", label: "卡片" },
         { id: "glass", label: "玻璃" },
         { id: "neon", label: "霓虹" },
       ].forEach((p) => {
@@ -4388,7 +4392,7 @@
         b.textContent = p.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.levelStyle = p.id;
+          state.uiPresets.feedStyle = p.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -4408,7 +4412,7 @@
         b.textContent = l.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.boardLayout = l.id;
+          state.uiPresets.feedLayout = l.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -4898,8 +4902,8 @@
       const curLvStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
       const curBarMode = (state.uiPresets && state.uiPresets.levelCustom && state.uiPresets.levelCustom.barStyle) || "solid";
       const lvPresets = [
-        { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
+        { id: "card", label: "卡片" },
         { id: "glass", label: "玻璃" },
         { id: "neon", label: "霓虹" },
       ];

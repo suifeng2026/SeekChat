@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.2
+// @version      7.29.3
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -368,6 +368,8 @@
     uiPresets: loadJson(LS.UI_PRESETS, {
       levelStyle: "card",
       levelCustom: { radius: 10, align: "center", showIcon: true, topBar: true, barStyle: "solid" },
+      feedStyle: "minimal",
+      feedLayout: "grid",
       boardLayout: "center",
       sysNoticeTitleColor: "text",
       sysNoticeTitleCustomColor: "#007aff",
@@ -461,7 +463,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.2",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.3",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2853,6 +2855,8 @@
     root.style.setProperty("--nsc-kpi-text-align", lc.align === "left" ? "left" : "center");
     if (body) {
       body.dataset.nscKpiStyle = ui.levelStyle || "card";
+      body.dataset.nscFeedStyle = ui.feedStyle || "minimal";
+      body.dataset.nscFeedLayout = ui.feedLayout || "grid";
       body.dataset.nscKpiIcon = lc.showIcon === false ? "0" : "1";
       body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
       body.dataset.nscKpiBar = lc.barStyle || "solid";
@@ -6988,30 +6992,39 @@
       }
       body[data-nsc-kpi-icon="0"] .nsc-hub-kpi-chip-top svg { display: none; }
       body[data-nsc-kpi-topbar="0"] .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip {
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         border: none; border-right: 1px solid var(--nsc-border);
         border-radius: 0; background: transparent; box-shadow: none; padding: 6px 8px;
       }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:last-child { border-right: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:hover {
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip::before,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before { display: none; }
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:last-child,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:last-child { border-right: none; }
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:hover,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
         transform: none; box-shadow: none; background: var(--nsc-hover);
       }
-      body[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip {
+      body[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         background: rgba(255, 255, 255, 0.52);
         backdrop-filter: blur(10px);
         border-color: rgba(255, 255, 255, 0.45);
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip {
+      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
+      body.dark-layout[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         background: rgba(255, 255, 255, 0.06);
         border-color: rgba(255, 255, 255, 0.12);
       }
       body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
-      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip,
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row,
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
         background: rgba(250, 244, 232, 0.62);
         border-color: rgba(184, 98, 28, 0.18);
       }
-      body[data-nsc-kpi-style="neon"] .nsc-hub-kpi-chip {
+      body[data-nsc-kpi-style="neon"] .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         border: 1px solid rgba(0, 122, 255, 0.42);
         background: linear-gradient(180deg, rgba(0, 122, 255, 0.08), transparent);
         box-shadow: 0 2px 14px rgba(0, 122, 255, 0.12);
@@ -7204,18 +7217,18 @@
         border: 1px solid var(--nsc-border); background: var(--nsc-accent-soft); color: var(--nsc-accent);
         font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
       }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
         background: transparent; border-top: none; border-right: none; border-radius: 0;
         border-bottom: 1px dashed var(--nsc-border); box-shadow: none;
       }
-      body[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+      body[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
         background: rgba(255, 255, 255, 0.54); backdrop-filter: blur(10px);
         border-color: rgba(255, 255, 255, 0.48);
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+      body.dark-layout[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
         background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.13);
       }
-      body[data-nsc-kpi-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
         border-color: rgba(0, 122, 255, 0.36);
         background: linear-gradient(180deg, rgba(0, 122, 255, 0.06), transparent);
         box-shadow: 0 2px 10px rgba(0, 122, 255, 0.10);
@@ -22758,13 +22771,15 @@
         return;
       }
 
-      const curCreditStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
-      const curCreditLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
-        ? state.uiPresets.boardLayout
-        : "center";
+      const curCreditStyle = ["minimal", "card", "glass", "neon"].includes(state.uiPresets && state.uiPresets.feedStyle)
+        ? state.uiPresets.feedStyle
+        : "minimal";
+      const curCreditLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.feedLayout)
+        ? state.uiPresets.feedLayout
+        : "grid";
       const styleOpts = [
-        { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
+        { id: "card", label: "卡片" },
         { id: "glass", label: "玻璃" },
         { id: "neon", label: "霓虹" },
       ];
@@ -22785,7 +22800,7 @@
         b.textContent = p.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.levelStyle = p.id;
+          state.uiPresets.feedStyle = p.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -22801,7 +22816,7 @@
         b.textContent = l.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.boardLayout = l.id;
+          state.uiPresets.feedLayout = l.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -22840,7 +22855,7 @@
         else if (delta < 0) spend += Math.abs(delta);
       });
       const kpi = document.createElement("div");
-      kpi.className = "nsc-hub-kpi-strip";
+      kpi.className = "nsc-hub-kpi-strip is-feed-kpi";
       kpi.style.cssText = "grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px;";
       kpi.innerHTML = `
         <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.leg}<span class="nsc-hub-kpi-chip-lbl">当前余额</span></div><div class="nsc-hub-kpi-chip-val">${escHtml(latestBal)}</div></div>
@@ -22996,17 +23011,19 @@
         return;
       }
 
-      const curSdStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
-      const curSdLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
-        ? state.uiPresets.boardLayout
-        : "center";
+      const curSdStyle = ["minimal", "card", "glass", "neon"].includes(state.uiPresets && state.uiPresets.feedStyle)
+        ? state.uiPresets.feedStyle
+        : "minimal";
+      const curSdLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.feedLayout)
+        ? state.uiPresets.feedLayout
+        : "grid";
       const sdRightOps = document.createElement("div");
       sdRightOps.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
       const sdStyleSeg = document.createElement("div");
       sdStyleSeg.className = "nsc-ns-switch";
       [
-        { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
+        { id: "card", label: "卡片" },
         { id: "glass", label: "玻璃" },
         { id: "neon", label: "霓虹" },
       ].forEach((p) => {
@@ -23016,7 +23033,7 @@
         b.textContent = p.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.levelStyle = p.id;
+          state.uiPresets.feedStyle = p.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -23036,7 +23053,7 @@
         b.textContent = l.label;
         b.addEventListener("click", () => {
           if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
-          state.uiPresets.boardLayout = l.id;
+          state.uiPresets.feedLayout = l.id;
           saveJson(LS.UI_PRESETS, state.uiPresets);
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           renderUserHub();
@@ -23526,8 +23543,8 @@
       const curLvStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
       const curBarMode = (state.uiPresets && state.uiPresets.levelCustom && state.uiPresets.levelCustom.barStyle) || "solid";
       const lvPresets = [
-        { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
+        { id: "card", label: "卡片" },
         { id: "glass", label: "玻璃" },
         { id: "neon", label: "霓虹" },
       ];
@@ -29059,6 +29076,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
       const ui = state.uiPresets;
       if (!["card", "minimal", "glass", "neon"].includes(ui.levelStyle)) ui.levelStyle = "card";
+      if (!["minimal", "card", "glass", "neon"].includes(ui.feedStyle)) ui.feedStyle = "minimal";
+      if (!["center", "compact", "grid"].includes(ui.feedLayout)) ui.feedLayout = "grid";
       if (!ui.levelCustom || typeof ui.levelCustom !== "object") ui.levelCustom = {};
       const lc = ui.levelCustom;
       lc.radius = Math.min(20, Math.max(0, Number.isFinite(Number(lc.radius)) ? Number(lc.radius) : DEFAULT_LEVEL_CUSTOM.radius));
@@ -30016,8 +30035,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
           <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">等级与数据卡片风格</span>
           <div class="nsc-ns-switch" id="nsc-ui-kpi-style-seg">
-            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "card" ? "is-active" : ""}" data-kpi-style="card">卡片</button>
             <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "minimal" ? "is-active" : ""}" data-kpi-style="minimal">极简</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "card" ? "is-active" : ""}" data-kpi-style="card">卡片</button>
             <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "glass" ? "is-active" : ""}" data-kpi-style="glass">玻璃</button>
             <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "neon" ? "is-active" : ""}" data-kpi-style="neon">霓虹</button>
           </div>

@@ -267,6 +267,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
       const ui = state.uiPresets;
       if (!["card", "minimal", "glass", "neon"].includes(ui.levelStyle)) ui.levelStyle = "card";
+      if (!["minimal", "card", "glass", "neon"].includes(ui.feedStyle)) ui.feedStyle = "minimal";
+      if (!["center", "compact", "grid"].includes(ui.feedLayout)) ui.feedLayout = "grid";
       if (!ui.levelCustom || typeof ui.levelCustom !== "object") ui.levelCustom = {};
       const lc = ui.levelCustom;
       lc.radius = Math.min(20, Math.max(0, Number.isFinite(Number(lc.radius)) ? Number(lc.radius) : DEFAULT_LEVEL_CUSTOM.radius));
@@ -1224,8 +1226,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
           <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">等级与数据卡片风格</span>
           <div class="nsc-ns-switch" id="nsc-ui-kpi-style-seg">
-            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "card" ? "is-active" : ""}" data-kpi-style="card">卡片</button>
             <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "minimal" ? "is-active" : ""}" data-kpi-style="minimal">极简</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "card" ? "is-active" : ""}" data-kpi-style="card">卡片</button>
             <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "glass" ? "is-active" : ""}" data-kpi-style="glass">玻璃</button>
             <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "neon" ? "is-active" : ""}" data-kpi-style="neon">霓虹</button>
           </div>

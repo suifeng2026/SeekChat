@@ -329,6 +329,8 @@
     uiPresets: loadJson(LS.UI_PRESETS, {
       levelStyle: "card",
       levelCustom: { radius: 10, align: "center", showIcon: true, topBar: true, barStyle: "solid" },
+      feedStyle: "minimal",
+      feedLayout: "grid",
       boardLayout: "center",
       sysNoticeTitleColor: "text",
       sysNoticeTitleCustomColor: "#007aff",
@@ -422,7 +424,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.2",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.3",
       latest: "",
       installUrl: "",
       hasUpdate: false,
