@@ -1415,10 +1415,10 @@
       .nsc-mde-toolbar,
       .nsc-composer-dock .mde-toolbar,
       #nsc-np-editor-host .mde-toolbar {
-        display: flex; align-items: center !important; flex-wrap: nowrap !important; gap: 2px !important;
+        display: flex; align-items: center !important; flex-wrap: wrap !important; gap: 2px !important; row-gap: 3px !important;
         padding: 3px 6px !important; height: auto !important; min-height: 26px !important;
         background: rgba(0, 122, 255, 0.035) !important;
-        overflow-x: auto !important; scrollbar-width: none !important;
+        overflow-x: visible !important;
         border-bottom: 1px solid var(--nsc-border) !important;
       }
       .nsc-mde-toolbar.is-toolbar-hidden,

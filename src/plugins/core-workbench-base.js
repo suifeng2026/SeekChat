@@ -401,6 +401,106 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           },
         })
       );
+
+      const rulePosts = Array.isArray(state.rulePosts) ? state.rulePosts : [];
+      const ruleBox = document.createElement("div");
+      ruleBox.className = "nsc-base-section";
+      ruleBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>版规帖子收集管理（推荐阅读 / 版规标签）</span>
+          <span class="nsc-badge-read">共 ${rulePosts.length} 篇</span>
+        </div>
+        <div class="nsc-base-sub">添加常用版规帖至推荐阅读与版规标签，支持粘贴帖子 URL 或纯帖子 ID（留空标题将自动拉取帖子标题）。</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          <input type="text" id="nsc-rule-url-input" class="nsc-search-input" placeholder="粘贴版规帖子链接或 ID，如 https://www.nodeseek.com/post-12345-1" style="flex:2;min-width:220px;height:27px;" />
+          <input type="text" id="nsc-rule-title-input" class="nsc-search-input" placeholder="自定义标题（可选）" style="flex:1;min-width:140px;height:27px;" />
+          <button type="button" class="nsc-send-btn" id="nsc-rule-add-btn" style="height:27px;">添加版规</button>
+        </div>
+        <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:8px;"></div>
+        <div class="nsc-base-order-list" id="nsc-rule-list"></div>
+      `;
+
+      const urlInput = ruleBox.querySelector("#nsc-rule-url-input");
+      const titleInput = ruleBox.querySelector("#nsc-rule-title-input");
+      const addBtn = ruleBox.querySelector("#nsc-rule-add-btn");
+      const errEl = ruleBox.querySelector("#nsc-rule-err");
+      const ruleListEl = ruleBox.querySelector("#nsc-rule-list");
+
+      const submitRulePost = async () => {
+        const raw = urlInput.value.trim();
+        const customTitle = titleInput.value.trim();
+        errEl.style.display = "none";
+        errEl.textContent = "";
+        if (!raw) {
+          errEl.textContent = "请输入有效的帖子链接或帖子 ID";
+          errEl.style.display = "block";
+          return;
+        }
+        if (typeof addRulePostByInput !== "function") {
+          errEl.textContent = "版规添加接口尚未就绪";
+          errEl.style.display = "block";
+          return;
+        }
+        addBtn.disabled = true;
+        addBtn.textContent = "添加中...";
+        urlInput.disabled = true;
+        titleInput.disabled = true;
+        try {
+          await addRulePostByInput(raw, customTitle);
+          renderBaseModalIfOpen();
+        } catch (err) {
+          addBtn.disabled = false;
+          addBtn.textContent = "添加版规";
+          urlInput.disabled = false;
+          titleInput.disabled = false;
+          errEl.textContent = (err && err.message) ? err.message : "添加失败，请检查链接或 ID";
+          errEl.style.display = "block";
+        }
+      };
+
+      addBtn.addEventListener("click", submitRulePost);
+      [urlInput, titleInput].forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submitRulePost();
+          }
+        });
+      });
+
+      if (rulePosts.length === 0) {
+        ruleListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);">暂无收集的版规帖子，可在上方输入链接或 ID 添加。</div>`;
+      } else {
+        rulePosts.forEach((item) => {
+          const pid = String((item && item.postId) || "").trim();
+          const title = String((item && item.title) || `版规帖 #${pid}`).trim();
+          const category = String((item && item.category) || "").trim();
+          const row = document.createElement("div");
+          row.className = "nsc-base-order-row";
+          row.innerHTML = `
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(title)}">${escHtml(title)}</span>
+              <span class="nsc-badge-read">#${escHtml(pid)}</span>
+              ${category ? `<span class="nsc-badge-read">${escHtml(category)}</span>` : ""}
+            </div>
+            <div class="nsc-base-order-ops">
+              <button type="button" class="nsc-mini-btn nsc-rule-open-btn">打开</button>
+              <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:#ff3b30;">移除</button>
+            </div>
+          `;
+          row.querySelector(".nsc-rule-open-btn").addEventListener("click", () => {
+            const bd = document.getElementById("nsc-base-backdrop");
+            if (bd) bd.classList.remove("is-open");
+            if (typeof openPostInChat === "function") openPostInChat(item);
+          });
+          row.querySelector(".nsc-rule-del-btn").addEventListener("click", () => {
+            if (typeof toggleRulePost === "function") toggleRulePost(item);
+            renderBaseModalIfOpen();
+          });
+          ruleListEl.appendChild(row);
+        });
+      }
+      body.appendChild(ruleBox);
     }
 
     function renderChatAndComposerSection(body) {

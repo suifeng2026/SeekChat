@@ -766,6 +766,82 @@
     return { status: "read", delta: 0 };
   }
 
+  function isRulePost(postId) {
+    const pid = String(postId || "").trim();
+    if (!pid) return false;
+    return Array.isArray(state.rulePosts) && state.rulePosts.some((r) => String(r.postId) === pid);
+  }
+
+  function toggleRulePost(meta) {
+    const pid = String((meta && meta.postId) || "").trim();
+    if (!pid) return false;
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const idx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
+    let added = false;
+    if (idx >= 0) {
+      state.rulePosts.splice(idx, 1);
+    } else {
+      added = true;
+      state.rulePosts.unshift({
+        postId: pid,
+        url: meta.url || `/post-${pid}-1`,
+        title: String(meta.title || `版规帖 #${pid}`).trim(),
+        author: String(meta.author || "").trim(),
+        avatar: String(meta.avatar || "").trim(),
+        category: String(meta.category || "").trim(),
+        replies: Number(meta.replies) || 0,
+        addedAt: Date.now(),
+      });
+    }
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    if (typeof renderTopicList === "function") renderTopicList();
+    return added;
+  }
+
+  async function addRulePostByInput(rawInput, customTitle = "") {
+    const raw = String(rawInput || "").trim();
+    const m = raw.match(/(?:post-|^#?)(\d+)/i);
+    if (!m) throw new Error("请输入有效的帖子链接或帖子 ID（如 /post-12345-1）");
+    const pid = m[1];
+    let title = String(customTitle || "").trim();
+    let author = "";
+    let avatar = "";
+    let category = "";
+    if (!title) {
+      try {
+        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
+        if (resp.ok) {
+          const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+          const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
+          title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
+          const opAuthorEl = doc.querySelector(".nsk-post .content-item .author-name");
+          if (opAuthorEl) author = opAuthorEl.textContent.trim();
+          const opAvEl = doc.querySelector(".nsk-post .content-item .avatar-wrapper img");
+          if (opAvEl) avatar = opAvEl.getAttribute("src") || "";
+          const catEl = doc.querySelector(".nsk-post a[href*='/categories/']");
+          if (catEl) category = catEl.textContent.trim();
+        }
+      } catch (_) {}
+    }
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const existingIdx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
+    const entry = {
+      postId: pid,
+      url: `/post-${pid}-1`,
+      title: title || `版规帖 #${pid}`,
+      author,
+      avatar,
+      category,
+      replies: 0,
+      addedAt: Date.now(),
+    };
+    if (existingIdx >= 0) state.rulePosts[existingIdx] = { ...state.rulePosts[existingIdx], ...entry };
+    else state.rulePosts.unshift(entry);
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    if (typeof renderTopicList === "function") renderTopicList();
+    return entry;
+  }
+
   function syncUserCardNotifyBadge() {
     const total =
       (Number(state.unreadCounts.atMe) || 0) +

@@ -3347,9 +3347,13 @@
       const ops = document.createElement("div");
       ops.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
       if (state.hubNotifSub === "sys-notice") {
-        const curFilter = ["all", "post", "upvote", "reward"].includes(state.sysNoticeFilter)
-          ? state.sysNoticeFilter
-          : "all";
+        const rawFilter = state.sysNoticeFilter;
+        const normFilter = rawFilter === "upvote" || rawFilter === "reward" ? "feed" : rawFilter;
+        const curFilter = ["all", "post", "feed"].includes(normFilter) ? normFilter : "all";
+        if (rawFilter !== curFilter) {
+          state.sysNoticeFilter = curFilter;
+          localStorage.setItem(LS.SYS_NOTICE_FILTER, curFilter);
+        }
         const filterSeg = document.createElement("div");
         filterSeg.className = "nsc-ns-switch";
         filterSeg.setAttribute("role", "group");
@@ -3357,8 +3361,7 @@
         [
           { id: "all", label: "综合" },
           { id: "post", label: "新帖" },
-          { id: "upvote", label: "点赞" },
-          { id: "reward", label: "鸡腿" },
+          { id: "feed", label: "投喂" },
         ].forEach((opt) => {
           const b = document.createElement("button");
           b.type = "button";
@@ -3406,29 +3409,25 @@
       subbar.appendChild(ops);
 
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-        const st = state.notifData[state.hubNotifSub];
+        const notifKind = state.hubNotifSub;
+        const st = state.notifData[notifKind];
         if (st.loading && st.items.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">正在加载通知...</div>`;
           return;
         }
+        const srvUnread = Number(state.unreadCounts[notifKind === "at-me" ? "atMe" : "reply"]) || 0;
+        const visUnread = st.items.filter((x) => !x.viewed).length;
+        if (st.loaded && !st.loading && srvUnread > 0 && visUnread === 0) {
+          state._notifAutoClearTs = state._notifAutoClearTs || {};
+          const now = Date.now();
+          if (now - (state._notifAutoClearTs[notifKind] || 0) >= 15000) {
+            state._notifAutoClearTs[notifKind] = now;
+            setTimeout(() => markNotificationViewed(notifKind, 0, true), 0);
+          }
+        }
         if (st.items.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">暂无通知记录</div>`;
           return;
-        }
-        const srvUnread = Number(state.unreadCounts[state.hubNotifSub === "at-me" ? "atMe" : "reply"]) || 0;
-        const visUnread = st.items.filter((x) => !x.viewed).length;
-        if (srvUnread > 0 && visUnread === 0) {
-          const hint = document.createElement("div");
-          hint.style.cssText =
-            "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:8px;border-radius:9px;background:var(--nsc-accent-soft);font-size:12px;color:var(--nsc-accent);";
-          hint.innerHTML = `<span>服务端仍有 ${srvUnread} 条较早未读（超出列表展示范围）</span>`;
-          const clrBtn = document.createElement("button");
-          clrBtn.type = "button";
-          clrBtn.className = "nsc-mini-btn";
-          clrBtn.textContent = "全部标为已读";
-          clrBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
-          hint.appendChild(clrBtn);
-          body.appendChild(hint);
         }
         const sortedNotifs = [...st.items].sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
         sortedNotifs.forEach((it) => {
@@ -3516,7 +3515,7 @@
           const actorName = it.actorName || "系统通知";
           const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
           const badgesHtml = isMergedLikeLeg
-            ? `<span class="nsc-sn-kw-comment">⭐ 点赞</span><span class="nsc-sn-kw-reward">🍗 鸡腿</span>`
+            ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
             : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
           const actorHtml = it.actorUid
             ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`

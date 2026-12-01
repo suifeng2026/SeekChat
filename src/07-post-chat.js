@@ -844,6 +844,31 @@
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
     actionsEl.appendChild(colBtn);
 
+    const isRuled = typeof isRulePost === "function" && isRulePost(room.pid);
+    const ruleBtn = document.createElement("button");
+    ruleBtn.type = "button";
+    ruleBtn.id = "nsc-rule-post-btn";
+    ruleBtn.className = "nsc-pill-btn" + (isRuled ? " is-active" : "");
+    ruleBtn.innerHTML = `${ICONS.ruling}<span>${isRuled ? "已标版规" : "版规"}</span>`;
+    ruleBtn.title = isRuled ? "取消标记为版规帖" : "标记为版规帖";
+    ruleBtn.addEventListener("click", () => {
+      if (typeof toggleRulePost !== "function") return;
+      const added = toggleRulePost({
+        postId: room.pid,
+        url: room.url || "/post-" + room.pid + "-1",
+        title: room.title,
+        author: state.opAuthor || "",
+        avatar: (room.opObj && room.opObj.avatar) || "",
+        category: room.catName || "",
+        replies: room.flatComments.length,
+      });
+      ruleBtn.classList.toggle("is-active", added);
+      const lbl = ruleBtn.querySelector("span");
+      if (lbl) lbl.textContent = added ? "已标版规" : "版规";
+      ruleBtn.title = added ? "取消标记为版规帖" : "标记为版规帖";
+    });
+    actionsEl.appendChild(ruleBtn);
+
     syncComposerMode("post");
 
     const memberMap = new Map();

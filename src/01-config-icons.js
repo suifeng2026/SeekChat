@@ -41,6 +41,7 @@
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
     RESTOCK_API_URL: "nsc_v7_restock_api_url",
     CARD_SHOPS: "nsc_v7_card_shops",
+    RULE_POSTS: "nsc_v7_rule_posts",
   };
 
   function isBrowsePath(pathname) {
@@ -240,7 +241,7 @@
     enabled: localStorage.getItem(LS.ENABLED) !== "0",
     themeMode: localStorage.getItem(LS.THEME) || "auto",
     activeChannel: "home",
-    sortMode: localStorage.getItem(LS.SORT) || "reply",
+    sortMode: localStorage.getItem(LS.SORT) === "post" ? "post" : "reply",
     hotTab: localStorage.getItem(LS.HOT_TAB) || "realtime",
     readMap: loadJson(LS.READ_MAP, {}),
     friends: loadJson(LS.FRIENDS, []),
@@ -281,7 +282,13 @@
     },
     pmList: { items: [], loading: false, loaded: false, error: null },
     sysNoticeList: { items: [], loading: false, loaded: false, error: null },
-    sysNoticeFilter: localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all",
+    sysNoticeFilter: (function () {
+      const raw = localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all";
+      return raw === "upvote" || raw === "reward" ? "feed" : raw;
+    })(),
+    notifSortUnreadFirst: true,
+    notifFilterReadOnly: false,
+    rulePosts: loadJson(LS.RULE_POSTS, []),
     autoNativeOnDoubleCollapse: localStorage.getItem(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
     rightPanelMode: localStorage.getItem(LS.RIGHT_PANEL_MODE) || "social",
     restockApiUrl: localStorage.getItem(LS.RESTOCK_API_URL) || "",
@@ -342,7 +349,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,

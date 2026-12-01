@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.23.0
+// @version      7.23.1
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -77,6 +77,7 @@
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
     RESTOCK_API_URL: "nsc_v7_restock_api_url",
     CARD_SHOPS: "nsc_v7_card_shops",
+    RULE_POSTS: "nsc_v7_rule_posts",
   };
 
   function isBrowsePath(pathname) {
@@ -276,7 +277,7 @@
     enabled: localStorage.getItem(LS.ENABLED) !== "0",
     themeMode: localStorage.getItem(LS.THEME) || "auto",
     activeChannel: "home",
-    sortMode: localStorage.getItem(LS.SORT) || "reply",
+    sortMode: localStorage.getItem(LS.SORT) === "post" ? "post" : "reply",
     hotTab: localStorage.getItem(LS.HOT_TAB) || "realtime",
     readMap: loadJson(LS.READ_MAP, {}),
     friends: loadJson(LS.FRIENDS, []),
@@ -317,7 +318,13 @@
     },
     pmList: { items: [], loading: false, loaded: false, error: null },
     sysNoticeList: { items: [], loading: false, loaded: false, error: null },
-    sysNoticeFilter: localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all",
+    sysNoticeFilter: (function () {
+      const raw = localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all";
+      return raw === "upvote" || raw === "reward" ? "feed" : raw;
+    })(),
+    notifSortUnreadFirst: true,
+    notifFilterReadOnly: false,
+    rulePosts: loadJson(LS.RULE_POSTS, []),
     autoNativeOnDoubleCollapse: localStorage.getItem(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
     rightPanelMode: localStorage.getItem(LS.RIGHT_PANEL_MODE) || "social",
     restockApiUrl: localStorage.getItem(LS.RESTOCK_API_URL) || "",
@@ -378,7 +385,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1168,6 +1175,82 @@
     const delta = (Number(repliesCount) || 0) - (Number(rec.replies) || 0);
     if (delta > 0) return { status: "updated", delta };
     return { status: "read", delta: 0 };
+  }
+
+  function isRulePost(postId) {
+    const pid = String(postId || "").trim();
+    if (!pid) return false;
+    return Array.isArray(state.rulePosts) && state.rulePosts.some((r) => String(r.postId) === pid);
+  }
+
+  function toggleRulePost(meta) {
+    const pid = String((meta && meta.postId) || "").trim();
+    if (!pid) return false;
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const idx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
+    let added = false;
+    if (idx >= 0) {
+      state.rulePosts.splice(idx, 1);
+    } else {
+      added = true;
+      state.rulePosts.unshift({
+        postId: pid,
+        url: meta.url || `/post-${pid}-1`,
+        title: String(meta.title || `版规帖 #${pid}`).trim(),
+        author: String(meta.author || "").trim(),
+        avatar: String(meta.avatar || "").trim(),
+        category: String(meta.category || "").trim(),
+        replies: Number(meta.replies) || 0,
+        addedAt: Date.now(),
+      });
+    }
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    if (typeof renderTopicList === "function") renderTopicList();
+    return added;
+  }
+
+  async function addRulePostByInput(rawInput, customTitle = "") {
+    const raw = String(rawInput || "").trim();
+    const m = raw.match(/(?:post-|^#?)(\d+)/i);
+    if (!m) throw new Error("请输入有效的帖子链接或帖子 ID（如 /post-12345-1）");
+    const pid = m[1];
+    let title = String(customTitle || "").trim();
+    let author = "";
+    let avatar = "";
+    let category = "";
+    if (!title) {
+      try {
+        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
+        if (resp.ok) {
+          const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+          const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
+          title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
+          const opAuthorEl = doc.querySelector(".nsk-post .content-item .author-name");
+          if (opAuthorEl) author = opAuthorEl.textContent.trim();
+          const opAvEl = doc.querySelector(".nsk-post .content-item .avatar-wrapper img");
+          if (opAvEl) avatar = opAvEl.getAttribute("src") || "";
+          const catEl = doc.querySelector(".nsk-post a[href*='/categories/']");
+          if (catEl) category = catEl.textContent.trim();
+        }
+      } catch (_) {}
+    }
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const existingIdx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
+    const entry = {
+      postId: pid,
+      url: `/post-${pid}-1`,
+      title: title || `版规帖 #${pid}`,
+      author,
+      avatar,
+      category,
+      replies: 0,
+      addedAt: Date.now(),
+    };
+    if (existingIdx >= 0) state.rulePosts[existingIdx] = { ...state.rulePosts[existingIdx], ...entry };
+    else state.rulePosts.unshift(entry);
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    if (typeof renderTopicList === "function") renderTopicList();
+    return entry;
   }
 
   function syncUserCardNotifyBadge() {
@@ -3914,10 +3997,10 @@
       .nsc-mde-toolbar,
       .nsc-composer-dock .mde-toolbar,
       #nsc-np-editor-host .mde-toolbar {
-        display: flex; align-items: center !important; flex-wrap: nowrap !important; gap: 2px !important;
+        display: flex; align-items: center !important; flex-wrap: wrap !important; gap: 2px !important; row-gap: 3px !important;
         padding: 3px 6px !important; height: auto !important; min-height: 26px !important;
         background: rgba(0, 122, 255, 0.035) !important;
-        overflow-x: auto !important; scrollbar-width: none !important;
+        overflow-x: visible !important;
         border-bottom: 1px solid var(--nsc-border) !important;
       }
       .nsc-mde-toolbar.is-toolbar-hidden,
@@ -6407,7 +6490,7 @@
     },
     {
       id: "terminal",
-      title: "终端代码块 (```bash)",
+      title: "终端代码块 (bash)",
       icon: () => ICONS.terminal,
       tpl: "```bash\n@@CURSOR@@\n```",
     },
@@ -6532,8 +6615,8 @@
         <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="---" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${extraBtns}
         ${expBtnId ? `<button type="button" class="nsc-mde-btn" id="${expBtnId}" title="插入贴图表情">${ICONS.smile}</button>` : ""}
@@ -6746,6 +6829,37 @@
   function ensureHeaderSwitch() {
     const head = document.getElementById("nsk-head");
     if (!head) return;
+
+    if (head.dataset.nscCatBound !== "1") {
+      head.dataset.nscCatBound = "1";
+      head.addEventListener("click", (e) => {
+        if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const target = e.target;
+        if (!target || typeof target.closest !== "function") return;
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        if (target.closest(excludedSel)) return;
+        const a = target.closest("a[href]");
+        if (!a || !head.contains(a) || a.closest(excludedSel)) return;
+        let url;
+        try {
+          url = new URL(a.href, location.origin);
+        } catch (_) {
+          return;
+        }
+        if (url.origin !== location.origin) return;
+        const ch = CHANNELS.find(
+          (c) => !c.path.startsWith("__") && (c.path === url.pathname || (c.path === "/" && /^\/page-\d+/.test(url.pathname)))
+        );
+        if (!ch) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          history.pushState(null, "", url.pathname);
+        } catch (_) {}
+        if (typeof switchChannel === "function") switchChannel(ch.id, false);
+      }, true);
+    }
 
     const existingBtn = document.getElementById("nsc-mode-switch-btn");
     if (existingBtn) {
@@ -8332,8 +8446,8 @@
         <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="---" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${EDITOR_EXTRA_SNIPPETS.map((it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`).join("")}
         <span class="nsc-mde-sep"></span>
@@ -8766,7 +8880,7 @@
       applyComposerPrefsToDom();
     }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
-    if (mdeToolbar && !mdeToolbar.querySelector(".nsc-mde-extra-sep")) {
+    if (mdeToolbar) {
       if (!mdeToolbar.dataset.nscNoBlur) {
         mdeToolbar.dataset.nscNoBlur = "1";
         mdeToolbar.addEventListener("mousedown", (e) => {
@@ -8777,17 +8891,117 @@
           }
         });
       }
-      const sep1 = document.createElement("div");
-      sep1.className = "sep nsc-mde-extra-sep";
-      mdeToolbar.appendChild(sep1);
-      for (const snip of EDITOR_EXTRA_SNIPPETS) {
-        const b = document.createElement("span");
-        b.className = "toolbar-item nsc-mde-extra-btn";
-        b.dataset.snip = snip.id;
-        b.title = snip.title;
-        b.innerHTML = snip.icon();
-        b.addEventListener("mousedown", (e) => e.preventDefault());
-        b.addEventListener("click", (e) => {
+
+      const isCodeToolbarBtn = (el) => {
+        if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        const title = el.getAttribute("title") || "";
+        if (/代码|code/i.test(title)) return true;
+        const useEl = el.querySelector("svg use");
+        if (useEl) {
+          const href = useEl.getAttribute("href") || useEl.getAttribute("xlink:href") || "";
+          if (/code/i.test(href)) return true;
+        }
+        const svg = el.querySelector("svg");
+        if (svg) {
+          const cls = typeof svg.className === "string" ? svg.className : (svg.getAttribute("class") || "");
+          if (/\bicon-?code\b|\bcode\b/i.test(cls)) return true;
+        }
+        return false;
+      };
+      mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
+        if (item.dataset.nscCodeBound === "1" || !isCodeToolbarBtn(item)) return;
+        item.dataset.nscCodeBound = "1";
+        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("click", (e) => {
+          ensureNativeEditorWriteTab(editor);
+          const cm = getNativeCodeMirror(editor);
+          if (!cm) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          if (typeof cm.somethingSelected === "function" && cm.somethingSelected()) {
+            const sel = (typeof cm.getSelection === "function" && cm.getSelection()) || "";
+            if (sel.includes("\n")) {
+              insertSnippetIntoNativeCm(cm, "```\n" + sel + "\n```");
+            } else {
+              insertSnippetIntoNativeCm(cm, "`" + sel + "`");
+            }
+          } else {
+            insertSnippetIntoNativeCm(cm, "```\n@@CURSOR@@\n```");
+          }
+        }, true);
+      });
+
+      const isTableToolbarBtn = (el) => {
+        if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        const title = el.getAttribute("title") || "";
+        if (/表格|table/i.test(title)) return true;
+        const useEl = el.querySelector("svg use");
+        if (useEl) {
+          const href = useEl.getAttribute("href") || useEl.getAttribute("xlink:href") || "";
+          if (/table/i.test(href)) return true;
+        }
+        return false;
+      };
+      mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
+        if (item.dataset.nscTableBound === "1" || !isTableToolbarBtn(item)) return;
+        item.dataset.nscTableBound = "1";
+        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("click", (e) => {
+          ensureNativeEditorWriteTab(editor);
+          const cm = getNativeCodeMirror(editor);
+          if (!cm) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          insertSnippetIntoNativeCm(cm, "| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |");
+        }, true);
+      });
+
+      if (!mdeToolbar.querySelector(".nsc-mde-extra-sep")) {
+        const seps = Array.from(mdeToolbar.querySelectorAll(":scope > .sep:not(.nsc-mde-extra-sep)"));
+        const undoOrClear = Array.from(
+          mdeToolbar.querySelectorAll(":scope > .toolbar-item:not(.nsc-mde-extra-btn):not(.nsc-mde-ni-btn)")
+        ).find((el) => /撤销|undo|重做|redo|清空|clear/i.test(el.getAttribute("title") || ""));
+        let anchor = null;
+        let anchorNeedsSep = false;
+        if (undoOrClear) {
+          if (undoOrClear.previousElementSibling && undoOrClear.previousElementSibling.classList.contains("sep")) {
+            anchor = undoOrClear.previousElementSibling;
+          } else {
+            anchor = undoOrClear;
+            anchorNeedsSep = true;
+          }
+        } else if (seps.length > 0) {
+          anchor = seps[seps.length - 1];
+        }
+
+        const insertItem = (node) => {
+          if (anchor && anchor.parentNode === mdeToolbar) mdeToolbar.insertBefore(node, anchor);
+          else mdeToolbar.appendChild(node);
+        };
+
+        const sep1 = document.createElement("div");
+        sep1.className = "sep nsc-mde-extra-sep";
+        insertItem(sep1);
+
+        const imgLinkBtn = document.createElement("span");
+        imgLinkBtn.className = "toolbar-item nsc-mde-extra-btn";
+        imgLinkBtn.dataset.action = "img-link";
+        imgLinkBtn.title = "图片按钮超链接";
+        imgLinkBtn.innerHTML = ICONS.imgLink;
+        imgLinkBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        imgLinkBtn.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
           if (editor.closest("#nsc-composer-dock")) {
@@ -8796,44 +9010,70 @@
           }
           ensureNativeEditorWriteTab(editor);
           const cm = getNativeCodeMirror(editor);
-          if (cm) insertSnippetIntoNativeCm(cm, snip.tpl);
+          if (!cm) return;
+          const sel = typeof cm.getSelection === "function" ? (cm.getSelection() || "") : "";
+          const trimmedSel = sel.trim();
+          const isUrl = /^https?:\/\/\S+$/i.test(trimmedSel);
+          let tpl;
+          if (isUrl) {
+            if (/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(trimmedSel)) {
+              tpl = `[![按钮描述](${trimmedSel})](@@SEL@@按钮跳转链接@@/SEL@@)`;
+            } else {
+              tpl = `[![@@SEL@@按钮描述@@/SEL@@](按钮图片链接)](${trimmedSel})`;
+            }
+          } else {
+            tpl = `[![${sel || "按钮描述"}](@@SEL@@按钮图片链接@@/SEL@@)](按钮跳转链接)`;
+          }
+          insertSnippetIntoNativeCm(cm, tpl);
         });
-        mdeToolbar.appendChild(b);
-      }
-      const sep2 = document.createElement("div");
-      sep2.className = "sep";
-      mdeToolbar.appendChild(sep2);
+        insertItem(imgLinkBtn);
 
-      const clearBtn = document.createElement("span");
-      clearBtn.className = "toolbar-item";
-      clearBtn.title = "清空内容";
-      clearBtn.innerHTML = ICONS.eraser;
-      clearBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      clearBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setNativeEditorValue(editor, "");
-      });
-      mdeToolbar.appendChild(clearBtn);
-
-      const niBtn = document.createElement("span");
-      niBtn.className = "toolbar-item nsc-mde-ni-btn";
-      niBtn.title = "NodeImage 图床上传与管理";
-      niBtn.style.marginLeft = "auto";
-      niBtn.innerHTML = `${ICONS.imgHost}<span class="nsc-ni-dot"></span>`;
-      niBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      niBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (editor.closest("#nsc-composer-dock")) {
-          _composerEngaged = true;
-          syncComposerCompactState(true);
+        for (const snip of EDITOR_EXTRA_SNIPPETS) {
+          const b = document.createElement("span");
+          b.className = "toolbar-item nsc-mde-extra-btn";
+          b.dataset.snip = snip.id;
+          b.title = snip.title;
+          b.innerHTML = snip.icon();
+          b.addEventListener("mousedown", (e) => e.preventDefault());
+          b.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (editor.closest("#nsc-composer-dock")) {
+              _composerEngaged = true;
+              syncComposerCompactState(true);
+            }
+            ensureNativeEditorWriteTab(editor);
+            const cm = getNativeCodeMirror(editor);
+            if (cm) insertSnippetIntoNativeCm(cm, snip.tpl);
+          });
+          insertItem(b);
         }
-        const mode = editor.closest("#nsc-newpost-backdrop") ? "newpost" : (state.activePmPeer ? "pm" : "chat");
-        openNodeImageModal(mode);
-      });
-      mdeToolbar.appendChild(niBtn);
-      NodeImage.syncDots();
+
+        if (anchor && anchorNeedsSep) {
+          const sep2 = document.createElement("div");
+          sep2.className = "sep";
+          insertItem(sep2);
+        }
+
+        const niBtn = document.createElement("span");
+        niBtn.className = "toolbar-item nsc-mde-ni-btn";
+        niBtn.title = "NodeImage 图床上传与管理";
+        niBtn.style.marginLeft = "auto";
+        niBtn.innerHTML = `${ICONS.imgHost}<span class="nsc-ni-dot"></span>`;
+        niBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        niBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          const mode = editor.closest("#nsc-newpost-backdrop") ? "newpost" : (state.activePmPeer ? "pm" : "chat");
+          openNodeImageModal(mode);
+        });
+        mdeToolbar.appendChild(niBtn);
+        NodeImage.syncDots();
+      }
     }
 
     const topicFooter = editor.querySelector(".topic-select");
@@ -11252,8 +11492,8 @@
     const isStarLike = /星辰点赞/.test(src);
     if (isChicken || isStarLike) {
       const tag = isChicken
-        ? { label: "🍗 鸡腿", cls: "nsc-sn-kw-reward" }
-        : { label: "⭐ 点赞", cls: "nsc-sn-kw-comment" };
+        ? { label: "🍗", title: "投喂鸡腿", cls: "nsc-sn-kw-reward" }
+        : { label: "⭐", title: "点赞", cls: "nsc-sn-kw-comment" };
       let uname = userInfo ? userInfo.name : "";
       if (!uname) {
         const um = plain.match(/被用户\s*([^\s，。]+)\s*(?:投喂鸡腿|星辰点赞)/);
@@ -11567,8 +11807,16 @@
       });
     }
 
-    const fk = filterKey || "all";
+    const fk = (filterKey === "upvote" || filterKey === "reward") ? "feed" : (filterKey || "all");
     if (fk === "all") return grouped;
+    if (fk === "feed") {
+      return grouped.filter((it) => {
+        if (Array.isArray(it.mergedKinds) && (it.mergedKinds.includes("upvote") || it.mergedKinds.includes("reward"))) {
+          return true;
+        }
+        return it.categoryKey === "upvote" || it.categoryKey === "reward";
+      });
+    }
     return grouped.filter((it) => {
       if (Array.isArray(it.mergedKinds) && it.mergedKinds.includes(fk)) return true;
       return it.categoryKey === fk;
@@ -11614,7 +11862,7 @@
       backBtn.type = "button";
       backBtn.className = "nsc-mini-btn";
       backBtn.title = `返回 ${backCh.name}`;
-      backBtn.textContent = `← 返回${backCh.name}`;
+      backBtn.textContent = "← 返回";
       backBtn.addEventListener("click", () => switchChannel(backCh.id, false));
 
       const tip = document.createElement("span");
@@ -11648,16 +11896,37 @@
       btnAll.textContent = "全部标为已读";
       btnAll.addEventListener("click", () => markNotificationViewed(kind, 0, true));
 
-      const btnRef = document.createElement("button");
-      btnRef.type = "button";
-      btnRef.className = "nsc-mini-btn";
-      btnRef.textContent = "刷新";
-      btnRef.addEventListener("click", () => {
-        fetchNotifications(kind);
-        fetchUnreadCounts();
+      const sw = document.createElement("div");
+      sw.className = "nsc-ns-switch";
+      sw.setAttribute("role", "group");
+      sw.setAttribute("aria-label", "通知排序与筛选");
+
+      const btnSort = document.createElement("button");
+      btnSort.type = "button";
+      btnSort.className = "nsc-ns-switch-item" + (state.notifSortUnreadFirst ? " is-active" : "");
+      btnSort.title = "点击切换：未读置顶 / 纯时间排序";
+      btnSort.textContent = "排序";
+      btnSort.addEventListener("click", () => {
+        state.notifSortUnreadFirst = !state.notifSortUnreadFirst;
+        renderListToolbar();
+        renderTopicList();
       });
+
+      const btnRead = document.createElement("button");
+      btnRead.type = "button";
+      btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
+      btnRead.title = "仅看已读 / 显示全部";
+      btnRead.textContent = "已读";
+      btnRead.addEventListener("click", () => {
+        state.notifFilterReadOnly = !state.notifFilterReadOnly;
+        renderListToolbar();
+        renderTopicList();
+      });
+
+      sw.appendChild(btnSort);
+      sw.appendChild(btnRead);
       bar.appendChild(btnAll);
-      bar.appendChild(btnRef);
+      bar.appendChild(sw);
       return;
     }
 
@@ -11682,7 +11951,10 @@
     }
 
     if (state.activeChannel === "sys-notice") {
-      const curFilter = ["all", "post", "upvote", "reward"].includes(state.sysNoticeFilter)
+      if (state.sysNoticeFilter === "upvote" || state.sysNoticeFilter === "reward") {
+        state.sysNoticeFilter = "feed";
+      }
+      const curFilter = ["all", "post", "feed"].includes(state.sysNoticeFilter)
         ? state.sysNoticeFilter
         : "all";
       const sw = document.createElement("div");
@@ -11692,8 +11964,7 @@
       [
         { id: "all", label: "综合" },
         { id: "post", label: "新帖" },
-        { id: "upvote", label: "点赞" },
-        { id: "reward", label: "鸡腿" },
+        { id: "feed", label: "投喂" },
       ].forEach((opt) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -11726,22 +11997,39 @@
     seg.className = "nsc-ns-switch";
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "排序方式");
-    seg.title = "点击切换排序：最新回复 / 最新帖子";
+    seg.title = "点击切换：新评论 / 新帖子 / 版规";
     [
-      { id: "reply", label: "最新回复" },
-      { id: "post", label: "最新帖子" },
+      { id: "reply", label: "新评论" },
+      { id: "post", label: "新帖子" },
+      { id: "rules", label: "版规" },
     ].forEach((opt) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
       b.textContent = opt.label;
-      b.title = "点击切换排序：最新回复 / 最新帖子";
+      b.title = opt.id === "rules" ? "查看已收藏的版规帖" : "点击切换排序：新评论 / 新帖子";
       b.addEventListener("click", () => {
-        const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
+        if (opt.id === "rules") {
+          state.sortMode = "rules";
+          localStorage.setItem(LS.SORT, "rules");
+          state.readFilterMode = "all";
+          renderListToolbar();
+          renderTopicList();
+          return;
+        }
+        const prevMode = state.sortMode;
+        const nextMode = prevMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
         state.sortMode = nextMode;
         localStorage.setItem(LS.SORT, nextMode);
         state.readFilterMode = "all";
         renderListToolbar();
+        if (state.activeChannel === "award" && prevMode === "rules") {
+          const chData = state.channelData[state.activeChannel];
+          if (chData && Array.isArray(chData.items) && chData.items.length > 0) {
+            renderTopicList();
+            return;
+          }
+        }
         fetchChannelData(state.activeChannel, 1, true, false);
       });
       seg.appendChild(b);
@@ -11917,7 +12205,7 @@
   }
 
   function tryAutoLoadNextTopicPage() {
-    if (state.readFilterMode === "read") return;
+    if (state.readFilterMode === "read" || state.sortMode === "rules") return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -11998,6 +12286,8 @@
     }
   }
 
+  const _autoClearedOlderNotifTs = {};
+
   function renderTopicList() {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
@@ -12023,31 +12313,28 @@
       const list = st.items
         .filter((it) => {
           if (isMemberHidden(it.author)) return false;
+          if (state.notifFilterReadOnly && !it.viewed) return false;
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
-        })
-        .sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
+        });
+      if (state.notifSortUnreadFirst) {
+        list.sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
+      }
       if (subEl) subEl.textContent = `${list.length} 条`;
+      const srvUnread = Number(state.unreadCounts[kind === "at-me" ? "atMe" : "reply"]) || 0;
+      const visibleUnread = st.items.filter((x) => !x.viewed).length;
+      if (st.loaded && !st.loading && srvUnread > 0 && visibleUnread === 0) {
+        const now = Date.now();
+        if (!state._markingNotif[kind] && now - (_autoClearedOlderNotifTs[kind] || 0) >= 15000) {
+          _autoClearedOlderNotifTs[kind] = now;
+          setTimeout(() => markNotificationViewed(kind, 0, true), 0);
+        }
+      }
       if (list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
         return;
       }
       scrollEl.innerHTML = "";
-      const srvUnread = Number(state.unreadCounts[kind === "at-me" ? "atMe" : "reply"]) || 0;
-      const visibleUnread = list.filter((x) => !x.viewed).length;
-      if (srvUnread > 0 && visibleUnread === 0) {
-        const hint = document.createElement("div");
-        hint.style.cssText =
-          "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;margin:2px 2px 5px;border-radius:7px;background:var(--nsc-accent-soft);font-size:11px;color:var(--nsc-accent);";
-        hint.innerHTML = `<span>仍有 ${srvUnread} 条较早未读</span>`;
-        const clrBtn = document.createElement("button");
-        clrBtn.type = "button";
-        clrBtn.className = "nsc-mini-btn";
-        clrBtn.textContent = "一键清零";
-        clrBtn.addEventListener("click", () => markNotificationViewed(kind, 0, true));
-        hint.appendChild(clrBtn);
-        scrollEl.appendChild(hint);
-      }
       list.forEach((it) => {
         const rowKey = `${kind}:${it.id}:${it.postId}:${it.floorId}`;
         const row = document.createElement("div");
@@ -12167,8 +12454,8 @@
         const actorName = it.actorName || "系统通知";
         const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
         const badgesHtml = isMergedLikeLeg
-          ? `<span class="nsc-sn-kw-comment">⭐ 点赞</span><span class="nsc-sn-kw-reward">🍗 鸡腿</span>`
-          : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
+          ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
+          : `<span class="${it.tag.cls}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${it.tag.label}</span>`;
         const actorHtml = it.actorUid
           ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
           : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
@@ -12278,6 +12565,7 @@
     let page = 1;
     const isHistoryChannel = state.activeChannel === "history";
     const isBoardReadView = !isHistoryChannel && state.readFilterMode === "read";
+    const isRulesView = !isHistoryChannel && !isBoardReadView && state.sortMode === "rules";
 
     if (isHistoryChannel) {
       items = Object.values(state.readMap).sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -12300,6 +12588,17 @@
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    } else if (isRulesView) {
+      const curCh = CHANNELS.find((c) => c.id === state.activeChannel);
+      const rawRules = Array.isArray(state.rulePosts) ? [...state.rulePosts] : [];
+      if (curCh && curCh.id !== "home" && curCh.id !== "award") {
+        rawRules.sort((a, b) => {
+          const ma = a.category === curCh.name ? 0 : 1;
+          const mb = b.category === curCh.name ? 0 : 1;
+          return ma - mb || (b.addedAt || 0) - (a.addedAt || 0);
+        });
+      }
+      items = rawRules;
     } else {
       const data = state.channelData[state.activeChannel];
       if (!data) {
@@ -12347,7 +12646,7 @@
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
-    if (state.readFilterMode === "unread" && !isHistoryChannel) {
+    if (state.readFilterMode === "unread" && !isHistoryChannel && !isRulesView) {
       items.sort((a, b) => {
         const ra = getReadStatus(a.postId, a.replies).status === "read" ? 1 : 0;
         const rb = getReadStatus(b.postId, b.replies).status === "read" ? 1 : 0;
@@ -12363,27 +12662,38 @@
           ? "暂无已读足迹，点击打开任意帖子后会记录在这里"
           : isBoardReadView
             ? "当前版块暂无已读记录，点击「已读」或打开任意帖子后可在此回溯"
-            : "暂无匹配帖子"
+            : isRulesView
+              ? (!Array.isArray(state.rulePosts) || state.rulePosts.length === 0
+                ? "暂无已收藏的版规帖 · 可在阅读区顶部点「版规」或在基座设置添加帖子链接"
+                : "暂无匹配的版规帖")
+              : "暂无匹配帖子"
       }</div>`;
       return;
     }
 
     scrollEl.innerHTML = "";
     items.forEach((it) => {
-      const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
+      const rs = (isHistoryChannel || isBoardReadView || isRulesView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
       const row = document.createElement("div");
       row.dataset.postId = it.postId;
       row.className =
         "nsc-topic-item" +
-        (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
+        (rs.status === "read" && !isHistoryChannel && !isBoardReadView && !isRulesView ? " is-read" : "") +
         (state.currentPostId === it.postId ? " is-selected" : "");
 
       const avatarHtml = it.avatar
         ? `<img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />`
         : `<div class="nsc-topic-avatar-fb">${(it.author || "S").slice(0, 1).toUpperCase()}</div>`;
 
+      const isRule = typeof isRulePost === "function" && isRulePost(it.postId);
+      const ruleTagHtml = !isRulesView && isRule
+        ? `<span class="nsc-sn-kw-post" style="font-size:10px;padding:0 4px;line-height:1.4;flex:0 0 auto;" title="已收藏的版规帖">版规</span>`
+        : "";
+
       let badgeHtml = "";
-      if (isHistoryChannel || isBoardReadView) {
+      if (isRulesView) {
+        badgeHtml = `<span class="nsc-sn-kw-post" style="font-size:10px;padding:1px 5px;flex:0 0 auto;">版规</span><button type="button" class="nsc-rule-del-btn" title="取消收藏版规" style="border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;border-radius:4px;flex:0 0 auto;opacity:0.45;">×</button>`;
+      } else if (isHistoryChannel || isBoardReadView) {
         badgeHtml = `<span class="nsc-badge-read">${formatRelativeFromMs(it.ts)}</span>`;
       } else if (rs.status === "unread") {
         badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
@@ -12393,16 +12703,20 @@
         badgeHtml = `<span class="nsc-badge-read">已读</span>`;
       }
 
+      const rightMetaText = isRulesView
+        ? (it.replies ? `回复 ${it.replies}${it.timeText ? " · " + it.timeText : ""}` : `#${it.postId}${it.addedAt ? " · " + formatRelativeFromMs(it.addedAt) : ""}`)
+        : `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+
       row.innerHTML = `
         ${avatarHtml}
         <div class="nsc-topic-body">
           <div class="nsc-topic-top">
             <div class="nsc-topic-title"></div>
-            ${badgeHtml}
+            ${ruleTagHtml}${badgeHtml}
           </div>
           <div class="nsc-topic-meta">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
-            <span>回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}</span>
+            <span>${escHtml(rightMetaText)}</span>
           </div>
         </div>
       `;
@@ -12410,11 +12724,23 @@
       row.querySelector(".nsc-topic-meta span:first-child").textContent =
         `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
 
+      if (isRulesView) {
+        const delBtn = row.querySelector(".nsc-rule-del-btn");
+        if (delBtn) {
+          row.addEventListener("mouseenter", () => { delBtn.style.opacity = "1"; });
+          row.addEventListener("mouseleave", () => { delBtn.style.opacity = "0.45"; });
+          delBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (typeof toggleRulePost === "function") toggleRulePost(it);
+          });
+        }
+      }
+
       row.addEventListener("click", () => openPostInChat(it));
       scrollEl.appendChild(row);
     });
 
-    if (!isHistoryChannel && !isBoardReadView) {
+    if (!isHistoryChannel && !isBoardReadView && !isRulesView) {
       const chData = state.channelData[state.activeChannel];
       const wf = document.createElement("div");
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
@@ -13284,6 +13610,31 @@
     colBtn.title = isCollected ? "点击取消收藏该帖子" : "点击收藏该帖子";
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
     actionsEl.appendChild(colBtn);
+
+    const isRuled = typeof isRulePost === "function" && isRulePost(room.pid);
+    const ruleBtn = document.createElement("button");
+    ruleBtn.type = "button";
+    ruleBtn.id = "nsc-rule-post-btn";
+    ruleBtn.className = "nsc-pill-btn" + (isRuled ? " is-active" : "");
+    ruleBtn.innerHTML = `${ICONS.ruling}<span>${isRuled ? "已标版规" : "版规"}</span>`;
+    ruleBtn.title = isRuled ? "取消标记为版规帖" : "标记为版规帖";
+    ruleBtn.addEventListener("click", () => {
+      if (typeof toggleRulePost !== "function") return;
+      const added = toggleRulePost({
+        postId: room.pid,
+        url: room.url || "/post-" + room.pid + "-1",
+        title: room.title,
+        author: state.opAuthor || "",
+        avatar: (room.opObj && room.opObj.avatar) || "",
+        category: room.catName || "",
+        replies: room.flatComments.length,
+      });
+      ruleBtn.classList.toggle("is-active", added);
+      const lbl = ruleBtn.querySelector("span");
+      if (lbl) lbl.textContent = added ? "已标版规" : "版规";
+      ruleBtn.title = added ? "取消标记为版规帖" : "标记为版规帖";
+    });
+    actionsEl.appendChild(ruleBtn);
 
     syncComposerMode("post");
 
@@ -17964,9 +18315,13 @@
       const ops = document.createElement("div");
       ops.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
       if (state.hubNotifSub === "sys-notice") {
-        const curFilter = ["all", "post", "upvote", "reward"].includes(state.sysNoticeFilter)
-          ? state.sysNoticeFilter
-          : "all";
+        const rawFilter = state.sysNoticeFilter;
+        const normFilter = rawFilter === "upvote" || rawFilter === "reward" ? "feed" : rawFilter;
+        const curFilter = ["all", "post", "feed"].includes(normFilter) ? normFilter : "all";
+        if (rawFilter !== curFilter) {
+          state.sysNoticeFilter = curFilter;
+          localStorage.setItem(LS.SYS_NOTICE_FILTER, curFilter);
+        }
         const filterSeg = document.createElement("div");
         filterSeg.className = "nsc-ns-switch";
         filterSeg.setAttribute("role", "group");
@@ -17974,8 +18329,7 @@
         [
           { id: "all", label: "综合" },
           { id: "post", label: "新帖" },
-          { id: "upvote", label: "点赞" },
-          { id: "reward", label: "鸡腿" },
+          { id: "feed", label: "投喂" },
         ].forEach((opt) => {
           const b = document.createElement("button");
           b.type = "button";
@@ -18023,29 +18377,25 @@
       subbar.appendChild(ops);
 
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-        const st = state.notifData[state.hubNotifSub];
+        const notifKind = state.hubNotifSub;
+        const st = state.notifData[notifKind];
         if (st.loading && st.items.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">正在加载通知...</div>`;
           return;
         }
+        const srvUnread = Number(state.unreadCounts[notifKind === "at-me" ? "atMe" : "reply"]) || 0;
+        const visUnread = st.items.filter((x) => !x.viewed).length;
+        if (st.loaded && !st.loading && srvUnread > 0 && visUnread === 0) {
+          state._notifAutoClearTs = state._notifAutoClearTs || {};
+          const now = Date.now();
+          if (now - (state._notifAutoClearTs[notifKind] || 0) >= 15000) {
+            state._notifAutoClearTs[notifKind] = now;
+            setTimeout(() => markNotificationViewed(notifKind, 0, true), 0);
+          }
+        }
         if (st.items.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">暂无通知记录</div>`;
           return;
-        }
-        const srvUnread = Number(state.unreadCounts[state.hubNotifSub === "at-me" ? "atMe" : "reply"]) || 0;
-        const visUnread = st.items.filter((x) => !x.viewed).length;
-        if (srvUnread > 0 && visUnread === 0) {
-          const hint = document.createElement("div");
-          hint.style.cssText =
-            "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:8px;border-radius:9px;background:var(--nsc-accent-soft);font-size:12px;color:var(--nsc-accent);";
-          hint.innerHTML = `<span>服务端仍有 ${srvUnread} 条较早未读（超出列表展示范围）</span>`;
-          const clrBtn = document.createElement("button");
-          clrBtn.type = "button";
-          clrBtn.className = "nsc-mini-btn";
-          clrBtn.textContent = "全部标为已读";
-          clrBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
-          hint.appendChild(clrBtn);
-          body.appendChild(hint);
         }
         const sortedNotifs = [...st.items].sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
         sortedNotifs.forEach((it) => {
@@ -18133,7 +18483,7 @@
           const actorName = it.actorName || "系统通知";
           const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
           const badgesHtml = isMergedLikeLeg
-            ? `<span class="nsc-sn-kw-comment">⭐ 点赞</span><span class="nsc-sn-kw-reward">🍗 鸡腿</span>`
+            ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
             : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
           const actorHtml = it.actorUid
             ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
@@ -21422,6 +21772,106 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           },
         })
       );
+
+      const rulePosts = Array.isArray(state.rulePosts) ? state.rulePosts : [];
+      const ruleBox = document.createElement("div");
+      ruleBox.className = "nsc-base-section";
+      ruleBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>版规帖子收集管理（推荐阅读 / 版规标签）</span>
+          <span class="nsc-badge-read">共 ${rulePosts.length} 篇</span>
+        </div>
+        <div class="nsc-base-sub">添加常用版规帖至推荐阅读与版规标签，支持粘贴帖子 URL 或纯帖子 ID（留空标题将自动拉取帖子标题）。</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          <input type="text" id="nsc-rule-url-input" class="nsc-search-input" placeholder="粘贴版规帖子链接或 ID，如 https://www.nodeseek.com/post-12345-1" style="flex:2;min-width:220px;height:27px;" />
+          <input type="text" id="nsc-rule-title-input" class="nsc-search-input" placeholder="自定义标题（可选）" style="flex:1;min-width:140px;height:27px;" />
+          <button type="button" class="nsc-send-btn" id="nsc-rule-add-btn" style="height:27px;">添加版规</button>
+        </div>
+        <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:8px;"></div>
+        <div class="nsc-base-order-list" id="nsc-rule-list"></div>
+      `;
+
+      const urlInput = ruleBox.querySelector("#nsc-rule-url-input");
+      const titleInput = ruleBox.querySelector("#nsc-rule-title-input");
+      const addBtn = ruleBox.querySelector("#nsc-rule-add-btn");
+      const errEl = ruleBox.querySelector("#nsc-rule-err");
+      const ruleListEl = ruleBox.querySelector("#nsc-rule-list");
+
+      const submitRulePost = async () => {
+        const raw = urlInput.value.trim();
+        const customTitle = titleInput.value.trim();
+        errEl.style.display = "none";
+        errEl.textContent = "";
+        if (!raw) {
+          errEl.textContent = "请输入有效的帖子链接或帖子 ID";
+          errEl.style.display = "block";
+          return;
+        }
+        if (typeof addRulePostByInput !== "function") {
+          errEl.textContent = "版规添加接口尚未就绪";
+          errEl.style.display = "block";
+          return;
+        }
+        addBtn.disabled = true;
+        addBtn.textContent = "添加中...";
+        urlInput.disabled = true;
+        titleInput.disabled = true;
+        try {
+          await addRulePostByInput(raw, customTitle);
+          renderBaseModalIfOpen();
+        } catch (err) {
+          addBtn.disabled = false;
+          addBtn.textContent = "添加版规";
+          urlInput.disabled = false;
+          titleInput.disabled = false;
+          errEl.textContent = (err && err.message) ? err.message : "添加失败，请检查链接或 ID";
+          errEl.style.display = "block";
+        }
+      };
+
+      addBtn.addEventListener("click", submitRulePost);
+      [urlInput, titleInput].forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submitRulePost();
+          }
+        });
+      });
+
+      if (rulePosts.length === 0) {
+        ruleListEl.innerHTML = `<div style="font-size:11.5px;color:var(--nsc-muted);">暂无收集的版规帖子，可在上方输入链接或 ID 添加。</div>`;
+      } else {
+        rulePosts.forEach((item) => {
+          const pid = String((item && item.postId) || "").trim();
+          const title = String((item && item.title) || `版规帖 #${pid}`).trim();
+          const category = String((item && item.category) || "").trim();
+          const row = document.createElement("div");
+          row.className = "nsc-base-order-row";
+          row.innerHTML = `
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(title)}">${escHtml(title)}</span>
+              <span class="nsc-badge-read">#${escHtml(pid)}</span>
+              ${category ? `<span class="nsc-badge-read">${escHtml(category)}</span>` : ""}
+            </div>
+            <div class="nsc-base-order-ops">
+              <button type="button" class="nsc-mini-btn nsc-rule-open-btn">打开</button>
+              <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:#ff3b30;">移除</button>
+            </div>
+          `;
+          row.querySelector(".nsc-rule-open-btn").addEventListener("click", () => {
+            const bd = document.getElementById("nsc-base-backdrop");
+            if (bd) bd.classList.remove("is-open");
+            if (typeof openPostInChat === "function") openPostInChat(item);
+          });
+          row.querySelector(".nsc-rule-del-btn").addEventListener("click", () => {
+            if (typeof toggleRulePost === "function") toggleRulePost(item);
+            renderBaseModalIfOpen();
+          });
+          ruleListEl.appendChild(row);
+        });
+      }
+      body.appendChild(ruleBox);
     }
 
     function renderChatAndComposerSection(body) {

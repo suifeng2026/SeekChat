@@ -31,7 +31,7 @@
     },
     {
       id: "terminal",
-      title: "终端代码块 (```bash)",
+      title: "终端代码块 (bash)",
       icon: () => ICONS.terminal,
       tpl: "```bash\n@@CURSOR@@\n```",
     },
@@ -156,8 +156,8 @@
         <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="---" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${extraBtns}
         ${expBtnId ? `<button type="button" class="nsc-mde-btn" id="${expBtnId}" title="插入贴图表情">${ICONS.smile}</button>` : ""}
@@ -370,6 +370,37 @@
   function ensureHeaderSwitch() {
     const head = document.getElementById("nsk-head");
     if (!head) return;
+
+    if (head.dataset.nscCatBound !== "1") {
+      head.dataset.nscCatBound = "1";
+      head.addEventListener("click", (e) => {
+        if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const target = e.target;
+        if (!target || typeof target.closest !== "function") return;
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        if (target.closest(excludedSel)) return;
+        const a = target.closest("a[href]");
+        if (!a || !head.contains(a) || a.closest(excludedSel)) return;
+        let url;
+        try {
+          url = new URL(a.href, location.origin);
+        } catch (_) {
+          return;
+        }
+        if (url.origin !== location.origin) return;
+        const ch = CHANNELS.find(
+          (c) => !c.path.startsWith("__") && (c.path === url.pathname || (c.path === "/" && /^\/page-\d+/.test(url.pathname)))
+        );
+        if (!ch) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          history.pushState(null, "", url.pathname);
+        } catch (_) {}
+        if (typeof switchChannel === "function") switchChannel(ch.id, false);
+      }, true);
+    }
 
     const existingBtn = document.getElementById("nsc-mode-switch-btn");
     if (existingBtn) {
@@ -1956,8 +1987,8 @@
         <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="---" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${EDITOR_EXTRA_SNIPPETS.map((it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`).join("")}
         <span class="nsc-mde-sep"></span>
@@ -2390,7 +2421,7 @@
       applyComposerPrefsToDom();
     }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
-    if (mdeToolbar && !mdeToolbar.querySelector(".nsc-mde-extra-sep")) {
+    if (mdeToolbar) {
       if (!mdeToolbar.dataset.nscNoBlur) {
         mdeToolbar.dataset.nscNoBlur = "1";
         mdeToolbar.addEventListener("mousedown", (e) => {
@@ -2401,17 +2432,117 @@
           }
         });
       }
-      const sep1 = document.createElement("div");
-      sep1.className = "sep nsc-mde-extra-sep";
-      mdeToolbar.appendChild(sep1);
-      for (const snip of EDITOR_EXTRA_SNIPPETS) {
-        const b = document.createElement("span");
-        b.className = "toolbar-item nsc-mde-extra-btn";
-        b.dataset.snip = snip.id;
-        b.title = snip.title;
-        b.innerHTML = snip.icon();
-        b.addEventListener("mousedown", (e) => e.preventDefault());
-        b.addEventListener("click", (e) => {
+
+      const isCodeToolbarBtn = (el) => {
+        if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        const title = el.getAttribute("title") || "";
+        if (/代码|code/i.test(title)) return true;
+        const useEl = el.querySelector("svg use");
+        if (useEl) {
+          const href = useEl.getAttribute("href") || useEl.getAttribute("xlink:href") || "";
+          if (/code/i.test(href)) return true;
+        }
+        const svg = el.querySelector("svg");
+        if (svg) {
+          const cls = typeof svg.className === "string" ? svg.className : (svg.getAttribute("class") || "");
+          if (/\bicon-?code\b|\bcode\b/i.test(cls)) return true;
+        }
+        return false;
+      };
+      mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
+        if (item.dataset.nscCodeBound === "1" || !isCodeToolbarBtn(item)) return;
+        item.dataset.nscCodeBound = "1";
+        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("click", (e) => {
+          ensureNativeEditorWriteTab(editor);
+          const cm = getNativeCodeMirror(editor);
+          if (!cm) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          if (typeof cm.somethingSelected === "function" && cm.somethingSelected()) {
+            const sel = (typeof cm.getSelection === "function" && cm.getSelection()) || "";
+            if (sel.includes("\n")) {
+              insertSnippetIntoNativeCm(cm, "```\n" + sel + "\n```");
+            } else {
+              insertSnippetIntoNativeCm(cm, "`" + sel + "`");
+            }
+          } else {
+            insertSnippetIntoNativeCm(cm, "```\n@@CURSOR@@\n```");
+          }
+        }, true);
+      });
+
+      const isTableToolbarBtn = (el) => {
+        if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        const title = el.getAttribute("title") || "";
+        if (/表格|table/i.test(title)) return true;
+        const useEl = el.querySelector("svg use");
+        if (useEl) {
+          const href = useEl.getAttribute("href") || useEl.getAttribute("xlink:href") || "";
+          if (/table/i.test(href)) return true;
+        }
+        return false;
+      };
+      mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
+        if (item.dataset.nscTableBound === "1" || !isTableToolbarBtn(item)) return;
+        item.dataset.nscTableBound = "1";
+        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("click", (e) => {
+          ensureNativeEditorWriteTab(editor);
+          const cm = getNativeCodeMirror(editor);
+          if (!cm) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          insertSnippetIntoNativeCm(cm, "| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |");
+        }, true);
+      });
+
+      if (!mdeToolbar.querySelector(".nsc-mde-extra-sep")) {
+        const seps = Array.from(mdeToolbar.querySelectorAll(":scope > .sep:not(.nsc-mde-extra-sep)"));
+        const undoOrClear = Array.from(
+          mdeToolbar.querySelectorAll(":scope > .toolbar-item:not(.nsc-mde-extra-btn):not(.nsc-mde-ni-btn)")
+        ).find((el) => /撤销|undo|重做|redo|清空|clear/i.test(el.getAttribute("title") || ""));
+        let anchor = null;
+        let anchorNeedsSep = false;
+        if (undoOrClear) {
+          if (undoOrClear.previousElementSibling && undoOrClear.previousElementSibling.classList.contains("sep")) {
+            anchor = undoOrClear.previousElementSibling;
+          } else {
+            anchor = undoOrClear;
+            anchorNeedsSep = true;
+          }
+        } else if (seps.length > 0) {
+          anchor = seps[seps.length - 1];
+        }
+
+        const insertItem = (node) => {
+          if (anchor && anchor.parentNode === mdeToolbar) mdeToolbar.insertBefore(node, anchor);
+          else mdeToolbar.appendChild(node);
+        };
+
+        const sep1 = document.createElement("div");
+        sep1.className = "sep nsc-mde-extra-sep";
+        insertItem(sep1);
+
+        const imgLinkBtn = document.createElement("span");
+        imgLinkBtn.className = "toolbar-item nsc-mde-extra-btn";
+        imgLinkBtn.dataset.action = "img-link";
+        imgLinkBtn.title = "图片按钮超链接";
+        imgLinkBtn.innerHTML = ICONS.imgLink;
+        imgLinkBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        imgLinkBtn.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
           if (editor.closest("#nsc-composer-dock")) {
@@ -2420,44 +2551,70 @@
           }
           ensureNativeEditorWriteTab(editor);
           const cm = getNativeCodeMirror(editor);
-          if (cm) insertSnippetIntoNativeCm(cm, snip.tpl);
+          if (!cm) return;
+          const sel = typeof cm.getSelection === "function" ? (cm.getSelection() || "") : "";
+          const trimmedSel = sel.trim();
+          const isUrl = /^https?:\/\/\S+$/i.test(trimmedSel);
+          let tpl;
+          if (isUrl) {
+            if (/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(trimmedSel)) {
+              tpl = `[![按钮描述](${trimmedSel})](@@SEL@@按钮跳转链接@@/SEL@@)`;
+            } else {
+              tpl = `[![@@SEL@@按钮描述@@/SEL@@](按钮图片链接)](${trimmedSel})`;
+            }
+          } else {
+            tpl = `[![${sel || "按钮描述"}](@@SEL@@按钮图片链接@@/SEL@@)](按钮跳转链接)`;
+          }
+          insertSnippetIntoNativeCm(cm, tpl);
         });
-        mdeToolbar.appendChild(b);
-      }
-      const sep2 = document.createElement("div");
-      sep2.className = "sep";
-      mdeToolbar.appendChild(sep2);
+        insertItem(imgLinkBtn);
 
-      const clearBtn = document.createElement("span");
-      clearBtn.className = "toolbar-item";
-      clearBtn.title = "清空内容";
-      clearBtn.innerHTML = ICONS.eraser;
-      clearBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      clearBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setNativeEditorValue(editor, "");
-      });
-      mdeToolbar.appendChild(clearBtn);
-
-      const niBtn = document.createElement("span");
-      niBtn.className = "toolbar-item nsc-mde-ni-btn";
-      niBtn.title = "NodeImage 图床上传与管理";
-      niBtn.style.marginLeft = "auto";
-      niBtn.innerHTML = `${ICONS.imgHost}<span class="nsc-ni-dot"></span>`;
-      niBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      niBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (editor.closest("#nsc-composer-dock")) {
-          _composerEngaged = true;
-          syncComposerCompactState(true);
+        for (const snip of EDITOR_EXTRA_SNIPPETS) {
+          const b = document.createElement("span");
+          b.className = "toolbar-item nsc-mde-extra-btn";
+          b.dataset.snip = snip.id;
+          b.title = snip.title;
+          b.innerHTML = snip.icon();
+          b.addEventListener("mousedown", (e) => e.preventDefault());
+          b.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (editor.closest("#nsc-composer-dock")) {
+              _composerEngaged = true;
+              syncComposerCompactState(true);
+            }
+            ensureNativeEditorWriteTab(editor);
+            const cm = getNativeCodeMirror(editor);
+            if (cm) insertSnippetIntoNativeCm(cm, snip.tpl);
+          });
+          insertItem(b);
         }
-        const mode = editor.closest("#nsc-newpost-backdrop") ? "newpost" : (state.activePmPeer ? "pm" : "chat");
-        openNodeImageModal(mode);
-      });
-      mdeToolbar.appendChild(niBtn);
-      NodeImage.syncDots();
+
+        if (anchor && anchorNeedsSep) {
+          const sep2 = document.createElement("div");
+          sep2.className = "sep";
+          insertItem(sep2);
+        }
+
+        const niBtn = document.createElement("span");
+        niBtn.className = "toolbar-item nsc-mde-ni-btn";
+        niBtn.title = "NodeImage 图床上传与管理";
+        niBtn.style.marginLeft = "auto";
+        niBtn.innerHTML = `${ICONS.imgHost}<span class="nsc-ni-dot"></span>`;
+        niBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        niBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          const mode = editor.closest("#nsc-newpost-backdrop") ? "newpost" : (state.activePmPeer ? "pm" : "chat");
+          openNodeImageModal(mode);
+        });
+        mdeToolbar.appendChild(niBtn);
+        NodeImage.syncDots();
+      }
     }
 
     const topicFooter = editor.querySelector(".topic-select");

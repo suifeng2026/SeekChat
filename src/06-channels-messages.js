@@ -1111,8 +1111,8 @@
     const isStarLike = /星辰点赞/.test(src);
     if (isChicken || isStarLike) {
       const tag = isChicken
-        ? { label: "🍗 鸡腿", cls: "nsc-sn-kw-reward" }
-        : { label: "⭐ 点赞", cls: "nsc-sn-kw-comment" };
+        ? { label: "🍗", title: "投喂鸡腿", cls: "nsc-sn-kw-reward" }
+        : { label: "⭐", title: "点赞", cls: "nsc-sn-kw-comment" };
       let uname = userInfo ? userInfo.name : "";
       if (!uname) {
         const um = plain.match(/被用户\s*([^\s，。]+)\s*(?:投喂鸡腿|星辰点赞)/);
@@ -1426,8 +1426,16 @@
       });
     }
 
-    const fk = filterKey || "all";
+    const fk = (filterKey === "upvote" || filterKey === "reward") ? "feed" : (filterKey || "all");
     if (fk === "all") return grouped;
+    if (fk === "feed") {
+      return grouped.filter((it) => {
+        if (Array.isArray(it.mergedKinds) && (it.mergedKinds.includes("upvote") || it.mergedKinds.includes("reward"))) {
+          return true;
+        }
+        return it.categoryKey === "upvote" || it.categoryKey === "reward";
+      });
+    }
     return grouped.filter((it) => {
       if (Array.isArray(it.mergedKinds) && it.mergedKinds.includes(fk)) return true;
       return it.categoryKey === fk;
@@ -1473,7 +1481,7 @@
       backBtn.type = "button";
       backBtn.className = "nsc-mini-btn";
       backBtn.title = `返回 ${backCh.name}`;
-      backBtn.textContent = `← 返回${backCh.name}`;
+      backBtn.textContent = "← 返回";
       backBtn.addEventListener("click", () => switchChannel(backCh.id, false));
 
       const tip = document.createElement("span");
@@ -1507,16 +1515,37 @@
       btnAll.textContent = "全部标为已读";
       btnAll.addEventListener("click", () => markNotificationViewed(kind, 0, true));
 
-      const btnRef = document.createElement("button");
-      btnRef.type = "button";
-      btnRef.className = "nsc-mini-btn";
-      btnRef.textContent = "刷新";
-      btnRef.addEventListener("click", () => {
-        fetchNotifications(kind);
-        fetchUnreadCounts();
+      const sw = document.createElement("div");
+      sw.className = "nsc-ns-switch";
+      sw.setAttribute("role", "group");
+      sw.setAttribute("aria-label", "通知排序与筛选");
+
+      const btnSort = document.createElement("button");
+      btnSort.type = "button";
+      btnSort.className = "nsc-ns-switch-item" + (state.notifSortUnreadFirst ? " is-active" : "");
+      btnSort.title = "点击切换：未读置顶 / 纯时间排序";
+      btnSort.textContent = "排序";
+      btnSort.addEventListener("click", () => {
+        state.notifSortUnreadFirst = !state.notifSortUnreadFirst;
+        renderListToolbar();
+        renderTopicList();
       });
+
+      const btnRead = document.createElement("button");
+      btnRead.type = "button";
+      btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
+      btnRead.title = "仅看已读 / 显示全部";
+      btnRead.textContent = "已读";
+      btnRead.addEventListener("click", () => {
+        state.notifFilterReadOnly = !state.notifFilterReadOnly;
+        renderListToolbar();
+        renderTopicList();
+      });
+
+      sw.appendChild(btnSort);
+      sw.appendChild(btnRead);
       bar.appendChild(btnAll);
-      bar.appendChild(btnRef);
+      bar.appendChild(sw);
       return;
     }
 
@@ -1541,7 +1570,10 @@
     }
 
     if (state.activeChannel === "sys-notice") {
-      const curFilter = ["all", "post", "upvote", "reward"].includes(state.sysNoticeFilter)
+      if (state.sysNoticeFilter === "upvote" || state.sysNoticeFilter === "reward") {
+        state.sysNoticeFilter = "feed";
+      }
+      const curFilter = ["all", "post", "feed"].includes(state.sysNoticeFilter)
         ? state.sysNoticeFilter
         : "all";
       const sw = document.createElement("div");
@@ -1551,8 +1583,7 @@
       [
         { id: "all", label: "综合" },
         { id: "post", label: "新帖" },
-        { id: "upvote", label: "点赞" },
-        { id: "reward", label: "鸡腿" },
+        { id: "feed", label: "投喂" },
       ].forEach((opt) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -1585,22 +1616,39 @@
     seg.className = "nsc-ns-switch";
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "排序方式");
-    seg.title = "点击切换排序：最新回复 / 最新帖子";
+    seg.title = "点击切换：新评论 / 新帖子 / 版规";
     [
-      { id: "reply", label: "最新回复" },
-      { id: "post", label: "最新帖子" },
+      { id: "reply", label: "新评论" },
+      { id: "post", label: "新帖子" },
+      { id: "rules", label: "版规" },
     ].forEach((opt) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
       b.textContent = opt.label;
-      b.title = "点击切换排序：最新回复 / 最新帖子";
+      b.title = opt.id === "rules" ? "查看已收藏的版规帖" : "点击切换排序：新评论 / 新帖子";
       b.addEventListener("click", () => {
-        const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
+        if (opt.id === "rules") {
+          state.sortMode = "rules";
+          localStorage.setItem(LS.SORT, "rules");
+          state.readFilterMode = "all";
+          renderListToolbar();
+          renderTopicList();
+          return;
+        }
+        const prevMode = state.sortMode;
+        const nextMode = prevMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
         state.sortMode = nextMode;
         localStorage.setItem(LS.SORT, nextMode);
         state.readFilterMode = "all";
         renderListToolbar();
+        if (state.activeChannel === "award" && prevMode === "rules") {
+          const chData = state.channelData[state.activeChannel];
+          if (chData && Array.isArray(chData.items) && chData.items.length > 0) {
+            renderTopicList();
+            return;
+          }
+        }
         fetchChannelData(state.activeChannel, 1, true, false);
       });
       seg.appendChild(b);
@@ -1776,7 +1824,7 @@
   }
 
   function tryAutoLoadNextTopicPage() {
-    if (state.readFilterMode === "read") return;
+    if (state.readFilterMode === "read" || state.sortMode === "rules") return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -1857,6 +1905,8 @@
     }
   }
 
+  const _autoClearedOlderNotifTs = {};
+
   function renderTopicList() {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
@@ -1882,31 +1932,28 @@
       const list = st.items
         .filter((it) => {
           if (isMemberHidden(it.author)) return false;
+          if (state.notifFilterReadOnly && !it.viewed) return false;
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
-        })
-        .sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
+        });
+      if (state.notifSortUnreadFirst) {
+        list.sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
+      }
       if (subEl) subEl.textContent = `${list.length} 条`;
+      const srvUnread = Number(state.unreadCounts[kind === "at-me" ? "atMe" : "reply"]) || 0;
+      const visibleUnread = st.items.filter((x) => !x.viewed).length;
+      if (st.loaded && !st.loading && srvUnread > 0 && visibleUnread === 0) {
+        const now = Date.now();
+        if (!state._markingNotif[kind] && now - (_autoClearedOlderNotifTs[kind] || 0) >= 15000) {
+          _autoClearedOlderNotifTs[kind] = now;
+          setTimeout(() => markNotificationViewed(kind, 0, true), 0);
+        }
+      }
       if (list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
         return;
       }
       scrollEl.innerHTML = "";
-      const srvUnread = Number(state.unreadCounts[kind === "at-me" ? "atMe" : "reply"]) || 0;
-      const visibleUnread = list.filter((x) => !x.viewed).length;
-      if (srvUnread > 0 && visibleUnread === 0) {
-        const hint = document.createElement("div");
-        hint.style.cssText =
-          "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;margin:2px 2px 5px;border-radius:7px;background:var(--nsc-accent-soft);font-size:11px;color:var(--nsc-accent);";
-        hint.innerHTML = `<span>仍有 ${srvUnread} 条较早未读</span>`;
-        const clrBtn = document.createElement("button");
-        clrBtn.type = "button";
-        clrBtn.className = "nsc-mini-btn";
-        clrBtn.textContent = "一键清零";
-        clrBtn.addEventListener("click", () => markNotificationViewed(kind, 0, true));
-        hint.appendChild(clrBtn);
-        scrollEl.appendChild(hint);
-      }
       list.forEach((it) => {
         const rowKey = `${kind}:${it.id}:${it.postId}:${it.floorId}`;
         const row = document.createElement("div");
@@ -2026,8 +2073,8 @@
         const actorName = it.actorName || "系统通知";
         const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
         const badgesHtml = isMergedLikeLeg
-          ? `<span class="nsc-sn-kw-comment">⭐ 点赞</span><span class="nsc-sn-kw-reward">🍗 鸡腿</span>`
-          : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
+          ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
+          : `<span class="${it.tag.cls}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${it.tag.label}</span>`;
         const actorHtml = it.actorUid
           ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
           : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
@@ -2137,6 +2184,7 @@
     let page = 1;
     const isHistoryChannel = state.activeChannel === "history";
     const isBoardReadView = !isHistoryChannel && state.readFilterMode === "read";
+    const isRulesView = !isHistoryChannel && !isBoardReadView && state.sortMode === "rules";
 
     if (isHistoryChannel) {
       items = Object.values(state.readMap).sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -2159,6 +2207,17 @@
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    } else if (isRulesView) {
+      const curCh = CHANNELS.find((c) => c.id === state.activeChannel);
+      const rawRules = Array.isArray(state.rulePosts) ? [...state.rulePosts] : [];
+      if (curCh && curCh.id !== "home" && curCh.id !== "award") {
+        rawRules.sort((a, b) => {
+          const ma = a.category === curCh.name ? 0 : 1;
+          const mb = b.category === curCh.name ? 0 : 1;
+          return ma - mb || (b.addedAt || 0) - (a.addedAt || 0);
+        });
+      }
+      items = rawRules;
     } else {
       const data = state.channelData[state.activeChannel];
       if (!data) {
@@ -2206,7 +2265,7 @@
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
-    if (state.readFilterMode === "unread" && !isHistoryChannel) {
+    if (state.readFilterMode === "unread" && !isHistoryChannel && !isRulesView) {
       items.sort((a, b) => {
         const ra = getReadStatus(a.postId, a.replies).status === "read" ? 1 : 0;
         const rb = getReadStatus(b.postId, b.replies).status === "read" ? 1 : 0;
@@ -2222,27 +2281,38 @@
           ? "暂无已读足迹，点击打开任意帖子后会记录在这里"
           : isBoardReadView
             ? "当前版块暂无已读记录，点击「已读」或打开任意帖子后可在此回溯"
-            : "暂无匹配帖子"
+            : isRulesView
+              ? (!Array.isArray(state.rulePosts) || state.rulePosts.length === 0
+                ? "暂无已收藏的版规帖 · 可在阅读区顶部点「版规」或在基座设置添加帖子链接"
+                : "暂无匹配的版规帖")
+              : "暂无匹配帖子"
       }</div>`;
       return;
     }
 
     scrollEl.innerHTML = "";
     items.forEach((it) => {
-      const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
+      const rs = (isHistoryChannel || isBoardReadView || isRulesView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
       const row = document.createElement("div");
       row.dataset.postId = it.postId;
       row.className =
         "nsc-topic-item" +
-        (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
+        (rs.status === "read" && !isHistoryChannel && !isBoardReadView && !isRulesView ? " is-read" : "") +
         (state.currentPostId === it.postId ? " is-selected" : "");
 
       const avatarHtml = it.avatar
         ? `<img class="nsc-topic-avatar" src="${it.avatar}" loading="lazy" decoding="async" alt="" />`
         : `<div class="nsc-topic-avatar-fb">${(it.author || "S").slice(0, 1).toUpperCase()}</div>`;
 
+      const isRule = typeof isRulePost === "function" && isRulePost(it.postId);
+      const ruleTagHtml = !isRulesView && isRule
+        ? `<span class="nsc-sn-kw-post" style="font-size:10px;padding:0 4px;line-height:1.4;flex:0 0 auto;" title="已收藏的版规帖">版规</span>`
+        : "";
+
       let badgeHtml = "";
-      if (isHistoryChannel || isBoardReadView) {
+      if (isRulesView) {
+        badgeHtml = `<span class="nsc-sn-kw-post" style="font-size:10px;padding:1px 5px;flex:0 0 auto;">版规</span><button type="button" class="nsc-rule-del-btn" title="取消收藏版规" style="border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;border-radius:4px;flex:0 0 auto;opacity:0.45;">×</button>`;
+      } else if (isHistoryChannel || isBoardReadView) {
         badgeHtml = `<span class="nsc-badge-read">${formatRelativeFromMs(it.ts)}</span>`;
       } else if (rs.status === "unread") {
         badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
@@ -2252,16 +2322,20 @@
         badgeHtml = `<span class="nsc-badge-read">已读</span>`;
       }
 
+      const rightMetaText = isRulesView
+        ? (it.replies ? `回复 ${it.replies}${it.timeText ? " · " + it.timeText : ""}` : `#${it.postId}${it.addedAt ? " · " + formatRelativeFromMs(it.addedAt) : ""}`)
+        : `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+
       row.innerHTML = `
         ${avatarHtml}
         <div class="nsc-topic-body">
           <div class="nsc-topic-top">
             <div class="nsc-topic-title"></div>
-            ${badgeHtml}
+            ${ruleTagHtml}${badgeHtml}
           </div>
           <div class="nsc-topic-meta">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
-            <span>回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}</span>
+            <span>${escHtml(rightMetaText)}</span>
           </div>
         </div>
       `;
@@ -2269,11 +2343,23 @@
       row.querySelector(".nsc-topic-meta span:first-child").textContent =
         `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
 
+      if (isRulesView) {
+        const delBtn = row.querySelector(".nsc-rule-del-btn");
+        if (delBtn) {
+          row.addEventListener("mouseenter", () => { delBtn.style.opacity = "1"; });
+          row.addEventListener("mouseleave", () => { delBtn.style.opacity = "0.45"; });
+          delBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (typeof toggleRulePost === "function") toggleRulePost(it);
+          });
+        }
+      }
+
       row.addEventListener("click", () => openPostInChat(it));
       scrollEl.appendChild(row);
     });
 
-    if (!isHistoryChannel && !isBoardReadView) {
+    if (!isHistoryChannel && !isBoardReadView && !isRulesView) {
       const chData = state.channelData[state.activeChannel];
       const wf = document.createElement("div");
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
