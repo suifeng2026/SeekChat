@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.24.0
+// @version      7.24.1
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -411,7 +411,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2834,7 +2834,7 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board.is-active { background: #b8621c; color: #fff; }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin { color: #7b6750; }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: #9c4e12; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: rgba(68, 104, 158, 0.12); color: #3d6094; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: transparent; color: #3d6094; }
 
       #nsc-mode-switch-btn {
         font-family: var(--mac-font);
@@ -3356,25 +3356,31 @@
       .nsc-msg.is-self .nsc-msg-meta { flex-direction: row-reverse; }
       .nsc-msg-author { font-weight: 600; color: var(--nsc-text); cursor: pointer; border: none; background: transparent; padding: 0; font-size: 12.5px; }
       .nsc-msg-author:hover { color: var(--nsc-accent); text-decoration: underline; }
-      .nsc-lv-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(0, 122, 255, 0.09); color: var(--nsc-accent); font-weight: 600; }
+      .nsc-lv-pill { font-size: 11px; padding: 0 2px; border-radius: 0; background: transparent; color: var(--nsc-accent); font-weight: 600; white-space: nowrap; }
       .nsc-lv-pill[data-lv="1"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="1"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="1"] { background: linear-gradient(135deg, #ef4444, #dc2626) !important; color: #fff !important; }
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="1"] { background: transparent !important; color: #dc2626 !important; }
       .nsc-lv-pill[data-lv="2"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="2"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="2"] { background: linear-gradient(135deg, #fb923c, #ea580c) !important; color: #fff !important; }
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="2"] { background: transparent !important; color: #ea580c !important; }
       .nsc-lv-pill[data-lv="3"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="3"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="3"] { background: linear-gradient(135deg, #10b981, #059669) !important; color: #fff !important; }
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="3"] { background: transparent !important; color: #059669 !important; }
       .nsc-lv-pill[data-lv="4"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="4"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="4"] { background: linear-gradient(135deg, #3b82f6, #2563eb) !important; color: #fff !important; }
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="4"] { background: transparent !important; color: #2563eb !important; }
       .nsc-lv-pill[data-lv="5"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="5"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="5"] { background: linear-gradient(135deg, #fbbf24, #d97706) !important; color: #fff !important; }
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="5"] { background: transparent !important; color: #d97706 !important; }
       .nsc-lv-pill[data-lv="6"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="6"],
-      .nsc-msg.is-self .nsc-lv-pill[data-lv="6"] { background: linear-gradient(135deg, #c026d3, #4f46e5) !important; color: #fff !important; }
+      .nsc-msg.is-self .nsc-lv-pill[data-lv="6"] { background: transparent !important; color: #7c3aed !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="1"] { color: #f87171 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="2"] { color: #fb923c !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="3"] { color: #34d399 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="4"] { color: #60a5fa !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="5"] { color: #fbbf24 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="6"] { color: #a78bfa !important; }
       .nsc-op-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(245, 158, 11, 0.14); color: #d97706; font-weight: 700; }
       .nsc-pin-pill {
         font-size: 10px; padding: 1px 6px; border-radius: 5px;
