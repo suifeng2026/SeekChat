@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.22.39
+// @version      7.23.0
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -23,6 +23,7 @@
 // @connect      github.com
 // @connect      api.xxboxx.de
 // @connect      nodeseek-rulings.898252.xyz
+// @connect      seek.li
 // @updateURL    https://raw.githubusercontent.com/suifeng2026/SeekChat/main/dist/nodeseek-chat-ui.meta.js
 // @downloadURL  https://raw.githubusercontent.com/suifeng2026/SeekChat/main/dist/nodeseek-chat-ui.user.js
 // ==/UserScript==
@@ -71,6 +72,11 @@
     BASE_ORB_POS: "nsc_v7_base_orb_pos",
     BASE_ORB_VISIBLE: "nsc_v7_base_orb_visible",
     DISABLED_ENHANCERS: "nsc_v7_disabled_enhancers",
+    SYS_NOTICE_FILTER: "nsc_v7_sys_notice_filter",
+    AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
+    RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
+    RESTOCK_API_URL: "nsc_v7_restock_api_url",
+    CARD_SHOPS: "nsc_v7_card_shops",
   };
 
   function isBrowsePath(pathname) {
@@ -78,8 +84,12 @@
     return p === "/" || /^\/page-\d+/.test(p) || /^\/categories\//.test(p) || /^\/post-\d+/.test(p);
   }
 
-  // 防闪屏：document-start 阶段预先隐藏原生 #nsk-frame
-  if (localStorage.getItem(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top) {
+  // 防闪屏：document-start 阶段预先隐藏原生 #nsk-frame（排除双收缩临时原版看帖跳转）
+  let _isTempNativePostInit = false;
+  try {
+    _isTempNativePostInit = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && /^\/post-\d+/.test(location.pathname));
+  } catch (_) {}
+  if (localStorage.getItem(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top && !_isTempNativePostInit) {
     const preStyle = document.createElement("style");
     preStyle.id = "nsc-preflash-guard";
     preStyle.textContent = `
@@ -187,6 +197,13 @@
     minus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
     plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
     pinSolid: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+    imgLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 17l4.5-4.5a1.5 1.5 0 0 1 2.1 0L13 15"/><path d="M14 14l2-2a2 2 0 0 1 2.8 2.8l-1.8 1.8"/></svg>`,
+    chevronLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+    chevronRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+    close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+    external: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+    server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
+    creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
   };
 
   const STICKER_GROUPS = [
@@ -300,6 +317,14 @@
     },
     pmList: { items: [], loading: false, loaded: false, error: null },
     sysNoticeList: { items: [], loading: false, loaded: false, error: null },
+    sysNoticeFilter: localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all",
+    autoNativeOnDoubleCollapse: localStorage.getItem(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
+    rightPanelMode: localStorage.getItem(LS.RIGHT_PANEL_MODE) || "social",
+    restockApiUrl: localStorage.getItem(LS.RESTOCK_API_URL) || "",
+    restockData: { items: [], loading: false, error: null, ts: 0 },
+    cardShops: loadJson(LS.CARD_SHOPS, [
+      { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade" },
+    ]),
     activePmPeer: null,
     pmMessages: [],
     selectedNotifKey: "",
@@ -353,7 +378,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.22.39",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -399,6 +424,115 @@
       _saveJsonTimers.delete(key);
       saveJson(key, val);
     }, delayMs));
+  }
+
+  // IndexedDB 轻量持久化存储（用于已读足迹 10000+ 条、空间全量索引、星辰账本缓存）
+  let _nscIdbPromise = null;
+  function openNscIdb() {
+    if (_nscIdbPromise) return _nscIdbPromise;
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    _nscIdbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("nsc_seekchat_db_v1", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return _nscIdbPromise;
+  }
+
+  async function nscIdbGet(key) {
+    const db = await openNscIdb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readonly");
+        const req = tx.objectStore("kv").get(String(key));
+        req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function nscIdbSet(key, val) {
+    const db = await openNscIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(val, String(key));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  async function nscIdbDelete(key) {
+    const db = await openNscIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").delete(String(key));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  function sanitizeMarkdownBeforeSubmit(md) {
+    let text = String(md || "");
+    if (!text) return "";
+    text = text.replace(/\r\n?/g, "\n").replace(/[\u200B-\u200D\uFEFF]/g, "");
+    const lines = text.split("\n");
+    const out = [];
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i];
+      const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!inFence) {
+          inFence = true;
+          fenceChar = marker[0];
+          fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
+          inFence = false;
+        }
+        out.push(line.replace(/[ \t]+$/, ""));
+        continue;
+      }
+      if (inFence) {
+        out.push(line);
+        continue;
+      }
+      // 保留 Markdown 双空格硬换行，其余行尾多余空白清理
+      if (!/  $/.test(line)) {
+        line = line.replace(/[ \t]+$/, "");
+      }
+      // 修正 htmlToMarkdown 可能误转义的常见符号（仅非反斜杠转义场景）
+      line = line.replace(/\\([_*~`\[\]])/g, "$1");
+      out.push(line);
+    }
+    if (inFence) {
+      out.push(fenceChar.repeat(Math.max(3, fenceLen)));
+    }
+    let cleaned = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    return cleaned;
   }
 
   function pruneTimedCache(mapObj, maxKeys = 400, keepKeys = 300) {
@@ -948,6 +1082,66 @@
     return { ok: true, action: "added" };
   }
 
+  const READ_MAP_IDB_KEY = "read_map_v1";
+  const READ_MAP_MAX_ITEMS = 10000;
+  const READ_MAP_KEEP_ITEMS = 8000;
+  const READ_MAP_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+  let _readMapIdbHydrated = false;
+
+  function pruneReadMapInPlace(mapObj) {
+    if (!mapObj || typeof mapObj !== "object") return;
+    const cutoff = Date.now() - READ_MAP_TTL_MS;
+    const keys = Object.keys(mapObj);
+    for (const k of keys) {
+      const rec = mapObj[k];
+      if (!rec || (rec.ts && rec.ts < cutoff)) delete mapObj[k];
+    }
+    const rem = Object.keys(mapObj);
+    if (rem.length > READ_MAP_MAX_ITEMS) {
+      rem
+        .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
+        .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
+        .forEach((k) => delete mapObj[k]);
+    }
+  }
+
+  function buildReadMapLsMirror(mapObj) {
+    const entries = Object.entries(mapObj || {})
+      .sort((a, b) => ((b[1] && b[1].ts) || 0) - ((a[1] && a[1].ts) || 0))
+      .slice(0, 500);
+    const out = {};
+    for (const [k, v] of entries) out[k] = v;
+    return out;
+  }
+
+  async function hydrateReadMapFromIdb() {
+    if (_readMapIdbHydrated) return state.readMap;
+    _readMapIdbHydrated = true;
+    const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
+    if (idbData && typeof idbData === "object") {
+      let merged = false;
+      for (const [k, v] of Object.entries(idbData)) {
+        if (!v) continue;
+        const cur = state.readMap[k];
+        if (!cur || (v.ts || 0) > (cur.ts || 0)) {
+          state.readMap[k] = { ...cur, ...v, replies: Math.max(Number(cur?.replies) || 0, Number(v.replies) || 0) };
+          merged = true;
+        }
+      }
+      pruneReadMapInPlace(state.readMap);
+      if (merged && typeof renderLeftNav === "function") renderLeftNav();
+    } else if (Object.keys(state.readMap).length > 0) {
+      nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+    }
+    return state.readMap;
+  }
+
+  function clearReadMapAll() {
+    state.readMap = {};
+    saveJson(LS.READ_MAP, {});
+    nscIdbDelete(READ_MAP_IDB_KEY);
+  }
+
   function markPostOpenedAsRead(meta) {
     if (!meta || !meta.postId) return;
     const prev = state.readMap[meta.postId] || {};
@@ -962,14 +1156,9 @@
       replies,
       ts: Date.now(),
     };
-    const keys = Object.keys(state.readMap);
-    if (keys.length > 800) {
-      keys
-        .sort((a, b) => (state.readMap[a].ts || 0) - (state.readMap[b].ts || 0))
-        .slice(0, keys.length - 600)
-        .forEach((k) => delete state.readMap[k]);
-    }
-    saveJson(LS.READ_MAP, state.readMap);
+    pruneReadMapInPlace(state.readMap);
+    scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+    nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     renderLeftNav();
   }
 
@@ -2315,6 +2504,7 @@
     style.textContent = `
       :root {
         --mac-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+        --nsc-bg: #ffffff;
         --nsc-bg-nav: rgba(242, 244, 247, 0.80);
         --nsc-bg-list: rgba(251, 252, 254, 0.88);
         --nsc-bg-chat: rgba(245, 246, 248, 0.84);
@@ -2345,6 +2535,7 @@
 
       body.nsc-app-active.dark-layout {
         color-scheme: dark;
+        --nsc-bg: #252830;
         --nsc-bg-nav: rgba(42, 45, 53, 0.88);
         --nsc-bg-list: rgba(33, 36, 42, 0.94);
         --nsc-bg-chat: rgba(27, 29, 35, 0.96);
@@ -2397,6 +2588,7 @@
 
       body.nsc-app-active.nsc-theme-dusk {
         color-scheme: light;
+        --nsc-bg: #faf4e8;
         --nsc-bg-nav: rgba(232, 221, 203, 0.92);
         --nsc-bg-list: rgba(244, 236, 223, 0.96);
         --nsc-bg-chat: rgba(239, 230, 214, 0.96);
@@ -2641,13 +2833,35 @@
       body.dark-layout .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.12); color: #fbbf24; }
 
       .nsc-sn-card {
-        display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; margin-bottom: 2px;
+        display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 2px;
         border-radius: 8px; border: 1px solid transparent; cursor: pointer;
         transition: background 0.12s ease, border-color 0.12s ease;
       }
       .nsc-sn-card:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
       .nsc-sn-card.is-selected { background: var(--nsc-active-item); }
       .nsc-sn-card.is-read { opacity: 0.78; }
+      .nsc-sn-avatar {
+        width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
+        flex: 0 0 34px; margin-top: 1px; background: var(--nsc-hover);
+      }
+      .nsc-sn-avatar-fb {
+        width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px; margin-top: 1px;
+        background: linear-gradient(135deg, #007aff, #5ac8fa); color: #fff;
+        font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+      }
+      body.nsc-theme-dusk .nsc-sn-avatar-fb {
+        background: linear-gradient(135deg, #c97329, #44689e);
+      }
+      .nsc-sn-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+      .nsc-sn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+      .nsc-sn-actor-group {
+        display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; overflow: hidden;
+        font-size: 12px; line-height: 1.4; color: var(--nsc-text);
+      }
+      .nsc-sn-bottom {
+        font-size: 12.5px; color: var(--nsc-text); line-height: 1.4;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
       .nsc-sn-row1 {
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         font-size: 12px; line-height: 1.4; color: var(--nsc-text);
@@ -3105,6 +3319,46 @@
         margin: 0 2px !important; border: none !important; border-radius: 0 !important;
         background: transparent; cursor: default;
       }
+      .nsc-bubble video.sticker,
+      .nsc-bubble video.emoji,
+      .nsc-bubble video[src*="/sticker"],
+      .nsc-bubble video[src*="/emotion"],
+      .nsc-thread-content video.sticker,
+      .nsc-thread-content video.emoji,
+      .nsc-thread-content video[src*="/sticker"],
+      .nsc-thread-content video[src*="/emotion"] {
+        height: 34px !important; max-width: 48px !important; max-height: 36px !important;
+        width: auto !important; background: transparent !important; border-radius: 4px;
+        vertical-align: middle; object-fit: contain; display: inline-block;
+        margin: 0 2px; border: none;
+      }
+      .nsc-img-link-wrap {
+        position: relative; display: inline-block; max-width: 100%;
+        line-height: 0; border-radius: 8px; margin: 6px 0;
+      }
+      .nsc-img-link-wrap img,
+      .nsc-img-link-wrap img.nsc-zoomable-img {
+        margin: 0 !important;
+      }
+      .nsc-img-zoom-pill {
+        position: absolute; right: 6px; bottom: 6px; z-index: 3;
+        width: 22px; height: 22px; padding: 0; border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(15, 23, 42, 0.72); color: #ffffff;
+        backdrop-filter: blur(6px);
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: zoom-in; opacity: 0;
+        transition: opacity 0.14s ease, background 0.14s ease, transform 0.14s ease;
+      }
+      .nsc-img-zoom-pill svg { width: 13px; height: 13px; pointer-events: none; }
+      .nsc-img-link-wrap:hover .nsc-img-zoom-pill,
+      .nsc-img-zoom-pill:focus-visible {
+        opacity: 1;
+      }
+      .nsc-img-zoom-pill:hover {
+        background: rgba(0, 122, 255, 0.88);
+        transform: scale(1.06);
+      }
 
       /* 帖子多图自适应宫格画廊（按图片比例动态适配 1/2/3 列与容器比例，完整缩放不裁切、不变形） */
       .nsc-img-grid {
@@ -3220,6 +3474,31 @@
       }
       body.dark-layout .nsc-thread-content pre { background: rgba(0,0,0,0.34); }
       .nsc-thread-content pre.has-copy-btn { padding-top: 26px; }
+
+      .nsc-bubble pre:not(.nsc-ansi-pre),
+      .nsc-thread-content pre:not(.nsc-ansi-pre) {
+        background: #f1f5f9 !important;
+        color: #1e293b !important;
+        border: 1px solid var(--nsc-border);
+      }
+      body.nsc-theme-dusk .nsc-bubble pre:not(.nsc-ansi-pre),
+      body.nsc-theme-dusk .nsc-thread-content pre:not(.nsc-ansi-pre) {
+        background: #e9e4d9 !important;
+        color: #2d2926 !important;
+      }
+      body.dark-layout .nsc-bubble pre:not(.nsc-ansi-pre),
+      body.dark-layout .nsc-thread-content pre:not(.nsc-ansi-pre) {
+        background: rgba(15, 23, 42, 0.72) !important;
+        color: #e2e8f0 !important;
+      }
+      .nsc-bubble pre:not(.nsc-ansi-pre) code,
+      .nsc-thread-content pre:not(.nsc-ansi-pre) code,
+      .nsc-bubble pre:not(.nsc-ansi-pre) .hljs,
+      .nsc-thread-content pre:not(.nsc-ansi-pre) .hljs {
+        background: transparent !important;
+        color: inherit !important;
+        padding: 0 !important;
+      }
 
       /* ANSI 终端代码块渲染样式 */
       .nsc-bubble pre.nsc-ansi-pre,
@@ -3396,9 +3675,9 @@
       }
       .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre),
       .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) {
-        background: rgba(15, 23, 42, 0.36);
-        color: #f8fafc;
-        border-color: rgba(255, 255, 255, 0.20);
+        background: rgba(15, 23, 42, 0.42) !important;
+        color: #f8fafc !important;
+        border-color: rgba(255, 255, 255, 0.16);
       }
       .nsc-msg.is-self .nsc-bubble ::selection,
       .nsc-thread-item.is-self-thread .nsc-thread-content ::selection {
@@ -3635,11 +3914,16 @@
       .nsc-mde-toolbar,
       .nsc-composer-dock .mde-toolbar,
       #nsc-np-editor-host .mde-toolbar {
-        display: flex !important; align-items: center !important; flex-wrap: nowrap !important; gap: 2px !important;
+        display: flex; align-items: center !important; flex-wrap: nowrap !important; gap: 2px !important;
         padding: 3px 6px !important; height: auto !important; min-height: 26px !important;
         background: rgba(0, 122, 255, 0.035) !important;
         overflow-x: auto !important; scrollbar-width: none !important;
         border-bottom: 1px solid var(--nsc-border) !important;
+      }
+      .nsc-mde-toolbar.is-toolbar-hidden,
+      .nsc-composer-dock .mde-toolbar.is-toolbar-hidden,
+      #nsc-np-editor-host .mde-toolbar.is-toolbar-hidden {
+        display: none !important;
       }
       body.nsc-app-active.nsc-theme-dusk .nsc-mde-toolbar,
       body.nsc-app-active.nsc-theme-dusk .nsc-composer-dock .mde-toolbar,
@@ -3974,6 +4258,41 @@
         border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
       .nsc-right-user { padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
+      .nsc-guest-card {
+        display: flex; flex-direction: column; gap: 10px;
+        padding: 10px; border-radius: 11px;
+        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+      }
+      .nsc-guest-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .nsc-guest-avatar {
+        width: 40px; height: 40px; border-radius: 11px; flex: 0 0 40px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        border: 1px solid var(--nsc-border);
+        display: flex; align-items: center; justify-content: center;
+      }
+      .nsc-guest-avatar svg { width: 20px; height: 20px; }
+      .nsc-guest-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .nsc-guest-title { font-size: 13px; font-weight: 700; color: var(--nsc-text); }
+      .nsc-guest-desc { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
+      .nsc-guest-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .nsc-guest-btn {
+        height: 28px; padding: 0 10px; border-radius: 8px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
+        font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none !important;
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        transition: all 0.13s ease;
+      }
+      .nsc-guest-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-guest-btn.is-primary {
+        background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
+        color: #fff !important; border-color: transparent;
+        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.24);
+      }
+      body.nsc-theme-dusk .nsc-guest-btn.is-primary {
+        background: linear-gradient(180deg, #c97329 0%, #b8621c 100%);
+        box-shadow: 0 2px 6px rgba(184, 98, 28, 0.24);
+      }
+      .nsc-guest-btn.is-primary:hover { filter: brightness(1.06); color: #fff !important; }
       .nsc-right-user .user-card {
         border: none !important; box-shadow: none !important; background: transparent !important;
         padding: 0 !important; margin: 0 !important; width: 100% !important;
@@ -4063,6 +4382,42 @@
       }
       .nsc-quick-btn.is-primary:hover { filter: brightness(1.06); color: #fff; }
       .nsc-pm-preview { font-size: 11px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+      .nsc-right-modebar {
+        padding: 6px 10px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        flex: 0 0 auto;
+      }
+      .nsc-right-ext-panel {
+        flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 14px;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .nsc-ext-card {
+        padding: 10px 11px; border-radius: 10px;
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        display: flex; flex-direction: column; gap: 7px;
+        font-size: 12px; color: var(--nsc-text);
+      }
+      .nsc-ext-card-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        font-size: 12.5px; font-weight: 700; color: var(--nsc-text);
+      }
+      .nsc-ext-card-sub { font-size: 11px; color: var(--nsc-muted); line-height: 1.45; }
+      .nsc-ext-form {
+        display: flex; flex-direction: column; gap: 7px;
+      }
+      .nsc-ext-form input,
+      .nsc-ext-form select,
+      .nsc-ext-form textarea {
+        width: 100%; box-sizing: border-box; min-height: 28px; padding: 4px 9px;
+        border-radius: 7px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-text);
+        font-size: 12px; font-family: var(--mac-font); outline: none;
+      }
+      .nsc-ext-form input:focus,
+      .nsc-ext-form select:focus,
+      .nsc-ext-form textarea:focus {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+      }
+      .nsc-ext-form-row { display: flex; align-items: center; gap: 6px; }
       .nsc-right-tabs {
         display: flex; gap: 3px; margin: 7px 10px 3px; padding: 3px;
         background: var(--nsc-hover); border-radius: 9px; border: 1px solid var(--nsc-border);
@@ -4138,9 +4493,10 @@
       .nsc-hot-row:hover { background: var(--nsc-hover); }
       .nsc-hot-row.is-selected { background: var(--nsc-active-item); }
       .nsc-hot-rank {
-        width: 18px; height: 18px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
+        min-width: 22px; width: auto; height: 18px; padding: 0 5px; box-sizing: border-box;
+        border-radius: 5px; font-size: 10.5px; font-weight: 700;
         background: var(--nsc-hover); color: var(--nsc-muted);
-        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 18px; margin-top: 2px;
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 2px;
       }
       .nsc-hot-rank.rank1 { background: #ff3b30; color: #fff; }
       .nsc-hot-rank.rank2 { background: #ff9500; color: #fff; }
@@ -4169,24 +4525,50 @@
       #nsc-lightbox img {
         width: auto; height: auto; min-width: 0; min-height: 0; padding: 0; border: none; margin: 0;
         max-width: 100%; max-height: calc(100vh - 110px); object-fit: contain;
-        border-radius: 10px; box-shadow: 0 22px 64px rgba(0, 0, 0, 0.55); cursor: zoom-in;
+        border-radius: 10px; box-shadow: 0 22px 64px rgba(0, 0, 0, 0.55); cursor: zoom-out;
         transform-origin: center center; display: block;
       }
+      #nsc-lb-img { cursor: zoom-out; }
+      #nsc-lb-img.is-pannable { cursor: grab; }
+      #nsc-lb-img.is-pannable:active,
+      #nsc-lb-img.is-dragging { cursor: grabbing; }
       #nsc-lightbox img.is-zoomed-raw {
         max-width: none !important; max-height: none !important;
       }
       .nsc-lb-nav {
         position: absolute; top: 50%; transform: translateY(-50%); z-index: 10002;
-        width: 44px; height: 44px; border-radius: 50%;
+        width: 44px; height: 44px; border-radius: 50%; padding: 0; line-height: 1;
         border: 1px solid rgba(255,255,255,0.28); background: rgba(20,22,28,0.72);
         backdrop-filter: blur(8px);
         color: #fff; font-size: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center;
         transition: background 0.14s ease, transform 0.14s ease;
       }
       .nsc-lb-nav:hover:not(:disabled) { background: rgba(0,122,255,0.86); transform: translateY(-50%) scale(1.06); }
-      .nsc-lb-nav.prev { left: 14px; right: auto; }
-      .nsc-lb-nav.next { right: 14px; left: auto; }
+      .nsc-lb-nav.prev,
+      #nsc-lb-prev { left: 14px; right: auto; }
+      .nsc-lb-nav.next,
+      #nsc-lb-next { right: 14px; left: auto; }
       .nsc-lb-nav:disabled { opacity: 0.22; cursor: default; }
+      #nsc-lb-topbar {
+        position: fixed; top: 14px; right: 16px; z-index: 10003;
+        display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px;
+        border-radius: 999px;
+        background: rgba(20, 22, 28, 0.72); border: 1px solid rgba(255, 255, 255, 0.18);
+        backdrop-filter: blur(10px);
+        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.32);
+      }
+      .nsc-lightbox-icon-btn {
+        min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px;
+        border: none; background: transparent; color: rgba(255, 255, 255, 0.90) !important;
+        font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; text-decoration: none !important;
+        transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+      }
+      .nsc-lightbox-icon-btn svg { width: 15px; height: 15px; flex: 0 0 15px; }
+      .nsc-lightbox-icon-btn:hover { background: rgba(255, 255, 255, 0.18); color: #fff !important; }
+      .nsc-lightbox-icon-btn.is-active { background: var(--nsc-accent); color: #fff !important; }
+      .nsc-lightbox-icon-btn.is-close:hover { background: rgba(255, 59, 48, 0.85); color: #fff !important; }
       .nsc-lb-top-badge {
         position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 10002;
         padding: 4px 14px; border-radius: 999px;
@@ -4479,7 +4861,33 @@
         background: var(--nsc-bg-list); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 16px;
         box-shadow: var(--nsc-shadow); font-family: var(--mac-font);
-        display: flex; flex-direction: column; overflow: hidden;
+        display: flex; flex-direction: column; overflow: hidden; position: relative;
+      }
+      #nsc-sd-drawer {
+        position: absolute; top: 0; right: 0; bottom: 0; width: min(460px, 92%);
+        background: var(--nsc-bg); border-left: 1px solid var(--nsc-border);
+        box-shadow: -12px 0 36px rgba(0, 0, 0, 0.22);
+        z-index: 20; transform: translateX(100%); transition: transform 0.2s ease;
+        display: flex; flex-direction: column;
+      }
+      body.dark-layout #nsc-sd-drawer {
+        box-shadow: -14px 0 42px rgba(0, 0, 0, 0.52);
+      }
+      body.nsc-theme-dusk #nsc-sd-drawer {
+        box-shadow: -12px 0 36px rgba(72, 48, 24, 0.20);
+      }
+      #nsc-sd-drawer.is-open { transform: translateX(0); }
+      .nsc-sd-drawer-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 12px 16px; border-bottom: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-nav); flex: 0 0 auto;
+      }
+      .nsc-sd-drawer-body {
+        flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px;
+      }
+      .nsc-sd-rank-avatar {
+        width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: 0 0 24px;
+        background: var(--nsc-hover);
       }
       .nsc-hub-head {
         display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -4547,6 +4955,67 @@
       }
       .nsc-hub-kpi-val { font-size: 20px; font-weight: 700; color: var(--nsc-text); margin-top: 4px; }
       .nsc-hub-kpi-lbl { font-size: 11.5px; color: var(--nsc-muted); }
+      .nsc-board-list {
+        max-width: 660px; margin: 0 auto;
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .nsc-progress-card {
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        border-radius: 12px; padding: 12px 14px;
+        display: flex; flex-direction: column; gap: 12px;
+      }
+      .nsc-progress-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      }
+      .nsc-corner-icon-btn {
+        width: 28px; height: 28px; border-radius: 8px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg);
+        color: var(--nsc-muted); display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: all 0.13s ease; flex: 0 0 auto;
+      }
+      .nsc-corner-icon-btn svg { width: 14px; height: 14px; }
+      .nsc-corner-icon-btn:hover {
+        color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      .nsc-hub-kpi-strip {
+        display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px;
+      }
+      @media (max-width: 720px) {
+        .nsc-hub-kpi-strip { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+      }
+      .nsc-hub-kpi-chip {
+        position: relative; overflow: hidden;
+        display: flex; flex-direction: column; gap: 4px;
+        padding: 10px 10px 9px; border-radius: 10px;
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+      }
+      .nsc-hub-kpi-chip::before {
+        content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+        background: linear-gradient(90deg, var(--nsc-accent), rgba(88, 86, 214, 0.55));
+        opacity: 0.72; pointer-events: none;
+      }
+      body.nsc-theme-dusk .nsc-hub-kpi-chip::before {
+        background: linear-gradient(90deg, var(--nsc-accent), rgba(68, 104, 158, 0.65));
+      }
+      .nsc-hub-kpi-chip:hover {
+        transform: translateY(-2px); border-color: var(--nsc-accent);
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+      }
+      body.dark-layout .nsc-hub-kpi-chip:hover {
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+      }
+      .nsc-hub-kpi-chip-top {
+        display: flex; align-items: center; gap: 5px; min-width: 0;
+        font-size: 11px; color: var(--nsc-muted); font-weight: 500;
+      }
+      .nsc-hub-kpi-chip-top svg { width: 13px; height: 13px; flex: 0 0 13px; color: var(--nsc-accent); }
+      .nsc-hub-kpi-chip-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .nsc-hub-kpi-chip-val {
+        font-size: 15px; font-weight: 700; color: var(--nsc-text);
+        line-height: 1.2; font-variant-numeric: tabular-nums;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
       .nsc-hub-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
       .nsc-hub-iframe {
         width: 100%; height: 100%; min-height: 460px; border: none; border-radius: 10px;
@@ -5949,15 +6418,31 @@
     const s = ta.selectionStart || 0;
     const e = ta.selectionEnd || 0;
     const raw = String(rawTpl || "");
-    const markerIdx = raw.indexOf("@@CURSOR@@");
-    const clean = raw.replace("@@CURSOR@@", "");
     const before = ta.value.slice(0, s);
-    const needLeadNl = raw.includes("\n") && before.length > 0 && !before.endsWith("\n") ? "\n" : "";
+    const selMatch = raw.match(/@@SEL@@([\s\S]*?)@@\/SEL@@/);
+    let clean = raw;
+    let selStartOffset = -1;
+    let selEndOffset = -1;
+    if (selMatch) {
+      selStartOffset = selMatch.index;
+      const inner = selMatch[1];
+      selEndOffset = selStartOffset + inner.length;
+      clean = raw.slice(0, selMatch.index) + inner + raw.slice(selMatch.index + selMatch[0].length);
+      clean = clean.replace(/@@CURSOR@@/g, "");
+    } else {
+      const markerIdx = raw.indexOf("@@CURSOR@@");
+      clean = raw.replace(/@@CURSOR@@/g, "");
+      if (markerIdx >= 0) {
+        selStartOffset = markerIdx;
+        selEndOffset = markerIdx;
+      }
+    }
+    const needLeadNl = !clean.startsWith("\n") && clean.includes("\n") && before.length > 0 && !before.endsWith("\n") ? "\n" : "";
     const full = `${needLeadNl}${clean}`;
     ta.setRangeText(full, s, e, "end");
-    if (markerIdx >= 0) {
-      const pos = s + needLeadNl.length + markerIdx;
-      ta.setSelectionRange(pos, pos);
+    if (selStartOffset >= 0) {
+      const base = s + needLeadNl.length;
+      ta.setSelectionRange(base + selStartOffset, base + selEndOffset);
     }
     ta.dispatchEvent(new Event("input", { bubbles: true }));
     ta.focus({ preventScroll: true });
@@ -5966,31 +6451,59 @@
   function insertSnippetIntoNativeCm(cm, rawTpl) {
     if (!cm || typeof cm.replaceSelection !== "function") return;
     const raw = String(rawTpl || "");
-    const markerIdx = raw.indexOf("@@CURSOR@@");
-    const clean = raw.replace("@@CURSOR@@", "");
+    const selMatch = raw.match(/@@SEL@@([\s\S]*?)@@\/SEL@@/);
+    let clean = raw;
+    let selStartOffset = -1;
+    let selEndOffset = -1;
+    if (selMatch) {
+      selStartOffset = selMatch.index;
+      const inner = selMatch[1];
+      selEndOffset = selStartOffset + inner.length;
+      clean = raw.slice(0, selMatch.index) + inner + raw.slice(selMatch.index + selMatch[0].length);
+      clean = clean.replace(/@@CURSOR@@/g, "");
+    } else {
+      const markerIdx = raw.indexOf("@@CURSOR@@");
+      clean = raw.replace(/@@CURSOR@@/g, "");
+      if (markerIdx >= 0) {
+        selStartOffset = markerIdx;
+        selEndOffset = markerIdx;
+      }
+    }
     let cur = { line: 0, ch: 0 };
     let lineTxt = "";
     try {
-      cur = cm.getCursor() || { line: 0, ch: 0 };
+      cur = (typeof cm.getCursor === "function" && (cm.getCursor("from") || cm.getCursor())) || { line: 0, ch: 0 };
       lineTxt = cm.getLine(cur.line) || "";
     } catch (_) {}
-    const needLeadNl = raw.includes("\n") && cur.ch > 0 && lineTxt.slice(0, cur.ch).trim() !== "" ? "\n" : "";
+    const needLeadNl = !clean.startsWith("\n") && clean.includes("\n") && cur.ch > 0 && lineTxt.slice(0, cur.ch).trim() !== "" ? "\n" : "";
     const full = `${needLeadNl}${clean}`;
     try {
       if (typeof cm.focus === "function") cm.focus();
     } catch (_) {}
     cm.replaceSelection(full);
-    if (markerIdx >= 0) {
-      const beforeCursor = full.slice(0, needLeadNl.length + markerIdx);
-      const lines = beforeCursor.split("\n");
-      const targetLine = (cur.line || 0) + lines.length - 1;
-      const targetCh = lines.length === 1 ? (cur.ch || 0) + lines[0].length : lines[lines.length - 1].length;
-      try {
-        cm.setCursor(targetLine, targetCh);
-      } catch (_) {
+    if (selStartOffset >= 0) {
+      const offsetToPos = (offset) => {
+        const beforeCursor = full.slice(0, needLeadNl.length + offset);
+        const lines = beforeCursor.split("\n");
+        const targetLine = (cur.line || 0) + lines.length - 1;
+        const targetCh = lines.length === 1 ? (cur.ch || 0) + lines[0].length : lines[lines.length - 1].length;
+        return { line: targetLine, ch: targetCh };
+      };
+      const startPos = offsetToPos(selStartOffset);
+      if (selEndOffset > selStartOffset) {
+        const endPos = offsetToPos(selEndOffset);
         try {
-          if (typeof cm.getDoc === "function") cm.getDoc().setCursor(targetLine, targetCh);
+          if (typeof cm.setSelection === "function") cm.setSelection(startPos, endPos);
+          else if (typeof cm.getDoc === "function") cm.getDoc().setSelection(startPos, endPos);
         } catch (_) {}
+      } else {
+        try {
+          cm.setCursor(startPos.line, startPos.ch);
+        } catch (_) {
+          try {
+            if (typeof cm.getDoc === "function") cm.getDoc().setCursor(startPos.line, startPos.ch);
+          } catch (_) {}
+        }
       }
     }
     if (typeof cm.refresh === "function") cm.refresh();
@@ -5999,7 +6512,7 @@
     else if (typeof cm.focus === "function") cm.focus();
   }
 
-  function buildMarkdownToolbarHtml({ id = "", expBtnId = "", niTarget = "", includeList = false } = {}) {
+  function buildMarkdownToolbarHtml({ id = "", expBtnId = "", niTarget = "", includeList = true } = {}) {
     const extraBtns = EDITOR_EXTRA_SNIPPETS.map(
       (it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`
     ).join("");
@@ -6010,16 +6523,24 @@
         <button type="button" class="nsc-mde-btn" data-wrap="~~" title="删除线">${ICONS.strike}</button>
         <span class="nsc-mde-sep"></span>
         <button type="button" class="nsc-mde-btn" data-prefix="## " title="标题">${ICONS.heading}</button>
-        <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
         ${includeList ? `<button type="button" class="nsc-mde-btn" data-prefix="- " title="无序列表">${ICONS.listUl}</button>` : ""}
+        <button type="button" class="nsc-mde-btn" data-prefix="1. " title="有序列表">${ICONS.listOl}</button>
+        <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
+        <span class="nsc-mde-sep"></span>
+        <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
+        <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-tpl="[链接文字](https://@@CURSOR@@)" title="链接">${ICONS.links}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="![](https://@@CURSOR@@)" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${extraBtns}
         ${expBtnId ? `<button type="button" class="nsc-mde-btn" id="${expBtnId}" title="插入贴图表情">${ICONS.smile}</button>` : ""}
+        <span class="nsc-mde-sep"></span>
+        <button type="button" class="nsc-mde-btn" data-role="undo" title="撤销">${ICONS.undo}</button>
+        <button type="button" class="nsc-mde-btn" data-role="redo" title="重做">${ICONS.redo}</button>
+        <button type="button" class="nsc-mde-btn" data-role="clear" title="清空内容">${ICONS.eraser}</button>
         ${niTarget ? `<button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-ni-btn="${niTarget}" title="NodeImage 图床上传与管理" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>` : ""}
       </div>
     `;
@@ -6027,23 +6548,164 @@
 
   function bindMarkdownToolbar(toolbarEl, textareaEl) {
     if (!toolbarEl || !textareaEl) return;
-    toolbarEl.querySelectorAll(".nsc-mde-btn[data-wrap], .nsc-mde-btn[data-prefix], .nsc-mde-btn[data-tpl]").forEach((b) => {
+    toolbarEl.querySelectorAll(".nsc-mde-btn[data-wrap], .nsc-mde-btn[data-prefix], .nsc-mde-btn[data-tpl], .nsc-mde-btn[data-action]").forEach((b) => {
       b.addEventListener("click", () => {
+        const s = textareaEl.selectionStart || 0;
+        const e = textareaEl.selectionEnd || 0;
+        const sel = textareaEl.value.slice(s, e);
+        const trimmedSel = sel.trim();
+        const isUrl = /^https?:\/\/\S+$/i.test(trimmedSel);
+
+        if (b.dataset.action === "link") {
+          const tpl = isUrl
+            ? `[@@SEL@@链接文字@@/SEL@@](${trimmedSel})`
+            : sel
+              ? `[${sel}](@@SEL@@https://@@/SEL@@)`
+              : `[@@SEL@@链接文字@@/SEL@@](https://)`;
+          insertSnippetIntoTextarea(textareaEl, tpl);
+          return;
+        }
+        if (b.dataset.action === "image") {
+          const tpl = isUrl
+            ? `![](${trimmedSel})`
+            : sel
+              ? `![${sel}](@@SEL@@https://@@/SEL@@)`
+              : `![](@@SEL@@https://@@/SEL@@)`;
+          insertSnippetIntoTextarea(textareaEl, tpl);
+          return;
+        }
+        if (b.dataset.action === "img-link") {
+          let tpl;
+          if (isUrl) {
+            if (/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(trimmedSel)) {
+              tpl = `[![按钮描述](${trimmedSel})](@@SEL@@按钮跳转链接@@/SEL@@)`;
+            } else {
+              tpl = `[![@@SEL@@按钮描述@@/SEL@@](按钮图片链接)](${trimmedSel})`;
+            }
+          } else {
+            tpl = `[![${sel || "按钮描述"}](@@SEL@@按钮图片链接@@/SEL@@)](按钮跳转链接)`;
+          }
+          insertSnippetIntoTextarea(textareaEl, tpl);
+          return;
+        }
         if (b.dataset.tpl) {
           insertSnippetIntoTextarea(textareaEl, b.dataset.tpl);
           return;
         }
-        const s = textareaEl.selectionStart || 0;
-        const e = textareaEl.selectionEnd || 0;
-        const sel = textareaEl.value.slice(s, e);
-        let ins = "";
-        if (b.dataset.wrap) ins = `${b.dataset.wrap}${sel || "文本"}${b.dataset.wrap}`;
-        else if (b.dataset.prefix) ins = `${b.dataset.prefix}${sel}`;
-        textareaEl.setRangeText(ins, s, e, "end");
-        textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
-        textareaEl.focus({ preventScroll: true });
+        if (b.dataset.wrap) {
+          const marker = b.dataset.wrap;
+          const isOuterWrapped =
+            sel &&
+            sel.startsWith(marker) &&
+            sel.endsWith(marker) &&
+            sel.length >= marker.length * 2 &&
+            !(marker === "*" && sel.startsWith("**") && sel.endsWith("**"));
+          const isInnerWrapped =
+            s >= marker.length &&
+            textareaEl.value.slice(s - marker.length, s) === marker &&
+            textareaEl.value.slice(e, e + marker.length) === marker &&
+            !(marker === "*" && textareaEl.value.slice(s - 2, s) === "**" && textareaEl.value.slice(e, e + 2) === "**");
+
+          if (isOuterWrapped) {
+            const inner = sel.slice(marker.length, sel.length - marker.length);
+            textareaEl.setRangeText(inner, s, e, "end");
+            textareaEl.setSelectionRange(s, s + inner.length);
+          } else if (isInnerWrapped) {
+            textareaEl.setRangeText(sel, s - marker.length, e + marker.length, "end");
+            textareaEl.setSelectionRange(s - marker.length, s - marker.length + sel.length);
+          } else if (sel) {
+            const ins = `${marker}${sel}${marker}`;
+            textareaEl.setRangeText(ins, s, e, "end");
+            textareaEl.setSelectionRange(s + marker.length, s + marker.length + sel.length);
+          } else {
+            const ph = "文本";
+            const ins = `${marker}${ph}${marker}`;
+            textareaEl.setRangeText(ins, s, e, "end");
+            textareaEl.setSelectionRange(s + marker.length, s + marker.length + ph.length);
+          }
+          textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+          textareaEl.focus({ preventScroll: true });
+          return;
+        }
+        if (b.dataset.prefix) {
+          const prefix = b.dataset.prefix;
+          if (sel.includes("\n")) {
+            let num = 1;
+            const prefixed = sel
+              .split("\n")
+              .map((line) => (prefix === "1. " ? `${num++}. ${line}` : `${prefix}${line}`))
+              .join("\n");
+            textareaEl.setRangeText(prefixed, s, e, "end");
+            textareaEl.setSelectionRange(s, s + prefixed.length);
+          } else {
+            const ins = `${prefix}${sel}`;
+            textareaEl.setRangeText(ins, s, e, "end");
+            if (sel) textareaEl.setSelectionRange(s, s + ins.length);
+            else textareaEl.setSelectionRange(s + prefix.length, s + prefix.length);
+          }
+          textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+          textareaEl.focus({ preventScroll: true });
+        }
       });
     });
+
+    if (toolbarEl.dataset.nscCustomHistory !== "1") {
+      const undoBtn = toolbarEl.querySelector('[data-role="undo"]');
+      const redoBtn = toolbarEl.querySelector('[data-role="redo"]');
+      const clearBtn = toolbarEl.querySelector('[data-role="clear"]');
+      if (undoBtn || redoBtn || clearBtn) {
+        const undoStack = [textareaEl.value || ""];
+        const redoStack = [];
+        let lastSnap = textareaEl.value || "";
+        let snapTimer = 0;
+        const pushSnap = (v) => {
+          if (v === lastSnap) return;
+          undoStack.push(v);
+          if (undoStack.length > 60) undoStack.shift();
+          redoStack.length = 0;
+          lastSnap = v;
+        };
+        textareaEl.addEventListener("input", () => {
+          clearTimeout(snapTimer);
+          snapTimer = setTimeout(() => pushSnap(textareaEl.value), 260);
+        });
+        if (undoBtn) {
+          undoBtn.addEventListener("click", () => {
+            pushSnap(textareaEl.value);
+            if (undoStack.length <= 1) return;
+            const cur = undoStack.pop();
+            redoStack.push(cur);
+            const prev = undoStack[undoStack.length - 1] || "";
+            lastSnap = prev;
+            textareaEl.value = prev;
+            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+            textareaEl.focus({ preventScroll: true });
+          });
+        }
+        if (redoBtn) {
+          redoBtn.addEventListener("click", () => {
+            if (redoStack.length === 0) return;
+            const nxt = redoStack.pop();
+            undoStack.push(nxt);
+            lastSnap = nxt;
+            textareaEl.value = nxt;
+            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+            textareaEl.focus({ preventScroll: true });
+          });
+        }
+        if (clearBtn) {
+          clearBtn.addEventListener("click", () => {
+            if (!textareaEl.value) return;
+            pushSnap(textareaEl.value);
+            textareaEl.value = "";
+            pushSnap("");
+            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+            textareaEl.focus({ preventScroll: true });
+          });
+        }
+      }
+    }
+
     toolbarEl.querySelectorAll("[data-ni-btn]").forEach((b) => {
       b.addEventListener("click", () => {
         openNodeImageModal(b.dataset.niBtn || "edit");
@@ -6051,9 +6713,46 @@
     });
   }
 
+  function triggerNativePostView(pid) {
+    const safePid = String(pid || "").trim();
+    if (!safePid) return;
+    try {
+      sessionStorage.setItem("nsc_temp_native_pid", safePid);
+    } catch (_) {}
+    const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
+    if (curPostId && String(curPostId) === safePid) {
+      toggleAppMode(false);
+      ensureHeaderSwitch();
+      return;
+    }
+    location.href = `/post-${encodeURIComponent(safePid)}-1`;
+  }
+  if (typeof window !== "undefined") {
+    window.nscTriggerNativePostView = triggerNativePostView;
+  }
+
+  function syncHeaderNativePostBtn() {
+    const nativeBtn = document.getElementById("nsc-head-native-post-btn");
+    if (!nativeBtn) return;
+    const show = Boolean(
+      state.enabled &&
+      document.body.classList.contains("nsc-app-active") &&
+      state.currentPostId &&
+      !state.activePmPeer
+    );
+    nativeBtn.style.display = show ? "inline-flex" : "none";
+  }
+
   function ensureHeaderSwitch() {
     const head = document.getElementById("nsk-head");
-    if (!head || document.getElementById("nsc-mode-switch-btn")) return;
+    if (!head) return;
+
+    const existingBtn = document.getElementById("nsc-mode-switch-btn");
+    if (existingBtn) {
+      if (typeof existingBtn._nscSyncLabel === "function") existingBtn._nscSyncLabel();
+      syncHeaderNativePostBtn();
+      return;
+    }
 
     const btn = document.createElement("button");
     btn.id = "nsc-mode-switch-btn";
@@ -6062,9 +6761,11 @@
       if (!isForumBrowseRoute()) {
         btn.textContent = "返回群聊";
       } else {
-        btn.textContent = state.enabled ? "群聊模式" : "原版论坛";
+        const active = state.enabled && document.body.classList.contains("nsc-app-active");
+        btn.textContent = active ? "群聊模式" : "原版论坛";
       }
     };
+    btn._nscSyncLabel = syncLabel;
     syncLabel();
 
     btn.addEventListener("click", () => {
@@ -6074,18 +6775,34 @@
         location.href = "/";
         return;
       }
-      state.enabled = !state.enabled;
+      const isAppActive = document.body.classList.contains("nsc-app-active");
+      state.enabled = !isAppActive;
       localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0");
-      syncLabel();
       toggleAppMode(state.enabled);
+      syncLabel();
+      syncHeaderNativePostBtn();
+    });
+
+    const nativeBtn = document.createElement("button");
+    nativeBtn.id = "nsc-head-native-post-btn";
+    nativeBtn.type = "button";
+    nativeBtn.title = "在原版论坛打开当前帖子";
+    nativeBtn.style.cssText =
+      "font-family:var(--mac-font);display:none;align-items:center;gap:4px;height:24px;padding:0 9px;margin-left:6px;border-radius:7px;border:1px solid var(--nsc-border);background:var(--nsc-hover);color:var(--nsc-text);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;";
+    nativeBtn.innerHTML = `<span style="display:inline-flex;width:12px;height:12px;">${ICONS.external}</span><span>原帖</span>`;
+    nativeBtn.addEventListener("click", () => {
+      if (state.currentPostId) triggerNativePostView(state.currentPostId);
     });
 
     const colorBtn = head.querySelector(".color-theme-switcher");
     if (colorBtn && colorBtn.parentNode) {
       colorBtn.parentNode.insertBefore(btn, colorBtn);
+      colorBtn.parentNode.insertBefore(nativeBtn, colorBtn);
     } else {
       head.appendChild(btn);
+      head.appendChild(nativeBtn);
     }
+    syncHeaderNativePostBtn();
   }
 
   function getEffectiveThemeMode() {
@@ -6135,6 +6852,7 @@
   function renderRightTabs() {
     const host = document.getElementById("nsc-right-tabs");
     if (!host) return;
+    host.style.display = (state.rightPanelMode || "social") === "social" ? "" : "none";
     const tabs = getOrderedRightTabs(false);
     if (tabs.length > 0 && !tabs.some((t) => t.id === state.rightTab)) {
       state.rightTab = tabs[0].id;
@@ -6243,11 +6961,20 @@
 
       <aside class="nsc-pane-right">
         <div class="nsc-right-user" id="nsc-right-user"></div>
-        <div class="nsc-right-quickbar" id="nsc-right-quickbar">
+        <div class="nsc-right-quickbar" id="nsc-right-quickbar" style="grid-template-columns: 1.15fr 28px 1fr 1fr 1fr;">
           <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布新主题帖">+ 发帖</button>
+          <a id="nsc-qb-mail" class="nsc-quick-btn nsc-qb-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" style="padding:0;"><span style="display:inline-flex;width:14px;height:14px;">${ICONS.pm}</span></a>
           <button type="button" class="nsc-quick-btn" id="nsc-qb-checkin" title="每日签到与自动签到设置">签到</button>
           <a class="nsc-quick-btn" id="nsc-qb-lucky" href="/lucky" target="_blank" rel="noopener noreferrer" title="幸运抽奖">抽奖</a>
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
+        </div>
+        <div class="nsc-right-modebar">
+          <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
+            <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">补货</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">卡网</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
+          </div>
         </div>
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
         <div class="nsc-right-scroll" id="nsc-right-scroll"></div>
@@ -6257,7 +6984,7 @@
     const frame = document.getElementById("nsk-frame");
     document.body.insertBefore(shell, frame);
 
-    const applyPaneCollapsedToDom = () => {
+    const applyPaneCollapsedToDom = (triggerAutoNative = false) => {
       const pc = state.paneCollapsed || {};
       const navCol = Boolean(pc.nav);
       const listCol = Boolean(pc.list);
@@ -6284,20 +7011,32 @@
         rightBtn.textContent = rightCol ? "‹" : "›";
         rightBtn.title = rightCol ? "展开右侧信息区" : "收缩右侧信息区";
       }
+      syncHeaderNativePostBtn();
+      if (
+        triggerAutoNative &&
+        navCol &&
+        listCol &&
+        state.autoNativeOnDoubleCollapse &&
+        state.currentPostId &&
+        isBrowsePath(location.pathname)
+      ) {
+        triggerNativePostView(state.currentPostId);
+      }
     };
     const bindPaneToggle = (sel, key) => {
       const btn = shell.querySelector(sel);
       if (!btn) return;
       btn.addEventListener("click", () => {
-        state.paneCollapsed = { ...(state.paneCollapsed || {}), [key]: !(state.paneCollapsed && state.paneCollapsed[key]) };
+        const nextVal = !(state.paneCollapsed && state.paneCollapsed[key]);
+        state.paneCollapsed = { ...(state.paneCollapsed || {}), [key]: nextVal };
         saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
-        applyPaneCollapsedToDom();
+        applyPaneCollapsedToDom((key === "nav" || key === "list") && nextVal);
       });
     };
     bindPaneToggle("#nsc-pane-toggle-nav", "nav");
     bindPaneToggle("#nsc-pane-toggle-list", "list");
     bindPaneToggle("#nsc-pane-toggle-right", "right");
-    applyPaneCollapsedToDom();
+    applyPaneCollapsedToDom(false);
 
     const dockEl = shell.querySelector("#nsc-composer-dock");
     if (dockEl) {
@@ -6332,22 +7071,20 @@
     lightbox.id = "nsc-lightbox";
     lightbox.innerHTML = `
       <div id="nsc-lb-top-badge" class="nsc-lb-top-badge"></div>
+      <div id="nsc-lb-topbar">
+        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-icon-btn" title="当前缩放比例（点击重置适应窗口）">100%</button>
+        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-icon-btn" title="切换原图 1:1 / 适应窗口">1:1</button>
+        <button type="button" id="nsc-lb-reset" class="nsc-lightbox-icon-btn" title="重置适应窗口">${ICONS.refresh}</button>
+        <button type="button" id="nsc-lb-copy" class="nsc-lightbox-icon-btn" title="复制图片链接">${ICONS.copy}</button>
+        <a id="nsc-lightbox-raw" class="nsc-lightbox-icon-btn" href="" target="_blank" rel="noopener noreferrer" title="新窗口打开原图">${ICONS.external}</a>
+        <button type="button" id="nsc-lightbox-close" class="nsc-lightbox-icon-btn is-close" title="关闭 (Esc)">${ICONS.close}</button>
+      </div>
       <div class="nsc-lightbox-stage" id="nsc-lb-stage">
-        <button type="button" id="nsc-lb-prev" class="nsc-lb-nav prev" title="上一张 (←)">‹</button>
+        <button type="button" id="nsc-lb-prev" class="nsc-lb-nav prev" title="上一张 (←)"><span style="display:inline-flex;width:22px;height:22px;">${ICONS.chevronLeft}</span></button>
         <div class="nsc-lb-frame" id="nsc-lb-frame">
           <img id="nsc-lightbox-img" src="" alt="原图" />
         </div>
-        <button type="button" id="nsc-lb-next" class="nsc-lb-nav next" title="下一张 (→)">›</button>
-      </div>
-      <div class="nsc-lightbox-bar">
-        <button type="button" id="nsc-lb-bar-prev" class="nsc-lightbox-btn">‹ 上一张</button>
-        <span id="nsc-lb-count" class="nsc-lightbox-count"></span>
-        <button type="button" id="nsc-lb-bar-next" class="nsc-lightbox-btn">下一张 ›</button>
-        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-btn" title="点击重置适应窗口">100%</button>
-        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-btn" title="按原图 1:1 真实像素查看并可拖拽">原图 1:1</button>
-        <button type="button" id="nsc-lb-copy" class="nsc-lightbox-btn">复制链接</button>
-        <a id="nsc-lightbox-raw" class="nsc-lightbox-btn" href="" target="_blank" rel="noopener noreferrer">新窗口打开原图</a>
-        <button type="button" id="nsc-lightbox-close" class="nsc-lightbox-btn">关闭 (Esc)</button>
+        <button type="button" id="nsc-lb-next" class="nsc-lb-nav next" title="下一张 (→)"><span style="display:inline-flex;width:22px;height:22px;">${ICONS.chevronRight}</span></button>
       </div>
     `;
     const lbImg = lightbox.querySelector("#nsc-lightbox-img");
@@ -6359,7 +7096,7 @@
       if (!nw || !nh) return 1;
       const sr = lbStage.getBoundingClientRect();
       const maxW = Math.max(200, (sr.width || window.innerWidth) - 136);
-      const maxH = Math.max(200, (sr.height || window.innerHeight - 110) - 8);
+      const maxH = Math.max(200, (sr.height || window.innerHeight - 60) - 16);
       return Math.min(1, maxW / nw, maxH / nh);
     };
     const updateLbNavPositions = (dispW) => {
@@ -6397,11 +7134,11 @@
         lbImg.style.width = "";
         lbImg.style.height = "";
         lbImg.style.transform = "";
-        lbImg.style.setProperty("cursor", "zoom-in", "important");
+        lbImg.style.setProperty("cursor", "zoom-out", "important");
         if (zBtn) zBtn.textContent = `${nw > 0 ? Math.round(fitScale * 100) : 100}%`;
         if (origBtn) {
           origBtn.classList.remove("is-active");
-          origBtn.textContent = "原图 1:1";
+          origBtn.title = "原图 1:1";
         }
         updateLbNavPositions(nw > 0 ? Math.round(nw * fitScale) : 0);
         return;
@@ -6423,7 +7160,7 @@
       if (origBtn) {
         const isOrig = Math.abs(_lbScale - 1) < 0.02;
         origBtn.classList.toggle("is-active", isOrig);
-        origBtn.textContent = isOrig ? "适应窗口" : "原图 1:1";
+        origBtn.title = isOrig ? "适应窗口" : "原图 1:1";
       }
       updateLbNavPositions(targetW);
     };
@@ -6440,14 +7177,14 @@
         _lbMoved = false;
         return;
       }
-      if (e.target && e.target.id === "nsc-lightbox-close") {
-        lightbox.classList.remove("is-open");
+      if (e.target && e.target.closest && e.target.closest("#nsc-lightbox-close")) {
+        closeLightbox();
         return;
       }
-      if (e.target === lbImg || (e.target && e.target.closest(".nsc-lightbox-btn, .nsc-lb-nav"))) {
+      if (e.target && e.target.closest && e.target.closest("#nsc-lb-topbar, .nsc-lb-nav, .nsc-lightbox-btn")) {
         return;
       }
-      lightbox.classList.remove("is-open");
+      closeLightbox();
     });
     lbStage.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -6503,31 +7240,25 @@
         _lbMoved = false;
         return;
       }
-      if (_lbZoomMode !== "fit") {
-        _lbZoomMode = "fit";
-        _lbTx = 0;
-        _lbTy = 0;
-      } else {
-        const fitScale = getFitScale();
-        if (fitScale < 0.95) {
-          _lbZoomMode = "orig";
-          _lbScale = 1;
-        } else {
-          _lbZoomMode = "custom";
-          _lbScale = 2;
-        }
-        _lbTx = 0;
-        _lbTy = 0;
-      }
-      applyLbTransform();
+      closeLightbox();
     });
-    lightbox.querySelector("#nsc-lb-zoom").addEventListener("click", (e) => {
-      e.stopPropagation();
+    const resetLbZoomToFit = () => {
       _lbZoomMode = "fit";
       _lbTx = 0;
       _lbTy = 0;
       applyLbTransform();
+    };
+    lightbox.querySelector("#nsc-lb-zoom").addEventListener("click", (e) => {
+      e.stopPropagation();
+      resetLbZoomToFit();
     });
+    const resetBtn = lightbox.querySelector("#nsc-lb-reset");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetLbZoomToFit();
+      });
+    }
     lightbox.querySelector("#nsc-lb-orig").addEventListener("click", (e) => {
       e.stopPropagation();
       if (_lbZoomMode !== "fit" && Math.abs(_lbScale - 1) < 0.02) {
@@ -6548,27 +7279,26 @@
       e.stopPropagation();
       stepLightbox(1);
     });
-    lightbox.querySelector("#nsc-lb-bar-prev").addEventListener("click", (e) => {
-      e.stopPropagation();
-      stepLightbox(-1);
-    });
-    lightbox.querySelector("#nsc-lb-bar-next").addEventListener("click", (e) => {
-      e.stopPropagation();
-      stepLightbox(1);
-    });
-    lightbox.querySelector("#nsc-lb-copy").addEventListener("click", (e) => {
-      e.stopPropagation();
-      const src = lbImg.getAttribute("src") || "";
-      if (src && navigator.clipboard) {
-        navigator.clipboard.writeText(src).then(() => {
-          e.target.textContent = "已复制";
-          setTimeout(() => { e.target.textContent = "复制链接"; }, 1200);
-        }).catch(() => {});
-      }
-    });
+    const copyLbBtn = lightbox.querySelector("#nsc-lb-copy");
+    if (copyLbBtn) {
+      copyLbBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const src = lbImg.getAttribute("src") || "";
+        if (src && navigator.clipboard) {
+          navigator.clipboard.writeText(src).then(() => {
+            copyLbBtn.innerHTML = ICONS.check;
+            copyLbBtn.classList.add("is-active");
+            setTimeout(() => {
+              copyLbBtn.innerHTML = ICONS.copy;
+              copyLbBtn.classList.remove("is-active");
+            }, 1200);
+          }).catch(() => {});
+        }
+      });
+    }
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        lightbox.classList.remove("is-open");
+        closeLightbox();
         backdrop.classList.remove("is-open");
         if (npBackdrop.classList.contains("is-open")) closeNp();
         const editBd = document.getElementById("nsc-edit-backdrop");
@@ -6890,7 +7620,10 @@
     const submitNewPost = async () => {
       const category = npCat.value || "daily";
       const title = npTitle.value.trim();
-      const content = getNpEditorVal().trim();
+      const rawContent = getNpEditorVal();
+      const content = typeof sanitizeMarkdownBeforeSubmit === "function"
+        ? sanitizeMarkdownBeforeSubmit(rawContent)
+        : String(rawContent || "").trim();
       if (!title) {
         npStatus.textContent = "请输入帖子标题";
         npTitle.focus();
@@ -7012,6 +7745,33 @@
     }
 
     renderRightTabs();
+
+    const rightModeSwitch = shell.querySelector("#nsc-right-mode-switch");
+    const syncRightPanelModeUi = () => {
+      const mode = state.rightPanelMode || "social";
+      if (rightModeSwitch) {
+        rightModeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.rmode === mode);
+        });
+      }
+      const tabsEl = shell.querySelector("#nsc-right-tabs");
+      if (tabsEl) {
+        tabsEl.style.display = mode === "social" ? "" : "none";
+      }
+    };
+    if (rightModeSwitch) {
+      rightModeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+        b.addEventListener("click", () => {
+          const nextMode = b.dataset.rmode || "social";
+          if (state.rightPanelMode === nextMode) return;
+          state.rightPanelMode = nextMode;
+          localStorage.setItem(LS.RIGHT_PANEL_MODE, nextMode);
+          syncRightPanelModeUi();
+          if (typeof renderRightBody === "function") renderRightBody();
+        });
+      });
+      syncRightPanelModeUi();
+    }
 
     const chatTitleEl = shell.querySelector("#nsc-chat-title");
     const chatCopyTip = shell.querySelector("#nsc-chat-copy-tip");
@@ -7432,7 +8192,9 @@
   }
 
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
-    const content = String(rawContent || "").trim();
+    const content = typeof sanitizeMarkdownBeforeSubmit === "function"
+      ? sanitizeMarkdownBeforeSubmit(rawContent)
+      : String(rawContent || "").trim();
     if (!content) return;
     const submitCtxKey = getActiveComposerContextKey();
     const isSameCtx = () => getActiveComposerContextKey() === submitCtxKey;
@@ -7565,11 +8327,12 @@
         <button type="button" class="nsc-mde-btn" data-prefix="1. " title="有序列表">${ICONS.listOl}</button>
         <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
         <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-tpl="[链接文字](https://@@CURSOR@@)" title="链接">${ICONS.links}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="![](https://@@CURSOR@@)" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
+        <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@CURSOR@@ | 内容 |\n" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${EDITOR_EXTRA_SNIPPETS.map((it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`).join("")}
@@ -7654,12 +8417,14 @@
     });
 
     box.querySelector('[data-role="undo"]').addEventListener("click", () => {
+      pushSnap(ta.value);
       if (undoStack.length <= 1) return;
       const cur = undoStack.pop();
       redoStack.push(cur);
       const prev = undoStack[undoStack.length - 1] || "";
       lastSnap = prev;
       ta.value = prev;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
       ta.focus({ preventScroll: true });
     });
@@ -7669,6 +8434,7 @@
       undoStack.push(nxt);
       lastSnap = nxt;
       ta.value = nxt;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
       ta.focus({ preventScroll: true });
     });
@@ -7677,15 +8443,18 @@
       pushSnap(ta.value);
       ta.value = "";
       pushSnap("");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
       ta.focus({ preventScroll: true });
     });
 
+    let tbHiddenByUser = false;
     const setMode = (mode) => {
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));
       bodyEl.classList.toggle("is-preview-only", mode === "preview");
       bodyEl.classList.toggle("is-split", mode === "split");
-      toolbarEl.style.display = mode === "preview" ? "none" : "flex";
+      toolbarEl.classList.toggle("is-toolbar-hidden", mode === "preview" || tbHiddenByUser);
+      toolbarEl.style.display = "";
       syncPreview();
       if (mode !== "preview") ta.focus({ preventScroll: true });
     };
@@ -7697,13 +8466,21 @@
     });
 
     box.querySelector('[data-role="toggle-tb"]').addEventListener("click", () => {
-      toolbarEl.style.display = toolbarEl.style.display === "none" ? "flex" : "none";
+      const nextHidden = !toolbarEl.classList.contains("is-toolbar-hidden");
+      tbHiddenByUser = nextHidden;
+      toolbarEl.classList.toggle("is-toolbar-hidden", nextHidden);
+      toolbarEl.style.display = "";
+      const nativeTb = box.closest(".md-editor, #nsc-composer-body, #nsc-np-editor-host")?.querySelector(".mde-toolbar");
+      if (nativeTb && nativeTb !== toolbarEl) {
+        nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
+      }
     });
     box.querySelector('[data-role="toggle-fs"]').addEventListener("click", () => {
       box.classList.toggle("is-fullscreen");
       ta.focus({ preventScroll: true });
     });
 
+    toolbarEl.dataset.nscCustomHistory = "1";
     bindMarkdownToolbar(toolbarEl, ta);
 
     let activeStickerGroup = "";
@@ -7891,6 +8668,7 @@
   }
 
   function syncComposerMode(modeOrNative) {
+    syncHeaderNativePostBtn();
     const dock = document.getElementById("nsc-composer-dock");
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
@@ -8217,6 +8995,11 @@
   let _lbStartY = 0;
   let _applyLbTransform = null;
 
+  function closeLightbox() {
+    const lb = document.getElementById("nsc-lightbox");
+    if (lb) lb.classList.remove("is-open");
+  }
+
   function showLightboxAt(idx) {
     const lb = document.getElementById("nsc-lightbox");
     const img = document.getElementById("nsc-lightbox-img");
@@ -8332,8 +9115,21 @@
       ) {
         continue;
       }
+      const anchor = img.closest("a[href]");
+      const href = anchor ? (anchor.getAttribute("href") || "").trim() : "";
+      const isNonImageLink = Boolean(
+        anchor &&
+        href &&
+        !/^javascript:/i.test(href) &&
+        !/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(href)
+      );
       img.classList.add("nsc-zoomable-img");
-      img.title = "点击打开画廊（支持 ←/→ 切换与滚轮缩放）";
+      if (isNonImageLink) {
+        img.dataset.nscLinkedImg = "1";
+        img.title = anchor.getAttribute("title") || `点击打开链接：${href}`;
+      } else {
+        img.title = "点击打开画廊（支持 ←/→ 切换与滚轮缩放）";
+      }
       if (img.closest(".nsk-magic-tab-body")) {
         const markFullTabImg = () => {
           if (/\.svg(?:[?#]|$)/i.test(src) || img.naturalWidth >= 320) {
@@ -8352,20 +9148,45 @@
     }
 
     const scopeUrls = gridImgs.map((el) => el.currentSrc || el.getAttribute("src") || "").filter(Boolean);
-    for (const img of containerEl.querySelectorAll("img.nsc-zoomable-img")) {
+    const openImgInLightbox = (img) => {
       const src = img.getAttribute("src") || "";
+      const tabBox = img.closest(".nsk-magic-tabs");
+      if (tabBox) {
+        const tabUrls = Array.from(tabBox.querySelectorAll("img.nsc-zoomable-img"))
+          .map((el) => el.currentSrc || el.getAttribute("src") || "")
+          .filter(Boolean);
+        openLightbox(img.currentSrc || src, tabUrls.length >= 2 ? tabUrls : null);
+        return;
+      }
+      openLightbox(img.currentSrc || src, scopeUrls.length >= 2 ? scopeUrls : null);
+    };
+
+    for (const img of containerEl.querySelectorAll("img.nsc-zoomable-img")) {
+      if (img.dataset.nscLinkedImg === "1") {
+        const anchor = img.closest("a[href]");
+        if (anchor && !anchor.closest(".nsc-img-link-wrap")) {
+          const wrap = document.createElement("span");
+          wrap.className = "nsc-img-link-wrap";
+          anchor.parentNode.insertBefore(wrap, anchor);
+          wrap.appendChild(anchor);
+          const zoomBtn = document.createElement("button");
+          zoomBtn.type = "button";
+          zoomBtn.className = "nsc-img-zoom-pill";
+          zoomBtn.title = "查看大图";
+          zoomBtn.innerHTML = ICONS.zoomIn;
+          zoomBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openImgInLightbox(img);
+          });
+          wrap.appendChild(zoomBtn);
+        }
+        continue;
+      }
       img.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const tabBox = img.closest(".nsk-magic-tabs");
-        if (tabBox) {
-          const tabUrls = Array.from(tabBox.querySelectorAll("img.nsc-zoomable-img"))
-            .map((el) => el.currentSrc || el.getAttribute("src") || "")
-            .filter(Boolean);
-          openLightbox(img.currentSrc || src, tabUrls.length >= 2 ? tabUrls : null);
-          return;
-        }
-        openLightbox(img.currentSrc || src, scopeUrls.length >= 2 ? scopeUrls : null);
+        openImgInLightbox(img);
       });
     }
 
@@ -8376,7 +9197,15 @@
         return false;
       }
       if (el.tagName === "IMG") return el.classList.contains("nsc-zoomable-img");
-      if (el.tagName !== "P" && el.tagName !== "FIGURE" && el.tagName !== "A" && el.tagName !== "DIV") return false;
+      if (
+        el.tagName !== "P" &&
+        el.tagName !== "FIGURE" &&
+        el.tagName !== "A" &&
+        el.tagName !== "DIV" &&
+        !el.classList.contains("nsc-img-link-wrap")
+      ) {
+        return false;
+      }
       const imgs = Array.from(el.querySelectorAll("img.nsc-zoomable-img")).filter(
         (im) => !im.closest("blockquote, pre, code")
       );
@@ -8393,6 +9222,7 @@
       }
       if (imgsInRun.length >= 2) {
         const grid = document.createElement("div");
+        grid.className = "nsc-img-grid";
         const cnt = imgsInRun.length;
         const applyGridAspectLayout = () => {
           const ratios = imgsInRun
@@ -8417,9 +9247,30 @@
         for (const el of run) {
           if (el.tagName === "IMG") {
             grid.appendChild(el);
+          } else if (el.classList.contains("nsc-img-link-wrap")) {
+            grid.appendChild(el);
+          } else if (
+            el.tagName === "A" &&
+            el.getAttribute("href") &&
+            !/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(el.getAttribute("href") || "")
+          ) {
+            grid.appendChild(el);
           } else {
-            for (const im of el.querySelectorAll("img.nsc-zoomable-img")) grid.appendChild(im);
-            el.remove();
+            for (const im of el.querySelectorAll("img.nsc-zoomable-img")) {
+              const linkWrap = im.closest(".nsc-img-link-wrap");
+              if (linkWrap && el.contains(linkWrap)) {
+                if (linkWrap.parentNode !== grid) grid.appendChild(linkWrap);
+                continue;
+              }
+              const anchor = im.closest("a[href]");
+              const href = anchor ? (anchor.getAttribute("href") || "").trim() : "";
+              if (anchor && el.contains(anchor) && href && !/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(href)) {
+                if (anchor.parentNode !== grid) grid.appendChild(anchor);
+              } else {
+                grid.appendChild(im);
+              }
+            }
+            if (el.parentNode !== grid) el.remove();
           }
         }
         applyGridAspectLayout();
@@ -8582,6 +9433,31 @@
     if (!containerEl) return;
     for (const el of Array.from(containerEl.querySelectorAll("iframe, video"))) {
       if (el.closest("pre, code, .nsc-video-box, .nsc-sd-card, .nsc-vote-card, .nsc-hub-iframe")) continue;
+      if (el.tagName === "VIDEO") {
+        const src =
+          el.getAttribute("src") ||
+          el.currentSrc ||
+          (el.querySelector("source") && el.querySelector("source").getAttribute("src")) ||
+          "";
+        const wAttr = parseFloat(el.getAttribute("width") || "0") || 0;
+        const hAttr = parseFloat(el.getAttribute("height") || "0") || 0;
+        const wStyle = parseFloat((el.style && el.style.width) || "0") || 0;
+        const hStyle = parseFloat((el.style && el.style.height) || "0") || 0;
+        const isSmallStickerAttr =
+          (wAttr > 0 && wAttr <= 80) ||
+          (hAttr > 0 && hAttr <= 80) ||
+          (wStyle > 0 && wStyle <= 80) ||
+          (hStyle > 0 && hStyle <= 80);
+        if (
+          el.classList.contains("sticker") ||
+          el.classList.contains("emoji") ||
+          el.closest(".sticker, .emoji") ||
+          /\/sticker\/|\/emotion\//i.test(src) ||
+          isSmallStickerAttr
+        ) {
+          continue;
+        }
+      }
       if (el.tagName === "IFRAME") {
         el.removeAttribute("onload");
         el.removeAttribute("width");
@@ -9296,7 +10172,38 @@
   }
 
   let _unreadFetchSeq = 0;
+  let _unreadPollerStarted = false;
+  let _lastUnreadTriggerAt = 0;
+
+  function startUnreadPoller() {
+    if (_unreadPollerStarted) return;
+    _unreadPollerStarted = true;
+    const triggerPoll = (minGapMs) => {
+      if (!state.enabled || !(state.currentUserId > 0)) return;
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - _lastUnreadTriggerAt < minGapMs) return;
+      _lastUnreadTriggerAt = now;
+      fetchUnreadCounts();
+    };
+    setInterval(() => {
+      if (state.enabled && state.currentUserId > 0 && document.visibilityState === "visible") {
+        _lastUnreadTriggerAt = Date.now();
+        fetchUnreadCounts();
+      }
+    }, 45000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") triggerPoll(15000);
+    });
+    window.addEventListener("focus", () => {
+      triggerPoll(15000);
+    });
+  }
+
   async function fetchUnreadCounts() {
+    detectCurrentUser();
+    if (!state.currentUserId) return;
+    _lastUnreadTriggerAt = Date.now();
     const seq = ++_unreadFetchSeq;
     try {
       const resp = await fetch("/api/notification/unread-count", {
@@ -9308,19 +10215,39 @@
       const data = await resp.json().catch(() => null);
       if (seq !== _unreadFetchSeq) return;
       if (data && data.unreadCount) {
+        const wasLoaded = state.unreadLoaded;
+        const prev = {
+          atMe: Number(state.unreadCounts.atMe) || 0,
+          reply: Number(state.unreadCounts.reply) || 0,
+          message: Number(state.unreadCounts.message) || 0,
+          sysNotice: Number(state.unreadCounts.sysNotice) || 0,
+          totalMsg: Number(state.totalMessageUnread) || 0,
+        };
         const totalMsg = Number(data.unreadCount.message) || 0;
         state.totalMessageUnread = totalMsg;
         const sysUnread = state.sysNoticeList.loaded ? Number(state.unreadCounts.sysNotice) || 0 : 0;
-        state.unreadCounts = {
+        const nextCounts = {
           atMe: Number(data.unreadCount.atMe) || 0,
           reply: Number(data.unreadCount.reply) || 0,
           message: Math.max(0, totalMsg - sysUnread),
           sysNotice: sysUnread,
         };
+        state.unreadCounts = nextCounts;
         state.unreadLoaded = true;
         renderLeftNav();
         syncUserCardNotifyBadge();
         if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+
+        if (wasLoaded && document.visibilityState === "visible") {
+          if (nextCounts.atMe > prev.atMe) fetchNotifications("at-me", true);
+          if (nextCounts.reply > prev.reply) fetchNotifications("reply-me", true);
+          if (nextCounts.message > prev.message || totalMsg > prev.totalMsg) {
+            fetchPmList(true);
+            fetchSysNotices(true);
+          } else if (nextCounts.sysNotice > prev.sysNotice) {
+            fetchSysNotices(true);
+          }
+        }
       }
     } catch (_) {}
   }
@@ -9382,9 +10309,51 @@
     const rightUserHost = document.getElementById("nsc-right-user");
     const nativeUserCard = document.querySelector("#nsk-right-panel-container .user-card");
     if (rightUserHost && nativeUserCard && !rightUserHost.contains(nativeUserCard)) {
+      rightUserHost.innerHTML = "";
       rightUserHost.appendChild(nativeUserCard);
+      detectCurrentUser();
     }
-    bindUserCardStatLinks(document.querySelector("#nsc-right-user .user-card"));
+    const mountedUserCard = document.querySelector("#nsc-right-user .user-card");
+    if (mountedUserCard) {
+      bindUserCardStatLinks(mountedUserCard);
+      const menuRow = mountedUserCard.querySelector(".user-head .menu > div");
+      if (menuRow && !menuRow.querySelector(".nsc-menu-mail-btn")) {
+        const mailBtn = document.createElement("a");
+        mailBtn.className = "nsc-menu-mail-btn";
+        mailBtn.href = "https://seek.li/";
+        mailBtn.target = "_blank";
+        mailBtn.rel = "noopener noreferrer";
+        mailBtn.title = "Seek.li 邮箱";
+        mailBtn.innerHTML = ICONS.pm;
+        const signSpan = menuRow.querySelector('span[title="签到"]');
+        if (signSpan) menuRow.insertBefore(mailBtn, signSpan);
+        else menuRow.appendChild(mailBtn);
+      }
+    } else if (rightUserHost && !state.currentUserId) {
+      if (typeof renderUnloggedRightCard === "function") {
+        renderUnloggedRightCard(rightUserHost);
+      } else if (!rightUserHost.querySelector(".nsc-guest-card")) {
+        const signInSrc = document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]');
+        const regSrc = document.querySelector('#nsk-right-panel-container a[href*="register"], header a[href*="register"]');
+        const signInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
+        const regHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+        rightUserHost.innerHTML = `
+          <div class="nsc-guest-card">
+            <div class="nsc-guest-head">
+              <div class="nsc-guest-avatar">${ICONS.opOnly}</div>
+              <div class="nsc-guest-info">
+                <div class="nsc-guest-title">未登录访客</div>
+                <div class="nsc-guest-desc">登录后可使用消息、好友、发帖与互动功能</div>
+              </div>
+            </div>
+            <div class="nsc-guest-actions">
+              <a class="nsc-guest-btn is-primary" href="${escHtml(signInHref)}">登录</a>
+              <a class="nsc-guest-btn" href="${escHtml(regHref)}">注册</a>
+            </div>
+          </div>
+        `;
+      }
+    }
 
     const headThemeBtn = document.querySelector("#nsk-head .color-theme-switcher");
     if (headThemeBtn && headThemeBtn.dataset.nscThemeObs !== "1") {
@@ -9451,11 +10420,14 @@
       if (hc && hc.items && !rightHasContent) renderRightBody();
       if (!hotFresh) fetchHotPosts(state.hotTab, false);
     } else if (state.rightTab === "friends" && !state.followData.loaded) {
-      fetchFansOrFollow("follow");
+      if (state.currentUserId > 0) fetchFansOrFollow("follow");
+      else if (!rightHasContent) renderRightBody();
     } else if (state.rightTab === "fans" && !state.fansData.loaded) {
-      fetchFansOrFollow("fans");
+      if (state.currentUserId > 0) fetchFansOrFollow("fans");
+      else if (!rightHasContent) renderRightBody();
     } else if (state.rightTab === "blacklist" && !state.blockListState.loaded) {
-      fetchServerBlockList(false, true);
+      if (state.currentUserId > 0) fetchServerBlockList(false, true);
+      else if (!rightHasContent) renderRightBody();
     } else if (!rightHasContent) {
       renderRightBody();
     }
@@ -9489,8 +10461,27 @@
     }
   }
 
+  let _tempNativeSwitchHooked = false;
+  function ensureTempNativeModeSwitchHook() {
+    if (_tempNativeSwitchHooked) return;
+    _tempNativeSwitchHooked = true;
+    document.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest("#nsc-mode-switch-btn") : null;
+      if (!btn) return;
+      if (sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname)) {
+        sessionStorage.removeItem("nsc_temp_native_pid");
+        if (state.enabled) state.enabled = false;
+      }
+    }, true);
+  }
+
   function toggleAppMode(enable) {
-    const canShowApp = enable && isForumBrowseRoute();
+    ensureTempNativeModeSwitchHook();
+    if (!isPostPath(location.pathname)) {
+      sessionStorage.removeItem("nsc_temp_native_pid");
+    }
+    const isTempNativePost = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+    const canShowApp = enable && isForumBrowseRoute() && !isTempNativePost;
     const wasActive = document.body.classList.contains("nsc-app-active");
     document.body.classList.toggle("nsc-app-active", canShowApp);
     document.documentElement.classList.remove("nsc-prehide");
@@ -9499,18 +10490,28 @@
       const firstInit = !state.shellBuilt;
       buildShellIfNeeded();
       detectCurrentUser();
+      if (typeof hydrateReadMapFromIdb === "function") {
+        Promise.resolve(hydrateReadMapFromIdb()).then(() => {
+          if (document.body.classList.contains("nsc-app-active") && (state.activeChannel === "history" || state.readFilterMode === "read" || state.channelData[state.activeChannel])) {
+            renderTopicList();
+          }
+        }).catch(() => {});
+      }
       mountNativeWidgetsIntoApp();
+      startUnreadPoller();
       if (firstInit || !wasActive) {
         switchChannel("home", false);
-        fetchUnreadCounts().then(() => {
-          if (state.totalMessageUnread > 0 && !state.sysNoticeList.loaded) {
-            setTimeout(() => fetchSysNotices(true), 400);
-          }
-        });
-        setTimeout(() => fetchServerBlockList(true, false), 900);
-        setTimeout(() => {
-          if (typeof maybeRunAutoCheckin === "function") maybeRunAutoCheckin();
-        }, 1600);
+        if (state.currentUserId > 0) {
+          fetchUnreadCounts().then(() => {
+            if (state.totalMessageUnread > 0 && !state.sysNoticeList.loaded) {
+              setTimeout(() => fetchSysNotices(true), 400);
+            }
+          });
+          setTimeout(() => fetchServerBlockList(true, false), 900);
+          setTimeout(() => {
+            if (typeof maybeRunAutoCheckin === "function") maybeRunAutoCheckin();
+          }, 1600);
+        }
         if (firstInit) {
           setTimeout(() => {
             if (typeof checkSeekChatUpdate === "function") checkSeekChatUpdate(false);
@@ -9653,12 +10654,12 @@
     }
   }
 
-  async function fetchNotifications(kind) {
+  async function fetchNotifications(kind, silent = false) {
     const store = state.notifData[kind];
     if (!store || store.loading) return;
     store.loading = true;
     store.error = null;
-    if (state.activeChannel === kind) renderTopicList();
+    if (!silent && state.activeChannel === kind) renderTopicList();
 
     const endpointBase = kind === "at-me" ? "/api/notification/at-me/list" : "/api/notification/reply-to-me/list";
     const countKey = kind === "at-me" ? "atMe" : "reply";
@@ -9699,7 +10700,7 @@
     try {
       const merged = [];
       const seenKeys = new Set();
-      for (let page = 1; page <= 3; page++) {
+      for (let page = 1; page <= 8; page++) {
         const resp = await fetch(`${endpointBase}${page > 1 ? `?page=${page}` : ""}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
@@ -9914,11 +10915,11 @@
     if (state._markingNotif[kind] === workPromise) delete state._markingNotif[kind];
   }
 
-  async function fetchPmList() {
+  async function fetchPmList(silent = false) {
     if (state.pmList.loading) return;
     state.pmList.loading = true;
     state.pmList.error = null;
-    if (state.activeChannel === "pm") renderTopicList();
+    if (!silent && state.activeChannel === "pm") renderTopicList();
 
     detectCurrentUser();
     try {
@@ -10223,7 +11224,10 @@
         const um = plain.match(/(?:[您你]关注的用户\s*)?([^\s，,:：]+)\s*发布了/);
         if (um) uname = um[1];
       }
-      const userPart = uname ? makeUserHtml(uname, userInfo && userInfo.uid) : "";
+      const actorUid = userInfo ? userInfo.uid : "";
+      const actorName = uname || "Seeker";
+      const actorAvatar = actorUid ? `/avatar/${actorUid}.png` : "/avatar/5230.png";
+      const userPart = uname ? makeUserHtml(uname, actorUid) : "";
       const hasResolvedTitle = firstPost && !firstPost.needsTitle;
       const html = hasResolvedTitle
         ? `${userPart} 发布 ${makePostHtml(firstPost)}`
@@ -10232,6 +11236,14 @@
         html: html.trim(),
         firstPost,
         tag: { label: "新帖", cls: "nsc-sn-kw-post" },
+        actorUid,
+        actorName,
+        actorAvatar,
+        categoryKey: "post",
+        postTitle: firstPost ? firstPost.title : "",
+        postId: firstPost ? firstPost.postId : "",
+        floorId: firstPost ? firstPost.targetFloor : "",
+        summaryText: firstPost ? firstPost.title : "发布了新帖",
       };
     }
 
@@ -10247,15 +11259,59 @@
         const um = plain.match(/被用户\s*([^\s，。]+)\s*(?:投喂鸡腿|星辰点赞)/);
         if (um) uname = um[1];
       }
-      const userPart = uname ? makeUserHtml(uname, userInfo && userInfo.uid) : "";
+      const actorUid = userInfo ? userInfo.uid : "";
+      const actorName = uname || "Seeker";
+      const actorAvatar = actorUid ? `/avatar/${actorUid}.png` : "/avatar/5230.png";
+      const categoryKey = isChicken ? "reward" : "upvote";
+      const userPart = uname ? makeUserHtml(uname, actorUid) : "";
       const isCommentTarget = /您的\s*评论\s*被用户/.test(plain);
-      if (isCommentTarget) {
+      const summaryText = firstPost
+        ? firstPost.title
+        : (isCommentTarget ? (isChicken ? "投喂了你的评论" : "赞了你的评论") : (isChicken ? "投喂了鸡腿" : "点赞了你"));
+      if (isCommentTarget && !firstPost) {
         const verb = isChicken ? "投喂了评论" : "赞了评论";
-        return { html: `${userPart} ${verb}`.trim(), firstPost, tag };
+        return {
+          html: `${userPart} ${verb}`.trim(),
+          firstPost,
+          tag,
+          actorUid,
+          actorName,
+          actorAvatar,
+          categoryKey,
+          postTitle: "",
+          postId: "",
+          floorId: "",
+          summaryText,
+        };
       }
       if (firstPost) {
-        return { html: `${userPart} · ${makePostHtml(firstPost)}`.trim(), firstPost, tag };
+        return {
+          html: `${userPart} · ${makePostHtml(firstPost)}`.trim(),
+          firstPost,
+          tag,
+          actorUid,
+          actorName,
+          actorAvatar,
+          categoryKey,
+          postTitle: firstPost.title,
+          postId: firstPost.postId,
+          floorId: firstPost.targetFloor,
+          summaryText,
+        };
       }
+      return {
+        html: `${userPart} ${isChicken ? "投喂了鸡腿" : "点赞了你"}`.trim(),
+        firstPost,
+        tag,
+        actorUid,
+        actorName,
+        actorAvatar,
+        categoryKey,
+        postTitle: "",
+        postId: "",
+        floorId: "",
+        summaryText,
+      };
     }
 
     // 模板 3：管理扣分 / 违规警告
@@ -10266,12 +11322,27 @@
         .replace(/详细信息\s*$/g, "")
         .replace(/\s+/g, " ")
         .trim();
+      const summaryText = clean;
       if (firstPost && firstPost.title && clean.includes(firstPost.title)) {
         clean = escHtml(clean).replace(escHtml(firstPost.title), makePostHtml(firstPost));
       } else {
         clean = escHtml(clean);
       }
-      return { html: clean, firstPost, tag: { label: "⚠️ 管理", cls: "nsc-sn-kw-warn" } };
+      const actorUid = userInfo ? userInfo.uid : "";
+      const actorName = (userInfo && userInfo.name) || "系统通知";
+      return {
+        html: clean,
+        firstPost,
+        tag: { label: "⚠️ 管理", cls: "nsc-sn-kw-warn" },
+        actorUid,
+        actorName,
+        actorAvatar: actorUid ? `/avatar/${actorUid}.png` : "/avatar/5230.png",
+        categoryKey: "other",
+        postTitle: firstPost ? firstPost.title : "",
+        postId: firstPost ? firstPost.postId : "",
+        floorId: firstPost ? firstPost.targetFloor : "",
+        summaryText,
+      };
     }
 
     // 模板 4：其他通用通知
@@ -10281,6 +11352,7 @@
       .replace(/[您你]关注的用户\s*/g, "")
       .replace(/\s+/g, " ")
       .trim();
+    const summaryText = clean;
     let html = escHtml(clean);
     if (userInfo && userInfo.name) {
       html = html.replace(escHtml(userInfo.name), makeUserHtml(userInfo.name, userInfo.uid));
@@ -10288,7 +11360,21 @@
     if (firstPost && firstPost.title && !firstPost.needsTitle) {
       html = html.replace(escHtml(firstPost.title), makePostHtml(firstPost));
     }
-    return { html, firstPost, tag: { label: "通知", cls: "nsc-sn-user" } };
+    const actorUid = userInfo ? userInfo.uid : "";
+    const actorName = (userInfo && userInfo.name) || "系统通知";
+    return {
+      html,
+      firstPost,
+      tag: { label: "通知", cls: "nsc-sn-user" },
+      actorUid,
+      actorName,
+      actorAvatar: actorUid ? `/avatar/${actorUid}.png` : "/avatar/5230.png",
+      categoryKey: "other",
+      postTitle: firstPost ? firstPost.title : "",
+      postId: firstPost ? firstPost.postId : "",
+      floorId: firstPost ? firstPost.targetFloor : "",
+      summaryText,
+    };
   }
 
   let _snTitleQueueRunning = false;
@@ -10321,6 +11407,14 @@
                   item.html = reParsed.html;
                   item.firstPost = reParsed.firstPost;
                   item.tag = reParsed.tag;
+                  item.actorUid = reParsed.actorUid;
+                  item.actorName = reParsed.actorName;
+                  item.actorAvatar = reParsed.actorAvatar;
+                  item.categoryKey = reParsed.categoryKey;
+                  item.postTitle = reParsed.postTitle;
+                  item.postId = reParsed.postId;
+                  item.floorId = reParsed.floorId;
+                  item.summaryText = reParsed.summaryText;
                 }
               }
               resolvedBatch++;
@@ -10370,6 +11464,14 @@
           html: parsed.html,
           firstPost: parsed.firstPost,
           tag: parsed.tag,
+          actorUid: parsed.actorUid,
+          actorName: parsed.actorName,
+          actorAvatar: parsed.actorAvatar,
+          categoryKey: parsed.categoryKey,
+          postTitle: parsed.postTitle,
+          postId: parsed.postId,
+          floorId: parsed.floorId,
+          summaryText: parsed.summaryText,
           timeText: formatChineseTime("", r.created_at, ""),
           ts: new Date(r.created_at || 0).getTime() || 0,
           unread: isUnread,
@@ -10397,6 +11499,82 @@
     }
   }
 
+  function groupAndFilterSysNotices(items, filterKey = "all") {
+    const src = Array.isArray(items) ? [...items] : [];
+    src.sort((a, b) => (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0));
+
+    const pairBuckets = new Map();
+    for (const it of src) {
+      if (!it) continue;
+      const cat = it.categoryKey || "other";
+      const actorKey = it.actorUid
+        ? `u:${it.actorUid}`
+        : (it.actorName && it.actorName !== "系统通知" ? `n:${it.actorName}` : "");
+      if ((cat === "upvote" || cat === "reward") && actorKey && it.postId) {
+        const key = `${actorKey}::${it.postId}::${it.floorId || ""}`;
+        if (!pairBuckets.has(key)) pairBuckets.set(key, []);
+        pairBuckets.get(key).push(it);
+      }
+    }
+
+    const mergedKeysDone = new Set();
+    const grouped = [];
+    for (const it of src) {
+      if (!it) continue;
+      const cat = it.categoryKey || "other";
+      const actorKey = it.actorUid
+        ? `u:${it.actorUid}`
+        : (it.actorName && it.actorName !== "系统通知" ? `n:${it.actorName}` : "");
+      const key = (cat === "upvote" || cat === "reward") && actorKey && it.postId
+        ? `${actorKey}::${it.postId}::${it.floorId || ""}`
+        : "";
+      if (key && pairBuckets.has(key)) {
+        const bucket = pairBuckets.get(key);
+        const hasUpvote = bucket.some((x) => x.categoryKey === "upvote");
+        const hasReward = bucket.some((x) => x.categoryKey === "reward");
+        if (hasUpvote && hasReward) {
+          if (mergedKeysDone.has(key)) continue;
+          mergedKeysDone.add(key);
+          const latest = bucket[0];
+          const withPost = bucket.find((x) => x.firstPost && !x.firstPost.needsTitle) || bucket.find((x) => x.firstPost) || latest;
+          const ids = [];
+          const idSeen = new Set();
+          for (const b of bucket) {
+            if (b.id && !idSeen.has(b.id)) {
+              idSeen.add(b.id);
+              ids.push(b.id);
+            }
+          }
+          grouped.push({
+            ...latest,
+            firstPost: withPost.firstPost || latest.firstPost,
+            postTitle: withPost.postTitle || latest.postTitle,
+            postId: withPost.postId || latest.postId,
+            floorId: withPost.floorId || latest.floorId,
+            summaryText: withPost.summaryText || latest.summaryText,
+            ids,
+            mergedKinds: ["upvote", "reward"],
+            unread: bucket.some((x) => x.unread),
+            ts: Math.max(...bucket.map((x) => x.ts || 0)),
+          });
+          continue;
+        }
+      }
+      grouped.push({
+        ...it,
+        ids: it.id ? [it.id] : [],
+        mergedKinds: [cat],
+      });
+    }
+
+    const fk = filterKey || "all";
+    if (fk === "all") return grouped;
+    return grouped.filter((it) => {
+      if (Array.isArray(it.mergedKinds) && it.mergedKinds.includes(fk)) return true;
+      return it.categoryKey === fk;
+    });
+  }
+
   async function markSysNoticesRead(ids) {
     const validIds = (ids || []).filter((id) => Number(id) > 0).map(Number);
     if (validIds.length === 0) return;
@@ -10420,6 +11598,7 @@
       syncUserCardNotifyBadge();
       if (state.activeChannel === "sys-notice") renderTopicList();
       if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      await fetchUnreadCounts();
     } catch (_) {}
   }
 
@@ -10447,8 +11626,11 @@
       clr.className = "nsc-mini-btn";
       clr.textContent = "清空足迹";
       clr.addEventListener("click", () => {
-        state.readMap = {};
-        saveJson(LS.READ_MAP, {});
+        if (typeof clearReadMapAll === "function") clearReadMapAll();
+        else {
+          state.readMap = {};
+          saveJson(LS.READ_MAP, {});
+        }
         renderLeftNav();
         renderTopicList();
       });
@@ -10500,6 +11682,33 @@
     }
 
     if (state.activeChannel === "sys-notice") {
+      const curFilter = ["all", "post", "upvote", "reward"].includes(state.sysNoticeFilter)
+        ? state.sysNoticeFilter
+        : "all";
+      const sw = document.createElement("div");
+      sw.className = "nsc-ns-switch";
+      sw.setAttribute("role", "group");
+      sw.setAttribute("aria-label", "通知分类筛选");
+      [
+        { id: "all", label: "综合" },
+        { id: "post", label: "新帖" },
+        { id: "upvote", label: "点赞" },
+        { id: "reward", label: "鸡腿" },
+      ].forEach((opt) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curFilter === opt.id ? " is-active" : "");
+        b.style.padding = "3px 6px";
+        b.textContent = opt.label;
+        b.addEventListener("click", () => {
+          state.sysNoticeFilter = opt.id;
+          localStorage.setItem(LS.SYS_NOTICE_FILTER, opt.id);
+          renderListToolbar();
+          renderTopicList();
+        });
+        sw.appendChild(b);
+      });
+
       const btnAll = document.createElement("button");
       btnAll.type = "button";
       btnAll.className = "nsc-mini-btn";
@@ -10508,20 +11717,8 @@
         const unreadIds = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
         markSysNoticesRead(unreadIds);
       });
-      const btnRef = document.createElement("button");
-      btnRef.type = "button";
-      btnRef.className = "nsc-mini-btn";
-      btnRef.textContent = "刷新";
-      btnRef.addEventListener("click", () => fetchSysNotices(false));
-      const linkOrig = document.createElement("a");
-      linkOrig.className = "nsc-mini-btn";
-      linkOrig.style.textDecoration = "none";
-      linkOrig.href = "/notification#/message?mode=talk&to=5230";
-      linkOrig.target = "_blank";
-      linkOrig.textContent = "原版 ↗";
+      bar.appendChild(sw);
       bar.appendChild(btnAll);
-      bar.appendChild(btnRef);
-      bar.appendChild(linkOrig);
       return;
     }
 
@@ -10823,11 +12020,13 @@
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${st.error}</div>`;
         return;
       }
-      const list = st.items.filter((it) => {
-        if (isMemberHidden(it.author)) return false;
-        if (!kw) return true;
-        return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
-      });
+      const list = st.items
+        .filter((it) => {
+          if (isMemberHidden(it.author)) return false;
+          if (!kw) return true;
+          return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
+        })
+        .sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
@@ -10839,12 +12038,12 @@
       if (srvUnread > 0 && visibleUnread === 0) {
         const hint = document.createElement("div");
         hint.style.cssText =
-          "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;margin:2px 2px 6px;border-radius:8px;background:var(--nsc-accent-soft);font-size:11px;color:var(--nsc-accent);";
-        hint.innerHTML = `<span>服务端仍有 ${srvUnread} 条较早未读</span>`;
+          "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;margin:2px 2px 5px;border-radius:7px;background:var(--nsc-accent-soft);font-size:11px;color:var(--nsc-accent);";
+        hint.innerHTML = `<span>仍有 ${srvUnread} 条较早未读</span>`;
         const clrBtn = document.createElement("button");
         clrBtn.type = "button";
         clrBtn.className = "nsc-mini-btn";
-        clrBtn.textContent = "全部标为已读";
+        clrBtn.textContent = "一键清零";
         clrBtn.addEventListener("click", () => markNotificationViewed(kind, 0, true));
         hint.appendChild(clrBtn);
         scrollEl.appendChild(hint);
@@ -10898,11 +12097,13 @@
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${st.error}</div>`;
         return;
       }
-      const list = st.items.filter((it) => {
-        if (isMemberHidden(it.name)) return false;
-        if (!kw) return true;
-        return (it.name || "").toLowerCase().includes(kw) || (it.content || "").toLowerCase().includes(kw);
-      });
+      const list = st.items
+        .filter((it) => {
+          if (isMemberHidden(it.name)) return false;
+          if (!kw) return true;
+          return (it.name || "").toLowerCase().includes(kw) || (it.content || "").toLowerCase().includes(kw);
+        })
+        .sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
       if (subEl) subEl.textContent = `${list.length} 位`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无站内私信会话</div>`;
@@ -10942,31 +12143,71 @@
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${st.error}</div>`;
         return;
       }
-      const list = st.items.filter((it) => !kw || (it.content || "").toLowerCase().includes(kw));
+      const grouped = groupAndFilterSysNotices(st.items, state.sysNoticeFilter);
+      const list = grouped
+        .filter((it) => {
+          if (!kw) return true;
+          return (
+            (it.content || "").toLowerCase().includes(kw) ||
+            (it.actorName || "").toLowerCase().includes(kw) ||
+            (it.postTitle || "").toLowerCase().includes(kw)
+          );
+        })
+        .sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0));
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无系统通知</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state">${st.items.length > 0 ? "暂无匹配的系统通知" : "暂无系统通知"}</div>`;
         return;
       }
       scrollEl.innerHTML = "";
       list.forEach((it) => {
-        const rowKey = `sys:${it.id}`;
+        const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
+        const rowKey = `sys:${ids.join(",") || it.id}`;
+        const actorAvatar = it.actorAvatar || "/avatar/5230.png";
+        const actorName = it.actorName || "系统通知";
+        const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
+        const badgesHtml = isMergedLikeLeg
+          ? `<span class="nsc-sn-kw-comment">⭐ 点赞</span><span class="nsc-sn-kw-reward">🍗 鸡腿</span>`
+          : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
+        const actorHtml = it.actorUid
+          ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
+          : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
+        const bottomHtml = it.firstPost
+          ? `<a class="nsc-sn-post" href="${escHtml(it.firstPost.url)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
+          : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
+
         const card = document.createElement("div");
         card.className =
           "nsc-sn-card" +
           (!it.unread ? " is-read" : "") +
           (state.selectedNotifKey === rowKey ? " is-selected" : "");
+        card.style.cssText = "flex-direction:row;align-items:flex-start;gap:8px;padding:7px 8px;";
         card.innerHTML = `
-          <div class="nsc-sn-row1">
-            <div class="nsc-sn-line">
-              <span class="${it.tag.cls}" style="margin-right:4px;">${it.tag.label}</span><span class="nsc-sn-text">${it.html}</span>
+          <img class="nsc-sn-avatar" src="${escHtml(actorAvatar)}" loading="lazy" decoding="async" alt="" style="width:32px;height:32px;border-radius:50%;flex:0 0 32px;object-fit:cover;background:var(--nsc-hover);" />
+          <div class="nsc-sn-body" style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
+            <div class="nsc-sn-top" style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <div class="nsc-sn-actor-group" style="flex:1;min-width:0;display:flex;align-items:center;gap:4px;overflow:hidden;white-space:nowrap;">
+                ${actorHtml}
+                ${badgesHtml}
+              </div>
+              <span class="nsc-sn-time">
+                ${escHtml(it.timeText || "")}
+                ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : ""}
+              </span>
             </div>
-            <span class="nsc-sn-time">
-              ${it.timeText || ""}
-              ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : ""}
-            </span>
+            <div class="nsc-sn-bottom" style="font-size:12px;line-height:1.38;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${bottomHtml}
+            </div>
           </div>
         `;
+        const avatarEl = card.querySelector(".nsc-sn-avatar");
+        if (avatarEl && it.actorUid) {
+          avatarEl.style.cursor = "pointer";
+          avatarEl.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openUserProfileModal({ uid: it.actorUid, name: actorName });
+          });
+        }
         card.querySelectorAll(".nsc-sn-user[data-uid]").forEach((uEl) => {
           uEl.style.cursor = "pointer";
           uEl.addEventListener("click", (e) => {
@@ -10979,17 +12220,18 @@
             e.preventDefault();
             e.stopPropagation();
             state.selectedNotifKey = rowKey;
-            if (it.unread && it.id) markSysNoticesRead([it.id]);
+            if (it.unread && ids.length) markSysNoticesRead(ids);
             openPostInChat({
               postId: pEl.dataset.pid,
               url: pEl.getAttribute("href"),
               title: pEl.textContent.trim(),
+              targetFloor: it.floorId ? String(it.floorId) : "",
             });
           });
         });
         card.addEventListener("click", () => {
           state.selectedNotifKey = rowKey;
-          if (it.unread && it.id) markSysNoticesRead([it.id]);
+          if (it.unread && ids.length) markSysNoticesRead(ids);
           if (it.firstPost) {
             openPostInChat(it.firstPost);
           } else {
@@ -11014,9 +12256,9 @@
             if (msgsEl) {
               msgsEl.innerHTML = `
                 <div class="nsc-msg">
-                  <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="/avatar/5230.png" alt="系统通知" /></button></div>
+                  <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="${escHtml(actorAvatar)}" alt="${escHtml(actorName)}" /></button></div>
                   <div class="nsc-msg-main">
-                    <div class="nsc-msg-meta"><span class="nsc-msg-author">系统通知</span><span class="${it.tag.cls}">${it.tag.label}</span><span>${escHtml(it.timeText || "")}</span></div>
+                    <div class="nsc-msg-meta"><span class="nsc-msg-author">${escHtml(actorName)}</span>${badgesHtml}<span>${escHtml(it.timeText || "")}</span></div>
                     <div class="nsc-bubble-row"><div class="nsc-bubble">${it.html}</div></div>
                   </div>
                 </div>
@@ -11067,7 +12309,27 @@
       isLoading = data.loading;
       error = data.error;
       page = data.page || 1;
-      items = [...(data.items || [])];
+      if (kw && state.activeChannel === "home") {
+        const seenPids = new Set();
+        items = [];
+        for (const it of (data.items || [])) {
+          if (it && it.postId && !seenPids.has(it.postId)) {
+            seenPids.add(it.postId);
+            items.push(it);
+          }
+        }
+        for (const [chId, chStore] of Object.entries(state.channelData)) {
+          if (chId === "home" || !chStore || !Array.isArray(chStore.items)) continue;
+          for (const it of chStore.items) {
+            if (it && it.postId && !seenPids.has(it.postId)) {
+              seenPids.add(it.postId);
+              items.push(it);
+            }
+          }
+        }
+      } else {
+        items = [...(data.items || [])];
+      }
     }
 
     if (isLoading && items.length === 0) {
@@ -11165,8 +12427,9 @@
       }
       scrollEl.appendChild(wf);
 
-      // 搜索过滤结果较少时自动向下瀑布流预拉最多至第 4 页（仅在无错误时）
-      if (kw && items.length < 8 && chData && !chData.loading && !chData.noMore && !chData.error && page < 4) {
+      // 搜索过滤结果较少时自动向下瀑布流预拉（首页最多至第 10 页，分类版块最多至第 6 页）
+      const maxSearchPage = state.activeChannel === "home" ? 10 : 6;
+      if (kw && items.length < 10 && chData && !chData.loading && !chData.noMore && !chData.error && page < maxSearchPage) {
         setTimeout(() => tryAutoLoadNextTopicPage(), 80);
       }
     }
@@ -11441,6 +12704,8 @@
       }
     }
   }
+
+  // triggerNativePostView 统一由 05-shell-composer.js 定义并挂载 window.nscTriggerNativePostView
 
   function extractCommentObject(el, isOpFloor = false, pageNum = 1, tempMetaMap = null) {
     const floorId = isOpFloor ? "0" : String(el.id || "").trim();
@@ -12353,57 +13618,186 @@
     if (!html) return "";
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
+    const isBlockEl = (el) =>
+      Boolean(
+        el &&
+          el.nodeType === 1 &&
+          /^(p|div|blockquote|pre|ul|ol|li|h[1-6]|hr|table|thead|tbody|tfoot|tr|details|figure|section|article)$/.test(
+            el.tagName.toLowerCase()
+          )
+      );
     const walk = (node) => {
       if (!node) return "";
-      if (node.nodeType === 3) return node.nodeValue || "";
+      if (node.nodeType === 3) {
+        let val = (node.nodeValue || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\r\n?/g, "\n");
+        const parentTag = node.parentElement ? node.parentElement.tagName.toLowerCase() : "";
+        if (
+          /^(ul|ol|table|thead|tbody|tfoot|tr|blockquote)$/.test(parentTag) &&
+          !/[^\s]/.test(val)
+        ) {
+          return "";
+        }
+        const prev = node.previousSibling;
+        const next = node.nextSibling;
+        const prevIsBreak = (prev && prev.nodeType === 1 && prev.tagName.toLowerCase() === "br") || isBlockEl(prev);
+        const nextIsBreak = (next && next.nodeType === 1 && next.tagName.toLowerCase() === "br") || isBlockEl(next);
+        if (!/[^\s]/.test(val) && (prevIsBreak || nextIsBreak || !parentTag)) {
+          return "";
+        }
+        if (prevIsBreak) val = val.replace(/^[ \t\n]+/, "");
+        if (nextIsBreak) val = val.replace(/[ \t\n]+$/, "");
+        return val;
+      }
       if (node.nodeType !== 1) return "";
       const tag = node.tagName.toLowerCase();
       if (tag === "br") return "\n";
-      if (tag === "hr") return "\n---\n";
+      if (tag === "hr") return "\n---\n\n";
       if (tag === "img") {
-        const src = node.getAttribute("src") || "";
+        const src = (node.getAttribute("src") || "").trim();
+        if (!src) return "";
         const stickerMatch = src.match(/\/static\/image\/sticker\/([a-z]+)\/([0-9]+)\./i);
         if (stickerMatch) return `:${stickerMatch[1]}${stickerMatch[2]}:`;
-        const alt = node.getAttribute("alt") || "image";
+        const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
         return `![${alt}](${src})`;
       }
       if (tag === "pre") {
-        const code = node.textContent || "";
-        return `\n\`\`\`\n${code.replace(/^\n+|\n+$/g, "")}\n\`\`\`\n`;
+        const preClone = node.cloneNode(true);
+        preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
+        const codeEl = preClone.querySelector("code");
+        const cls = `${(codeEl && codeEl.className) || ""} ${preClone.className || ""}`;
+        const langMatch = cls.match(/(?:^|\s)language-([a-z0-9_+-]+)/i);
+        const lang = langMatch ? langMatch[1] : "";
+        const code = (preClone.textContent || "").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+        let fence = "```";
+        while (code.includes(fence)) fence += "`";
+        return `\n${fence}${lang}\n${code}\n${fence}\n\n`;
       }
       if (tag === "code") {
         if (node.parentElement && node.parentElement.tagName.toLowerCase() === "pre") return node.textContent || "";
-        return `\`${node.textContent || ""}\``;
+        const codeTxt = (node.textContent || "").replace(/[\r\n]+/g, " ");
+        if (!codeTxt.includes("`")) return `\`${codeTxt}\``;
+        let ticks = "``";
+        while (codeTxt.includes(ticks)) ticks += "`";
+        const pad = codeTxt.startsWith("`") || codeTxt.endsWith("`") ? " " : "";
+        return `${ticks}${pad}${codeTxt}${pad}${ticks}`;
       }
-      const inner = Array.from(node.childNodes).map(walk).join("");
       if (tag === "a") {
-        const href = node.getAttribute("href") || "";
+        let href = (node.getAttribute("href") || "").trim();
+        if (typeof parseJumpTargetUrl === "function") {
+          const jumpInfo = parseJumpTargetUrl(href);
+          if (jumpInfo && jumpInfo.targetUrl) href = jumpInfo.targetUrl;
+        }
+        const childEls = Array.from(node.children || []);
+        const onlyImg =
+          childEls.length === 1 &&
+          childEls[0].tagName &&
+          childEls[0].tagName.toLowerCase() === "img" &&
+          !(node.textContent || "").trim();
+        if (onlyImg) {
+          const imgMd = walk(childEls[0]);
+          if (!href || href.startsWith("#")) return imgMd;
+          return `[${imgMd}](${href})`;
+        }
+        const inner = Array.from(node.childNodes).map(walk).join("");
         const txt = inner.trim() || href;
         if (!href || href.startsWith("#")) return txt;
         return `[${txt}](${href})`;
       }
-      if (tag === "strong" || tag === "b") return `**${inner}**`;
-      if (tag === "em" || tag === "i") return `*${inner}*`;
-      if (tag === "del" || tag === "s") return `~~${inner}~~`;
-      if (/^h([1-6])$/.test(tag)) return `\n${"#".repeat(Number(RegExp.$1))} ${inner.trim()}\n`;
+      if (tag === "table") {
+        const rowEls = Array.from(node.querySelectorAll("tr"));
+        if (rowEls.length === 0) return "";
+        const rows = rowEls
+          .map((tr) => {
+            const cells = Array.from(tr.children || []).filter((c) => c.tagName && /^(th|td)$/i.test(c.tagName));
+            return cells.map((cell) =>
+              Array.from(cell.childNodes).map(walk).join("").replace(/\s*\n+\s*/g, " ").trim().replace(/\|/g, "\\|")
+            );
+          })
+          .filter((r) => r.length > 0);
+        if (rows.length === 0) return "";
+        const colCount = Math.max(...rows.map((r) => r.length));
+        const padRow = (r) => {
+          const copy = r.slice();
+          while (copy.length < colCount) copy.push("");
+          return `| ${copy.join(" | ")} |`;
+        };
+        const outRows = [padRow(rows[0]), `| ${Array(colCount).fill("---").join(" | ")} |`];
+        for (let i = 1; i < rows.length; i++) outRows.push(padRow(rows[i]));
+        return `\n${outRows.join("\n")}\n\n`;
+      }
+      const inner = Array.from(node.childNodes).map(walk).join("");
+      if (tag === "strong" || tag === "b") {
+        const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return m && m[2] ? `${m[1]}**${m[2]}**${m[3]}` : inner;
+      }
+      if (tag === "em" || tag === "i") {
+        const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return m && m[2] ? `${m[1]}*${m[2]}*${m[3]}` : inner;
+      }
+      if (tag === "del" || tag === "s") {
+        const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return m && m[2] ? `${m[1]}~~${m[2]}~~${m[3]}` : inner;
+      }
+      if (/^h([1-6])$/.test(tag)) {
+        const txt = inner.trim();
+        return txt ? `\n${"#".repeat(Number(RegExp.$1))} ${txt}\n\n` : "";
+      }
       if (tag === "blockquote") {
-        const lines = inner.trim().split(/\n/).map((l) => `> ${l}`).join("\n");
-        return `\n${lines}\n`;
+        const trimmed = inner.trim();
+        if (!trimmed) return "";
+        const lines = trimmed.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n");
+        return `\n${lines}\n\n`;
       }
       if (tag === "li") {
-        const parentTag = node.parentElement && node.parentElement.tagName.toLowerCase();
-        const prefix = parentTag === "ol" ? "1. " : "- ";
-        return `${prefix}${inner.trim()}\n`;
+        const parentEl = node.parentElement;
+        const parentTag = parentEl && parentEl.tagName.toLowerCase();
+        let prefix = "- ";
+        if (parentTag === "ol") {
+          const siblings = Array.from(parentEl.children || []).filter((c) => c.tagName && c.tagName.toLowerCase() === "li");
+          const idx = Math.max(0, siblings.indexOf(node)) + 1;
+          prefix = `${idx}. `;
+        }
+        const cleaned = inner.replace(/^\n+|\n+$/g, "");
+        if (!cleaned.trim()) return "";
+        const liLines = cleaned.split("\n");
+        const first = liLines[0].trim();
+        const rest = liLines.slice(1).map((l) => (l ? `  ${l}` : "")).join("\n");
+        return rest ? `${prefix}${first}\n${rest}\n` : `${prefix}${first}\n`;
       }
-      if (tag === "ul" || tag === "ol") return `\n${inner}`;
-      if (tag === "p" || tag === "div") return `${inner.trim()}\n\n`;
+      if (tag === "ul" || tag === "ol") {
+        const trimmed = inner.replace(/^\n+|\n+$/g, "");
+        return trimmed ? `\n${trimmed}\n\n` : "";
+      }
+      if (tag === "p" || tag === "div") {
+        const trimmed = inner.trim();
+        return trimmed ? `${trimmed}\n\n` : "";
+      }
       return inner;
     };
-    return Array.from(tpl.content.childNodes)
-      .map(walk)
-      .join("")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+
+    const rawMd = Array.from(tpl.content.childNodes).map(walk).join("");
+    const lines = rawMd.split("\n");
+    const out = [];
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    for (const line of lines) {
+      const fm = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fm) {
+        const marker = fm[1];
+        if (!inFence) {
+          inFence = true;
+          fenceChar = marker[0];
+          fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
+          inFence = false;
+        }
+        out.push(line.replace(/[ \t]+$/, ""));
+        continue;
+      }
+      out.push(inFence ? line : line.replace(/[ \t]+$/, ""));
+    }
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   let _editModalCtx = null;
@@ -12432,7 +13826,7 @@
               <input type="text" class="nsc-newpost-title" id="nsc-edit-title" placeholder="请输入帖子标题..." />
             </div>
             <div class="nsc-newpost-editor" style="position:relative;">
-              ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit" })}
+              ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit", includeList: true })}
               <textarea class="nsc-newpost-ta" id="nsc-edit-content" placeholder="支持 Markdown 语法，Ctrl+V 可直接粘贴传图，Ctrl+Enter 保存..."></textarea>
             </div>
           </div>
@@ -12491,7 +13885,9 @@
       const doSaveEdit = async () => {
         if (!_editModalCtx) return;
         const { obj: curObj, isTopic: curIsTopic, pid: curPid } = _editModalCtx;
-        const newContent = edContent.value.trim();
+        const newContent = typeof sanitizeMarkdownBeforeSubmit === "function"
+          ? sanitizeMarkdownBeforeSubmit(edContent.value)
+          : edContent.value.trim();
         const newTitle = edTitle.value.trim();
         if (!newContent) {
           edStatus.textContent = "正文内容不能为空";
@@ -12998,12 +14394,112 @@
     const tpl = document.createElement("template");
     tpl.innerHTML = obj.bodyHtml || "";
     tpl.content.querySelectorAll("blockquote, script, style, .nsc-sd-card, .nsc-vote-card").forEach((n) => n.remove());
-    tpl.content.querySelectorAll("br").forEach((br) => br.replaceWith(" "));
-    const rawText = (tpl.content.textContent || "").replace(/\s+/g, " ").trim();
-    const excerpt = rawText.length > 100 ? `${rawText.slice(0, 100)}...` : rawText;
-    return excerpt
-      ? `> @${obj.author} #${obj.floorId}\n> ${excerpt}\n\n`
-      : `> @${obj.author} #${obj.floorId}\n\n`;
+
+    const lines = [{ text: "", isCode: false, isPre: false }];
+    const pushNewline = () => {
+      lines.push({ text: "", isCode: false, isPre: false });
+    };
+    const ensureLineStart = () => {
+      if (lines[lines.length - 1].text !== "") {
+        pushNewline();
+      }
+    };
+    const appendText = (str, isCode, isPre) => {
+      const normalized = String(str || "").replace(/\r\n?/g, "\n");
+      const parts = normalized.split("\n");
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) pushNewline();
+        const cur = lines[lines.length - 1];
+        if (isCode) cur.isCode = true;
+        if (isPre) cur.isPre = true;
+        cur.text += isCode ? parts[i] : parts[i].replace(/[ \t]+/g, " ");
+      }
+    };
+    const walk = (node, inCode = false, inPre = false) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const val = node.nodeValue || "";
+        if (inCode || inPre) {
+          appendText(val, inCode, inPre);
+        } else {
+          appendText(val.replace(/[\r\n]+/g, " "), false, false);
+        }
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName.toLowerCase();
+      if (tag === "br") {
+        pushNewline();
+        return;
+      }
+      if (tag === "hr") {
+        ensureLineStart();
+        appendText("---", false, false);
+        pushNewline();
+        return;
+      }
+      if (tag === "pre") {
+        ensureLineStart();
+        const preClone = node.cloneNode(true);
+        preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
+        const codeText = (preClone.textContent || "").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+        if (codeText) {
+          appendText(codeText, true, true);
+          pushNewline();
+        }
+        return;
+      }
+      if (tag === "code") {
+        appendText(node.textContent || "", true, inPre);
+        return;
+      }
+      if (tag === "p" || /^h[1-6]$/.test(tag)) {
+        ensureLineStart();
+        for (const ch of node.childNodes) walk(ch, inCode, inPre);
+        ensureLineStart();
+        pushNewline();
+        return;
+      }
+      if (tag === "div" || tag === "li" || tag === "tr") {
+        ensureLineStart();
+        for (const ch of node.childNodes) walk(ch, inCode, inPre);
+        ensureLineStart();
+        return;
+      }
+      if (tag === "td" || tag === "th") {
+        for (const ch of node.childNodes) walk(ch, inCode, inPre);
+        appendText(" ", false, false);
+        return;
+      }
+      for (const ch of node.childNodes) walk(ch, inCode, inPre);
+    };
+
+    for (const ch of tpl.content.childNodes) walk(ch, false, false);
+
+    const cleanedLines = [];
+    let blankRun = 0;
+    for (const ln of lines) {
+      const txt = ln.isPre
+        ? ln.text.replace(/[ \t]+$/, "")
+        : (ln.isCode ? ln.text.trim() : ln.text.replace(/[ \t]+/g, " ").trim());
+      if (!txt) {
+        if (cleanedLines.length === 0) continue;
+        blankRun++;
+        if (blankRun <= 1) cleanedLines.push("");
+      } else {
+        blankRun = 0;
+        cleanedLines.push(txt);
+      }
+    }
+    while (cleanedLines.length > 0 && cleanedLines[cleanedLines.length - 1] === "") {
+      cleanedLines.pop();
+    }
+
+    const rawText = cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    const excerpt = rawText.length > 2000 ? `${rawText.slice(0, 2000)}...` : rawText;
+    if (!excerpt) return `> @${obj.author} #${obj.floorId}\n\n`;
+    const quotedLines = excerpt.split("\n").map((ln) => `> ${ln}`).join("\n");
+    return `> @${obj.author} #${obj.floorId}\n${quotedLines}\n\n`;
   }
 
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl, hoverBar) {
@@ -13416,7 +14912,7 @@
 
   function matchSpaceOrHubItem(it, terms) {
     if (!terms || terms.length === 0) return true;
-    const hay = `${it.title || ""} ${it.text || ""} ${it.category || ""}`.toLowerCase();
+    const hay = `${it.title || ""} ${it.text || ""} ${it.category || ""} ${it.author || it.member_name || ""}`.toLowerCase();
     return terms.every((t) => hay.includes(t));
   }
 
@@ -13428,35 +14924,114 @@
       const fid = hasFloor ? Number(it.floor_id) : (it.id || it.created_at || "");
       return `${pid}_${fid}`;
     }
-    return String(it.post_id || it.id || "");
+    return String(it.post_id || it.postId || it.id || "");
   }
 
-  async function runControlledContentIndex({ st, uid, kind, isStale, onUpdate }) {
+  const IDX_IDB_TTL_MS = 7 * 24 * 3600 * 1000;
+  function getIdxIdbKey(uid, kind) {
+    return `idx_${uid}_${kind}`;
+  }
+
+  async function saveContentIndexToIdb(uid, kind, st) {
+    if (!uid || !kind || !st || typeof nscIdbSet !== "function") return;
+    try {
+      await nscIdbSet(getIdxIdbKey(uid, kind), {
+        items: Array.isArray(st.items) ? st.items : [],
+        page: Number(st.page) || 0,
+        noMore: Boolean(st.noMore),
+        fullIndexed: Boolean(st.fullIndexed),
+        ts: Date.now(),
+      });
+    } catch (_) {}
+  }
+
+  async function hydrateContentIndexFromIdb(uid, kind, st) {
+    if (!uid || !kind || !st || st._idbHydrated || st._idbHydrating || typeof nscIdbGet !== "function") return false;
+    st._idbHydrating = true;
+    try {
+      const cached = await nscIdbGet(getIdxIdbKey(uid, kind));
+      st._idbHydrated = true;
+      if (!cached || !Array.isArray(cached.items)) return false;
+      if (cached.ts && Date.now() - cached.ts > IDX_IDB_TTL_MS) return false;
+      if (cached.items.length === 0 && !cached.fullIndexed && !cached.noMore) return false;
+      const seen = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+      for (const r of cached.items) {
+        const k = getContentItemKey(r, kind);
+        if (k && !seen.has(k)) {
+          seen.add(k);
+          st.items.push(r);
+        }
+      }
+      st.page = Math.max(Number(st.page) || 0, Number(cached.page) || 0);
+      if (cached.noMore) st.noMore = true;
+      if (cached.fullIndexed) st.fullIndexed = true;
+      if (kind === "collections") {
+        for (const r of st.items) {
+          const pid = String(r.post_id || r.postId || r.id || "");
+          if (pid) state.collectedSet.add(pid);
+        }
+        state.collectionsLoaded = true;
+      }
+      return true;
+    } catch (_) {
+      st._idbHydrated = true;
+      return false;
+    } finally {
+      st._idbHydrating = false;
+    }
+  }
+
+  function buildContentListUrl(uid, kind, page) {
+    if (kind === "comments") return `/api/content/list-comments?uid=${encodeURIComponent(uid)}&page=${page}`;
+    if (kind === "collections") return `/api/statistics/list-collection?page=${page}`;
+    return `/api/content/list-discussions?uid=${encodeURIComponent(uid)}&page=${page}`;
+  }
+
+  function extractContentRows(json, kind) {
+    if (!json) return [];
+    if (kind === "comments") return json.comments || json.data || json.list || [];
+    if (kind === "collections") return json.collections || json.data || json.list || [];
+    return json.discussions || json.data || json.list || [];
+  }
+
+  function syncCollectionsCacheIfNeeded(kind, items) {
+    if (kind !== "collections") return;
+    for (const r of items || []) {
+      const pid = String(r.post_id || r.postId || r.id || "");
+      if (pid) state.collectedSet.add(pid);
+    }
+    state.collectionsLoaded = true;
+    saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+  }
+
+  async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
     if (!st || !uid || st.fullLoading || st.loading) return;
     if (st.searchQuery === undefined) st.searchQuery = "";
+    const runMode = mode === "sync" ? "sync" : mode === "full" ? "full" : (st.fullIndexed || st.noMore ? "sync" : "full");
+    st._indexMode = runMode;
     st.fullLoading = true;
     st.error = null;
-    st.fullProgress = st.fullIndexed || st.noMore ? "增量同步中..." : "正在准备全量索引...";
+    st.fullProgress = runMode === "sync" ? "增量同步中..." : "正在准备全量索引...";
     if (typeof onUpdate === "function") onUpdate();
 
     try {
-      const apiName = kind === "comments" ? "list-comments" : "list-discussions";
-      const extractRows = (json) => (
-        kind === "comments"
-          ? (json && (json.comments || json.data || json.list)) || []
-          : (json && (json.discussions || json.data || json.list)) || []
-      );
-
-      if (st.fullIndexed || st.noMore) {
+      if (runMode === "sync") {
         const existingKeys = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
-        const newlyFetched = [];
+        let insertOffset = 0;
+        let newlyTotal = 0;
         let page = 1;
         while (!isStale()) {
-          const json = await apiGetJson(`/api/content/${apiName}?uid=${encodeURIComponent(uid)}&page=${page}`);
-          if (isStale()) break;
-          const rows = extractRows(json);
-          if (!Array.isArray(rows) || rows.length === 0) break;
+          const json = await apiGetJson(buildContentListUrl(uid, kind, page));
+          const rows = extractContentRows(json, kind);
+          if (!Array.isArray(rows) || rows.length === 0) {
+            if (existingKeys.size === 0 && !isStale()) {
+              st.noMore = true;
+              st.fullIndexed = true;
+            }
+            break;
+          }
           let hitExisting = false;
+          const pageNew = [];
           for (const r of rows) {
             const k = getContentItemKey(r, kind);
             if (!k) continue;
@@ -13464,52 +15039,91 @@
               hitExisting = true;
             } else {
               existingKeys.add(k);
-              newlyFetched.push(r);
+              pageNew.push(r);
             }
           }
-          st.fullProgress = `增量同步第 ${page} 页 (+${newlyFetched.length})`;
-          if (typeof onUpdate === "function") onUpdate();
-          if (hitExisting || rows.length < 15) break;
+          if (pageNew.length > 0) {
+            st.items.splice(insertOffset, 0, ...pageNew);
+            insertOffset += pageNew.length;
+            newlyTotal += pageNew.length;
+            syncCollectionsCacheIfNeeded(kind, pageNew);
+          }
+          await saveContentIndexToIdb(uid, kind, st);
+          st.fullProgress = `增量同步第 ${page} 页 (+${newlyTotal})`;
+          if (!isStale() && typeof onUpdate === "function") onUpdate();
+          if (hitExisting || rows.length < 15 || isStale()) {
+            if (existingKeys.size === 0 && rows.length < 15 && !isStale()) {
+              st.noMore = true;
+              st.fullIndexed = true;
+            }
+            break;
+          }
           page++;
           await new Promise((r) => setTimeout(r, 150));
         }
-        if (!isStale()) {
-          if (newlyFetched.length > 0) st.items = [...newlyFetched, ...st.items];
-          st.fullIndexed = true;
-          st.noMore = true;
-        }
+        await saveContentIndexToIdb(uid, kind, st);
       } else {
+        if (mode === "full" && (st.fullIndexed || st.noMore)) {
+          st.page = 0;
+          st.noMore = false;
+          st.fullIndexed = false;
+        }
         let nextPage = Math.max(1, (st.page || 0) + 1);
+        let contiguousPage = st.page || 0;
+        const completedPages = new Set();
         let done = false;
-        let maxFetchedPage = st.page || 0;
-        let fetchedCount = 0;
-        const pageChunks = [];
+        let hasError = false;
+        const seen = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        const hadInitialItems = seen.size > 0;
+        let prependOffset = 0;
+        let hitExistingOnEarly = false;
 
         const worker = async () => {
           while (!done && !isStale()) {
             const curPage = nextPage++;
             try {
-              const json = await apiGetJson(`/api/content/${apiName}?uid=${encodeURIComponent(uid)}&page=${curPage}`);
-              if (isStale()) {
-                done = true;
-                break;
-              }
-              const rows = extractRows(json);
+              const json = await apiGetJson(buildContentListUrl(uid, kind, curPage));
+              const rows = extractContentRows(json, kind);
               if (!Array.isArray(rows) || rows.length === 0) {
                 done = true;
                 break;
               }
-              pageChunks.push({ page: curPage, rows });
-              if (curPage > maxFetchedPage) maxFetchedPage = curPage;
-              fetchedCount += rows.length;
-              st.fullProgress = `全量索引第 ${curPage} 页 · 已获取 ${st.items.length + fetchedCount} 条`;
-              if (typeof onUpdate === "function") onUpdate();
+              const pageNew = [];
+              for (const r of rows) {
+                const k = getContentItemKey(r, kind);
+                if (!k) continue;
+                if (seen.has(k)) {
+                  hitExistingOnEarly = true;
+                } else {
+                  seen.add(k);
+                  pageNew.push(r);
+                }
+              }
+              if (pageNew.length > 0) {
+                if (hadInitialItems && !hitExistingOnEarly && curPage <= 3) {
+                  st.items.splice(prependOffset, 0, ...pageNew);
+                  prependOffset += pageNew.length;
+                } else {
+                  st.items.push(...pageNew);
+                }
+                syncCollectionsCacheIfNeeded(kind, pageNew);
+              }
+              completedPages.add(curPage);
+              while (completedPages.has(contiguousPage + 1)) {
+                contiguousPage++;
+              }
+              st.page = Math.max(st.page || 0, contiguousPage);
+              await saveContentIndexToIdb(uid, kind, st);
+              st.fullProgress = `全量索引第 ${curPage} 页 · 已获取 ${st.items.length} 条`;
+              if (!isStale() && typeof onUpdate === "function") onUpdate();
               if (rows.length < 15) {
                 done = true;
                 break;
               }
+              if (isStale()) break;
               await new Promise((r) => setTimeout(r, 150));
             } catch (err) {
+              hasError = true;
               done = true;
               throw err;
             }
@@ -13517,21 +15131,10 @@
         };
 
         await Promise.all([worker(), worker()]);
-        if (!isStale()) {
-          pageChunks.sort((a, b) => a.page - b.page);
-          const seen = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
-          for (const chunk of pageChunks) {
-            for (const r of chunk.rows) {
-              const k = getContentItemKey(r, kind);
-              if (k && !seen.has(k)) {
-                seen.add(k);
-                st.items.push(r);
-              }
-            }
-          }
-          st.page = Math.max(st.page || 0, maxFetchedPage);
+        if (!hasError && done && !isStale()) {
           st.noMore = true;
           st.fullIndexed = true;
+          await saveContentIndexToIdb(uid, kind, st);
         }
       }
     } catch (err) {
@@ -13539,11 +15142,12 @@
     } finally {
       st.fullLoading = false;
       st.fullProgress = "";
+      st._indexMode = "";
       if (!isStale() && typeof onUpdate === "function") onUpdate();
     }
   }
 
-  function runSpaceFullIndex(store, kind) {
+  function runSpaceFullIndex(store, kind, mode = "auto") {
     if (!store || !store.uid) return Promise.resolve();
     const st = kind === "comments" ? store.comments : store.posts;
     const isStale = () => {
@@ -13554,6 +15158,7 @@
       st,
       uid: store.uid,
       kind,
+      mode,
       isStale,
       onUpdate: () => {
         if (!isStale()) renderUserSpaceIfOpen(store.uid);
@@ -13561,11 +15166,15 @@
     });
   }
 
-  function runHubFullIndex(kind) {
+  function runHubFullIndex(kind, mode = "auto") {
     detectCurrentUser();
     const uid = state.currentUserId;
     if (!uid) return Promise.resolve();
-    const st = kind === "comments" ? state.hubData.comments : state.hubData.posts;
+    const st = kind === "comments"
+      ? state.hubData.comments
+      : kind === "collections"
+        ? state.hubData.collections
+        : state.hubData.posts;
     const isStale = () => {
       const bd = document.getElementById("nsc-hub-backdrop");
       return !bd || !bd.classList.contains("is-open") || state.hubTab !== kind;
@@ -13574,6 +15183,7 @@
       st,
       uid,
       kind,
+      mode,
       isStale,
       onUpdate: () => {
         if (!isStale()) renderUserHubIfOpen();
@@ -13586,7 +15196,11 @@
   const SPACE_CACHE_TTL_MS = 5 * 60 * 1000;
   const _spaceModalState = { uid: "", info: null, tab: "posts", sigHtml: "" };
 
-  function getOrCreateUserSpaceStore(info) {
+  function getOrCreateUserSpaceStore(infoOrUid, nameFallback) {
+    const info =
+      infoOrUid && typeof infoOrUid === "object"
+        ? infoOrUid
+        : { uid: String(infoOrUid || "").trim(), name: nameFallback || `用户 #${infoOrUid}`, avatar: infoOrUid ? `/avatar/${infoOrUid}.png` : "" };
     const uid = String((info && info.uid) || "").trim();
     if (!uid) return null;
     const now = Date.now();
@@ -13594,14 +15208,16 @@
     if (entry && now - entry.ts < SPACE_CACHE_TTL_MS) {
       _userSpaceCache.delete(uid);
       _userSpaceCache.set(uid, entry);
-      if (info && info.name && info.name !== "Seeker") entry.info = { ...entry.info, ...info };
+      if (info && info.name && info.name !== "Seeker" && !/^用户 #/.test(info.name)) {
+        entry.info = { ...entry.info, ...info };
+      }
       return entry;
     }
     entry = {
       uid,
       info: info || { uid, name: `用户 #${uid}`, avatar: `/avatar/${uid}.png` },
-      posts: { items: [], page: 0, loading: false, noMore: Number(info && info.posts) === 0, error: null, searchQuery: "", fullIndexed: false, fullLoading: false, fullProgress: "" },
-      comments: { items: [], page: 0, loading: false, noMore: Number(info && info.comments) === 0, error: null, searchQuery: "", fullIndexed: false, fullLoading: false, fullProgress: "" },
+      posts: { items: [], page: 0, loading: false, noMore: Number(info && info.posts) === 0, error: null, searchQuery: "", fullIndexed: false, fullLoading: false, fullProgress: "", _indexMode: "", _idbHydrated: false },
+      comments: { items: [], page: 0, loading: false, noMore: Number(info && info.comments) === 0, error: null, searchQuery: "", fullIndexed: false, fullLoading: false, fullProgress: "", _indexMode: "", _idbHydrated: false },
       ts: now,
     };
     _userSpaceCache.set(uid, entry);
@@ -13611,6 +15227,18 @@
       _userSpaceCache.delete(oldest);
     }
     return entry;
+  }
+
+  async function ensureSpaceContentLoaded(store, kind) {
+    if (!store || !store.uid) return;
+    const st = kind === "comments" ? store.comments : store.posts;
+    if (!st._idbHydrated) {
+      const hit = await hydrateContentIndexFromIdb(store.uid, kind, st);
+      if (hit) renderUserSpaceIfOpen(store.uid);
+    }
+    if (st.page === 0 && st.items.length === 0 && !st.loading && !st.fullLoading && !st.noMore && !st.fullIndexed) {
+      loadSpaceTabPage(store, kind, false);
+    }
   }
 
   async function loadSpaceTabPage(store, kind, reset = false) {
@@ -13630,13 +15258,9 @@
     renderUserSpaceIfOpen(store.uid);
     try {
       const nextPage = st.page + 1;
-      const endpoint = kind === "comments"
-        ? `/api/content/list-comments?uid=${encodeURIComponent(store.uid)}&page=${nextPage}`
-        : `/api/content/list-discussions?uid=${encodeURIComponent(store.uid)}&page=${nextPage}`;
+      const endpoint = buildContentListUrl(store.uid, kind, nextPage);
       const json = await apiGetJson(endpoint);
-      const rows = kind === "comments"
-        ? (json && (json.comments || json.data || json.list)) || []
-        : (json && (json.discussions || json.data || json.list)) || [];
+      const rows = extractContentRows(json, kind);
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
       } else {
@@ -13652,6 +15276,7 @@
         store.ts = Date.now();
         if (rows.length < 15) st.noMore = true;
       }
+      await saveContentIndexToIdb(store.uid, kind, st);
     } catch (err) {
       st.error = err.message;
     } finally {
@@ -13663,12 +15288,8 @@
   function preloadUserSpace(info) {
     const store = getOrCreateUserSpaceStore(info);
     if (!store) return;
-    if (store.posts.page === 0 && !store.posts.loading && !store.posts.noMore) {
-      loadSpaceTabPage(store, "posts", false);
-    }
-    if (store.comments.page === 0 && !store.comments.loading && !store.comments.noMore) {
-      loadSpaceTabPage(store, "comments", false);
-    }
+    ensureSpaceContentLoaded(store, "posts");
+    ensureSpaceContentLoaded(store, "comments");
   }
 
   function renderUserSpaceIfOpen(uid) {
@@ -13717,7 +15338,7 @@
       bodyEl.innerHTML = `
         <div class="nsc-empty-state">
           <div>未找到匹配「${escHtml(st.searchQuery.trim())}」的${kind === "comments" ? "评论" : "主题帖"}</div>
-          ${!st.fullIndexed && !st.noMore ? `<div style="margin-top:6px;font-size:11.5px;color:var(--nsc-muted);">仅搜索已加载内容，点击「全量搜索」或按回车检索全部历史</div>` : ""}
+          ${!st.fullIndexed && !st.noMore ? `<div style="margin-top:6px;font-size:11.5px;color:var(--nsc-muted);">仅搜索已加载内容，点击「全量索引」或按回车检索全部历史</div>` : ""}
         </div>
       `;
       return;
@@ -13797,7 +15418,7 @@
     wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:10px 4px;";
     if (isSearching) {
       wf.textContent = !st.fullIndexed && !st.noMore
-        ? "仅搜索已加载内容，点击「全量搜索」或按回车检索全部历史"
+        ? "仅搜索已加载内容，点击「全量索引」或按回车检索全部历史"
         : `已检索全部已索引内容（共 ${st.items.length} 条）`;
     } else {
       wf.textContent = st.noMore
@@ -13915,10 +15536,9 @@
     tabsHost.querySelectorAll("[data-stab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         _spaceModalState.tab = btn.dataset.stab;
-        if (_spaceModalState.tab === "posts" && store.posts.page === 0 && !store.posts.loading && !store.posts.noMore) {
-          loadSpaceTabPage(store, "posts", false);
-        } else if (_spaceModalState.tab === "comments" && store.comments.page === 0 && !store.comments.loading && !store.comments.noMore) {
-          loadSpaceTabPage(store, "comments", false);
+        const curStore = getOrCreateUserSpaceStore(uid, (_spaceModalState.info && _spaceModalState.info.name) || info.name);
+        if (curStore && (_spaceModalState.tab === "posts" || _spaceModalState.tab === "comments")) {
+          ensureSpaceContentLoaded(curStore, _spaceModalState.tab);
         }
         renderUserSpaceModal();
       });
@@ -14010,27 +15630,40 @@
         subbar.dataset.nscSubbarKey = subbarKey;
         subbar.innerHTML = `
           <span id="nsc-space-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
-          <div class="nsc-subbar-search">
+          <div class="nsc-subbar-search" style="max-width:560px;">
             <div class="nsc-search-wrap">
               <input type="text" class="nsc-search-input" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
-            <button type="button" class="nsc-mini-btn" id="nsc-space-full-btn"></button>
+            <div class="nsc-ns-switch" role="group" aria-label="索引模式">
+              <button type="button" class="nsc-ns-switch-item" id="nsc-space-full-btn" title="从头或断点全量索引全部历史">全量索引</button>
+              <button type="button" class="nsc-ns-switch-item" id="nsc-space-sync-btn" title="从第1页增量同步最新内容">增量同步</button>
+            </div>
             <button type="button" class="nsc-mini-btn" id="nsc-space-ref-btn"></button>
           </div>
         `;
         const inputEl = subbar.querySelector(".nsc-search-input");
         const clearBtn = subbar.querySelector(".nsc-search-clear");
         const fullBtn = subbar.querySelector("#nsc-space-full-btn");
+        const syncBtn = subbar.querySelector("#nsc-space-sync-btn");
         const refBtn = subbar.querySelector("#nsc-space-ref-btn");
         inputEl.value = st.searchQuery || "";
         clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
 
+        const resolveCurrent = () => {
+          const curName = (_spaceModalState.info && _spaceModalState.info.name) || info.name;
+          const curStore = getOrCreateUserSpaceStore(uid, curName);
+          const curSt = curStore ? (tab === "comments" ? curStore.comments : curStore.posts) : null;
+          return { curStore, curSt };
+        };
+
         let isComposing = false;
         const applyQuery = () => {
-          st.searchQuery = inputEl.value;
+          const { curStore, curSt } = resolveCurrent();
+          if (!curStore || !curSt) return;
+          curSt.searchQuery = inputEl.value;
           clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
-          renderSpaceListResults(store, tab, bodyEl, subbar, closeAllModals, 0);
+          renderSpaceListResults(curStore, tab, bodyEl, subbar, closeAllModals, 0);
         };
         inputEl.addEventListener("compositionstart", () => { isComposing = true; });
         inputEl.addEventListener("compositionend", () => {
@@ -14044,21 +15677,32 @@
         });
         inputEl.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && !isComposing) {
-            if (!st.fullIndexed && !st.noMore && !st.fullLoading) {
-              e.preventDefault();
-              runSpaceFullIndex(store, tab);
-            }
+            const { curStore, curSt } = resolveCurrent();
+            if (!curStore || !curSt || curSt.fullLoading) return;
+            e.preventDefault();
+            runSpaceFullIndex(curStore, tab, curSt.fullIndexed || curSt.noMore ? "sync" : "full");
           }
         });
         clearBtn.addEventListener("click", () => {
           inputEl.value = "";
-          st.searchQuery = "";
+          const { curStore, curSt } = resolveCurrent();
+          if (curSt) curSt.searchQuery = "";
           clearBtn.classList.remove("is-visible");
-          renderSpaceListResults(store, tab, bodyEl, subbar, closeAllModals, 0);
+          if (curStore) renderSpaceListResults(curStore, tab, bodyEl, subbar, closeAllModals, 0);
           inputEl.focus();
         });
-        fullBtn.addEventListener("click", () => runSpaceFullIndex(store, tab));
-        refBtn.addEventListener("click", () => loadSpaceTabPage(store, tab, true));
+        fullBtn.addEventListener("click", () => {
+          const { curStore } = resolveCurrent();
+          if (curStore) runSpaceFullIndex(curStore, tab, "full");
+        });
+        syncBtn.addEventListener("click", () => {
+          const { curStore } = resolveCurrent();
+          if (curStore) runSpaceFullIndex(curStore, tab, "sync");
+        });
+        refBtn.addEventListener("click", () => {
+          const { curStore } = resolveCurrent();
+          if (curStore) loadSpaceTabPage(curStore, tab, true);
+        });
       }
 
       const inputEl = subbar.querySelector(".nsc-search-input");
@@ -14070,9 +15714,17 @@
         clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
       }
       const fullBtn = subbar.querySelector("#nsc-space-full-btn");
+      const syncBtn = subbar.querySelector("#nsc-space-sync-btn");
+      const isIndexed = Boolean(st.fullIndexed || st.noMore);
       if (fullBtn) {
-        fullBtn.textContent = st.fullLoading ? "索引中..." : st.fullIndexed ? "增量同步" : "全量搜索";
+        fullBtn.textContent = st.fullLoading && st._indexMode !== "sync" ? "索引中..." : "全量索引";
+        fullBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode !== "sync" : !isIndexed);
         fullBtn.disabled = Boolean(st.fullLoading);
+      }
+      if (syncBtn) {
+        syncBtn.textContent = st.fullLoading && st._indexMode === "sync" ? "同步中..." : "增量同步";
+        syncBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode === "sync" : isIndexed);
+        syncBtn.disabled = Boolean(st.fullLoading);
       }
       const refBtn = subbar.querySelector("#nsc-space-ref-btn");
       if (refBtn) {
@@ -14120,10 +15772,8 @@
 
     const store = getOrCreateUserSpaceStore(info);
     if (store) {
-      if (_spaceModalState.tab === "posts" && store.posts.page === 0 && !store.posts.loading && !store.posts.noMore) {
-        loadSpaceTabPage(store, "posts", false);
-      } else if (_spaceModalState.tab === "comments" && store.comments.page === 0 && !store.comments.loading && !store.comments.noMore) {
-        loadSpaceTabPage(store, "comments", false);
+      if (_spaceModalState.tab === "posts" || _spaceModalState.tab === "comments") {
+        ensureSpaceContentLoaded(store, _spaceModalState.tab);
       }
     }
     bd.classList.add("is-open");
@@ -14699,9 +16349,484 @@
     }
   }
 
+  function renderUnloggedRightCard(containerEl) {
+    if (!containerEl) return;
+    if (containerEl.querySelector(".nsc-guest-card")) return;
+    const signInSrc = document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]');
+    const regSrc = document.querySelector('#nsk-right-panel-container a[href*="register"], header a[href*="register"]');
+    const signInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
+    const regHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+    containerEl.innerHTML = `
+      <div class="nsc-guest-card">
+        <div class="nsc-guest-head">
+          <div class="nsc-guest-avatar">${ICONS.opOnly}</div>
+          <div class="nsc-guest-info">
+            <div class="nsc-guest-title">未登录 NodeSeek</div>
+            <div class="nsc-guest-desc">登录后可使用消息、好友、签到与发帖等功能</div>
+          </div>
+        </div>
+        <div class="nsc-guest-actions">
+          <a class="nsc-guest-btn is-primary" href="${escHtml(signInHref)}">登录</a>
+          <a class="nsc-guest-btn" href="${escHtml(regHref)}">注册</a>
+        </div>
+      </div>
+    `;
+  }
+
+  function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
+    const raw = String(rawUrl || "").trim();
+    if (!raw) return "";
+    if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
+    if (allowRelative && raw.startsWith("/")) return raw;
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    try {
+      const u = new URL(withProto);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      return u.toString();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function requestRemoteText(url) {
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest === "function") {
+        GM_xmlhttpRequest({
+          method: "GET",
+          url,
+          headers: { Accept: "application/json, text/plain, */*", "Cache-Control": "no-cache" },
+          timeout: 12000,
+          onload: (res) => {
+            if (res.status >= 200 && res.status < 300) resolve(res.responseText || "");
+            else reject(new Error(`HTTP ${res.status}`));
+          },
+          onerror: () => reject(new Error("网络请求失败")),
+          ontimeout: () => reject(new Error("请求超时")),
+        });
+        return;
+      }
+      fetch(url, { cache: "no-store" })
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(resolve, reject);
+    });
+  }
+
+  function normalizeRestockItems(payload) {
+    let rawList = [];
+    if (Array.isArray(payload)) {
+      rawList = payload;
+    } else if (payload && typeof payload === "object") {
+      const candidate =
+        payload.items ||
+        payload.list ||
+        payload.data ||
+        payload.products ||
+        payload.stocks ||
+        payload.plans ||
+        payload.records;
+      if (Array.isArray(candidate)) {
+        rawList = candidate;
+      } else if (candidate && typeof candidate === "object") {
+        rawList = Object.values(candidate);
+      } else {
+        const vals = Object.values(payload).filter((v) => v && typeof v === "object");
+        if (vals.length > 0) rawList = vals;
+      }
+    }
+    return rawList
+      .filter((x) => x && typeof x === "object")
+      .map((it) => {
+        const name = String(it.name || it.title || it.product || it.plan || it.server || it.model || "未命名商品").trim();
+        const provider = String(it.provider || it.merchant || it.vendor || it.host || it.shop || "").trim();
+        const price = String(it.price || it.cost || it.amount || "").trim();
+        const region = String(it.region || it.datacenter || it.location || it.dc || it.node || "").trim();
+        const url = sanitizeExternalHttpUrl(it.url || it.link || it.buy_url || it.href || "", true);
+        const updated = String(it.updated_at || it.updatedAt || it.time || it.checked_at || "").trim();
+        let inStock = null;
+        const boolVal = it.in_stock ?? it.inStock ?? it.available ?? it.is_available;
+        if (typeof boolVal === "boolean") {
+          inStock = boolVal;
+        } else if (typeof it.stock === "number" || typeof it.qty === "number" || typeof it.count === "number") {
+          const n = Number(it.stock ?? it.qty ?? it.count);
+          if (!Number.isNaN(n)) inStock = n > 0;
+        } else {
+          const stText = String(it.status ?? it.stock ?? it.state ?? "").trim();
+          if (/in.?stock|available|有货|充足|现货|true|yes|ok/i.test(stText)) inStock = true;
+          else if (/out|sold.?out|unavail|无货|缺货|售罄|false|no|0/i.test(stText)) inStock = false;
+        }
+        const stockLabel =
+          it.stock_label ||
+          (typeof it.stock === "number" && it.stock > 0 ? `余 ${it.stock}` : inStock === true ? "有货" : inStock === false ? "缺货" : String(it.status || "未知"));
+        return { name, provider, price, region, url, updated, inStock, stockLabel };
+      });
+  }
+
+  async function fetchRestockMonitorData() {
+    const apiUrl = sanitizeExternalHttpUrl(state.restockApiUrl, true);
+    if (!apiUrl) {
+      state.restockData = { items: [], loading: false, error: null, ts: 0 };
+      if ((state.rightPanelMode || "social") === "restock") renderRightBody();
+      return;
+    }
+    if (state.restockData.loading) return;
+    state.restockData.loading = true;
+    state.restockData.error = null;
+    if ((state.rightPanelMode || "social") === "restock") renderRightBody();
+    try {
+      const txt = await requestRemoteText(apiUrl);
+      const parsed = JSON.parse(txt);
+      state.restockData.items = normalizeRestockItems(parsed);
+      state.restockData.ts = Date.now();
+    } catch (err) {
+      state.restockData.error = err.message || "拉取失败";
+    } finally {
+      state.restockData.loading = false;
+      if ((state.rightPanelMode || "social") === "restock") renderRightBody();
+    }
+  }
+
+  function loadSeekMailAliases() {
+    const raw = loadJson("nsc_v7_seekli_aliases", null);
+    if (Array.isArray(raw)) return raw.map((s) => String(s || "").trim()).filter(Boolean);
+    return state.currentUser ? [`${state.currentUser}@seek.li`] : [];
+  }
+
+  function saveSeekMailAliases(list) {
+    saveJson("nsc_v7_seekli_aliases", list);
+  }
+
+  function renderRightPanelModeContent(mode, tabsEl, scrollEl) {
+    if (!scrollEl) return;
+    if (tabsEl) tabsEl.style.display = "none";
+    scrollEl.innerHTML = "";
+
+    if (mode === "restock") {
+      const cfgCard = document.createElement("div");
+      cfgCard.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
+      cfgCard.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.server}</span>
+            补货监控
+          </span>
+          <button type="button" class="nsc-mini-btn" id="nsc-rs-doc-btn" title="查看参考接口说明">post-1088748-1</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="text" class="nsc-search-input" id="nsc-rs-url" placeholder="配置补货 JSON API 地址..." style="flex:1;height:27px;font-size:11.5px;" />
+          <button type="button" class="nsc-mini-btn" id="nsc-rs-save" style="height:27px;">保存</button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:10.5px;color:var(--nsc-muted);" id="nsc-rs-meta">${state.restockData.ts ? `更新于 ${formatRelativeFromMs(state.restockData.ts)}` : "支持标准 JSON 列表接口"}</span>
+          <button type="button" class="nsc-mini-btn" id="nsc-rs-refresh">${state.restockData.loading ? "拉取中..." : "刷新"}</button>
+        </div>
+      `;
+      const urlInput = cfgCard.querySelector("#nsc-rs-url");
+      urlInput.value = state.restockApiUrl || "";
+      cfgCard.querySelector("#nsc-rs-doc-btn").addEventListener("click", () => {
+        openPostInChat({ postId: "1088748", url: "/post-1088748-1", title: "补货监控接口参考 #1088748" });
+      });
+      const saveAndFetch = () => {
+        const nextUrl = sanitizeExternalHttpUrl(urlInput.value, true);
+        if (urlInput.value.trim() && !nextUrl) {
+          const metaEl = cfgCard.querySelector("#nsc-rs-meta");
+          if (metaEl) {
+            metaEl.textContent = "请输入有效的 http(s):// 地址";
+            metaEl.style.color = "#ff3b30";
+          }
+          return;
+        }
+        state.restockApiUrl = nextUrl;
+        localStorage.setItem(LS.RESTOCK_API_URL, nextUrl);
+        state.restockData = { items: [], loading: false, error: null, ts: 0 };
+        fetchRestockMonitorData();
+      };
+      cfgCard.querySelector("#nsc-rs-save").addEventListener("click", saveAndFetch);
+      urlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          saveAndFetch();
+        }
+      });
+      cfgCard.querySelector("#nsc-rs-refresh").addEventListener("click", () => fetchRestockMonitorData());
+      scrollEl.appendChild(cfgCard);
+
+      if (!state.restockApiUrl) {
+        const tip = document.createElement("div");
+        tip.style.cssText = "padding:18px 10px;text-align:center;font-size:12px;color:var(--nsc-muted);line-height:1.6;";
+        tip.innerHTML = `<div>尚未配置补货监控 API 地址</div><div style="font-size:11px;margin-top:4px;">可参考 <span style="color:var(--nsc-accent);font-weight:600;">post-1088748-1</span> 填入 JSON 数据源</div>`;
+        scrollEl.appendChild(tip);
+        return;
+      }
+
+      if (!state.restockData.ts && !state.restockData.loading && !state.restockData.error) {
+        fetchRestockMonitorData();
+        return;
+      }
+
+      if (state.restockData.loading && state.restockData.items.length === 0) {
+        const tip = document.createElement("div");
+        tip.style.cssText = "padding:20px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
+        tip.textContent = "正在拉取补货监控数据...";
+        scrollEl.appendChild(tip);
+        return;
+      }
+
+      if (state.restockData.error) {
+        const errEl = document.createElement("div");
+        errEl.style.cssText = "padding:14px 10px;text-align:center;font-size:12px;color:#ff3b30;";
+        errEl.textContent = `拉取失败：${state.restockData.error}`;
+        scrollEl.appendChild(errEl);
+        return;
+      }
+
+      if (state.restockData.items.length === 0) {
+        const empty = document.createElement("div");
+        empty.style.cssText = "padding:18px 10px;text-align:center;font-size:12px;color:var(--nsc-muted);";
+        empty.textContent = "接口未返回商品库存条目";
+        scrollEl.appendChild(empty);
+        return;
+      }
+
+      const sortedItems = [...state.restockData.items].sort((a, b) => (a.inStock === true ? 0 : 1) - (b.inStock === true ? 0 : 1));
+      sortedItems.forEach((it) => {
+        const card = document.createElement("div");
+        const isIn = it.inStock === true;
+        const isOut = it.inStock === false;
+        card.style.cssText = `padding:9px 10px;border-radius:10px;margin-bottom:6px;background:var(--nsc-bg-card);border:1px solid ${isIn ? "rgba(52,199,89,0.45)" : "var(--nsc-border)"};opacity:${isOut ? "0.66" : "1"};cursor:${it.url ? "pointer" : "default"};transition:border-color 0.13s ease;`;
+        const badgeStyle = isIn
+          ? "background:rgba(52,199,89,0.14);color:#16a34a;border:1px solid rgba(52,199,89,0.38);"
+          : "background:var(--nsc-hover);color:var(--nsc-muted);border:1px solid var(--nsc-border);";
+        const metaParts = [it.provider, it.region, it.price].filter(Boolean);
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <div style="font-size:12.5px;font-weight:600;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.name)}</div>
+            <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;flex:0 0 auto;${badgeStyle}">${escHtml(it.stockLabel)}</span>
+          </div>
+          ${metaParts.length > 0 ? `<div style="font-size:11px;color:var(--nsc-muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(metaParts.join(" · "))}</div>` : ""}
+        `;
+        if (it.url) {
+          card.addEventListener("click", () => {
+            if (it.url.startsWith("/")) {
+              const postMatch = it.url.match(/^\/post-(\d+)/);
+              if (postMatch) openPostInChat({ postId: postMatch[1], url: it.url, title: it.name });
+              else openExternalUrl(it.url);
+            } else {
+              openExternalUrl(it.url);
+            }
+          });
+        }
+        scrollEl.appendChild(card);
+      });
+      return;
+    }
+
+    if (mode === "cards") {
+      const shops = Array.isArray(state.cardShops) ? state.cardShops : [];
+      const formBox = document.createElement("div");
+      formBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:6px;";
+      formBox.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.creditCard}</span>
+            卡网 / VPS 书签
+          </span>
+          <span style="font-size:10.5px;color:var(--nsc-muted);">共 ${shops.length} 个</span>
+        </div>
+        <input type="text" class="nsc-search-input" id="nsc-card-name" placeholder="站点名称（如 某发卡网 / VPS）" style="height:26px;font-size:11.5px;" />
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="text" class="nsc-search-input" id="nsc-card-url" placeholder="https://..." style="flex:1;height:26px;font-size:11.5px;" />
+          <button type="button" class="nsc-mini-btn" id="nsc-card-add" style="height:26px;">添加</button>
+        </div>
+        <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
+      `;
+      const nameInput = formBox.querySelector("#nsc-card-name");
+      const urlInput = formBox.querySelector("#nsc-card-url");
+      const errEl = formBox.querySelector("#nsc-card-err");
+      const doAddShop = () => {
+        const nm = nameInput.value.trim();
+        const cleanUrl = sanitizeExternalHttpUrl(urlInput.value, true);
+        if (!cleanUrl) {
+          errEl.textContent = "请输入有效的 http(s):// 链接";
+          errEl.style.display = "block";
+          return;
+        }
+        errEl.style.display = "none";
+        let hostLabel = nm;
+        if (!hostLabel) {
+          try { hostLabel = new URL(cleanUrl, location.origin).hostname; } catch (_) { hostLabel = cleanUrl; }
+        }
+        state.cardShops = [{ name: hostLabel, url: cleanUrl }, ...shops];
+        saveJson(LS.CARD_SHOPS, state.cardShops);
+        renderRightBody();
+      };
+      formBox.querySelector("#nsc-card-add").addEventListener("click", doAddShop);
+      urlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          doAddShop();
+        }
+      });
+      scrollEl.appendChild(formBox);
+
+      if (shops.length === 0) {
+        const empty = document.createElement("div");
+        empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
+        empty.textContent = "暂无收藏站点，可在上方快速添加";
+        scrollEl.appendChild(empty);
+        return;
+      }
+
+      shops.forEach((shop, idx) => {
+        const safeUrl = sanitizeExternalHttpUrl(shop.url, true);
+        if (!safeUrl) return;
+        const row = document.createElement("div");
+        row.className = "nsc-qq-item";
+        row.style.cursor = "pointer";
+        row.innerHTML = `
+          <div class="nsc-qq-main">
+            <span style="width:28px;height:28px;border-radius:8px;background:var(--nsc-accent-soft);color:var(--nsc-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;">
+              <span style="display:inline-flex;width:14px;height:14px;">${ICONS.links}</span>
+            </span>
+            <div class="nsc-qq-info">
+              <div class="nsc-qq-name"></div>
+              <div class="nsc-qq-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+            </div>
+            <a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>
+            <button type="button" class="nsc-icon-btn danger" title="删除书签">${ICONS.trash}</button>
+          </div>
+        `;
+        row.querySelector(".nsc-qq-name").textContent = shop.name || safeUrl;
+        row.querySelector(".nsc-qq-sub").textContent = safeUrl;
+        row.querySelector(".danger").addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.cardShops = shops.filter((_, i) => i !== idx);
+          saveJson(LS.CARD_SHOPS, state.cardShops);
+          renderRightBody();
+        });
+        row.addEventListener("click", (e) => {
+          if (e.target.closest("a, button")) return;
+          openExternalUrl(safeUrl);
+        });
+        scrollEl.appendChild(row);
+      });
+      return;
+    }
+
+    if (mode === "mail") {
+      const aliases = loadSeekMailAliases();
+      const launcher = document.createElement("div");
+      launcher.style.cssText = "padding:11px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:8px;";
+      launcher.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
+            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.pm}</span>
+            Seek.li 邮箱
+          </span>
+          <span style="font-size:10.5px;color:var(--nsc-muted);">@seek.li</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <a class="nsc-guest-btn is-primary" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">打开收件箱</a>
+          <a class="nsc-guest-btn" href="https://seek.li/login" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">登录 Seek.li</a>
+        </div>
+      `;
+      scrollEl.appendChild(launcher);
+
+      const aliasBox = document.createElement("div");
+      aliasBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
+      aliasBox.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">常用别名（点击即复制）</span>
+          <span style="font-size:10.5px;color:var(--nsc-muted);">${aliases.length} 个</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="text" class="nsc-search-input" id="nsc-mail-alias-input" placeholder="输入前缀或完整邮箱..." style="flex:1;height:26px;font-size:11.5px;" />
+          <button type="button" class="nsc-mini-btn" id="nsc-mail-alias-add" style="height:26px;">添加</button>
+        </div>
+        <div id="nsc-mail-alias-tags" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      `;
+      const aliasInput = aliasBox.querySelector("#nsc-mail-alias-input");
+      const tagsHost = aliasBox.querySelector("#nsc-mail-alias-tags");
+      const addAlias = () => {
+        let val = aliasInput.value.trim();
+        if (!val) return;
+        if (!val.includes("@")) val = `${val}@seek.li`;
+        if (!aliases.includes(val)) {
+          const next = [val, ...aliases];
+          saveSeekMailAliases(next);
+        }
+        renderRightBody();
+      };
+      aliasBox.querySelector("#nsc-mail-alias-add").addEventListener("click", addAlias);
+      aliasInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addAlias();
+        }
+      });
+
+      aliases.forEach((email, idx) => {
+        const chip = document.createElement("div");
+        chip.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:8px;background:var(--nsc-hover);border:1px solid var(--nsc-border);font-size:11.5px;color:var(--nsc-text);cursor:pointer;max-width:100%;transition:border-color 0.12s ease;";
+        chip.title = `点击复制 ${email}`;
+        const label = document.createElement("span");
+        label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        label.textContent = email;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.title = "移除别名";
+        del.textContent = "×";
+        del.style.cssText = "border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;";
+        del.addEventListener("click", (e) => {
+          e.stopPropagation();
+          saveSeekMailAliases(aliases.filter((_, i) => i !== idx));
+          renderRightBody();
+        });
+        chip.addEventListener("click", async () => {
+          const ok = await copyTextToClipboard(email);
+          if (ok) {
+            label.textContent = `✓ 已复制 ${email}`;
+            chip.style.borderColor = "var(--nsc-green)";
+            setTimeout(() => {
+              if (label.isConnected) label.textContent = email;
+              if (chip.isConnected) chip.style.borderColor = "var(--nsc-border)";
+            }, 1300);
+          }
+        });
+        chip.appendChild(label);
+        chip.appendChild(del);
+        tagsHost.appendChild(chip);
+      });
+      scrollEl.appendChild(aliasBox);
+
+      const noteBox = document.createElement("div");
+      noteBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);display:flex;flex-direction:column;gap:6px;";
+      noteBox.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">邮箱备忘</span>
+          <span style="font-size:10.5px;color:var(--nsc-muted);">自动本地保存</span>
+        </div>
+        <textarea id="nsc-mail-memo" rows="4" placeholder="记录各个别名用途、绑定账号或验证码备注..." style="width:100%;box-sizing:border-box;resize:vertical;border-radius:8px;border:1px solid var(--nsc-border);background:var(--nsc-bg);color:var(--nsc-text);padding:7px 8px;font-size:11.5px;line-height:1.45;outline:none;"></textarea>
+      `;
+      const memoEl = noteBox.querySelector("#nsc-mail-memo");
+      memoEl.value = localStorage.getItem("nsc_v7_seekli_notes") || "";
+      memoEl.addEventListener("input", () => {
+        try { localStorage.setItem("nsc_v7_seekli_notes", memoEl.value); } catch (_) {}
+      });
+      scrollEl.appendChild(noteBox);
+      return;
+    }
+  }
+
   function renderRightBody() {
     const container = document.getElementById("nsc-right-scroll");
     if (!container) return;
+    const panelMode = state.rightPanelMode || "social";
+    const tabsEl = document.getElementById("nsc-right-tabs");
+    if (tabsEl) tabsEl.style.display = panelMode === "social" ? "" : "none";
+    if (panelMode !== "social") {
+      renderRightPanelModeContent(panelMode, tabsEl, container);
+      return;
+    }
     container.innerHTML = "";
 
     if (state.rightTab === "hot") {
@@ -14905,7 +17030,7 @@
     if (bd && bd.classList.contains("is-open")) renderUserHub();
   }
 
-  async function loadPaginatedHubStore(st, buildUrl, extractRows, onRows, reset = false, needUid = false) {
+  async function loadPaginatedHubStore(st, buildUrl, extractRows, onRows, reset = false, needUid = false, idbKind = "") {
     detectCurrentUser();
     const uid = state.currentUserId;
     if ((needUid && !uid) || st.loading || st.fullLoading) return;
@@ -14933,11 +17058,30 @@
         st.page = nextPage;
         if (rows.length < 15) st.noMore = true;
       }
+      if (idbKind && uid) {
+        await saveContentIndexToIdb(uid, idbKind, st);
+      }
     } catch (err) {
       st.error = err.message;
     } finally {
       st.loading = false;
       renderUserHubIfOpen();
+    }
+  }
+
+  async function ensureHubContentLoaded(kind) {
+    detectCurrentUser();
+    const uid = state.currentUserId;
+    const st = state.hubData[kind];
+    if (!uid || !st) return;
+    if (!st._idbHydrated) {
+      const hit = await hydrateContentIndexFromIdb(uid, kind, st);
+      if (hit) renderUserHubIfOpen();
+    }
+    if (st.items.length === 0 && !st.loading && !st.fullLoading && !st.noMore && !st.fullIndexed) {
+      if (kind === "posts") loadHubPosts(true);
+      else if (kind === "comments") loadHubComments(true);
+      else if (kind === "collections") loadHubCollections(true);
     }
   }
 
@@ -14954,7 +17098,8 @@
         }
       },
       reset,
-      true
+      true,
+      "posts"
     );
   }
 
@@ -14971,7 +17116,8 @@
         }
       },
       reset,
-      true
+      true,
+      "comments"
     );
   }
 
@@ -14993,7 +17139,8 @@
         saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
       },
       reset,
-      false
+      false,
+      "collections"
     );
   }
 
@@ -15045,6 +17192,100 @@
     }
   }
 
+  function parseExtraProgressItems(quotaResp, probeMap, htmlText) {
+    const extras = [];
+    const seenLabels = new Set();
+    const addItem = (label, used, max, text = "") => {
+      const cleanLbl = String(label || "").trim();
+      if (!cleanLbl || seenLabels.has(cleanLbl)) return;
+      seenLabels.add(cleanLbl);
+      extras.push({ label: cleanLbl, used, max, text });
+    };
+
+    const scopeLabelMap = {
+      post: "今日发帖额度",
+      comment: "今日评论额度",
+      credit: "今日鸡腿获取",
+      like: "今日点赞额度",
+    };
+
+    if (probeMap && typeof probeMap === "object") {
+      for (const [scope, data] of Object.entries(probeMap)) {
+        if (!data || typeof data !== "object") continue;
+        const used = Number(
+          data.used ??
+          data[`${scope}Used`] ??
+          data.count ??
+          data.today ??
+          data.current
+        );
+        const max = Number(
+          data.max ??
+          data[`max${scope.charAt(0).toUpperCase()}${scope.slice(1)}`] ??
+          data.limit ??
+          data.total
+        );
+        if (Number.isFinite(max) && max > 0 && Number.isFinite(used)) {
+          addItem(scopeLabelMap[scope] || `今日 ${scope}`, used, max);
+        } else if (Number.isFinite(used) && used >= 0 && Object.keys(data).some((k) => /used|count|today|current/i.test(k))) {
+          addItem(scopeLabelMap[scope] || `今日 ${scope}`, used, 0, `今日已用 ${used}`);
+        }
+      }
+    }
+
+    if (htmlText) {
+      try {
+        const doc = new DOMParser().parseFromString(htmlText, "text/html");
+        const cfg = typeof parseTempScriptConfig === "function" ? parseTempScriptConfig(doc) : null;
+        if (cfg && typeof cfg === "object") {
+          const walk = (obj) => {
+            if (!obj || typeof obj !== "object") return;
+            if (Array.isArray(obj)) {
+              for (const x of obj) walk(x);
+              return;
+            }
+            if (typeof obj.title === "string" && (obj.max !== undefined || obj.limit !== undefined || obj.total !== undefined)) {
+              const u = Number(obj.used ?? obj.current ?? obj.count ?? 0);
+              const m = Number(obj.max ?? obj.limit ?? obj.total ?? 0);
+              if (Number.isFinite(m) && m > 0) addItem(obj.title, Number.isFinite(u) ? u : 0, m);
+            }
+            for (const k of Object.keys(obj)) {
+              if (k !== "user") walk(obj[k]);
+            }
+          };
+          walk(cfg);
+        }
+
+        const blocks = doc.querySelectorAll("#nsk-body-left li, #nsk-body-left .nsk-panel > div, #nsk-body-left tr, .progress-item");
+        for (const el of blocks) {
+          const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+          if (!txt || txt.length > 90) continue;
+          const m = txt.match(/^(.{2,24}?)[:：\s]+(\d+)\s*\/\s*(\d+)$/);
+          if (m) {
+            const lbl = m[1].trim();
+            if (/免费投喂|freelike/i.test(lbl)) continue;
+            const u = Number(m[2]);
+            const mx = Number(m[3]);
+            if (mx > 0) addItem(lbl, u, mx);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (quotaResp && typeof quotaResp === "object") {
+      for (const [k, v] of Object.entries(quotaResp)) {
+        if (k === "maxFreeLike" || k === "freeLikeUsed" || k === "success" || k === "message") continue;
+        if (v && typeof v === "object" && (v.max !== undefined || v.limit !== undefined)) {
+          const u = Number(v.used ?? v.current ?? 0);
+          const m = Number(v.max ?? v.limit ?? 0);
+          if (m > 0) addItem(v.label || k, Number.isFinite(u) ? u : 0, m);
+        }
+      }
+    }
+
+    return extras;
+  }
+
   async function loadHubProgress(force = false) {
     detectCurrentUser();
     const uid = state.currentUserId;
@@ -15055,14 +17296,31 @@
     st.error = null;
     renderUserHubIfOpen();
     try {
-      const [info, quotaResp] = await Promise.all([
-        fetchUserProfile(String(uid), state.currentUser),
-        fetch("/api/progress/today?scope=freelike", {
+      const fetchScope = (scope) =>
+        fetch(`/api/progress/today?scope=${encodeURIComponent(scope)}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
-        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+
+      const [info, quotaResp, postScope, commentScope, creditScope, likeScope, progressHtml] = await Promise.all([
+        fetchUserProfile(String(uid), state.currentUser),
+        fetchScope("freelike"),
+        fetchScope("post"),
+        fetchScope("comment"),
+        fetchScope("credit"),
+        fetchScope("like"),
+        fetch("/progress", { credentials: "include" })
+          .then((r) => (r.ok ? r.text() : ""))
+          .catch(() => ""),
       ]);
-      st.data = { info, quota: quotaResp };
+      const extras = parseExtraProgressItems(
+        quotaResp,
+        { post: postScope, comment: commentScope, credit: creditScope, like: likeScope },
+        progressHtml
+      );
+      st.data = { info, quota: quotaResp, extras };
     } catch (err) {
       st.error = err.message;
     } finally {
@@ -15327,28 +17585,32 @@
 
   function renderHubListResults(kind, body, subbar, closeHub, prevScrollTop = 0) {
     if (!body) return;
-    const st = kind === "comments" ? state.hubData.comments : state.hubData.posts;
+    const st = kind === "comments"
+      ? state.hubData.comments
+      : kind === "collections"
+        ? state.hubData.collections
+        : state.hubData.posts;
     if (st.searchQuery === undefined) st.searchQuery = "";
     const terms = parseSearchTerms(st.searchQuery);
     const isSearching = terms.length > 0;
     const filtered = isSearching ? st.items.filter((it) => matchSpaceOrHubItem(it, terms)) : st.items;
+    const unitLabel = kind === "comments" ? "条评论" : kind === "collections" ? "条收藏" : "篇主题";
+    const kindName = kind === "comments" ? "评论" : kind === "collections" ? "收藏" : "主题帖";
 
     const statusEl = subbar && subbar.querySelector("#nsc-hub-subbar-status");
     if (statusEl) {
       if (st.fullLoading && st.fullProgress) {
         statusEl.textContent = st.fullProgress;
       } else if (isSearching) {
-        statusEl.textContent = `匹配 ${filtered.length} / 已载 ${st.items.length} ${kind === "comments" ? "条评论" : "篇主题"}${st.fullIndexed || st.noMore ? "（全量）" : ""}`;
+        statusEl.textContent = `匹配 ${filtered.length} / 已载 ${st.items.length} ${unitLabel}${st.fullIndexed || st.noMore ? "（全量）" : ""}`;
       } else {
-        statusEl.textContent = kind === "comments"
-          ? `已加载 ${st.items.length} 条历史回复`
-          : `已加载 ${st.items.length} 篇主题帖`;
+        statusEl.textContent = `已加载 ${st.items.length} ${unitLabel}`;
       }
     }
 
     body.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
-      body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载我的评论..." : "正在加载我的主题帖..."}</div>`;
+      body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载我的评论..." : kind === "collections" ? "正在读取收藏夹..." : "正在加载我的主题帖..."}</div>`;
       return;
     }
     if (st.error && st.items.length === 0) {
@@ -15356,14 +17618,14 @@
       return;
     }
     if (st.items.length === 0) {
-      body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "暂无评论记录" : "暂无主题帖记录"}</div>`;
+      body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "暂无评论记录" : kind === "collections" ? "暂无收藏帖子" : "暂无主题帖记录"}</div>`;
       return;
     }
     if (filtered.length === 0) {
       body.innerHTML = `
         <div class="nsc-empty-state">
-          <div>未找到匹配「${escHtml(st.searchQuery.trim())}」的${kind === "comments" ? "评论" : "主题帖"}</div>
-          ${!st.fullIndexed && !st.noMore ? `<div style="margin-top:6px;font-size:11.5px;color:var(--nsc-muted);">仅搜索已加载内容，点击「全量搜索」或按回车检索全部历史</div>` : ""}
+          <div>未找到匹配「${escHtml(st.searchQuery.trim())}」的${kindName}</div>
+          ${!st.fullIndexed && !st.noMore ? `<div style="margin-top:6px;font-size:11.5px;color:var(--nsc-muted);">仅搜索已加载内容，点击「全量索引」或按回车检索全部历史</div>` : ""}
         </div>
       `;
       return;
@@ -15391,6 +17653,44 @@
         row.addEventListener("click", () => {
           closeHub();
           openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}`, author: state.currentUser });
+        });
+        body.appendChild(row);
+      } else if (kind === "collections") {
+        const pid = String(it.post_id || it.postId || it.id || "");
+        const authorName = it.author || it.member_name || "";
+        const row = document.createElement("div");
+        row.className = "nsc-hub-row";
+        row.innerHTML = `
+          <div class="nsc-hub-row-main">
+            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
+            <div class="nsc-hub-row-sub">
+              ${authorName ? `<span>作者: ${highlightSearchMatch(authorName, terms)}</span>` : ""}
+              ${it.category ? `<span>${highlightSearchMatch(it.category, terms)}</span>` : ""}
+              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
+            </div>
+          </div>
+          <button type="button" class="nsc-mini-btn" data-uncol="${escHtml(pid)}">取消收藏</button>
+        `;
+        row.querySelector("[data-uncol]").addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "...";
+          const res = await togglePostCollection(pid);
+          if (res.ok) {
+            st.items = st.items.filter((x) => String(x.post_id || x.postId || x.id) !== pid);
+            if (state.currentUserId) {
+              await saveContentIndexToIdb(state.currentUserId, "collections", st);
+            }
+            renderUserHub();
+          } else {
+            btn.disabled = false;
+            btn.textContent = "取消收藏";
+          }
+        });
+        row.addEventListener("click", () => {
+          closeHub();
+          openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}` });
         });
         body.appendChild(row);
       } else {
@@ -15437,14 +17737,14 @@
     wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:10px 4px;";
     if (isSearching) {
       wf.textContent = !st.fullIndexed && !st.noMore
-        ? "仅搜索已加载内容，点击「全量搜索」或按回车检索全部历史"
+        ? "仅搜索已加载内容，点击「全量索引」或按回车检索全部历史"
         : `已检索全部已索引内容（共 ${st.items.length} 条）`;
     } else if (!st.noMore) {
       wf.textContent = st.loading || st.fullLoading
         ? "正在瀑布流加载更多..."
-        : `下滑自动加载更多${kind === "comments" ? "评论" : "主题帖"}`;
+        : `下滑自动加载更多${kindName}`;
     } else {
-      wf.textContent = `已加载全部${kind === "comments" ? "评论" : "主题帖"}`;
+      wf.textContent = `已加载全部${kindName}`;
     }
     body.appendChild(wf);
     if (prevScrollTop > 0) body.scrollTop = prevScrollTop;
@@ -15616,7 +17916,8 @@
 
     const subbar = modal.querySelector("#nsc-hub-subbar");
     const body = modal.querySelector("#nsc-hub-body");
-    const isHubListTab = state.hubTab === "posts" || state.hubTab === "comments";
+    const isHubListTab = state.hubTab === "posts" || state.hubTab === "comments" || state.hubTab === "collections";
+    subbar.style.display = (state.hubTab === "attendance" || state.hubTab === "progress") ? "none" : "";
     if (!isHubListTab) {
       delete subbar.dataset.nscSubbarKey;
       subbar.innerHTML = "";
@@ -15661,33 +17962,63 @@
         seg.appendChild(b);
       });
       const ops = document.createElement("div");
-      ops.style.cssText = "display:flex;align-items:center;gap:6px;";
-      if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me" || state.hubNotifSub === "sys-notice") {
+      ops.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      if (state.hubNotifSub === "sys-notice") {
+        const curFilter = ["all", "post", "upvote", "reward"].includes(state.sysNoticeFilter)
+          ? state.sysNoticeFilter
+          : "all";
+        const filterSeg = document.createElement("div");
+        filterSeg.className = "nsc-ns-switch";
+        filterSeg.setAttribute("role", "group");
+        filterSeg.setAttribute("aria-label", "通知分类筛选");
+        [
+          { id: "all", label: "综合" },
+          { id: "post", label: "新帖" },
+          { id: "upvote", label: "点赞" },
+          { id: "reward", label: "鸡腿" },
+        ].forEach((opt) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nsc-ns-switch-item" + (curFilter === opt.id ? " is-active" : "");
+          b.textContent = opt.label;
+          b.addEventListener("click", () => {
+            state.sysNoticeFilter = opt.id;
+            localStorage.setItem(LS.SYS_NOTICE_FILTER, opt.id);
+            renderUserHub();
+          });
+          filterSeg.appendChild(b);
+        });
+        ops.appendChild(filterSeg);
+
         const readAllBtn = document.createElement("button");
         readAllBtn.type = "button";
         readAllBtn.className = "nsc-mini-btn";
         readAllBtn.textContent = "全部标为已读";
         readAllBtn.addEventListener("click", () => {
-          if (state.hubNotifSub === "sys-notice") {
-            const ids = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
-            markSysNoticesRead(ids);
-          } else {
-            markNotificationViewed(state.hubNotifSub, 0, true);
-          }
+          const ids = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
+          markSysNoticesRead(ids);
         });
         ops.appendChild(readAllBtn);
+      } else {
+        if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
+          const readAllBtn = document.createElement("button");
+          readAllBtn.type = "button";
+          readAllBtn.className = "nsc-mini-btn";
+          readAllBtn.textContent = "全部标为已读";
+          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
+          ops.appendChild(readAllBtn);
+        }
+        const refBtn = document.createElement("button");
+        refBtn.type = "button";
+        refBtn.className = "nsc-mini-btn";
+        refBtn.textContent = "刷新";
+        refBtn.addEventListener("click", () => {
+          fetchUnreadCounts();
+          if (state.hubNotifSub === "pm") fetchPmList();
+          else fetchNotifications(state.hubNotifSub);
+        });
+        ops.appendChild(refBtn);
       }
-      const refBtn = document.createElement("button");
-      refBtn.type = "button";
-      refBtn.className = "nsc-mini-btn";
-      refBtn.textContent = "刷新";
-      refBtn.addEventListener("click", () => {
-        fetchUnreadCounts();
-        if (state.hubNotifSub === "pm") fetchPmList();
-        else if (state.hubNotifSub === "sys-notice") fetchSysNotices(false);
-        else fetchNotifications(state.hubNotifSub);
-      });
-      ops.appendChild(refBtn);
       subbar.appendChild(seg);
       subbar.appendChild(ops);
 
@@ -15716,7 +18047,8 @@
           hint.appendChild(clrBtn);
           body.appendChild(hint);
         }
-        st.items.forEach((it) => {
+        const sortedNotifs = [...st.items].sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
+        sortedNotifs.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
           row.innerHTML = `
@@ -15756,7 +18088,8 @@
           body.innerHTML = `<div class="nsc-empty-state">暂无私信记录</div>`;
           return;
         }
-        st.items.forEach((it) => {
+        const sortedPms = [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
+        sortedPms.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
           row.innerHTML = `
@@ -15784,57 +18117,148 @@
           body.innerHTML = `<div class="nsc-empty-state">暂无系统通知</div>`;
           return;
         }
-        st.items.slice(0, 80).forEach((it) => {
-          const row = document.createElement("div");
-          row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
-          row.innerHTML = `
-            <div class="nsc-hub-row-main">
-              <div class="nsc-hub-row-title"><span class="${it.tag.cls}" style="margin-right:6px;">${it.tag.label}</span>${it.html}</div>
-              <div class="nsc-hub-row-sub"><span>${escHtml(it.timeText || "")}</span></div>
+        const grouped = typeof groupAndFilterSysNotices === "function"
+          ? groupAndFilterSysNotices(st.items, state.sysNoticeFilter)
+          : [...st.items];
+        const sortedSys = [...grouped].sort(
+          (a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0)
+        );
+        if (sortedSys.length === 0) {
+          body.innerHTML = `<div class="nsc-empty-state">当前筛选下暂无系统通知</div>`;
+          return;
+        }
+        sortedSys.slice(0, 100).forEach((it) => {
+          const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
+          const actorAvatar = it.actorAvatar || "/avatar/5230.png";
+          const actorName = it.actorName || "系统通知";
+          const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
+          const badgesHtml = isMergedLikeLeg
+            ? `<span class="nsc-sn-kw-comment">⭐ 点赞</span><span class="nsc-sn-kw-reward">🍗 鸡腿</span>`
+            : `<span class="${it.tag.cls}">${it.tag.label}</span>`;
+          const actorHtml = it.actorUid
+            ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
+            : `<span class="nsc-sn-user" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
+          const bottomHtml = it.firstPost
+            ? `<a class="nsc-sn-post" href="${escHtml(it.firstPost.url)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
+            : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
+
+          const card = document.createElement("div");
+          card.className = "nsc-sn-card" + (!it.unread ? " is-read" : "");
+          card.style.cssText = "flex-direction:row;align-items:flex-start;gap:10px;padding:9px 11px;margin-bottom:6px;";
+          card.innerHTML = `
+            <img class="nsc-sn-avatar" src="${escHtml(actorAvatar)}" loading="lazy" decoding="async" alt="" style="width:34px;height:34px;border-radius:50%;flex:0 0 34px;object-fit:cover;background:var(--nsc-hover);" />
+            <div class="nsc-sn-body" style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;">
+              <div class="nsc-sn-top" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div class="nsc-sn-actor-group" style="flex:1;min-width:0;display:flex;align-items:center;gap:5px;overflow:hidden;white-space:nowrap;">
+                  ${actorHtml}
+                  ${badgesHtml}
+                </div>
+                <span class="nsc-sn-time" style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;">
+                  <span>${escHtml(it.timeText || "")}</span>
+                  ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : `<span class="nsc-badge-read">已读</span>`}
+                </span>
+              </div>
+              <div class="nsc-sn-bottom" style="font-size:12.5px;line-height:1.4;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                ${bottomHtml}
+              </div>
             </div>
-            ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;"></span>` : `<span class="nsc-badge-read">已读</span>`}
           `;
-          row.addEventListener("click", () => {
-            if (it.unread && it.id) markSysNoticesRead([it.id]);
+          const avatarEl = card.querySelector(".nsc-sn-avatar");
+          if (avatarEl && it.actorUid) {
+            avatarEl.style.cursor = "pointer";
+            avatarEl.addEventListener("click", (e) => {
+              e.stopPropagation();
+              openUserProfileModal({ uid: it.actorUid, name: actorName });
+            });
+          }
+          card.querySelectorAll(".nsc-sn-user[data-uid]").forEach((uEl) => {
+            uEl.style.cursor = "pointer";
+            uEl.addEventListener("click", (e) => {
+              e.stopPropagation();
+              openUserProfileModal({ uid: uEl.dataset.uid, name: uEl.textContent.trim() });
+            });
+          });
+          card.querySelectorAll(".nsc-sn-post[data-pid]").forEach((pEl) => {
+            pEl.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (it.unread && ids.length) markSysNoticesRead(ids);
+              closeHub();
+              switchChannel("sys-notice", false);
+              openPostInChat({
+                postId: pEl.dataset.pid,
+                url: pEl.getAttribute("href"),
+                title: pEl.textContent.trim(),
+                targetFloor: it.floorId ? String(it.floorId) : "",
+              });
+            });
+          });
+          card.addEventListener("click", () => {
+            if (it.unread && ids.length) markSysNoticesRead(ids);
             if (it.firstPost) {
               closeHub();
               switchChannel("sys-notice", false);
-              openPostInChat(it.firstPost);
+              openPostInChat({
+                postId: it.firstPost.postId,
+                url: it.firstPost.url,
+                title: it.firstPost.title,
+                targetFloor: it.floorId ? String(it.floorId) : "",
+              });
             }
           });
-          body.appendChild(row);
+          body.appendChild(card);
         });
       }
       return;
     }
 
-    if (state.hubTab === "posts" || state.hubTab === "comments") {
+    if (state.hubTab === "posts" || state.hubTab === "comments" || state.hubTab === "collections") {
       const kind = state.hubTab;
-      const st = kind === "comments" ? state.hubData.comments : state.hubData.posts;
+      const st = kind === "comments"
+        ? state.hubData.comments
+        : kind === "collections"
+          ? state.hubData.collections
+          : state.hubData.posts;
       if (st.searchQuery === undefined) st.searchQuery = "";
       if (subbar.dataset.nscSubbarKey !== kind || !subbar.querySelector(".nsc-search-input")) {
         subbar.dataset.nscSubbarKey = kind;
+        const placeholderText = kind === "collections"
+          ? "搜索收藏标题、作者或版块（支持空格多词）..."
+          : `搜索标题${kind === "comments" ? "或评论内容" : ""}（支持空格多词）...`;
         subbar.innerHTML = `
           <span id="nsc-hub-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
-          <div class="nsc-subbar-search">
+          <div class="nsc-subbar-search" style="max-width:560px;">
             <div class="nsc-search-wrap">
-              <input type="text" class="nsc-search-input" placeholder="搜索标题${kind === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
+              <input type="text" class="nsc-search-input" placeholder="${escHtml(placeholderText)}" />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
-            <button type="button" class="nsc-mini-btn" id="nsc-hub-full-btn"></button>
+            <div class="nsc-ns-switch" role="group" aria-label="索引模式">
+              <button type="button" class="nsc-ns-switch-item" id="nsc-hub-full-btn" title="从头或断点全量索引全部历史">全量索引</button>
+              <button type="button" class="nsc-ns-switch-item" id="nsc-hub-sync-btn" title="从第1页增量同步最新内容">增量同步</button>
+            </div>
             <button type="button" class="nsc-mini-btn" id="nsc-hub-ref-btn"></button>
           </div>
         `;
         const inputEl = subbar.querySelector(".nsc-search-input");
         const clearBtn = subbar.querySelector(".nsc-search-clear");
         const fullBtn = subbar.querySelector("#nsc-hub-full-btn");
+        const syncBtn = subbar.querySelector("#nsc-hub-sync-btn");
         const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
         inputEl.value = st.searchQuery || "";
         clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
 
+        const getHubKindSt = () => (
+          kind === "comments"
+            ? state.hubData.comments
+            : kind === "collections"
+              ? state.hubData.collections
+              : state.hubData.posts
+        );
+
         let isComposing = false;
         const applyQuery = () => {
-          st.searchQuery = inputEl.value;
+          const curSt = getHubKindSt();
+          curSt.searchQuery = inputEl.value;
           clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
           renderHubListResults(kind, body, subbar, closeHub, 0);
         };
@@ -15850,22 +18274,24 @@
         });
         inputEl.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && !isComposing) {
-            if (!st.fullIndexed && !st.noMore && !st.fullLoading) {
-              e.preventDefault();
-              runHubFullIndex(kind);
-            }
+            const curSt = getHubKindSt();
+            if (curSt.fullLoading) return;
+            e.preventDefault();
+            runHubFullIndex(kind, curSt.fullIndexed || curSt.noMore ? "sync" : "full");
           }
         });
         clearBtn.addEventListener("click", () => {
           inputEl.value = "";
-          st.searchQuery = "";
+          getHubKindSt().searchQuery = "";
           clearBtn.classList.remove("is-visible");
           renderHubListResults(kind, body, subbar, closeHub, 0);
           inputEl.focus();
         });
-        fullBtn.addEventListener("click", () => runHubFullIndex(kind));
+        fullBtn.addEventListener("click", () => runHubFullIndex(kind, "full"));
+        syncBtn.addEventListener("click", () => runHubFullIndex(kind, "sync"));
         refBtn.addEventListener("click", () => {
           if (kind === "comments") loadHubComments(true);
+          else if (kind === "collections") loadHubCollections(true);
           else loadHubPosts(true);
         });
       }
@@ -15879,9 +18305,17 @@
         clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
       }
       const fullBtn = subbar.querySelector("#nsc-hub-full-btn");
+      const syncBtn = subbar.querySelector("#nsc-hub-sync-btn");
+      const isIndexed = Boolean(st.fullIndexed || st.noMore);
       if (fullBtn) {
-        fullBtn.textContent = st.fullLoading ? "索引中..." : st.fullIndexed ? "增量同步" : "全量搜索";
+        fullBtn.textContent = st.fullLoading && st._indexMode !== "sync" ? "索引中..." : "全量索引";
+        fullBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode !== "sync" : !isIndexed);
         fullBtn.disabled = Boolean(st.fullLoading);
+      }
+      if (syncBtn) {
+        syncBtn.textContent = st.fullLoading && st._indexMode === "sync" ? "同步中..." : "增量同步";
+        syncBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode === "sync" : isIndexed);
+        syncBtn.disabled = Boolean(st.fullLoading);
       }
       const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
       if (refBtn) {
@@ -15889,64 +18323,6 @@
       }
 
       renderHubListResults(kind, body, subbar, closeHub, prevScrollTop);
-      return;
-    }
-
-    if (state.hubTab === "collections") {
-      const st = state.hubData.collections;
-      subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">已加载 ${st.items.length} 条收藏帖子</span>`;
-      const refBtn = document.createElement("button");
-      refBtn.type = "button";
-      refBtn.className = "nsc-mini-btn";
-      refBtn.textContent = st.loading ? "加载中..." : "刷新";
-      refBtn.addEventListener("click", () => loadHubCollections(true));
-      subbar.appendChild(refBtn);
-
-      if (st.loading && st.items.length === 0) {
-        body.innerHTML = `<div class="nsc-empty-state">正在读取收藏夹...</div>`;
-        return;
-      }
-      if (st.items.length === 0) {
-        body.innerHTML = `<div class="nsc-empty-state">${st.error ? escHtml(st.error) : "暂无收藏帖子"}</div>`;
-        return;
-      }
-      st.items.forEach((it) => {
-        const pid = String(it.post_id || it.postId || it.id || "");
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${escHtml(it.title || `帖子 #${pid}`)}</div>
-            <div class="nsc-hub-row-sub">
-              ${it.author || it.member_name ? `<span>作者: ${escHtml(it.author || it.member_name)}</span>` : ""}
-              ${it.category ? `<span>${escHtml(it.category)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <button type="button" class="nsc-mini-btn" data-uncol="${pid}">取消收藏</button>
-        `;
-        row.querySelector("[data-uncol]").addEventListener("click", async (e) => {
-          e.stopPropagation();
-          const btn = e.currentTarget;
-          btn.disabled = true;
-          btn.textContent = "...";
-          const res = await togglePostCollection(pid);
-          if (res.ok) {
-            st.items = st.items.filter((x) => String(x.post_id || x.postId || x.id) !== pid);
-            renderUserHub();
-          } else {
-            btn.disabled = false;
-            btn.textContent = "取消收藏";
-          }
-        });
-        row.addEventListener("click", () => {
-          closeHub();
-          openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}` });
-        });
-        body.appendChild(row);
-      });
-      appendWaterfallFooter(st, loadHubCollections, "收藏");
-      restoreHubScroll();
       return;
     }
 
@@ -16264,14 +18640,6 @@
 
     if (state.hubTab === "attendance") {
       const st = state.hubData.board;
-      subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">每日签到与今日排行榜</span>`;
-      const refBtn = document.createElement("button");
-      refBtn.type = "button";
-      refBtn.className = "nsc-mini-btn";
-      refBtn.textContent = st.loading ? "同步中..." : "刷新榜单";
-      refBtn.addEventListener("click", () => loadHubAttendanceBoard(true));
-      subbar.appendChild(refBtn);
-
       const res = state.hubData.checkinResult;
       const todayStr = getBeijingDateStr();
       const signedToday = state.autoCheckinDate === todayStr || (state.checkinToday && state.checkinToday.date === todayStr);
@@ -16285,21 +18653,16 @@
           : (res && res.current !== undefined ? Number(res.current) : null);
       const isLoadingCk = Boolean(state.hubData.checkinLoading);
       const subText = signedToday
-        ? `今日已完成签到${todayGain !== null ? `，获得 +${todayGain} 鸡腿` : ""}${todayCurrent !== null ? ` · 当前余额 ${todayCurrent} 鸡腿` : ""}`
-        : (res && !res.ok ? `${res.mode}：${res.message}` : "可选择固定领取 +5 鸡腿，或随机抽取手气奖励");
+        ? `今日已签到${todayGain !== null ? ` · +${todayGain} 鸡腿` : ""}${todayCurrent !== null ? ` · 当前余额 ${todayCurrent} 鸡腿` : ""}`
+        : (res && !res.ok ? `${res.mode}：${res.message}` : "点击右侧按钮立即签到");
       const subColor = signedToday ? "var(--nsc-green)" : (res && !res.ok ? "#ff9f0a" : "var(--nsc-muted)");
       const ckCard = document.createElement("div");
       ckCard.className = "nsc-checkin-card";
+      ckCard.style.cssText = "max-width:660px;margin:0 auto 12px;";
       ckCard.innerHTML = `
         <div style="min-width:0;">
-          <div style="font-size:13.5px;font-weight:700;color:var(--nsc-text);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span>每日签到</span>
-            <span class="nsc-badge-read" style="${signedToday ? "color:var(--nsc-green);border-color:var(--nsc-green);" : ""}">${signedToday ? "今日已签" : "待签到"}</span>
-            ${todayGain !== null ? `<span class="nsc-badge-read" style="color:var(--nsc-green);border-color:rgba(52,199,89,0.45);background:rgba(52,199,89,0.10);font-weight:700;">+${todayGain} 鸡腿</span>` : ""}
-          </div>
-          <div style="font-size:11.5px;color:${subColor};margin-top:3px;">
-            ${escHtml(subText)}
-          </div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--nsc-text);">每日签到</div>
+          <div style="font-size:11.5px;color:${subColor};margin-top:3px;">${escHtml(subText)}</div>
         </div>
         <div class="nsc-checkin-actions">
           ${signedToday
@@ -16313,14 +18676,18 @@
             <span style="font-weight:600;">自动签到</span>
             <span style="font-size:11px;color:var(--nsc-muted);">每日首次访问</span>
           </div>
-          <div class="nsc-ns-switch nsc-checkin-auto-seg ${state.autoCheckin ? "" : "is-dim"}" id="nsc-auto-ck-mode">
-            <button type="button" class="nsc-ns-switch-item ${state.autoCheckinMode !== "random" ? "is-active" : ""}" data-ckmode="fixed">固定 +5</button>
-            <button type="button" class="nsc-ns-switch-item ${state.autoCheckinMode === "random" ? "is-active" : ""}" data-ckmode="random">拼手气</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="nsc-mini-btn" id="nsc-board-ref-btn">${st.loading ? "同步中..." : "刷新榜单"}</button>
+            <div class="nsc-ns-switch nsc-checkin-auto-seg ${state.autoCheckin ? "" : "is-dim"}" id="nsc-auto-ck-mode">
+              <button type="button" class="nsc-ns-switch-item ${state.autoCheckinMode !== "random" ? "is-active" : ""}" data-ckmode="fixed">固定 +5</button>
+              <button type="button" class="nsc-ns-switch-item ${state.autoCheckinMode === "random" ? "is-active" : ""}" data-ckmode="random">拼手气</button>
+            </div>
           </div>
         </div>
       `;
       ckCard.querySelector("#nsc-ck-fixed")?.addEventListener("click", () => performAttendance(false));
       ckCard.querySelector("#nsc-ck-random")?.addEventListener("click", () => performAttendance(true));
+      ckCard.querySelector("#nsc-board-ref-btn")?.addEventListener("click", () => loadHubAttendanceBoard(true));
       ckCard.querySelector("#nsc-auto-ck-toggle").addEventListener("click", () => {
         state.autoCheckin = !state.autoCheckin;
         localStorage.setItem(LS.AUTO_CHECKIN, state.autoCheckin ? "1" : "0");
@@ -16337,18 +18704,22 @@
       });
       body.appendChild(ckCard);
 
+      const boardWrap = document.createElement("div");
+      boardWrap.className = "nsc-board-list";
+      body.appendChild(boardWrap);
+
       if (st.loading && st.items.length === 0) {
         const tip = document.createElement("div");
         tip.className = "nsc-empty-state";
         tip.textContent = "正在加载今日签到排行榜...";
-        body.appendChild(tip);
+        boardWrap.appendChild(tip);
         return;
       }
       if (st.items.length === 0) {
         const tip = document.createElement("div");
         tip.className = "nsc-empty-state";
         tip.textContent = st.error ? `加载失败: ${st.error}` : "暂无今日签到排行数据";
-        body.appendChild(tip);
+        boardWrap.appendChild(tip);
         return;
       }
       st.items.forEach((it, idx) => {
@@ -16357,6 +18728,7 @@
         const uidStr = String(it.member_id || "");
         const row = document.createElement("div");
         row.className = "nsc-hub-row";
+        row.style.marginBottom = "0";
         row.innerHTML = `
           <span class="nsc-hot-rank ${rankCls}" style="margin-top:0;">${rank}</span>
           <img src="${uidStr ? `/avatar/${uidStr}.png` : "/static/image/favicon/android-chrome-192x192.png"}" loading="lazy" decoding="async" style="width:30px;height:30px;border-radius:50%;object-fit:cover;flex:0 0 30px;" />
@@ -16369,9 +18741,12 @@
         row.addEventListener("click", () => {
           if (uidStr) openUserProfileModal({ uid: uidStr, name: it.member_name || `用户 #${uidStr}` });
         });
-        body.appendChild(row);
+        boardWrap.appendChild(row);
       });
-      appendWaterfallFooter(st, loadHubAttendanceBoard, "排行榜");
+      const boardWf = document.createElement("div");
+      boardWf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:10px 4px;";
+      boardWf.textContent = st.noMore ? "已加载全部排行榜" : st.loading ? "正在瀑布流加载更多..." : "下滑自动加载更多排行榜";
+      boardWrap.appendChild(boardWf);
       restoreHubScroll();
       return;
     }
@@ -16395,45 +18770,71 @@
 
     if (state.hubTab === "progress") {
       const st = state.hubData.progress;
-      subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">账号等级与每日互动额度</span>`;
-      const refBtn = document.createElement("button");
-      refBtn.type = "button";
-      refBtn.className = "nsc-mini-btn";
-      refBtn.textContent = st.loading ? "读取中..." : "刷新";
-      refBtn.addEventListener("click", () => loadHubProgress(true));
-      subbar.appendChild(refBtn);
-
       if (st.loading && !st.data) {
         body.innerHTML = `<div class="nsc-empty-state">正在读取账号进度...</div>`;
         return;
       }
       const info = (st.data && st.data.info) || {};
       const quota = (st.data && st.data.quota) || {};
+      const extras = (st.data && Array.isArray(st.data.extras) && st.data.extras) || [];
       const maxFree = Number(quota.maxFreeLike) || 0;
       const usedFree = Number(quota.freeLikeUsed) || 0;
-      const pct = maxFree > 0 ? Math.min(100, Math.round((usedFree / maxFree) * 100)) : 0;
-      body.innerHTML = `
-        <div class="nsc-hub-kpi-grid">
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">当前等级</div><div class="nsc-hub-kpi-val">${escHtml(info.level || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">加入天数</div><div class="nsc-hub-kpi-val">${escHtml(info.days || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">鸡腿余额</div><div class="nsc-hub-kpi-val">${escHtml(info.legs || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">星辰余额</div><div class="nsc-hub-kpi-val">${escHtml(info.stars || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">主题帖</div><div class="nsc-hub-kpi-val">${escHtml(info.posts || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">评论数</div><div class="nsc-hub-kpi-val">${escHtml(info.comments || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">粉丝数</div><div class="nsc-hub-kpi-val">${escHtml(info.fans || "--")}</div></div>
-        </div>
-        ${maxFree > 0 ? `
-          <div class="nsc-hub-kpi">
-            <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;">
-              <span>今日免费投喂鸡腿额度</span>
-              <span>${usedFree} / ${maxFree}</span>
+      const quotaBars = [];
+      if (maxFree > 0) {
+        quotaBars.push({ label: "今日免费投喂鸡腿额度", used: usedFree, max: maxFree });
+      }
+      for (const ex of extras) {
+        quotaBars.push(ex);
+      }
+
+      const kpis = [
+        { lbl: "当前等级", val: info.level || "--", icon: ICONS.award },
+        { lbl: "加入天数", val: info.days || "--", icon: ICONS.history },
+        { lbl: "鸡腿余额", val: info.legs || "--", icon: ICONS.leg },
+        { lbl: "星辰余额", val: info.stars || "--", icon: ICONS.stardust },
+        { lbl: "主题帖", val: info.posts || "--", icon: ICONS.edit },
+        { lbl: "评论数", val: info.comments || "--", icon: ICONS.reply },
+        { lbl: "粉丝数", val: info.fans || "--", icon: ICONS.carpool },
+      ];
+
+      const barsHtml = quotaBars.map((bar) => {
+        const m = Number(bar.max) || 0;
+        const u = Number(bar.used) || 0;
+        const pct = m > 0 ? Math.min(100, Math.round((u / m) * 100)) : 0;
+        const rightText = m > 0 ? `${u} / ${m}` : (bar.text || `${u}`);
+        return `
+          <div class="nsc-hub-kpi" style="padding:10px 12px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--nsc-text);">
+              <span>${escHtml(bar.label)}</span>
+              <span style="font-variant-numeric:tabular-nums;">${escHtml(rightText)}</span>
             </div>
-            <div style="height:8px;border-radius:999px;background:var(--nsc-hover);overflow:hidden;margin-top:8px;">
-              <div style="height:100%;width:${pct}%;background:var(--nsc-accent);border-radius:999px;"></div>
-            </div>
+            ${m > 0 ? `
+              <div style="height:7px;border-radius:999px;background:var(--nsc-hover);overflow:hidden;margin-top:7px;">
+                <div style="height:100%;width:${pct}%;background:var(--nsc-accent);border-radius:999px;transition:width 0.2s ease;"></div>
+              </div>
+            ` : ""}
           </div>
-        ` : ""}
+        `;
+      }).join("");
+
+      body.innerHTML = `
+        <div class="nsc-progress-card">
+          <div class="nsc-progress-head">
+            <span style="font-size:13.5px;font-weight:700;color:var(--nsc-text);">账号等级与每日互动额度</span>
+            <button type="button" class="nsc-corner-icon-btn" id="nsc-progress-ref-btn" title="${st.loading ? "读取中..." : "刷新"}" ${st.loading ? "disabled" : ""}>${ICONS.refresh}</button>
+          </div>
+          <div class="nsc-hub-kpi-strip">
+            ${kpis.map((k) => `
+              <div class="nsc-hub-kpi-chip">
+                <div class="nsc-hub-kpi-chip-top">${k.icon}<span class="nsc-hub-kpi-chip-lbl">${escHtml(k.lbl)}</span></div>
+                <div class="nsc-hub-kpi-chip-val">${escHtml(k.val)}</div>
+              </div>
+            `).join("")}
+          </div>
+          ${barsHtml ? `<div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}</div>` : ""}
+        </div>
       `;
+      body.querySelector("#nsc-progress-ref-btn")?.addEventListener("click", () => loadHubProgress(true));
       return;
     }
 
@@ -16472,12 +18873,8 @@
       if (!state.notifData["at-me"].loaded) fetchNotifications("at-me");
       if (!state.pmList.loaded) fetchPmList();
       if (!state.sysNoticeList.loaded) fetchSysNotices(false);
-    } else if (tab === "posts" && state.hubData.posts.items.length === 0) {
-      loadHubPosts(true);
-    } else if (tab === "comments" && state.hubData.comments.items.length === 0) {
-      loadHubComments(true);
-    } else if (tab === "collections" && state.hubData.collections.items.length === 0) {
-      loadHubCollections(true);
+    } else if (tab === "posts" || tab === "comments" || tab === "collections") {
+      ensureHubContentLoaded(tab);
     } else if (tab === "credit" && state.hubData.credit.items.length === 0) {
       loadHubCredit(true);
     } else if (tab === "stardust" && state.hubData.stardust.items.length === 0) {
@@ -16652,10 +19049,15 @@
 
     function findCachedUidByName(name) {
       if (!name || !state.userCache) return "";
+      const target = String(name).trim();
+      const lower = target.toLowerCase();
+      let ciMatch = "";
       for (const [uid, info] of Object.entries(state.userCache)) {
-        if (info && info.name === name) return String(uid);
+        if (!info || !info.name) continue;
+        if (info.name === target) return String(uid);
+        if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
       }
-      return "";
+      return ciMatch;
     }
 
     const creditEngine = createFeedEngine({
@@ -16901,8 +19303,12 @@
     });
 
     // =========================================================================
-    // 2. 全量星辰账本分析器（收到/送出点赞 + 转账收支 + 全列排序 + 瀑布流 + 排行榜）
+    // 2. 全量星辰账本分析器（支持任意用户查询 + 分 UID 缓存 + 双向转账分类 + 侧滑预览抽屉）
     // =========================================================================
+    const _stardustUidCache = new Map();
+    const _sdIdbChecked = new Set();
+    const _sdIdbLoading = new Set();
+
     const stardustUi = {
       filter: "all",
       search: "",
@@ -16911,11 +19317,20 @@
       visibleCount: STARDUST_PAGE_SIZE,
       rankCat: "upvote_in",
       showRank: true,
-      resolveSeq: 0,
       failedUids: new Set(),
+      resolveQueue: [],
+      pendingResolveSet: new Set(),
+      resolvingWorker: false,
       myUid: null,
+      resolvingSelfUid: false,
+      targetUid: "",
+      targetInput: "",
+      targetError: "",
+      resolvingTarget: false,
+      runCtx: null,
       lastTableHost: null,
       lastRecords: [],
+      drawerSeq: 0,
     };
 
     function formatExactTime(val) {
@@ -16979,14 +19394,23 @@
       const rawCreatedAt = typeof r.created_at === "number"
         ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000)
         : new Date(r.created_at).getTime();
-      const base = r.id || `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
+      const base = (r.id !== undefined && r.id !== null && r.id !== "")
+        ? String(r.id)
+        : `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
       return `${side}:${base}`;
     }
 
     function normalizeStardustRecords(rawRows, selfUid) {
       const uidNum = Number(selfUid) || 0;
       const list = [];
+      const seenKeys = new Set();
+
       for (const r of rawRows || []) {
+        const rawId = (r.id !== undefined && r.id !== null && r.id !== "") ? String(r.id) : "";
+        const dedupId = rawId ? `raw:${rawId}` : stardustRecordKey(r);
+        if (seenKeys.has(dedupId)) continue;
+        seenKeys.add(dedupId);
+
         const rawCreatedAt = typeof r.created_at === "number"
           ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000)
           : new Date(r.created_at).getTime();
@@ -16996,65 +19420,77 @@
         const refId = parseInt(r.ref_id || r.refId || 0, 10);
         const extractedNum = extractAmount(r);
         const isUpvote = (refId === 10) || rawType.includes("upvote") || rawType.includes("like") || Boolean(r.comment_id);
+        const absAmt = Math.abs(extractedNum || 1);
+        const side = r._querySide || "recv";
 
-        if (r._querySide === "sent") {
-          // peer_id=uid 查询仅提取「送出点赞」，转账支出已由 member_id=uid 完整覆盖以防重复计账
-          if (!isUpvote) continue;
-          const targetUid = mId && mId !== uidNum ? mId : (pId && pId !== uidNum ? pId : 0);
-          list.push({
-            id: stardustRecordKey(r),
-            rawCreatedAt: rawCreatedAt || 0,
-            amount: Math.abs(extractedNum || 1),
-            targetUid: targetUid ? String(targetUid) : "",
-            memo: r.memo || r.reason || r.description || r.note || "",
-            balance: null,
-            category: "upvote_out",
-            postId: r.post_id ? String(r.post_id) : "",
-            refId: refId > 0 ? String(refId) : "",
-            time: formatExactTime(r.created_at),
-          });
-          continue;
-        }
-
-        let category = "transfer_out";
-        let finalAmount = 0;
-
-        if (isUpvote) {
-          category = "upvote_in";
-          finalAmount = extractedNum > 0 ? extractedNum : 1;
+        // 先依据 _querySide 与 peer_id(发送方)/member_id(接收方) 判定方向，再看数额正负
+        let isOutgoing = false;
+        if (uidNum > 0 && pId === uidNum && mId !== uidNum) {
+          isOutgoing = true;
+        } else if (uidNum > 0 && mId === uidNum && pId > 0 && pId !== uidNum) {
+          isOutgoing = false;
+        } else if (side === "sent") {
+          isOutgoing = true;
+        } else if (extractedNum < 0 || rawType.includes("out") || rawType.includes("send") || rawType.includes("pay")) {
+          isOutgoing = true;
         } else {
-          if (extractedNum > 0 || rawType.includes("in") || rawType.includes("receive") || (uidNum > 0 && mId !== uidNum && mId > 0)) {
-            category = "transfer_in";
-            finalAmount = Math.abs(extractedNum || 1);
-          } else if (extractedNum < 0 || rawType.includes("out") || rawType.includes("send") || rawType.includes("pay")) {
-            category = "transfer_out";
-            finalAmount = -Math.abs(extractedNum || 1);
-          } else {
-            category = (mId === uidNum && pId) ? "transfer_out" : "transfer_in";
-            finalAmount = category === "transfer_out" ? -1 : 1;
-          }
+          isOutgoing = false;
         }
 
-        const targetUid = (pId && pId !== uidNum)
-          ? pId
-          : ((mId && mId !== uidNum) ? mId : (pId || mId || null));
+        let category;
+        let finalAmount;
+        if (isUpvote) {
+          category = isOutgoing ? "upvote_out" : "upvote_in";
+          finalAmount = absAmt;
+        } else {
+          category = isOutgoing ? "transfer_out" : "transfer_in";
+          finalAmount = isOutgoing ? -absAmt : absAmt;
+        }
+
+        let peerUid = 0;
+        if (uidNum > 0) {
+          if (isOutgoing) {
+            peerUid = (mId && mId !== uidNum) ? mId : ((pId && pId !== uidNum) ? pId : (mId || pId || 0));
+          } else {
+            peerUid = (pId && pId !== uidNum) ? pId : ((mId && mId !== uidNum) ? mId : (pId || mId || 0));
+          }
+        } else {
+          peerUid = side === "sent" ? (mId || pId || 0) : (pId || mId || 0);
+        }
 
         list.push({
           id: stardustRecordKey(r),
+          rawId,
+          side,
           rawCreatedAt: rawCreatedAt || 0,
           amount: finalAmount,
-          targetUid: targetUid ? String(targetUid) : "",
+          targetUid: peerUid ? String(peerUid) : "",
           memo: r.memo || r.reason || r.description || r.note || "",
           balance: extractBalance(r),
           category,
           postId: r.post_id ? String(r.post_id) : "",
+          commentId: r.comment_id ? String(r.comment_id) : "",
           refId: refId > 0 ? String(refId) : "",
           time: formatExactTime(r.created_at),
         });
       }
 
-      list.sort((a, b) => b.rawCreatedAt - a.rawCreatedAt);
+      list.sort((a, b) => (b.rawCreatedAt - a.rawCreatedAt) || (Number(b.rawId || 0) - Number(a.rawId || 0)));
       return list;
+    }
+
+    function mergeStardustRecords(freshList, cachedList) {
+      const map = new Map();
+      const dedupKey = (r) => (r.rawId ? `raw:${r.rawId}` : `key:${r.id}`);
+      for (const r of cachedList || []) {
+        map.set(dedupKey(r), r);
+      }
+      for (const r of freshList || []) {
+        map.set(dedupKey(r), r);
+      }
+      const merged = Array.from(map.values());
+      merged.sort((a, b) => (b.rawCreatedAt - a.rawCreatedAt) || (Number(b.rawId || 0) - Number(a.rawId || 0)));
+      return merged;
     }
 
     function getResolvedStardustUserName(uid) {
@@ -17064,6 +19500,11 @@
       if (cached && cached.name && cached.name !== "Seeker") {
         return cached.name;
       }
+      const uidEntry = _stardustUidCache.get(key);
+      if (uidEntry && uidEntry.name) return uidEntry.name;
+      if (key === String(state.currentUserId || stardustUi.myUid || "") && state.currentUser) {
+        return state.currentUser;
+      }
       return "";
     }
 
@@ -17072,25 +19513,28 @@
       return name ? `@${name}` : `@UID:${uid}`;
     }
 
-    function getBalanceFallback() {
-      const uid = stardustUi.myUid || state.currentUserId;
-      if (uid && state.userCache && state.userCache[String(uid)]) {
-        const parsed = Number(state.userCache[String(uid)].stars);
+    function getBalanceFallback(targetUid) {
+      const uid = String(targetUid || stardustUi.myUid || state.currentUserId || "");
+      if (uid && state.userCache && state.userCache[uid]) {
+        const parsed = Number(state.userCache[uid].stars);
         if (!Number.isNaN(parsed) && parsed > 0) return parsed;
       }
-      try {
-        const card = document.querySelector("#nsk-right-panel-container .user-card, .nsc-right-user .user-card");
-        const text = card ? card.innerText : "";
-        const m = text.match(/星辰\s*[:：]?\s*([0-9]+)/);
-        if (m && m[1]) {
-          const num = parseInt(m[1], 10);
-          if (!Number.isNaN(num) && num > 0) return num;
-        }
-      } catch (_) {}
+      const selfUid = String(stardustUi.myUid || state.currentUserId || "");
+      if (uid && selfUid && uid === selfUid) {
+        try {
+          const card = document.querySelector("#nsk-right-panel-container .user-card, .nsc-right-user .user-card");
+          const text = card ? card.innerText : "";
+          const m = text.match(/星辰\s*[:：]?\s*([0-9]+)/);
+          if (m && m[1]) {
+            const num = parseInt(m[1], 10);
+            if (!Number.isNaN(num) && num > 0) return num;
+          }
+        } catch (_) {}
+      }
       return 0;
     }
 
-    function computeStardustSummary(records) {
+    function computeStardustSummary(records, targetUid) {
       let totalIncome = 0;
       let totalExpense = 0;
       let upvoteInCount = 0;
@@ -17121,7 +19565,7 @@
       }
 
       const netCalculated = totalIncome - totalExpense;
-      const displayBal = netCalculated > 0 ? netCalculated : (getBalanceFallback() || netCalculated);
+      const displayBal = netCalculated > 0 ? netCalculated : (getBalanceFallback(targetUid) || netCalculated);
 
       return {
         displayBal,
@@ -17161,78 +19605,421 @@
       throw new Error("未能识别当前登录 UID，请先登录或刷新页面");
     }
 
+    function getActiveStardustUid() {
+      if (stardustUi.targetUid) return String(stardustUi.targetUid);
+      detectCurrentUser();
+      if (state.currentUserId) {
+        stardustUi.myUid = Number(state.currentUserId);
+        return String(state.currentUserId);
+      }
+      if (stardustUi.myUid) return String(stardustUi.myUid);
+      return "";
+    }
+
+    async function loadStardustCacheFromIdb(uid) {
+      const suid = String(uid || "");
+      if (!suid || _stardustUidCache.has(suid) || _sdIdbChecked.has(suid) || _sdIdbLoading.has(suid)) return;
+      if (typeof nscIdbGet !== "function") {
+        _sdIdbChecked.add(suid);
+        return;
+      }
+      _sdIdbLoading.add(suid);
+      try {
+        const stored = await nscIdbGet("sd_ledger_" + suid);
+        _sdIdbChecked.add(suid);
+        if (stored && Array.isArray(stored.records) && !_stardustUidCache.has(suid)) {
+          const normalized = stored.records.map((r) => ({
+            ...r,
+            id: String(r.id || ""),
+            rawId: r.rawId ? String(r.rawId) : "",
+            side: r.side || (r.category === "upvote_out" || r.category === "transfer_out" ? "sent" : "recv"),
+            targetUid: r.targetUid ? String(r.targetUid) : "",
+            postId: r.postId ? String(r.postId) : "",
+            commentId: r.commentId ? String(r.commentId) : "",
+            refId: r.refId ? String(r.refId) : "",
+          }));
+          _stardustUidCache.set(suid, {
+            uid: suid,
+            name: stored.name || getResolvedStardustUserName(suid) || "",
+            records: normalized,
+            lastSyncTs: Number(stored.lastSyncTs) || 0,
+            fullFetched: Boolean(stored.fullFetched),
+          });
+          if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+            renderUserHubIfOpen();
+          }
+        }
+      } catch (_) {
+        _sdIdbChecked.add(suid);
+      } finally {
+        _sdIdbLoading.delete(suid);
+      }
+    }
+
+    function saveStardustCache(uid, records, fullFetched) {
+      const suid = String(uid || "");
+      if (!suid) return;
+      const entry = {
+        uid: suid,
+        name: getResolvedStardustUserName(suid) || "",
+        records: Array.isArray(records) ? records : [],
+        lastSyncTs: Date.now(),
+        fullFetched: Boolean(fullFetched),
+      };
+      _stardustUidCache.set(suid, entry);
+      _sdIdbChecked.add(suid);
+      if (typeof nscIdbSet === "function") {
+        nscIdbSet("sd_ledger_" + suid, entry);
+      }
+    }
+
+    async function resolveTargetStardustUser(rawInput) {
+      const cleaned = String(rawInput || "").trim().replace(/^@+/, "").trim();
+      stardustUi.targetInput = rawInput;
+      stardustUi.targetError = "";
+
+      if (!cleaned) {
+        stardustUi.resolvingTarget = true;
+        renderUserHubIfOpen();
+        try {
+          const selfUid = String(await ensureStardustUid());
+          if (stardustUi.runCtx && stardustUi.runCtx.uid !== selfUid) {
+            stardustEngine.abort();
+            stardustUi.runCtx = null;
+          }
+          stardustUi.targetUid = selfUid;
+          stardustUi.targetInput = "";
+          stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+          closeStardustDrawer();
+          loadStardustCacheFromIdb(selfUid);
+        } catch (err) {
+          stardustUi.targetError = err && err.message ? err.message : "未能识别当前用户";
+        } finally {
+          stardustUi.resolvingTarget = false;
+          renderUserHubIfOpen();
+        }
+        return;
+      }
+
+      if (/^\d+$/.test(cleaned)) {
+        const uid = String(parseInt(cleaned, 10) || cleaned);
+        if (stardustUi.runCtx && stardustUi.runCtx.uid !== uid) {
+          stardustEngine.abort();
+          stardustUi.runCtx = null;
+        }
+        stardustUi.targetUid = uid;
+        stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+        closeStardustDrawer();
+        loadStardustCacheFromIdb(uid);
+        if (!getResolvedStardustUserName(uid) && typeof fetchUserProfile === "function") {
+          fetchUserProfile(uid, "").then(() => {
+            if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+              renderUserHubIfOpen();
+            }
+          });
+        }
+        renderUserHubIfOpen();
+        return;
+      }
+
+      stardustUi.resolvingTarget = true;
+      renderUserHubIfOpen();
+
+      let resolvedUid = findCachedUidByName(cleaned);
+
+      if (!resolvedUid) {
+        try {
+          const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(cleaned)}`, { credentials: "include" });
+          if (resp.ok) {
+            const data = await resp.json().catch(() => null);
+            if (data && data.success && data.detail) {
+              const d = data.detail;
+              const parsed = parseInt(d.member_id || d.id || d.uid, 10);
+              if (parsed) {
+                resolvedUid = String(parsed);
+                if (state.userCache) {
+                  state.userCache[resolvedUid] = {
+                    ...(state.userCache[resolvedUid] || {}),
+                    v: 2,
+                    uid: resolvedUid,
+                    name: d.member_name || cleaned,
+                    avatar: `/avatar/${resolvedUid}.png`,
+                    stars: d.stardust !== undefined ? String(d.stardust) : "--",
+                    ts: Date.now(),
+                  };
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!resolvedUid) {
+        try {
+          const resp = await fetch(`/space/${encodeURIComponent(cleaned)}`, { credentials: "include" });
+          if (resp.ok) {
+            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
+            if (urlM && urlM[1]) {
+              resolvedUid = urlM[1];
+            } else {
+              const html = await resp.text();
+              const doc = new DOMParser().parseFromString(html, "text/html");
+              const metaUrl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
+              const metaHref = metaUrl ? (metaUrl.getAttribute("href") || metaUrl.getAttribute("content") || "") : "";
+              const metaM = metaHref.match(/\/space\/(\d+)/);
+              if (metaM && metaM[1]) {
+                resolvedUid = metaM[1];
+              }
+              if (!resolvedUid) {
+                const avatarEl = doc.querySelector('.user-card img[src*="/avatar/"], #nsk-body-left img[src*="/avatar/"], .nsk-container img[src*="/avatar/"]');
+                const avSrc = avatarEl ? (avatarEl.getAttribute("src") || "") : "";
+                const avM = avSrc.match(/\/avatar\/(\d+)\.png/);
+                if (avM && avM[1]) resolvedUid = avM[1];
+              }
+              if (!resolvedUid) {
+                const spaceLink = doc.querySelector('.user-card a[href*="/space/"], #nsk-body-left a[href*="/space/"]');
+                const spHref = spaceLink ? (spaceLink.getAttribute("href") || "") : "";
+                const spM = spHref.match(/\/space\/(\d+)/);
+                if (spM && spM[1]) resolvedUid = spM[1];
+              }
+              if (!resolvedUid && typeof parseTempScriptConfig === "function") {
+                const cfg = parseTempScriptConfig(doc);
+                if (cfg) {
+                  const walkFind = (node) => {
+                    if (!node || typeof node !== "object" || resolvedUid) return;
+                    if (Array.isArray(node)) {
+                      for (const x of node) walkFind(x);
+                      return;
+                    }
+                    const nm = node.member_name || node.username || node.name;
+                    const idVal = node.member_id || node.uid || node.user_id;
+                    if (nm && idVal && String(nm).toLowerCase() === cleaned.toLowerCase()) {
+                      resolvedUid = String(idVal);
+                      return;
+                    }
+                    for (const k of Object.keys(node)) {
+                      walkFind(node[k]);
+                    }
+                  };
+                  walkFind(cfg);
+                }
+              }
+              if (!resolvedUid) {
+                const escaped = cleaned.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const nearRe = new RegExp(`"(?:member_id|uid)"\\s*:\\s*(\\d+)[^}]{0,180}"(?:member_name|username|name)"\\s*:\\s*"${escaped}"`, "i");
+                const revRe = new RegExp(`"(?:member_name|username|name)"\\s*:\\s*"${escaped}"[^}]{0,180}"(?:member_id|uid)"\\s*:\\s*(\\d+)`, "i");
+                const m1 = html.match(nearRe) || html.match(revRe);
+                if (m1 && m1[1]) resolvedUid = m1[1];
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      stardustUi.resolvingTarget = false;
+      if (!resolvedUid) {
+        stardustUi.targetError = `未找到用户「${cleaned}」，请核对用户名或直接输入数字 UID`;
+        renderUserHubIfOpen();
+        return;
+      }
+
+      if (stardustUi.runCtx && stardustUi.runCtx.uid !== resolvedUid) {
+        stardustEngine.abort();
+        stardustUi.runCtx = null;
+      }
+      stardustUi.targetUid = resolvedUid;
+      stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+      closeStardustDrawer();
+      if (!getResolvedStardustUserName(resolvedUid) && typeof fetchUserProfile === "function") {
+        await fetchUserProfile(resolvedUid, cleaned);
+      }
+      loadStardustCacheFromIdb(resolvedUid);
+      renderUserHubIfOpen();
+    }
+
     const stardustEngine = createFeedEngine({
       key: "hub-stardust-full",
       mutexGroup: "nodeseek-heavy-scan",
       delayMs: 300,
       keyOf: stardustRecordKey,
       async fetchPage({ cursor, signal }) {
-        const uid = await ensureStardustUid(signal);
+        const ctx = stardustUi.runCtx;
+        const uid = (ctx && ctx.uid) || String(await ensureStardustUid(signal));
+        const isInc = Boolean(ctx && ctx.mode === "incremental");
+
+        const fetchSidePage = async (side, beforeId) => {
+          const paramKey = side === "sent" ? "peer_id" : "member_id";
+          let url = `/api/stardust/list?count=1000&${paramKey}=${encodeURIComponent(String(uid))}`;
+          if (beforeId) url += `&before_id=${encodeURIComponent(beforeId)}`;
+
+          const resp = await fetch(url, { credentials: "include", signal });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json().catch(() => null);
+          const rawRows = (data && data.success !== false && Array.isArray(data.records))
+            ? data.records.map((r) => ({ ...r, _querySide: side }))
+            : [];
+
+          let hitCached = false;
+          let outRows = rawRows;
+          if (isInc && rawRows.length > 0) {
+            const keySet = side === "sent" ? ctx.cachedSentKeys : ctx.cachedRecvKeys;
+            if (keySet && keySet.size > 0) {
+              const freshOnly = [];
+              for (const row of rawRows) {
+                const rk = (row.id !== undefined && row.id !== null && row.id !== "")
+                  ? `raw:${row.id}`
+                  : `key:${stardustRecordKey(row)}`;
+                if (keySet.has(rk)) {
+                  hitCached = true;
+                  break;
+                }
+                freshOnly.push(row);
+              }
+              outRows = freshOnly;
+            }
+          }
+
+          const hasMoreSide = Boolean(data && data.exist_more && data.cursor && rawRows.length > 0 && !hitCached);
+          return {
+            rows: outRows,
+            cursor: data && data.cursor ? String(data.cursor) : "",
+            hasMore: hasMoreSide,
+          };
+        };
+
         let side = "recv";
         let beforeId = "";
         if (typeof cursor === "string" && cursor.includes(":")) {
-          const parts = cursor.split(":");
-          side = parts[0] === "sent" ? "sent" : "recv";
-          beforeId = parts[1] || "";
+          const idx = cursor.indexOf(":");
+          side = cursor.slice(0, idx) === "sent" ? "sent" : "recv";
+          beforeId = cursor.slice(idx + 1);
         }
-
-        const paramKey = side === "sent" ? "peer_id" : "member_id";
-        let url = `/api/stardust/list?count=1000&${paramKey}=${encodeURIComponent(String(uid))}`;
-        if (beforeId) url += `&before_id=${encodeURIComponent(beforeId)}`;
-
-        const resp = await fetch(url, { credentials: "include", signal });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const data = await resp.json().catch(() => null);
-        const rows = (data && data.success !== false && Array.isArray(data.records))
-          ? data.records.map((r) => ({ ...r, _querySide: side }))
-          : [];
 
         if (side === "recv") {
-          if (data && data.exist_more && data.cursor && rows.length > 0) {
-            return { rows, nextCursor: `recv:${data.cursor}`, hasMore: true };
+          const recvRes = await fetchSidePage("recv", beforeId);
+          if (recvRes.hasMore) {
+            return { rows: recvRes.rows, nextCursor: `recv:${recvRes.cursor}`, hasMore: true };
           }
-          // 第一阶段（收到/账户主流水）结束后无缝切换第二阶段（peer_id 送出点赞）
-          return { rows, nextCursor: "sent:", hasMore: true };
+          if (recvRes.rows.length === 0) {
+            // 避免 createFeedEngine 在 recv 返回空数组时提前终止而跳过 peer_id 查询
+            const sentRes = await fetchSidePage("sent", "");
+            return {
+              rows: sentRes.rows,
+              nextCursor: sentRes.hasMore ? `sent:${sentRes.cursor}` : null,
+              hasMore: sentRes.hasMore,
+            };
+          }
+          return { rows: recvRes.rows, nextCursor: "sent:", hasMore: true };
         }
 
-        if (data && data.exist_more && data.cursor && rows.length > 0) {
-          return { rows, nextCursor: `sent:${data.cursor}`, hasMore: true };
-        }
-        return { rows, nextCursor: null, hasMore: false };
+        const sentRes = await fetchSidePage("sent", beforeId);
+        return {
+          rows: sentRes.rows,
+          nextCursor: sentRes.hasMore ? `sent:${sentRes.cursor}` : null,
+          hasMore: sentRes.hasMore,
+        };
       },
-      onUpdate() {
+      onUpdate(snap) {
+        const ctx = stardustUi.runCtx;
+        if (ctx && !snap.running && !snap.error) {
+          if (snap.lastDoneAt > 0) {
+            const freshRecords = normalizeStardustRecords(snap.items || [], ctx.uid);
+            const merged = ctx.mode === "incremental"
+              ? mergeStardustRecords(freshRecords, ctx.baseRecords)
+              : freshRecords;
+            saveStardustCache(ctx.uid, merged, true);
+            stardustUi.runCtx = null;
+          } else if (snap.items && snap.items.length > 0) {
+            // 用户手动停止时也保留已拉取部分至缓存，避免进度丢失
+            const freshRecords = normalizeStardustRecords(snap.items, ctx.uid);
+            const merged = ctx.mode === "incremental"
+              ? mergeStardustRecords(freshRecords, ctx.baseRecords)
+              : freshRecords;
+            const prevEntry = _stardustUidCache.get(ctx.uid);
+            saveStardustCache(ctx.uid, merged, Boolean(prevEntry && prevEntry.fullFetched));
+          }
+        }
         if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
           renderUserHubIfOpen();
         }
       },
     });
 
-    async function resolveVisibleStardustUids(uids) {
-      const seq = ++stardustUi.resolveSeq;
-      const missing = Array.from(new Set(uids.filter((id) => (
-        id && !getResolvedStardustUserName(id) && !stardustUi.failedUids.has(String(id))
-      ))));
-      if (missing.length === 0) return;
+    function startStardustSync(uid, mode) {
+      const suid = String(uid || "");
+      if (!suid) return;
+      const cached = _stardustUidCache.get(suid);
+      const effectiveMode = (mode === "incremental" && cached && cached.records && cached.records.length > 0)
+        ? "incremental"
+        : "full";
 
-      for (const uid of missing) {
-        if (seq !== stardustUi.resolveSeq) return;
-        if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") return;
-        const bd = document.getElementById("nsc-hub-backdrop");
-        if (!bd || !bd.classList.contains("is-open")) return;
-
-        await fetchUserProfile(String(uid), "");
-        if (seq !== stardustUi.resolveSeq) return;
-        if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") return;
-
-        const name = getResolvedStardustUserName(uid);
-        if (!name) {
-          stardustUi.failedUids.add(String(uid));
-        } else {
-          document.querySelectorAll(`[data-nsc-sd-uid="${CSS.escape(String(uid))}"]`).forEach((el) => {
-            el.textContent = `@${name}`;
-          });
+      const cachedRecvKeys = new Set();
+      const cachedSentKeys = new Set();
+      if (effectiveMode === "incremental" && cached) {
+        for (const r of cached.records) {
+          const k = r.rawId ? `raw:${r.rawId}` : `key:${r.id}`;
+          if (r.side === "sent" || r.category === "upvote_out" || r.category === "transfer_out") {
+            cachedSentKeys.add(k);
+          }
+          if (r.side === "recv" || r.category === "upvote_in" || r.category === "transfer_in") {
+            cachedRecvKeys.add(k);
+          }
         }
-        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      stardustUi.runCtx = {
+        uid: suid,
+        mode: effectiveMode,
+        baseRecords: (effectiveMode === "incremental" && cached) ? cached.records : [],
+        cachedRecvKeys,
+        cachedSentKeys,
+      };
+      stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+      stardustEngine.runBatch({ maxPages: 300, delayMs: 300 });
+    }
+
+    async function processStardustUidResolveQueue() {
+      if (stardustUi.resolvingWorker) return;
+      stardustUi.resolvingWorker = true;
+      try {
+        while (stardustUi.resolveQueue.length > 0) {
+          if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") break;
+          const bd = document.getElementById("nsc-hub-backdrop");
+          if (!bd || !bd.classList.contains("is-open")) break;
+
+          const uid = stardustUi.resolveQueue.shift();
+          stardustUi.pendingResolveSet.delete(uid);
+          if (!uid || getResolvedStardustUserName(uid) || stardustUi.failedUids.has(uid)) continue;
+
+          await fetchUserProfile(uid, "");
+          if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") break;
+
+          const name = getResolvedStardustUserName(uid);
+          if (!name) {
+            stardustUi.failedUids.add(uid);
+          } else {
+            document.querySelectorAll(`[data-nsc-sd-uid="${CSS.escape(uid)}"]`).forEach((el) => {
+              el.textContent = `@${name}`;
+            });
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      } finally {
+        stardustUi.resolvingWorker = false;
+      }
+    }
+
+    function resolveVisibleStardustUids(uids) {
+      for (const rawId of uids || []) {
+        const uid = String(rawId || "");
+        if (!uid || getResolvedStardustUserName(uid) || stardustUi.failedUids.has(uid) || stardustUi.pendingResolveSet.has(uid)) {
+          continue;
+        }
+        stardustUi.pendingResolveSet.add(uid);
+        stardustUi.resolveQueue.push(uid);
+      }
+      if (stardustUi.resolveQueue.length > 0) {
+        processStardustUidResolveQueue();
       }
     }
 
@@ -17276,7 +20063,7 @@
       return md;
     }
 
-    async function exportStardustSummaryMarkdown(records, btnEl) {
+    async function exportStardustSummaryMarkdown(records, btnEl, activeUid) {
       if (!records || records.length === 0) return;
       const origText = btnEl ? btnEl.textContent : "📋 复制统计排行";
 
@@ -17305,7 +20092,7 @@
         if (btnEl) btnEl.disabled = false;
       }
 
-      const summary = computeStardustSummary(records);
+      const summary = computeStardustSummary(records, activeUid);
       let fullMd = ":::: tabs\n";
 
       fullMd += "::: tab-item 📊 统计总览\n";
@@ -17320,7 +20107,7 @@
       fullMd += ":::\n";
 
       fullMd += `::: tab-item 💖 获赞排行 Top 20\n`;
-      fullMd += `共 ${rankUpIn.length} 位社区好友为你点赞（合计 +${summary.upvoteInStardust} 星辰）\n\n`;
+      fullMd += `共 ${rankUpIn.length} 位社区好友点赞（合计 +${summary.upvoteInStardust} 星辰）\n\n`;
       fullMd += buildMarkdownTopRankTable(rankUpIn, "upvote_in", 20);
       fullMd += ":::\n";
 
@@ -17330,12 +20117,12 @@
       fullMd += ":::\n";
 
       fullMd += `::: tab-item 💰 收到转账 Top 20\n`;
-      fullMd += `共 ${rankTrIn.length} 位用户向你转账（合计 +${summary.transferInStardust} 星辰）\n\n`;
+      fullMd += `共 ${rankTrIn.length} 位用户转入星辰（合计 +${summary.transferInStardust} 星辰）\n\n`;
       fullMd += buildMarkdownTopRankTable(rankTrIn, "transfer_in", 20);
       fullMd += ":::\n";
 
       fullMd += `::: tab-item 💸 送出转账 Top 20\n`;
-      fullMd += `共向 ${rankTrOut.length} 位用户转账（合计 -${summary.transferOutStardust} 星辰）\n\n`;
+      fullMd += `共向 ${rankTrOut.length} 位用户转出星辰（合计 -${summary.transferOutStardust} 星辰）\n\n`;
       fullMd += buildMarkdownTopRankTable(rankTrOut, "transfer_out", 20);
       fullMd += ":::\n";
 
@@ -17356,6 +20143,297 @@
       });
     }
 
+    function ensureStardustDrawer() {
+      const modal = document.querySelector("#nsc-hub-backdrop .nsc-hub-modal");
+      if (!modal) return null;
+      let drawer = modal.querySelector("#nsc-sd-drawer");
+      if (!drawer) {
+        drawer = document.createElement("aside");
+        drawer.id = "nsc-sd-drawer";
+        drawer.setAttribute("aria-label", "星辰流水预览");
+        drawer.innerHTML = `
+          <div class="nsc-sd-drawer-head">
+            <div style="min-width:0;flex:1;">
+              <div id="nsc-sd-drawer-title" style="font-size:13.5px;font-weight:700;color:var(--nsc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+              <div id="nsc-sd-drawer-sub" style="font-size:11px;color:var(--nsc-muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+            </div>
+            <div id="nsc-sd-drawer-actions" style="display:flex;align-items:center;gap:6px;flex:0 0 auto;"></div>
+          </div>
+          <div class="nsc-sd-drawer-body" id="nsc-sd-drawer-body"></div>
+        `;
+        modal.appendChild(drawer);
+
+        if (!modal.dataset.nscSdDrawerTabWatch) {
+          modal.dataset.nscSdDrawerTabWatch = "1";
+          const tabsEl = modal.querySelector("#nsc-hub-tabs");
+          if (tabsEl) {
+            tabsEl.addEventListener("click", () => {
+              if (state.hubTab !== "stardust") closeStardustDrawer();
+            });
+          }
+          const closeBtn = modal.querySelector("#nsc-hub-close");
+          if (closeBtn) {
+            closeBtn.addEventListener("click", () => closeStardustDrawer());
+          }
+        }
+      }
+      return drawer;
+    }
+
+    function closeStardustDrawer() {
+      const drawer = document.querySelector("#nsc-hub-backdrop .nsc-hub-modal #nsc-sd-drawer");
+      if (drawer) drawer.classList.remove("is-open");
+    }
+
+    function formatCategoryMeta(category) {
+      if (category === "upvote_in") return { badge: `<span class="nsc-ana-badge in">💖 收到点赞</span>` };
+      if (category === "upvote_out") return { badge: `<span class="nsc-ana-badge star">👍 送出点赞</span>` };
+      if (category === "transfer_in") return { badge: `<span class="nsc-ana-badge star">💰 收到转账</span>` };
+      return { badge: `<span class="nsc-ana-badge out">💸 送出转账</span>` };
+    }
+
+    function formatAmountHtml(item) {
+      if (item.category === "upvote_out") {
+        return `<span style="color:var(--nsc-muted);font-weight:600;">👍 赞</span>`;
+      }
+      if (item.amount > 0) {
+        return `<span style="color:#16a34a;font-weight:700;">+${item.amount}</span>`;
+      }
+      if (item.amount < 0) {
+        return `<span style="color:#ff3b30;font-weight:700;">${item.amount}</span>`;
+      }
+      return `<span>0</span>`;
+    }
+
+    async function openStardustPreviewDrawer({ item = null, peerUid = "", activeUid = "", records = [] }) {
+      const drawer = ensureStardustDrawer();
+      if (!drawer) return;
+
+      const seq = ++stardustUi.drawerSeq;
+      const postId = item && item.postId ? String(item.postId) : "";
+      const pUid = String(peerUid || (item && item.targetUid) || "");
+      const qUid = String(activeUid || getActiveStardustUid() || "");
+
+      const titleEl = drawer.querySelector("#nsc-sd-drawer-title");
+      const subEl = drawer.querySelector("#nsc-sd-drawer-sub");
+      const actionsEl = drawer.querySelector("#nsc-sd-drawer-actions");
+      const bodyEl = drawer.querySelector("#nsc-sd-drawer-body");
+
+      const peerHandle = pUid ? getDisplayUserHandle(pUid) : "";
+      if (postId) {
+        titleEl.textContent = `帖子 #${postId} · 流水预览`;
+        subEl.textContent = pUid ? `互动对象：${peerHandle} (UID: ${pUid})` : (item && item.time ? item.time : "");
+      } else {
+        titleEl.textContent = pUid ? `${peerHandle} · 星辰往来明细` : "星辰流水预览";
+        subEl.textContent = pUid ? `查询 UID: ${qUid || "-"} ↔ 对方 UID: ${pUid}` : "";
+      }
+
+      actionsEl.innerHTML = "";
+      if (qUid && pUid) {
+        const ledgerHref = `/stardust/list?member_id=${encodeURIComponent(qUid)}&peer_id=${encodeURIComponent(pUid)}${item && item.refId ? `&ref_id=${encodeURIComponent(item.refId)}` : ""}`;
+        const extLink = document.createElement("a");
+        extLink.className = "nsc-mini-btn";
+        extLink.href = ledgerHref;
+        extLink.target = "_blank";
+        extLink.rel = "noopener noreferrer";
+        extLink.style.textDecoration = "none";
+        extLink.textContent = "原版流水 ↗";
+        actionsEl.appendChild(extLink);
+      }
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "nsc-mini-btn";
+      closeBtn.style.padding = "3px 8px";
+      closeBtn.textContent = "✕";
+      closeBtn.addEventListener("click", () => closeStardustDrawer());
+      actionsEl.appendChild(closeBtn);
+
+      bodyEl.innerHTML = "";
+      drawer.classList.add("is-open");
+
+      // 1. 帖子/楼层摘录卡片（若存在 postId）
+      if (postId) {
+        const postCard = document.createElement("div");
+        postCard.className = "nsc-ana-card";
+        postCard.style.marginBottom = "12px";
+        const nativePostHref = `https://www.nodeseek.com/post-${encodeURIComponent(postId)}-1`;
+        postCard.innerHTML = `
+          <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
+            <span id="nsc-sd-drawer-post-title">📄 帖子 #${escHtml(postId)}</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
+              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原版链接 ↗</a>
+            </div>
+          </div>
+          <div id="nsc-sd-drawer-post-content" style="font-size:12px;color:var(--nsc-muted);line-height:1.55;">正在加载帖子与楼层摘要...</div>
+        `;
+        let loadedTitle = `帖子 #${postId}`;
+        postCard.querySelector("#nsc-sd-drawer-open-chat").addEventListener("click", () => {
+          closeStardustDrawer();
+          const bd = document.getElementById("nsc-hub-backdrop");
+          if (bd) bd.classList.remove("is-open");
+          if (typeof openPostInChat === "function") {
+            openPostInChat({
+              postId,
+              url: `/post-${postId}-1`,
+              title: loadedTitle,
+              targetFloor: item && item.commentId ? String(item.commentId) : "",
+            });
+          }
+        });
+        bodyEl.appendChild(postCard);
+
+        const contentSlot = postCard.querySelector("#nsc-sd-drawer-post-content");
+        const postTitleSlot = postCard.querySelector("#nsc-sd-drawer-post-title");
+        if (typeof fetchPostPageDoc === "function" && typeof extractCommentObject === "function") {
+          fetchPostPageDoc(`/post-${encodeURIComponent(postId)}-1`)
+            .then((doc) => {
+              if (seq !== stardustUi.drawerSeq || !drawer.classList.contains("is-open")) return;
+              const tEl = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
+              if (tEl && tEl.textContent.trim()) {
+                loadedTitle = tEl.textContent.trim();
+                postTitleSlot.textContent = loadedTitle;
+              }
+              const tempMetaMap = typeof extractPostMetaFromTempScript === "function"
+                ? extractPostMetaFromTempScript(doc)
+                : null;
+              const opNode = doc.querySelector(".nsk-post .content-item");
+              const opObj = opNode ? extractCommentObject(opNode, true, 1, tempMetaMap) : null;
+
+              let commentObj = null;
+              const targetCid = item && item.commentId ? String(item.commentId) : "";
+              if (targetCid) {
+                for (const cEl of doc.querySelectorAll("ul.comments li.content-item")) {
+                  if (String(cEl.getAttribute("data-comment-id") || "").trim() === targetCid) {
+                    commentObj = extractCommentObject(cEl, false, 1, tempMetaMap);
+                    break;
+                  }
+                }
+              }
+
+              const renderObjExcerpt = (label, obj) => {
+                if (!obj) return "";
+                const tmp = document.createElement("div");
+                tmp.innerHTML = obj.bodyHtml || "";
+                const plain = (tmp.textContent || "").replace(/\s+/g, " ").trim();
+                const snippet = plain.length > 360 ? `${plain.slice(0, 360)}...` : (plain || "（无纯文本正文，可点击「在群聊中打开」查看完整内容）");
+                return `
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--nsc-hover);border:1px solid var(--nsc-border);margin-top:6px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:11px;color:var(--nsc-muted);">
+                      <strong style="color:var(--nsc-text);">${escHtml(label)} · ${escHtml(obj.author || "匿名")}</strong>
+                      <span>${escHtml(obj.timeText || "")}</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--nsc-text);line-height:1.55;word-break:break-word;">${escHtml(snippet)}</div>
+                  </div>
+                `;
+              };
+
+              let html = "";
+              if (commentObj) {
+                html += renderObjExcerpt(`命中评论 #${commentObj.floorId || targetCid}`, commentObj);
+              } else if (targetCid) {
+                html += `<div style="font-size:11px;color:var(--nsc-muted);margin-bottom:4px;">关联评论 ID #${escHtml(targetCid)}（未在第 1 页找到，可点击「在群聊中打开」定位）</div>`;
+              }
+              if (opObj) {
+                html += renderObjExcerpt("主帖摘要", opObj);
+              }
+              contentSlot.innerHTML = html || `<div style="font-size:12px;color:var(--nsc-muted);">未能提取正文摘要，请点击上方按钮打开查看。</div>`;
+            })
+            .catch((err) => {
+              if (seq !== stardustUi.drawerSeq) return;
+              contentSlot.innerHTML = `<div style="font-size:12px;color:#ff3b30;">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
+            });
+        } else {
+          contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接 ↗」查看。";
+        }
+      }
+
+      // 2. 双方星辰往来明细列表
+      if (pUid) {
+        const bilateral = (records || [])
+          .filter((r) => String(r.targetUid || "") === pUid)
+          .sort((a, b) => (b.rawCreatedAt - a.rawCreatedAt) || (Number(b.rawId || 0) - Number(a.rawId || 0)));
+
+        let upIn = 0;
+        let upInAmt = 0;
+        let upOut = 0;
+        let trIn = 0;
+        let trInAmt = 0;
+        let trOut = 0;
+        let trOutAmt = 0;
+        for (const r of bilateral) {
+          if (r.category === "upvote_in") { upIn++; upInAmt += Math.abs(r.amount); }
+          else if (r.category === "upvote_out") { upOut++; }
+          else if (r.category === "transfer_in") { trIn++; trInAmt += Math.abs(r.amount); }
+          else if (r.category === "transfer_out") { trOut++; trOutAmt += Math.abs(r.amount); }
+        }
+
+        const biCard = document.createElement("div");
+        biCard.className = "nsc-ana-card";
+        biCard.innerHTML = `
+          <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
+            <span>🤝 双向星辰往来记录（共 ${bilateral.length} 条）</span>
+            <button type="button" class="nsc-mini-btn" id="nsc-sd-drawer-profile">查看名片</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;">
+            ${upIn > 0 ? `<span class="nsc-ana-badge in">收到赞 ${upIn}次 (+${upInAmt})</span>` : ""}
+            ${upOut > 0 ? `<span class="nsc-ana-badge star">送出赞 ${upOut}次</span>` : ""}
+            ${trIn > 0 ? `<span class="nsc-ana-badge star">收到转账 ${trIn}笔 (+${trInAmt})</span>` : ""}
+            ${trOut > 0 ? `<span class="nsc-ana-badge out">送出转账 ${trOut}笔 (-${trOutAmt})</span>` : ""}
+          </div>
+          <div id="nsc-sd-drawer-bi-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+        `;
+        biCard.querySelector("#nsc-sd-drawer-profile").addEventListener("click", () => {
+          if (typeof openUserProfileModal === "function") {
+            openUserProfileModal({ uid: pUid, name: getResolvedStardustUserName(pUid) || `用户 #${pUid}` });
+          }
+        });
+
+        const biListEl = biCard.querySelector("#nsc-sd-drawer-bi-list");
+        if (bilateral.length === 0) {
+          biListEl.innerHTML = `<div style="font-size:12px;color:var(--nsc-muted);padding:8px 0;">暂无与该用户的缓存往来记录</div>`;
+        } else {
+          bilateral.forEach((r) => {
+            const isCurrent = Boolean(item && r.id === item.id);
+            const rowEl = document.createElement("div");
+            rowEl.className = "nsc-hub-row";
+            rowEl.style.marginBottom = "0";
+            rowEl.style.padding = "8px 10px";
+            rowEl.style.cursor = "default";
+            if (isCurrent) {
+              rowEl.style.borderColor = "var(--nsc-accent)";
+              rowEl.style.background = "var(--nsc-accent-soft)";
+            }
+            const meta = formatCategoryMeta(r.category);
+            rowEl.innerHTML = `
+              <div class="nsc-hub-row-main">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${meta.badge}
+                    <span style="font-family:ui-monospace,monospace;font-size:11px;color:var(--nsc-muted);">${escHtml(r.time)}</span>
+                  </div>
+                  <div>${formatAmountHtml(r)}</div>
+                </div>
+                <div class="nsc-hub-row-sub" style="margin-top:4px;flex-wrap:wrap;">
+                  ${r.refId ? `<span>Ref #${escHtml(r.refId)}</span>` : ""}
+                  ${r.postId ? `<button type="button" class="nsc-mini-btn" data-sd-bi-post="${escHtml(r.postId)}" style="padding:0 5px;font-size:10.5px;">帖子 #${escHtml(r.postId)}</button>` : ""}
+                  ${r.memo ? `<span style="color:var(--nsc-text);">📝 ${escHtml(r.memo)}</span>` : ""}
+                </div>
+              </div>
+            `;
+            const postBtn = rowEl.querySelector("[data-sd-bi-post]");
+            if (postBtn) {
+              postBtn.addEventListener("click", () => {
+                openStardustPreviewDrawer({ item: r, peerUid: pUid, activeUid: qUid, records });
+              });
+            }
+            biListEl.appendChild(rowEl);
+          });
+        }
+        bodyEl.appendChild(biCard);
+      }
+    }
+
     function sortStardustList(list) {
       const dir = stardustUi.sortDir === "asc" ? 1 : -1;
       const key = stardustUi.sortKey || "time";
@@ -17373,7 +20451,26 @@
       });
     }
 
-    function renderStardustTableSection(hostEl, records) {
+    function getEmptyFilterText(filterId, hasAnyRecords, activeUid) {
+      const labelMap = {
+        all: "星辰流水",
+        upvote_in: "收到点赞",
+        upvote_out: "送出点赞",
+        transfer_out: "送出转账",
+        transfer_in: "收到转账",
+      };
+      const lbl = labelMap[filterId] || "星辰流水";
+      if (!hasAnyRecords) {
+        return filterId === "all"
+          ? `尚未拉取${activeUid ? ` UID:${activeUid} 的` : ""}星辰账本数据，点击「开始全量拉取」即可分析双向点赞与转账排行。`
+          : `当前暂无「${lbl}」记录（尚未拉取数据或尚无此类流水）。`;
+      }
+      return filterId === "all"
+        ? "未找到符合搜索条件的星辰流水记录"
+        : `未找到符合条件的「${lbl}」记录`;
+    }
+
+    function renderStardustTableSection(hostEl, records, activeUid) {
       stardustUi.lastTableHost = hostEl;
       stardustUi.lastRecords = records;
       const kw = stardustUi.search.trim().toLowerCase();
@@ -17399,13 +20496,13 @@
       hostEl.innerHTML = "";
 
       if (filtered.length === 0) {
-        hostEl.innerHTML = `<div class="nsc-empty-state">未找到符合条件的星辰流水记录</div>`;
+        hostEl.innerHTML = `<div class="nsc-empty-state">${escHtml(getEmptyFilterText(stardustUi.filter, records.length > 0, activeUid))}</div>`;
         return;
       }
 
       const sliceCount = Math.min(filtered.length, stardustUi.visibleCount);
       const visibleRecords = filtered.slice(0, sliceCount);
-      const selfUid = stardustUi.myUid || state.currentUserId || "";
+      const qUid = String(activeUid || getActiveStardustUid() || "");
 
       const wrap = document.createElement("div");
       wrap.className = "nsc-ana-table-wrap";
@@ -17417,24 +20514,11 @@
       const sortCls = (key) => "nsc-ana-sort-th" + (stardustUi.sortKey === key ? " is-sorted" : "");
 
       const visibleUids = [];
-      const rowsHtml = visibleRecords.map((item) => {
-        let amountHtml = `<span>0</span>`;
-        if (item.category === "upvote_out") {
-          amountHtml = `<span style="color:var(--nsc-muted);font-weight:600;">👍 赞</span>`;
-        } else if (item.amount > 0) {
-          amountHtml = `<span style="color:#16a34a;font-weight:700;">+${item.amount}</span>`;
-        } else if (item.amount < 0) {
-          amountHtml = `<span style="color:#ff3b30;font-weight:700;">${item.amount}</span>`;
-        }
-
-        let badgeHtml = `<span class="nsc-ana-badge out">💸 送出转账</span>`;
-        if (item.category === "upvote_in") {
-          badgeHtml = `<span class="nsc-ana-badge in">💖 收到点赞</span>`;
-        } else if (item.category === "upvote_out") {
-          badgeHtml = `<span class="nsc-ana-badge star">👍 送出点赞</span>`;
-        } else if (item.category === "transfer_in") {
-          badgeHtml = `<span class="nsc-ana-badge star">💰 收到转账</span>`;
-        }
+      const itemByRowIdx = new Map();
+      const rowsHtml = visibleRecords.map((item, idx) => {
+        itemByRowIdx.set(String(idx), item);
+        const amountHtml = formatAmountHtml(item);
+        const badgeHtml = formatCategoryMeta(item.category).badge;
 
         let uidCellHtml = "-";
         const detailParts = [];
@@ -17449,10 +20533,9 @@
           detailParts.push(`<span class="nsc-badge-read">余额: ${escHtml(String(item.balance))}</span>`);
         }
         if (item.postId) {
-          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-post="${escHtml(item.postId)}" style="padding:0 6px;font-size:10.5px;">帖子 #${escHtml(item.postId)}</button>`);
-        } else if (selfUid && item.targetUid && (item.category === "transfer_in" || item.category === "transfer_out")) {
-          const ledgerUrl = `/stardust/list?member_id=${encodeURIComponent(String(selfUid))}&peer_id=${encodeURIComponent(item.targetUid)}${item.refId ? `&ref_id=${encodeURIComponent(item.refId)}` : ""}`;
-          detailParts.push(`<a class="nsc-mini-btn" href="${ledgerUrl}" target="_blank" rel="noopener noreferrer" style="padding:0 6px;font-size:10.5px;text-decoration:none;">流水 ↗</a>`);
+          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">帖子 #${escHtml(item.postId)} ▸</button>`);
+        } else if (item.targetUid) {
+          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button>`);
         }
         if (item.memo) {
           detailParts.push(`<span style="color:var(--nsc-text);">📝 ${escHtml(item.memo)}</span>`);
@@ -17496,7 +20579,7 @@
             stardustUi.sortDir = (k === "uid" || k === "detail" || k === "category") ? "asc" : "desc";
           }
           stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-          renderStardustTableSection(hostEl, records);
+          renderStardustTableSection(hostEl, records, qUid);
         });
       });
 
@@ -17512,15 +20595,17 @@
         });
       });
 
-      wrap.querySelectorAll("[data-sd-post]").forEach((btn) => {
+      wrap.querySelectorAll("[data-sd-preview-idx]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const pid = btn.getAttribute("data-sd-post");
-          if (!pid) return;
-          const bd = document.getElementById("nsc-hub-backdrop");
-          if (bd) bd.classList.remove("is-open");
-          if (typeof openPostInChat === "function") {
-            openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: `帖子 #${pid}` });
-          }
+          const idx = btn.getAttribute("data-sd-preview-idx");
+          const item = itemByRowIdx.get(String(idx));
+          if (!item) return;
+          openStardustPreviewDrawer({
+            item,
+            peerUid: item.targetUid,
+            activeUid: qUid,
+            records,
+          });
         });
       });
 
@@ -17539,33 +20624,111 @@
     }
 
     function renderStardustAnalytics(body, subbar) {
+      let activeUid = getActiveStardustUid();
+      if (!activeUid && !stardustUi.resolvingSelfUid) {
+        stardustUi.resolvingSelfUid = true;
+        ensureStardustUid()
+          .then((uid) => {
+            stardustUi.myUid = uid;
+            if (!stardustUi.targetUid) stardustUi.targetUid = String(uid);
+            loadStardustCacheFromIdb(stardustUi.targetUid);
+            if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+              renderUserHubIfOpen();
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            stardustUi.resolvingSelfUid = false;
+          });
+      }
+      if (activeUid) {
+        loadStardustCacheFromIdb(activeUid);
+      }
+
       const snap = stardustEngine.getState();
-      const rawItems = snap.items || [];
-      const selfUid = stardustUi.myUid || state.currentUserId || 0;
-      const records = normalizeStardustRecords(rawItems, selfUid);
+      const isRunningForTarget = Boolean(snap.running && stardustUi.runCtx && stardustUi.runCtx.uid === activeUid);
+      const cached = activeUid ? _stardustUidCache.get(activeUid) : null;
+
+      let records = [];
+      if (isRunningForTarget) {
+        const freshRecords = normalizeStardustRecords(snap.items || [], activeUid);
+        records = stardustUi.runCtx.mode === "incremental"
+          ? mergeStardustRecords(freshRecords, stardustUi.runCtx.baseRecords)
+          : freshRecords;
+      } else if (cached && Array.isArray(cached.records)) {
+        records = cached.records;
+      }
 
       const banner = document.createElement("div");
       banner.className = "nsc-ana-banner";
+
+      // 任意用户查询栏
+      const queryRow = document.createElement("div");
+      queryRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;padding-bottom:8px;border-bottom:1px dashed var(--nsc-border);";
+
+      const targetQueryWrap = document.createElement("div");
+      targetQueryWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex:1;min-width:240px;flex-wrap:wrap;";
+      targetQueryWrap.innerHTML = `
+        <input type="text" id="nsc-sd-target-input" class="nsc-search-input" placeholder="UID 或用户名（留空查自己）" style="flex:1;min-width:190px;max-width:280px;height:28px;" />
+        <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-target-btn" ${stardustUi.resolvingTarget ? "disabled" : ""}>${stardustUi.resolvingTarget ? "查询中..." : "查询"}</button>
+      `;
+      const targetInp = targetQueryWrap.querySelector("#nsc-sd-target-input");
+      targetInp.value = stardustUi.targetInput || "";
+      const triggerTargetQuery = () => {
+        resolveTargetStardustUser(targetInp.value);
+      };
+      targetInp.addEventListener("input", () => {
+        stardustUi.targetInput = targetInp.value;
+      });
+      targetInp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          triggerTargetQuery();
+        }
+      });
+      targetQueryWrap.querySelector("#nsc-sd-target-btn").addEventListener("click", triggerTargetQuery);
+
+      const targetBadge = document.createElement("div");
+      targetBadge.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px;color:var(--nsc-muted);";
+      if (activeUid) {
+        const activeHandle = getDisplayUserHandle(activeUid);
+        const selfFlag = (String(activeUid) === String(stardustUi.myUid || state.currentUserId || "")) ? "（自己）" : "";
+        targetBadge.innerHTML = `
+          <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(activeUid)}.png" alt="" loading="lazy" />
+          <span style="font-weight:600;color:var(--nsc-text);" data-nsc-sd-uid="${escHtml(activeUid)}">${escHtml(activeHandle)}</span>
+          <span>UID:${escHtml(activeUid)}${selfFlag}</span>
+        `;
+      } else {
+        targetBadge.textContent = "正在识别当前用户...";
+      }
+
+      queryRow.appendChild(targetQueryWrap);
+      queryRow.appendChild(targetBadge);
+      banner.appendChild(queryRow);
 
       const topRow = document.createElement("div");
       topRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;";
 
       const statusBox = document.createElement("div");
       statusBox.style.cssText = "min-width:200px;flex:1;";
-      const statusText = snap.running
-        ? `正在全量拉取第 ${snap.page + 1} 批（已去重 ${records.length} 条记录）...`
+      const cacheTimeText = (cached && cached.lastSyncTs)
+        ? ` · 缓存于 ${formatExactTime(cached.lastSyncTs)}`
+        : "";
+      const statusText = isRunningForTarget
+        ? `正在${stardustUi.runCtx.mode === "incremental" ? "增量更新" : "全量拉取"}第 ${snap.page + 1} 批（已汇总 ${records.length} 条记录）...`
         : records.length > 0
-          ? `已就绪 · 共分析 ${records.length} 条交互与转账记录`
+          ? `已就绪 · 共分析 ${records.length} 条交互与转账记录${cacheTimeText}`
           : "点击「开始全量拉取」获取完整星辰收支与双向点赞统计";
       statusBox.innerHTML = `
         <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusText)}</div>
+        ${stardustUi.targetError ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(stardustUi.targetError)}</div>` : ""}
         ${snap.error ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(snap.error)}</div>` : ""}
       `;
 
       const btnGroup = document.createElement("div");
       btnGroup.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
 
-      if (snap.running) {
+      if (isRunningForTarget) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "nsc-checkin-btn";
@@ -17573,14 +20736,31 @@
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
         btnGroup.appendChild(stopBtn);
+      } else if (records.length > 0) {
+        const incBtn = document.createElement("button");
+        incBtn.type = "button";
+        incBtn.className = "nsc-checkin-btn primary";
+        incBtn.textContent = "⚡ 增量更新";
+        incBtn.disabled = !activeUid || snap.running;
+        incBtn.addEventListener("click", () => startStardustSync(activeUid, "incremental"));
+        btnGroup.appendChild(incBtn);
+
+        const fullBtn = document.createElement("button");
+        fullBtn.type = "button";
+        fullBtn.className = "nsc-checkin-btn";
+        fullBtn.textContent = "🔄 重新全量";
+        fullBtn.disabled = !activeUid || snap.running;
+        fullBtn.addEventListener("click", () => startStardustSync(activeUid, "full"));
+        btnGroup.appendChild(fullBtn);
       } else {
         const fetchBtn = document.createElement("button");
         fetchBtn.type = "button";
         fetchBtn.className = "nsc-checkin-btn primary";
-        fetchBtn.textContent = records.length > 0 ? "🔄 重新抓取" : "开始全量拉取";
-        fetchBtn.addEventListener("click", () => {
-          stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-          stardustEngine.runBatch({ maxPages: 300, delayMs: 300 });
+        fetchBtn.textContent = "开始全量拉取";
+        fetchBtn.disabled = !activeUid || snap.running;
+        fetchBtn.addEventListener("click", async () => {
+          const uid = activeUid || String(await ensureStardustUid());
+          startStardustSync(uid, "full");
         });
         btnGroup.appendChild(fetchBtn);
       }
@@ -17589,8 +20769,8 @@
       exportBtn.type = "button";
       exportBtn.className = "nsc-checkin-btn";
       exportBtn.textContent = "📋 复制统计排行";
-      exportBtn.disabled = records.length === 0 || snap.running;
-      exportBtn.addEventListener("click", () => exportStardustSummaryMarkdown(records, exportBtn));
+      exportBtn.disabled = records.length === 0 || isRunningForTarget;
+      exportBtn.addEventListener("click", () => exportStardustSummaryMarkdown(records, exportBtn, activeUid));
       btnGroup.appendChild(exportBtn);
 
       topRow.appendChild(statusBox);
@@ -17622,7 +20802,7 @@
           stardustUi.visibleCount = STARDUST_PAGE_SIZE;
           seg.querySelectorAll(".nsc-ns-switch-item").forEach((el) => el.classList.remove("is-active"));
           b.classList.add("is-active");
-          if (records.length > 0) renderStardustTableSection(tableHost, records);
+          renderStardustTableSection(tableHost, records, activeUid);
         });
         seg.appendChild(b);
       });
@@ -17642,14 +20822,14 @@
         syncSearchClear();
         stardustUi.search = searchInput.value;
         stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-        if (records.length > 0) renderStardustTableSection(tableHost, records);
+        renderStardustTableSection(tableHost, records, activeUid);
       });
       searchClearBtn.addEventListener("click", () => {
         searchInput.value = "";
         syncSearchClear();
         stardustUi.search = "";
         stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-        if (records.length > 0) renderStardustTableSection(tableHost, records);
+        renderStardustTableSection(tableHost, records, activeUid);
         searchInput.focus();
       });
 
@@ -17659,16 +20839,14 @@
       body.appendChild(banner);
 
       if (records.length === 0) {
-        if (!snap.running) {
-          const empty = document.createElement("div");
-          empty.className = "nsc-empty-state";
-          empty.textContent = "尚未拉取星辰账本数据，点击「开始全量拉取」即可完整核算双向点赞与转账排行。";
-          body.appendChild(empty);
+        if (!isRunningForTarget) {
+          body.appendChild(tableHost);
+          renderStardustTableSection(tableHost, records, activeUid);
         }
         return;
       }
 
-      const summary = computeStardustSummary(records);
+      const summary = computeStardustSummary(records, activeUid);
       const kpi = document.createElement("div");
       kpi.className = "nsc-hub-kpi-grid";
       kpi.innerHTML = `
@@ -17703,7 +20881,7 @@
       `;
       body.appendChild(kpi);
 
-      // 星辰互动排行榜卡片（可点击直接定位该用户的星辰转账/互动记录）
+      // 星辰互动排行榜卡片
       const rankCard = document.createElement("div");
       rankCard.className = "nsc-ana-card";
       rankCard.style.marginBottom = "12px";
@@ -17760,9 +20938,6 @@
               ? `${u.count} 次`
               : `${activeRankDef.sign}${u.totalAmount} (${u.count}次)`;
             const badgeCls = activeRankDef.sign === "-" ? "neg" : "pos";
-            const ledgerHref = selfUid
-              ? `/stardust/list?member_id=${encodeURIComponent(String(selfUid))}&peer_id=${encodeURIComponent(u.uid)}`
-              : `/stardust/list?member_id=${encodeURIComponent(u.uid)}`;
 
             const row = document.createElement("div");
             row.className = "nsc-hub-row";
@@ -17771,13 +20946,22 @@
             row.title = "点击筛选并跳转到该用户的星辰往来明细";
             row.innerHTML = `
               <span style="width:26px;text-align:center;font-weight:700;font-size:12px;flex:0 0 26px;">${rankLabel}</span>
+              <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(u.uid)}.png" alt="" loading="lazy" decoding="async" />
               <div class="nsc-hub-row-main">
                 <div class="nsc-hub-row-title" data-nsc-sd-uid="${escHtml(u.uid)}">${escHtml(handle)}</div>
-                <div class="nsc-hub-row-sub"><span>UID: ${escHtml(u.uid)}</span><a href="${ledgerHref}" target="_blank" rel="noopener noreferrer" data-sd-ext style="color:var(--nsc-accent);text-decoration:none;">原版流水 ↗</a></div>
+                <div class="nsc-hub-row-sub"><span>UID: ${escHtml(u.uid)}</span><button type="button" class="nsc-mini-btn" data-sd-rank-preview="${escHtml(u.uid)}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button></div>
               </div>
               <span class="nsc-hub-delta ${badgeCls}">${escHtml(valText)}</span>
             `;
-            row.querySelector("[data-sd-ext]").addEventListener("click", (e) => e.stopPropagation());
+            row.querySelector("[data-sd-rank-preview]").addEventListener("click", (e) => {
+              e.stopPropagation();
+              openStardustPreviewDrawer({
+                item: null,
+                peerUid: u.uid,
+                activeUid,
+                records,
+              });
+            });
             row.addEventListener("click", () => {
               stardustUi.search = String(u.uid);
               stardustUi.filter = activeRankDef.id;
@@ -17787,7 +20971,7 @@
               seg.querySelectorAll(".nsc-ns-switch-item").forEach((el, sIdx) => {
                 el.classList.toggle("is-active", filterDefs[sIdx] && filterDefs[sIdx].id === activeRankDef.id);
               });
-              renderStardustTableSection(tableHost, records);
+              renderStardustTableSection(tableHost, records, activeUid);
               tableHost.scrollIntoView({ behavior: "smooth", block: "start" });
             });
             rListEl.appendChild(row);
@@ -17798,7 +20982,7 @@
       body.appendChild(rankCard);
       body.appendChild(tableHost);
 
-      renderStardustTableSection(tableHost, records);
+      renderStardustTableSection(tableHost, records, activeUid);
     }
 
     registerHubSubView("stardust", {
@@ -17825,7 +21009,7 @@
           stardustUi.visibleCount += STARDUST_PAGE_SIZE;
           const hubBody = document.getElementById("nsc-hub-body");
           const prevTop = hubBody ? hubBody.scrollTop : 0;
-          renderStardustTableSection(host, recs);
+          renderStardustTableSection(host, recs, getActiveStardustUid());
           if (hubBody) hubBody.scrollTop = prevTop;
         }
       },
@@ -18382,6 +21566,15 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           </div>
           <button type="button" class="nsc-mini-btn" id="nsc-ruling-clear-cache">清空记录缓存 (${cachedCount})</button>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--nsc-border);">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+            <button type="button" class="nsc-switch ${state.autoNativeOnDoubleCollapse ? "is-on" : ""}" id="nsc-auto-native-collapse-sw" aria-pressed="${state.autoNativeOnDoubleCollapse ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+            <div style="min-width:0;">
+              <div style="font-size:12px;font-weight:600;color:var(--nsc-text);">左栏双收缩联动原版阅读</div>
+              <div style="font-size:11px;color:var(--nsc-muted);margin-top:1px;">当左侧导航与列表栏均收缩且正在看帖时，自动切为原版帖子视图</div>
+            </div>
+          </div>
+        </div>
       `;
       interBox.querySelectorAll("[data-jmode]").forEach((b) => {
         b.addEventListener("click", () => {
@@ -18398,6 +21591,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       interBox.querySelector("#nsc-ruling-clear-cache").addEventListener("click", () => {
         state.rulingCache = {};
         saveJson(LS.RULING_CACHE, {});
+        renderBaseModalIfOpen();
+      });
+      interBox.querySelector("#nsc-auto-native-collapse-sw").addEventListener("click", () => {
+        state.autoNativeOnDoubleCollapse = !state.autoNativeOnDoubleCollapse;
+        localStorage.setItem(LS.AUTO_NATIVE_ON_COLLAPSE, state.autoNativeOnDoubleCollapse ? "1" : "0");
         renderBaseModalIfOpen();
       });
       body.appendChild(interBox);
@@ -18961,7 +22159,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       clearTimeout(t);
       t = setTimeout(() => {
         if (!document.getElementById("nsc-mode-switch-btn")) ensureHeaderSwitch();
-        const shouldActive = state.enabled && isForumBrowseRoute();
+        let isTempNative = false;
+        try {
+          isTempNative = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+        } catch (_) {}
+        const shouldActive = state.enabled && isForumBrowseRoute() && !isTempNative;
         if (document.body.classList.contains("nsc-app-active") !== shouldActive) {
           toggleAppMode(state.enabled);
         } else if (shouldActive) {

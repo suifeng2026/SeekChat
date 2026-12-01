@@ -1,0 +1,31 @@
+# SeekChat Domain Glossary
+
+Canonical terminology for SeekChat modules and UI surfaces.
+
+## Core Modes & Navigation
+
+- **群聊模式 (Chat Mode)**: SeekChat's four-column desktop workspace (`#nsc-app-shell`) overlaid on NodeSeek browse routes while keeping the native top bar (`#nsk-head`).
+- **原版模式 (Native Mode)**: NodeSeek's native forum layout (`#nsk-frame`), entered either via the mode switch button or via double-collapse header linkage when reading a post.
+- **双收缩联动 (Double-Collapse Linkage)**: Automatically or manually switching the active post view to Native Mode when both the left navigation pane and topic list pane are collapsed.
+
+## Channels, Read Tracking & Notifications
+
+- **已读足迹 (Read History)**: Persistent record (`state.readMap`) of opened posts (`postId`, `title`, `author`, `category`, `replies`, `ts`), used to compute unread dots (`未读`), new-reply deltas (`+N`), and `已读` status.
+- **未读增量 (`+N` Delta)**: Number of replies added since the user last opened a post (`currentReplies - readMap[postId].replies`).
+- **较早未读 (Server-Side Older Unread)**: Unread notification count reported by `/api/notification/unread-count` that exceeds the locally loaded notification pages.
+- **通知合并组 (Merged Notification Group)**: Two or more UID `5230` system notifications from the same actor targeting the same post or comment (specifically `⭐ 点赞` + `🍗 鸡腿`) collapsed into a single card whose click marks all member notification IDs read.
+
+## Search & Indexing
+
+- **全量索引 (Full Index)**: Concurrent two-worker pagination across all pages of a user's topics, comments, or collections until completion (`fullIndexed = true`), persisted by `uid:kind`.
+- **增量同步 (Incremental Sync)**: Page-1-forward fetch that stops as soon as it reaches items already present in the cached full index.
+
+## Stardust Ledger
+
+- **星辰流水方向 (Stardust Direction)**: Classification of `/api/stardust/list` records by query side and actor role (`upvote_in`, `upvote_out`, `transfer_in`, `transfer_out`), where `peer_id` denotes sender and `member_id` denotes receiver.
+- **流水预览抽屉 (Ledger Preview Drawer)**: In-hub slide-over panel (`#nsc-sd-drawer`) showing floor context or bilateral stardust history without navigating away from SeekChat.
+
+## Right Info Panel
+
+- **右栏功能区 (Right Panel Mode)**: Top-level mode switch in the right column (`社交 | 补货 | 卡网 | 邮箱`) sharing space below the user identity card.
+- **Seek.li 邮箱联动 (Seek.li Mail Integration)**: Quick launch (`✉` icon before check-in) and multi-alias mailbox panel connected to `https://seek.li/`.

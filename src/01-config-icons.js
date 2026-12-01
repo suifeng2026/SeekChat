@@ -36,6 +36,11 @@
     BASE_ORB_POS: "nsc_v7_base_orb_pos",
     BASE_ORB_VISIBLE: "nsc_v7_base_orb_visible",
     DISABLED_ENHANCERS: "nsc_v7_disabled_enhancers",
+    SYS_NOTICE_FILTER: "nsc_v7_sys_notice_filter",
+    AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
+    RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
+    RESTOCK_API_URL: "nsc_v7_restock_api_url",
+    CARD_SHOPS: "nsc_v7_card_shops",
   };
 
   function isBrowsePath(pathname) {
@@ -43,8 +48,12 @@
     return p === "/" || /^\/page-\d+/.test(p) || /^\/categories\//.test(p) || /^\/post-\d+/.test(p);
   }
 
-  // 防闪屏：document-start 阶段预先隐藏原生 #nsk-frame
-  if (localStorage.getItem(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top) {
+  // 防闪屏：document-start 阶段预先隐藏原生 #nsk-frame（排除双收缩临时原版看帖跳转）
+  let _isTempNativePostInit = false;
+  try {
+    _isTempNativePostInit = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && /^\/post-\d+/.test(location.pathname));
+  } catch (_) {}
+  if (localStorage.getItem(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top && !_isTempNativePostInit) {
     const preStyle = document.createElement("style");
     preStyle.id = "nsc-preflash-guard";
     preStyle.textContent = `
@@ -152,6 +161,13 @@
     minus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
     plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
     pinSolid: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+    imgLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 17l4.5-4.5a1.5 1.5 0 0 1 2.1 0L13 15"/><path d="M14 14l2-2a2 2 0 0 1 2.8 2.8l-1.8 1.8"/></svg>`,
+    chevronLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+    chevronRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+    close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+    external: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+    server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
+    creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
   };
 
   const STICKER_GROUPS = [
@@ -265,6 +281,14 @@
     },
     pmList: { items: [], loading: false, loaded: false, error: null },
     sysNoticeList: { items: [], loading: false, loaded: false, error: null },
+    sysNoticeFilter: localStorage.getItem(LS.SYS_NOTICE_FILTER) || "all",
+    autoNativeOnDoubleCollapse: localStorage.getItem(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
+    rightPanelMode: localStorage.getItem(LS.RIGHT_PANEL_MODE) || "social",
+    restockApiUrl: localStorage.getItem(LS.RESTOCK_API_URL) || "",
+    restockData: { items: [], loading: false, error: null, ts: 0 },
+    cardShops: loadJson(LS.CARD_SHOPS, [
+      { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade" },
+    ]),
     activePmPeer: null,
     pmMessages: [],
     selectedNotifKey: "",
@@ -318,7 +342,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.22.39",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,

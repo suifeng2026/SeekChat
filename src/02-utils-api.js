@@ -22,6 +22,115 @@
     }, delayMs));
   }
 
+  // IndexedDB 轻量持久化存储（用于已读足迹 10000+ 条、空间全量索引、星辰账本缓存）
+  let _nscIdbPromise = null;
+  function openNscIdb() {
+    if (_nscIdbPromise) return _nscIdbPromise;
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    _nscIdbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("nsc_seekchat_db_v1", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return _nscIdbPromise;
+  }
+
+  async function nscIdbGet(key) {
+    const db = await openNscIdb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readonly");
+        const req = tx.objectStore("kv").get(String(key));
+        req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function nscIdbSet(key, val) {
+    const db = await openNscIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(val, String(key));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  async function nscIdbDelete(key) {
+    const db = await openNscIdb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").delete(String(key));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  function sanitizeMarkdownBeforeSubmit(md) {
+    let text = String(md || "");
+    if (!text) return "";
+    text = text.replace(/\r\n?/g, "\n").replace(/[\u200B-\u200D\uFEFF]/g, "");
+    const lines = text.split("\n");
+    const out = [];
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i];
+      const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!inFence) {
+          inFence = true;
+          fenceChar = marker[0];
+          fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
+          inFence = false;
+        }
+        out.push(line.replace(/[ \t]+$/, ""));
+        continue;
+      }
+      if (inFence) {
+        out.push(line);
+        continue;
+      }
+      // 保留 Markdown 双空格硬换行，其余行尾多余空白清理
+      if (!/  $/.test(line)) {
+        line = line.replace(/[ \t]+$/, "");
+      }
+      // 修正 htmlToMarkdown 可能误转义的常见符号（仅非反斜杠转义场景）
+      line = line.replace(/\\([_*~`\[\]])/g, "$1");
+      out.push(line);
+    }
+    if (inFence) {
+      out.push(fenceChar.repeat(Math.max(3, fenceLen)));
+    }
+    let cleaned = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    return cleaned;
+  }
+
   function pruneTimedCache(mapObj, maxKeys = 400, keepKeys = 300) {
     if (!mapObj || typeof mapObj !== "object") return;
     const keys = Object.keys(mapObj);
@@ -569,6 +678,66 @@
     return { ok: true, action: "added" };
   }
 
+  const READ_MAP_IDB_KEY = "read_map_v1";
+  const READ_MAP_MAX_ITEMS = 10000;
+  const READ_MAP_KEEP_ITEMS = 8000;
+  const READ_MAP_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+  let _readMapIdbHydrated = false;
+
+  function pruneReadMapInPlace(mapObj) {
+    if (!mapObj || typeof mapObj !== "object") return;
+    const cutoff = Date.now() - READ_MAP_TTL_MS;
+    const keys = Object.keys(mapObj);
+    for (const k of keys) {
+      const rec = mapObj[k];
+      if (!rec || (rec.ts && rec.ts < cutoff)) delete mapObj[k];
+    }
+    const rem = Object.keys(mapObj);
+    if (rem.length > READ_MAP_MAX_ITEMS) {
+      rem
+        .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
+        .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
+        .forEach((k) => delete mapObj[k]);
+    }
+  }
+
+  function buildReadMapLsMirror(mapObj) {
+    const entries = Object.entries(mapObj || {})
+      .sort((a, b) => ((b[1] && b[1].ts) || 0) - ((a[1] && a[1].ts) || 0))
+      .slice(0, 500);
+    const out = {};
+    for (const [k, v] of entries) out[k] = v;
+    return out;
+  }
+
+  async function hydrateReadMapFromIdb() {
+    if (_readMapIdbHydrated) return state.readMap;
+    _readMapIdbHydrated = true;
+    const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
+    if (idbData && typeof idbData === "object") {
+      let merged = false;
+      for (const [k, v] of Object.entries(idbData)) {
+        if (!v) continue;
+        const cur = state.readMap[k];
+        if (!cur || (v.ts || 0) > (cur.ts || 0)) {
+          state.readMap[k] = { ...cur, ...v, replies: Math.max(Number(cur?.replies) || 0, Number(v.replies) || 0) };
+          merged = true;
+        }
+      }
+      pruneReadMapInPlace(state.readMap);
+      if (merged && typeof renderLeftNav === "function") renderLeftNav();
+    } else if (Object.keys(state.readMap).length > 0) {
+      nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+    }
+    return state.readMap;
+  }
+
+  function clearReadMapAll() {
+    state.readMap = {};
+    saveJson(LS.READ_MAP, {});
+    nscIdbDelete(READ_MAP_IDB_KEY);
+  }
+
   function markPostOpenedAsRead(meta) {
     if (!meta || !meta.postId) return;
     const prev = state.readMap[meta.postId] || {};
@@ -583,14 +752,9 @@
       replies,
       ts: Date.now(),
     };
-    const keys = Object.keys(state.readMap);
-    if (keys.length > 800) {
-      keys
-        .sort((a, b) => (state.readMap[a].ts || 0) - (state.readMap[b].ts || 0))
-        .slice(0, keys.length - 600)
-        .forEach((k) => delete state.readMap[k]);
-    }
-    saveJson(LS.READ_MAP, state.readMap);
+    pruneReadMapInPlace(state.readMap);
+    scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+    nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     renderLeftNav();
   }
 

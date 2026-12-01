@@ -42,15 +42,31 @@
     const s = ta.selectionStart || 0;
     const e = ta.selectionEnd || 0;
     const raw = String(rawTpl || "");
-    const markerIdx = raw.indexOf("@@CURSOR@@");
-    const clean = raw.replace("@@CURSOR@@", "");
     const before = ta.value.slice(0, s);
-    const needLeadNl = raw.includes("\n") && before.length > 0 && !before.endsWith("\n") ? "\n" : "";
+    const selMatch = raw.match(/@@SEL@@([\s\S]*?)@@\/SEL@@/);
+    let clean = raw;
+    let selStartOffset = -1;
+    let selEndOffset = -1;
+    if (selMatch) {
+      selStartOffset = selMatch.index;
+      const inner = selMatch[1];
+      selEndOffset = selStartOffset + inner.length;
+      clean = raw.slice(0, selMatch.index) + inner + raw.slice(selMatch.index + selMatch[0].length);
+      clean = clean.replace(/@@CURSOR@@/g, "");
+    } else {
+      const markerIdx = raw.indexOf("@@CURSOR@@");
+      clean = raw.replace(/@@CURSOR@@/g, "");
+      if (markerIdx >= 0) {
+        selStartOffset = markerIdx;
+        selEndOffset = markerIdx;
+      }
+    }
+    const needLeadNl = !clean.startsWith("\n") && clean.includes("\n") && before.length > 0 && !before.endsWith("\n") ? "\n" : "";
     const full = `${needLeadNl}${clean}`;
     ta.setRangeText(full, s, e, "end");
-    if (markerIdx >= 0) {
-      const pos = s + needLeadNl.length + markerIdx;
-      ta.setSelectionRange(pos, pos);
+    if (selStartOffset >= 0) {
+      const base = s + needLeadNl.length;
+      ta.setSelectionRange(base + selStartOffset, base + selEndOffset);
     }
     ta.dispatchEvent(new Event("input", { bubbles: true }));
     ta.focus({ preventScroll: true });
@@ -59,31 +75,59 @@
   function insertSnippetIntoNativeCm(cm, rawTpl) {
     if (!cm || typeof cm.replaceSelection !== "function") return;
     const raw = String(rawTpl || "");
-    const markerIdx = raw.indexOf("@@CURSOR@@");
-    const clean = raw.replace("@@CURSOR@@", "");
+    const selMatch = raw.match(/@@SEL@@([\s\S]*?)@@\/SEL@@/);
+    let clean = raw;
+    let selStartOffset = -1;
+    let selEndOffset = -1;
+    if (selMatch) {
+      selStartOffset = selMatch.index;
+      const inner = selMatch[1];
+      selEndOffset = selStartOffset + inner.length;
+      clean = raw.slice(0, selMatch.index) + inner + raw.slice(selMatch.index + selMatch[0].length);
+      clean = clean.replace(/@@CURSOR@@/g, "");
+    } else {
+      const markerIdx = raw.indexOf("@@CURSOR@@");
+      clean = raw.replace(/@@CURSOR@@/g, "");
+      if (markerIdx >= 0) {
+        selStartOffset = markerIdx;
+        selEndOffset = markerIdx;
+      }
+    }
     let cur = { line: 0, ch: 0 };
     let lineTxt = "";
     try {
-      cur = cm.getCursor() || { line: 0, ch: 0 };
+      cur = (typeof cm.getCursor === "function" && (cm.getCursor("from") || cm.getCursor())) || { line: 0, ch: 0 };
       lineTxt = cm.getLine(cur.line) || "";
     } catch (_) {}
-    const needLeadNl = raw.includes("\n") && cur.ch > 0 && lineTxt.slice(0, cur.ch).trim() !== "" ? "\n" : "";
+    const needLeadNl = !clean.startsWith("\n") && clean.includes("\n") && cur.ch > 0 && lineTxt.slice(0, cur.ch).trim() !== "" ? "\n" : "";
     const full = `${needLeadNl}${clean}`;
     try {
       if (typeof cm.focus === "function") cm.focus();
     } catch (_) {}
     cm.replaceSelection(full);
-    if (markerIdx >= 0) {
-      const beforeCursor = full.slice(0, needLeadNl.length + markerIdx);
-      const lines = beforeCursor.split("\n");
-      const targetLine = (cur.line || 0) + lines.length - 1;
-      const targetCh = lines.length === 1 ? (cur.ch || 0) + lines[0].length : lines[lines.length - 1].length;
-      try {
-        cm.setCursor(targetLine, targetCh);
-      } catch (_) {
+    if (selStartOffset >= 0) {
+      const offsetToPos = (offset) => {
+        const beforeCursor = full.slice(0, needLeadNl.length + offset);
+        const lines = beforeCursor.split("\n");
+        const targetLine = (cur.line || 0) + lines.length - 1;
+        const targetCh = lines.length === 1 ? (cur.ch || 0) + lines[0].length : lines[lines.length - 1].length;
+        return { line: targetLine, ch: targetCh };
+      };
+      const startPos = offsetToPos(selStartOffset);
+      if (selEndOffset > selStartOffset) {
+        const endPos = offsetToPos(selEndOffset);
         try {
-          if (typeof cm.getDoc === "function") cm.getDoc().setCursor(targetLine, targetCh);
+          if (typeof cm.setSelection === "function") cm.setSelection(startPos, endPos);
+          else if (typeof cm.getDoc === "function") cm.getDoc().setSelection(startPos, endPos);
         } catch (_) {}
+      } else {
+        try {
+          cm.setCursor(startPos.line, startPos.ch);
+        } catch (_) {
+          try {
+            if (typeof cm.getDoc === "function") cm.getDoc().setCursor(startPos.line, startPos.ch);
+          } catch (_) {}
+        }
       }
     }
     if (typeof cm.refresh === "function") cm.refresh();
@@ -92,7 +136,7 @@
     else if (typeof cm.focus === "function") cm.focus();
   }
 
-  function buildMarkdownToolbarHtml({ id = "", expBtnId = "", niTarget = "", includeList = false } = {}) {
+  function buildMarkdownToolbarHtml({ id = "", expBtnId = "", niTarget = "", includeList = true } = {}) {
     const extraBtns = EDITOR_EXTRA_SNIPPETS.map(
       (it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`
     ).join("");
@@ -103,16 +147,24 @@
         <button type="button" class="nsc-mde-btn" data-wrap="~~" title="删除线">${ICONS.strike}</button>
         <span class="nsc-mde-sep"></span>
         <button type="button" class="nsc-mde-btn" data-prefix="## " title="标题">${ICONS.heading}</button>
-        <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
         ${includeList ? `<button type="button" class="nsc-mde-btn" data-prefix="- " title="无序列表">${ICONS.listUl}</button>` : ""}
+        <button type="button" class="nsc-mde-btn" data-prefix="1. " title="有序列表">${ICONS.listOl}</button>
+        <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
+        <span class="nsc-mde-sep"></span>
+        <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
+        <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-tpl="[链接文字](https://@@CURSOR@@)" title="链接">${ICONS.links}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="![](https://@@CURSOR@@)" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${extraBtns}
         ${expBtnId ? `<button type="button" class="nsc-mde-btn" id="${expBtnId}" title="插入贴图表情">${ICONS.smile}</button>` : ""}
+        <span class="nsc-mde-sep"></span>
+        <button type="button" class="nsc-mde-btn" data-role="undo" title="撤销">${ICONS.undo}</button>
+        <button type="button" class="nsc-mde-btn" data-role="redo" title="重做">${ICONS.redo}</button>
+        <button type="button" class="nsc-mde-btn" data-role="clear" title="清空内容">${ICONS.eraser}</button>
         ${niTarget ? `<button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-ni-btn="${niTarget}" title="NodeImage 图床上传与管理" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>` : ""}
       </div>
     `;
@@ -120,23 +172,164 @@
 
   function bindMarkdownToolbar(toolbarEl, textareaEl) {
     if (!toolbarEl || !textareaEl) return;
-    toolbarEl.querySelectorAll(".nsc-mde-btn[data-wrap], .nsc-mde-btn[data-prefix], .nsc-mde-btn[data-tpl]").forEach((b) => {
+    toolbarEl.querySelectorAll(".nsc-mde-btn[data-wrap], .nsc-mde-btn[data-prefix], .nsc-mde-btn[data-tpl], .nsc-mde-btn[data-action]").forEach((b) => {
       b.addEventListener("click", () => {
+        const s = textareaEl.selectionStart || 0;
+        const e = textareaEl.selectionEnd || 0;
+        const sel = textareaEl.value.slice(s, e);
+        const trimmedSel = sel.trim();
+        const isUrl = /^https?:\/\/\S+$/i.test(trimmedSel);
+
+        if (b.dataset.action === "link") {
+          const tpl = isUrl
+            ? `[@@SEL@@链接文字@@/SEL@@](${trimmedSel})`
+            : sel
+              ? `[${sel}](@@SEL@@https://@@/SEL@@)`
+              : `[@@SEL@@链接文字@@/SEL@@](https://)`;
+          insertSnippetIntoTextarea(textareaEl, tpl);
+          return;
+        }
+        if (b.dataset.action === "image") {
+          const tpl = isUrl
+            ? `![](${trimmedSel})`
+            : sel
+              ? `![${sel}](@@SEL@@https://@@/SEL@@)`
+              : `![](@@SEL@@https://@@/SEL@@)`;
+          insertSnippetIntoTextarea(textareaEl, tpl);
+          return;
+        }
+        if (b.dataset.action === "img-link") {
+          let tpl;
+          if (isUrl) {
+            if (/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(trimmedSel)) {
+              tpl = `[![按钮描述](${trimmedSel})](@@SEL@@按钮跳转链接@@/SEL@@)`;
+            } else {
+              tpl = `[![@@SEL@@按钮描述@@/SEL@@](按钮图片链接)](${trimmedSel})`;
+            }
+          } else {
+            tpl = `[![${sel || "按钮描述"}](@@SEL@@按钮图片链接@@/SEL@@)](按钮跳转链接)`;
+          }
+          insertSnippetIntoTextarea(textareaEl, tpl);
+          return;
+        }
         if (b.dataset.tpl) {
           insertSnippetIntoTextarea(textareaEl, b.dataset.tpl);
           return;
         }
-        const s = textareaEl.selectionStart || 0;
-        const e = textareaEl.selectionEnd || 0;
-        const sel = textareaEl.value.slice(s, e);
-        let ins = "";
-        if (b.dataset.wrap) ins = `${b.dataset.wrap}${sel || "文本"}${b.dataset.wrap}`;
-        else if (b.dataset.prefix) ins = `${b.dataset.prefix}${sel}`;
-        textareaEl.setRangeText(ins, s, e, "end");
-        textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
-        textareaEl.focus({ preventScroll: true });
+        if (b.dataset.wrap) {
+          const marker = b.dataset.wrap;
+          const isOuterWrapped =
+            sel &&
+            sel.startsWith(marker) &&
+            sel.endsWith(marker) &&
+            sel.length >= marker.length * 2 &&
+            !(marker === "*" && sel.startsWith("**") && sel.endsWith("**"));
+          const isInnerWrapped =
+            s >= marker.length &&
+            textareaEl.value.slice(s - marker.length, s) === marker &&
+            textareaEl.value.slice(e, e + marker.length) === marker &&
+            !(marker === "*" && textareaEl.value.slice(s - 2, s) === "**" && textareaEl.value.slice(e, e + 2) === "**");
+
+          if (isOuterWrapped) {
+            const inner = sel.slice(marker.length, sel.length - marker.length);
+            textareaEl.setRangeText(inner, s, e, "end");
+            textareaEl.setSelectionRange(s, s + inner.length);
+          } else if (isInnerWrapped) {
+            textareaEl.setRangeText(sel, s - marker.length, e + marker.length, "end");
+            textareaEl.setSelectionRange(s - marker.length, s - marker.length + sel.length);
+          } else if (sel) {
+            const ins = `${marker}${sel}${marker}`;
+            textareaEl.setRangeText(ins, s, e, "end");
+            textareaEl.setSelectionRange(s + marker.length, s + marker.length + sel.length);
+          } else {
+            const ph = "文本";
+            const ins = `${marker}${ph}${marker}`;
+            textareaEl.setRangeText(ins, s, e, "end");
+            textareaEl.setSelectionRange(s + marker.length, s + marker.length + ph.length);
+          }
+          textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+          textareaEl.focus({ preventScroll: true });
+          return;
+        }
+        if (b.dataset.prefix) {
+          const prefix = b.dataset.prefix;
+          if (sel.includes("\n")) {
+            let num = 1;
+            const prefixed = sel
+              .split("\n")
+              .map((line) => (prefix === "1. " ? `${num++}. ${line}` : `${prefix}${line}`))
+              .join("\n");
+            textareaEl.setRangeText(prefixed, s, e, "end");
+            textareaEl.setSelectionRange(s, s + prefixed.length);
+          } else {
+            const ins = `${prefix}${sel}`;
+            textareaEl.setRangeText(ins, s, e, "end");
+            if (sel) textareaEl.setSelectionRange(s, s + ins.length);
+            else textareaEl.setSelectionRange(s + prefix.length, s + prefix.length);
+          }
+          textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+          textareaEl.focus({ preventScroll: true });
+        }
       });
     });
+
+    if (toolbarEl.dataset.nscCustomHistory !== "1") {
+      const undoBtn = toolbarEl.querySelector('[data-role="undo"]');
+      const redoBtn = toolbarEl.querySelector('[data-role="redo"]');
+      const clearBtn = toolbarEl.querySelector('[data-role="clear"]');
+      if (undoBtn || redoBtn || clearBtn) {
+        const undoStack = [textareaEl.value || ""];
+        const redoStack = [];
+        let lastSnap = textareaEl.value || "";
+        let snapTimer = 0;
+        const pushSnap = (v) => {
+          if (v === lastSnap) return;
+          undoStack.push(v);
+          if (undoStack.length > 60) undoStack.shift();
+          redoStack.length = 0;
+          lastSnap = v;
+        };
+        textareaEl.addEventListener("input", () => {
+          clearTimeout(snapTimer);
+          snapTimer = setTimeout(() => pushSnap(textareaEl.value), 260);
+        });
+        if (undoBtn) {
+          undoBtn.addEventListener("click", () => {
+            pushSnap(textareaEl.value);
+            if (undoStack.length <= 1) return;
+            const cur = undoStack.pop();
+            redoStack.push(cur);
+            const prev = undoStack[undoStack.length - 1] || "";
+            lastSnap = prev;
+            textareaEl.value = prev;
+            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+            textareaEl.focus({ preventScroll: true });
+          });
+        }
+        if (redoBtn) {
+          redoBtn.addEventListener("click", () => {
+            if (redoStack.length === 0) return;
+            const nxt = redoStack.pop();
+            undoStack.push(nxt);
+            lastSnap = nxt;
+            textareaEl.value = nxt;
+            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+            textareaEl.focus({ preventScroll: true });
+          });
+        }
+        if (clearBtn) {
+          clearBtn.addEventListener("click", () => {
+            if (!textareaEl.value) return;
+            pushSnap(textareaEl.value);
+            textareaEl.value = "";
+            pushSnap("");
+            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+            textareaEl.focus({ preventScroll: true });
+          });
+        }
+      }
+    }
+
     toolbarEl.querySelectorAll("[data-ni-btn]").forEach((b) => {
       b.addEventListener("click", () => {
         openNodeImageModal(b.dataset.niBtn || "edit");
@@ -144,9 +337,46 @@
     });
   }
 
+  function triggerNativePostView(pid) {
+    const safePid = String(pid || "").trim();
+    if (!safePid) return;
+    try {
+      sessionStorage.setItem("nsc_temp_native_pid", safePid);
+    } catch (_) {}
+    const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
+    if (curPostId && String(curPostId) === safePid) {
+      toggleAppMode(false);
+      ensureHeaderSwitch();
+      return;
+    }
+    location.href = `/post-${encodeURIComponent(safePid)}-1`;
+  }
+  if (typeof window !== "undefined") {
+    window.nscTriggerNativePostView = triggerNativePostView;
+  }
+
+  function syncHeaderNativePostBtn() {
+    const nativeBtn = document.getElementById("nsc-head-native-post-btn");
+    if (!nativeBtn) return;
+    const show = Boolean(
+      state.enabled &&
+      document.body.classList.contains("nsc-app-active") &&
+      state.currentPostId &&
+      !state.activePmPeer
+    );
+    nativeBtn.style.display = show ? "inline-flex" : "none";
+  }
+
   function ensureHeaderSwitch() {
     const head = document.getElementById("nsk-head");
-    if (!head || document.getElementById("nsc-mode-switch-btn")) return;
+    if (!head) return;
+
+    const existingBtn = document.getElementById("nsc-mode-switch-btn");
+    if (existingBtn) {
+      if (typeof existingBtn._nscSyncLabel === "function") existingBtn._nscSyncLabel();
+      syncHeaderNativePostBtn();
+      return;
+    }
 
     const btn = document.createElement("button");
     btn.id = "nsc-mode-switch-btn";
@@ -155,9 +385,11 @@
       if (!isForumBrowseRoute()) {
         btn.textContent = "返回群聊";
       } else {
-        btn.textContent = state.enabled ? "群聊模式" : "原版论坛";
+        const active = state.enabled && document.body.classList.contains("nsc-app-active");
+        btn.textContent = active ? "群聊模式" : "原版论坛";
       }
     };
+    btn._nscSyncLabel = syncLabel;
     syncLabel();
 
     btn.addEventListener("click", () => {
@@ -167,18 +399,34 @@
         location.href = "/";
         return;
       }
-      state.enabled = !state.enabled;
+      const isAppActive = document.body.classList.contains("nsc-app-active");
+      state.enabled = !isAppActive;
       localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0");
-      syncLabel();
       toggleAppMode(state.enabled);
+      syncLabel();
+      syncHeaderNativePostBtn();
+    });
+
+    const nativeBtn = document.createElement("button");
+    nativeBtn.id = "nsc-head-native-post-btn";
+    nativeBtn.type = "button";
+    nativeBtn.title = "在原版论坛打开当前帖子";
+    nativeBtn.style.cssText =
+      "font-family:var(--mac-font);display:none;align-items:center;gap:4px;height:24px;padding:0 9px;margin-left:6px;border-radius:7px;border:1px solid var(--nsc-border);background:var(--nsc-hover);color:var(--nsc-text);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;";
+    nativeBtn.innerHTML = `<span style="display:inline-flex;width:12px;height:12px;">${ICONS.external}</span><span>原帖</span>`;
+    nativeBtn.addEventListener("click", () => {
+      if (state.currentPostId) triggerNativePostView(state.currentPostId);
     });
 
     const colorBtn = head.querySelector(".color-theme-switcher");
     if (colorBtn && colorBtn.parentNode) {
       colorBtn.parentNode.insertBefore(btn, colorBtn);
+      colorBtn.parentNode.insertBefore(nativeBtn, colorBtn);
     } else {
       head.appendChild(btn);
+      head.appendChild(nativeBtn);
     }
+    syncHeaderNativePostBtn();
   }
 
   function getEffectiveThemeMode() {
@@ -228,6 +476,7 @@
   function renderRightTabs() {
     const host = document.getElementById("nsc-right-tabs");
     if (!host) return;
+    host.style.display = (state.rightPanelMode || "social") === "social" ? "" : "none";
     const tabs = getOrderedRightTabs(false);
     if (tabs.length > 0 && !tabs.some((t) => t.id === state.rightTab)) {
       state.rightTab = tabs[0].id;
@@ -336,11 +585,20 @@
 
       <aside class="nsc-pane-right">
         <div class="nsc-right-user" id="nsc-right-user"></div>
-        <div class="nsc-right-quickbar" id="nsc-right-quickbar">
+        <div class="nsc-right-quickbar" id="nsc-right-quickbar" style="grid-template-columns: 1.15fr 28px 1fr 1fr 1fr;">
           <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布新主题帖">+ 发帖</button>
+          <a id="nsc-qb-mail" class="nsc-quick-btn nsc-qb-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" style="padding:0;"><span style="display:inline-flex;width:14px;height:14px;">${ICONS.pm}</span></a>
           <button type="button" class="nsc-quick-btn" id="nsc-qb-checkin" title="每日签到与自动签到设置">签到</button>
           <a class="nsc-quick-btn" id="nsc-qb-lucky" href="/lucky" target="_blank" rel="noopener noreferrer" title="幸运抽奖">抽奖</a>
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
+        </div>
+        <div class="nsc-right-modebar">
+          <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
+            <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">补货</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">卡网</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
+          </div>
         </div>
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
         <div class="nsc-right-scroll" id="nsc-right-scroll"></div>
@@ -350,7 +608,7 @@
     const frame = document.getElementById("nsk-frame");
     document.body.insertBefore(shell, frame);
 
-    const applyPaneCollapsedToDom = () => {
+    const applyPaneCollapsedToDom = (triggerAutoNative = false) => {
       const pc = state.paneCollapsed || {};
       const navCol = Boolean(pc.nav);
       const listCol = Boolean(pc.list);
@@ -377,20 +635,32 @@
         rightBtn.textContent = rightCol ? "‹" : "›";
         rightBtn.title = rightCol ? "展开右侧信息区" : "收缩右侧信息区";
       }
+      syncHeaderNativePostBtn();
+      if (
+        triggerAutoNative &&
+        navCol &&
+        listCol &&
+        state.autoNativeOnDoubleCollapse &&
+        state.currentPostId &&
+        isBrowsePath(location.pathname)
+      ) {
+        triggerNativePostView(state.currentPostId);
+      }
     };
     const bindPaneToggle = (sel, key) => {
       const btn = shell.querySelector(sel);
       if (!btn) return;
       btn.addEventListener("click", () => {
-        state.paneCollapsed = { ...(state.paneCollapsed || {}), [key]: !(state.paneCollapsed && state.paneCollapsed[key]) };
+        const nextVal = !(state.paneCollapsed && state.paneCollapsed[key]);
+        state.paneCollapsed = { ...(state.paneCollapsed || {}), [key]: nextVal };
         saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
-        applyPaneCollapsedToDom();
+        applyPaneCollapsedToDom((key === "nav" || key === "list") && nextVal);
       });
     };
     bindPaneToggle("#nsc-pane-toggle-nav", "nav");
     bindPaneToggle("#nsc-pane-toggle-list", "list");
     bindPaneToggle("#nsc-pane-toggle-right", "right");
-    applyPaneCollapsedToDom();
+    applyPaneCollapsedToDom(false);
 
     const dockEl = shell.querySelector("#nsc-composer-dock");
     if (dockEl) {
@@ -425,22 +695,20 @@
     lightbox.id = "nsc-lightbox";
     lightbox.innerHTML = `
       <div id="nsc-lb-top-badge" class="nsc-lb-top-badge"></div>
+      <div id="nsc-lb-topbar">
+        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-icon-btn" title="当前缩放比例（点击重置适应窗口）">100%</button>
+        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-icon-btn" title="切换原图 1:1 / 适应窗口">1:1</button>
+        <button type="button" id="nsc-lb-reset" class="nsc-lightbox-icon-btn" title="重置适应窗口">${ICONS.refresh}</button>
+        <button type="button" id="nsc-lb-copy" class="nsc-lightbox-icon-btn" title="复制图片链接">${ICONS.copy}</button>
+        <a id="nsc-lightbox-raw" class="nsc-lightbox-icon-btn" href="" target="_blank" rel="noopener noreferrer" title="新窗口打开原图">${ICONS.external}</a>
+        <button type="button" id="nsc-lightbox-close" class="nsc-lightbox-icon-btn is-close" title="关闭 (Esc)">${ICONS.close}</button>
+      </div>
       <div class="nsc-lightbox-stage" id="nsc-lb-stage">
-        <button type="button" id="nsc-lb-prev" class="nsc-lb-nav prev" title="上一张 (←)">‹</button>
+        <button type="button" id="nsc-lb-prev" class="nsc-lb-nav prev" title="上一张 (←)"><span style="display:inline-flex;width:22px;height:22px;">${ICONS.chevronLeft}</span></button>
         <div class="nsc-lb-frame" id="nsc-lb-frame">
           <img id="nsc-lightbox-img" src="" alt="原图" />
         </div>
-        <button type="button" id="nsc-lb-next" class="nsc-lb-nav next" title="下一张 (→)">›</button>
-      </div>
-      <div class="nsc-lightbox-bar">
-        <button type="button" id="nsc-lb-bar-prev" class="nsc-lightbox-btn">‹ 上一张</button>
-        <span id="nsc-lb-count" class="nsc-lightbox-count"></span>
-        <button type="button" id="nsc-lb-bar-next" class="nsc-lightbox-btn">下一张 ›</button>
-        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-btn" title="点击重置适应窗口">100%</button>
-        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-btn" title="按原图 1:1 真实像素查看并可拖拽">原图 1:1</button>
-        <button type="button" id="nsc-lb-copy" class="nsc-lightbox-btn">复制链接</button>
-        <a id="nsc-lightbox-raw" class="nsc-lightbox-btn" href="" target="_blank" rel="noopener noreferrer">新窗口打开原图</a>
-        <button type="button" id="nsc-lightbox-close" class="nsc-lightbox-btn">关闭 (Esc)</button>
+        <button type="button" id="nsc-lb-next" class="nsc-lb-nav next" title="下一张 (→)"><span style="display:inline-flex;width:22px;height:22px;">${ICONS.chevronRight}</span></button>
       </div>
     `;
     const lbImg = lightbox.querySelector("#nsc-lightbox-img");
@@ -452,7 +720,7 @@
       if (!nw || !nh) return 1;
       const sr = lbStage.getBoundingClientRect();
       const maxW = Math.max(200, (sr.width || window.innerWidth) - 136);
-      const maxH = Math.max(200, (sr.height || window.innerHeight - 110) - 8);
+      const maxH = Math.max(200, (sr.height || window.innerHeight - 60) - 16);
       return Math.min(1, maxW / nw, maxH / nh);
     };
     const updateLbNavPositions = (dispW) => {
@@ -490,11 +758,11 @@
         lbImg.style.width = "";
         lbImg.style.height = "";
         lbImg.style.transform = "";
-        lbImg.style.setProperty("cursor", "zoom-in", "important");
+        lbImg.style.setProperty("cursor", "zoom-out", "important");
         if (zBtn) zBtn.textContent = `${nw > 0 ? Math.round(fitScale * 100) : 100}%`;
         if (origBtn) {
           origBtn.classList.remove("is-active");
-          origBtn.textContent = "原图 1:1";
+          origBtn.title = "原图 1:1";
         }
         updateLbNavPositions(nw > 0 ? Math.round(nw * fitScale) : 0);
         return;
@@ -516,7 +784,7 @@
       if (origBtn) {
         const isOrig = Math.abs(_lbScale - 1) < 0.02;
         origBtn.classList.toggle("is-active", isOrig);
-        origBtn.textContent = isOrig ? "适应窗口" : "原图 1:1";
+        origBtn.title = isOrig ? "适应窗口" : "原图 1:1";
       }
       updateLbNavPositions(targetW);
     };
@@ -533,14 +801,14 @@
         _lbMoved = false;
         return;
       }
-      if (e.target && e.target.id === "nsc-lightbox-close") {
-        lightbox.classList.remove("is-open");
+      if (e.target && e.target.closest && e.target.closest("#nsc-lightbox-close")) {
+        closeLightbox();
         return;
       }
-      if (e.target === lbImg || (e.target && e.target.closest(".nsc-lightbox-btn, .nsc-lb-nav"))) {
+      if (e.target && e.target.closest && e.target.closest("#nsc-lb-topbar, .nsc-lb-nav, .nsc-lightbox-btn")) {
         return;
       }
-      lightbox.classList.remove("is-open");
+      closeLightbox();
     });
     lbStage.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -596,31 +864,25 @@
         _lbMoved = false;
         return;
       }
-      if (_lbZoomMode !== "fit") {
-        _lbZoomMode = "fit";
-        _lbTx = 0;
-        _lbTy = 0;
-      } else {
-        const fitScale = getFitScale();
-        if (fitScale < 0.95) {
-          _lbZoomMode = "orig";
-          _lbScale = 1;
-        } else {
-          _lbZoomMode = "custom";
-          _lbScale = 2;
-        }
-        _lbTx = 0;
-        _lbTy = 0;
-      }
-      applyLbTransform();
+      closeLightbox();
     });
-    lightbox.querySelector("#nsc-lb-zoom").addEventListener("click", (e) => {
-      e.stopPropagation();
+    const resetLbZoomToFit = () => {
       _lbZoomMode = "fit";
       _lbTx = 0;
       _lbTy = 0;
       applyLbTransform();
+    };
+    lightbox.querySelector("#nsc-lb-zoom").addEventListener("click", (e) => {
+      e.stopPropagation();
+      resetLbZoomToFit();
     });
+    const resetBtn = lightbox.querySelector("#nsc-lb-reset");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetLbZoomToFit();
+      });
+    }
     lightbox.querySelector("#nsc-lb-orig").addEventListener("click", (e) => {
       e.stopPropagation();
       if (_lbZoomMode !== "fit" && Math.abs(_lbScale - 1) < 0.02) {
@@ -641,27 +903,26 @@
       e.stopPropagation();
       stepLightbox(1);
     });
-    lightbox.querySelector("#nsc-lb-bar-prev").addEventListener("click", (e) => {
-      e.stopPropagation();
-      stepLightbox(-1);
-    });
-    lightbox.querySelector("#nsc-lb-bar-next").addEventListener("click", (e) => {
-      e.stopPropagation();
-      stepLightbox(1);
-    });
-    lightbox.querySelector("#nsc-lb-copy").addEventListener("click", (e) => {
-      e.stopPropagation();
-      const src = lbImg.getAttribute("src") || "";
-      if (src && navigator.clipboard) {
-        navigator.clipboard.writeText(src).then(() => {
-          e.target.textContent = "已复制";
-          setTimeout(() => { e.target.textContent = "复制链接"; }, 1200);
-        }).catch(() => {});
-      }
-    });
+    const copyLbBtn = lightbox.querySelector("#nsc-lb-copy");
+    if (copyLbBtn) {
+      copyLbBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const src = lbImg.getAttribute("src") || "";
+        if (src && navigator.clipboard) {
+          navigator.clipboard.writeText(src).then(() => {
+            copyLbBtn.innerHTML = ICONS.check;
+            copyLbBtn.classList.add("is-active");
+            setTimeout(() => {
+              copyLbBtn.innerHTML = ICONS.copy;
+              copyLbBtn.classList.remove("is-active");
+            }, 1200);
+          }).catch(() => {});
+        }
+      });
+    }
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        lightbox.classList.remove("is-open");
+        closeLightbox();
         backdrop.classList.remove("is-open");
         if (npBackdrop.classList.contains("is-open")) closeNp();
         const editBd = document.getElementById("nsc-edit-backdrop");
@@ -983,7 +1244,10 @@
     const submitNewPost = async () => {
       const category = npCat.value || "daily";
       const title = npTitle.value.trim();
-      const content = getNpEditorVal().trim();
+      const rawContent = getNpEditorVal();
+      const content = typeof sanitizeMarkdownBeforeSubmit === "function"
+        ? sanitizeMarkdownBeforeSubmit(rawContent)
+        : String(rawContent || "").trim();
       if (!title) {
         npStatus.textContent = "请输入帖子标题";
         npTitle.focus();
@@ -1105,6 +1369,33 @@
     }
 
     renderRightTabs();
+
+    const rightModeSwitch = shell.querySelector("#nsc-right-mode-switch");
+    const syncRightPanelModeUi = () => {
+      const mode = state.rightPanelMode || "social";
+      if (rightModeSwitch) {
+        rightModeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.rmode === mode);
+        });
+      }
+      const tabsEl = shell.querySelector("#nsc-right-tabs");
+      if (tabsEl) {
+        tabsEl.style.display = mode === "social" ? "" : "none";
+      }
+    };
+    if (rightModeSwitch) {
+      rightModeSwitch.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+        b.addEventListener("click", () => {
+          const nextMode = b.dataset.rmode || "social";
+          if (state.rightPanelMode === nextMode) return;
+          state.rightPanelMode = nextMode;
+          localStorage.setItem(LS.RIGHT_PANEL_MODE, nextMode);
+          syncRightPanelModeUi();
+          if (typeof renderRightBody === "function") renderRightBody();
+        });
+      });
+      syncRightPanelModeUi();
+    }
 
     const chatTitleEl = shell.querySelector("#nsc-chat-title");
     const chatCopyTip = shell.querySelector("#nsc-chat-copy-tip");
@@ -1525,7 +1816,9 @@
   }
 
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
-    const content = String(rawContent || "").trim();
+    const content = typeof sanitizeMarkdownBeforeSubmit === "function"
+      ? sanitizeMarkdownBeforeSubmit(rawContent)
+      : String(rawContent || "").trim();
     if (!content) return;
     const submitCtxKey = getActiveComposerContextKey();
     const isSameCtx = () => getActiveComposerContextKey() === submitCtxKey;
@@ -1658,11 +1951,12 @@
         <button type="button" class="nsc-mde-btn" data-prefix="1. " title="有序列表">${ICONS.listOl}</button>
         <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
         <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-tpl="[链接文字](https://@@CURSOR@@)" title="链接">${ICONS.links}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="![](https://@@CURSOR@@)" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
+        <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
+        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@CURSOR@@ | 内容 |\n" title="表格">${ICONS.table}</button>
+        <button type="button" class="nsc-mde-btn" data-tpl="\n| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n" title="表格">${ICONS.table}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\n---\n@@CURSOR@@" title="分割线">${ICONS.hr}</button>
         <span class="nsc-mde-sep"></span>
         ${EDITOR_EXTRA_SNIPPETS.map((it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`).join("")}
@@ -1747,12 +2041,14 @@
     });
 
     box.querySelector('[data-role="undo"]').addEventListener("click", () => {
+      pushSnap(ta.value);
       if (undoStack.length <= 1) return;
       const cur = undoStack.pop();
       redoStack.push(cur);
       const prev = undoStack[undoStack.length - 1] || "";
       lastSnap = prev;
       ta.value = prev;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
       ta.focus({ preventScroll: true });
     });
@@ -1762,6 +2058,7 @@
       undoStack.push(nxt);
       lastSnap = nxt;
       ta.value = nxt;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
       ta.focus({ preventScroll: true });
     });
@@ -1770,15 +2067,18 @@
       pushSnap(ta.value);
       ta.value = "";
       pushSnap("");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
       ta.focus({ preventScroll: true });
     });
 
+    let tbHiddenByUser = false;
     const setMode = (mode) => {
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));
       bodyEl.classList.toggle("is-preview-only", mode === "preview");
       bodyEl.classList.toggle("is-split", mode === "split");
-      toolbarEl.style.display = mode === "preview" ? "none" : "flex";
+      toolbarEl.classList.toggle("is-toolbar-hidden", mode === "preview" || tbHiddenByUser);
+      toolbarEl.style.display = "";
       syncPreview();
       if (mode !== "preview") ta.focus({ preventScroll: true });
     };
@@ -1790,13 +2090,21 @@
     });
 
     box.querySelector('[data-role="toggle-tb"]').addEventListener("click", () => {
-      toolbarEl.style.display = toolbarEl.style.display === "none" ? "flex" : "none";
+      const nextHidden = !toolbarEl.classList.contains("is-toolbar-hidden");
+      tbHiddenByUser = nextHidden;
+      toolbarEl.classList.toggle("is-toolbar-hidden", nextHidden);
+      toolbarEl.style.display = "";
+      const nativeTb = box.closest(".md-editor, #nsc-composer-body, #nsc-np-editor-host")?.querySelector(".mde-toolbar");
+      if (nativeTb && nativeTb !== toolbarEl) {
+        nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
+      }
     });
     box.querySelector('[data-role="toggle-fs"]').addEventListener("click", () => {
       box.classList.toggle("is-fullscreen");
       ta.focus({ preventScroll: true });
     });
 
+    toolbarEl.dataset.nscCustomHistory = "1";
     bindMarkdownToolbar(toolbarEl, ta);
 
     let activeStickerGroup = "";
@@ -1984,6 +2292,7 @@
   }
 
   function syncComposerMode(modeOrNative) {
+    syncHeaderNativePostBtn();
     const dock = document.getElementById("nsc-composer-dock");
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
@@ -2310,6 +2619,11 @@
   let _lbStartY = 0;
   let _applyLbTransform = null;
 
+  function closeLightbox() {
+    const lb = document.getElementById("nsc-lightbox");
+    if (lb) lb.classList.remove("is-open");
+  }
+
   function showLightboxAt(idx) {
     const lb = document.getElementById("nsc-lightbox");
     const img = document.getElementById("nsc-lightbox-img");
@@ -2425,8 +2739,21 @@
       ) {
         continue;
       }
+      const anchor = img.closest("a[href]");
+      const href = anchor ? (anchor.getAttribute("href") || "").trim() : "";
+      const isNonImageLink = Boolean(
+        anchor &&
+        href &&
+        !/^javascript:/i.test(href) &&
+        !/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(href)
+      );
       img.classList.add("nsc-zoomable-img");
-      img.title = "点击打开画廊（支持 ←/→ 切换与滚轮缩放）";
+      if (isNonImageLink) {
+        img.dataset.nscLinkedImg = "1";
+        img.title = anchor.getAttribute("title") || `点击打开链接：${href}`;
+      } else {
+        img.title = "点击打开画廊（支持 ←/→ 切换与滚轮缩放）";
+      }
       if (img.closest(".nsk-magic-tab-body")) {
         const markFullTabImg = () => {
           if (/\.svg(?:[?#]|$)/i.test(src) || img.naturalWidth >= 320) {
@@ -2445,20 +2772,45 @@
     }
 
     const scopeUrls = gridImgs.map((el) => el.currentSrc || el.getAttribute("src") || "").filter(Boolean);
-    for (const img of containerEl.querySelectorAll("img.nsc-zoomable-img")) {
+    const openImgInLightbox = (img) => {
       const src = img.getAttribute("src") || "";
+      const tabBox = img.closest(".nsk-magic-tabs");
+      if (tabBox) {
+        const tabUrls = Array.from(tabBox.querySelectorAll("img.nsc-zoomable-img"))
+          .map((el) => el.currentSrc || el.getAttribute("src") || "")
+          .filter(Boolean);
+        openLightbox(img.currentSrc || src, tabUrls.length >= 2 ? tabUrls : null);
+        return;
+      }
+      openLightbox(img.currentSrc || src, scopeUrls.length >= 2 ? scopeUrls : null);
+    };
+
+    for (const img of containerEl.querySelectorAll("img.nsc-zoomable-img")) {
+      if (img.dataset.nscLinkedImg === "1") {
+        const anchor = img.closest("a[href]");
+        if (anchor && !anchor.closest(".nsc-img-link-wrap")) {
+          const wrap = document.createElement("span");
+          wrap.className = "nsc-img-link-wrap";
+          anchor.parentNode.insertBefore(wrap, anchor);
+          wrap.appendChild(anchor);
+          const zoomBtn = document.createElement("button");
+          zoomBtn.type = "button";
+          zoomBtn.className = "nsc-img-zoom-pill";
+          zoomBtn.title = "查看大图";
+          zoomBtn.innerHTML = ICONS.zoomIn;
+          zoomBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openImgInLightbox(img);
+          });
+          wrap.appendChild(zoomBtn);
+        }
+        continue;
+      }
       img.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const tabBox = img.closest(".nsk-magic-tabs");
-        if (tabBox) {
-          const tabUrls = Array.from(tabBox.querySelectorAll("img.nsc-zoomable-img"))
-            .map((el) => el.currentSrc || el.getAttribute("src") || "")
-            .filter(Boolean);
-          openLightbox(img.currentSrc || src, tabUrls.length >= 2 ? tabUrls : null);
-          return;
-        }
-        openLightbox(img.currentSrc || src, scopeUrls.length >= 2 ? scopeUrls : null);
+        openImgInLightbox(img);
       });
     }
 
@@ -2469,7 +2821,15 @@
         return false;
       }
       if (el.tagName === "IMG") return el.classList.contains("nsc-zoomable-img");
-      if (el.tagName !== "P" && el.tagName !== "FIGURE" && el.tagName !== "A" && el.tagName !== "DIV") return false;
+      if (
+        el.tagName !== "P" &&
+        el.tagName !== "FIGURE" &&
+        el.tagName !== "A" &&
+        el.tagName !== "DIV" &&
+        !el.classList.contains("nsc-img-link-wrap")
+      ) {
+        return false;
+      }
       const imgs = Array.from(el.querySelectorAll("img.nsc-zoomable-img")).filter(
         (im) => !im.closest("blockquote, pre, code")
       );
@@ -2486,6 +2846,7 @@
       }
       if (imgsInRun.length >= 2) {
         const grid = document.createElement("div");
+        grid.className = "nsc-img-grid";
         const cnt = imgsInRun.length;
         const applyGridAspectLayout = () => {
           const ratios = imgsInRun
@@ -2510,9 +2871,30 @@
         for (const el of run) {
           if (el.tagName === "IMG") {
             grid.appendChild(el);
+          } else if (el.classList.contains("nsc-img-link-wrap")) {
+            grid.appendChild(el);
+          } else if (
+            el.tagName === "A" &&
+            el.getAttribute("href") &&
+            !/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(el.getAttribute("href") || "")
+          ) {
+            grid.appendChild(el);
           } else {
-            for (const im of el.querySelectorAll("img.nsc-zoomable-img")) grid.appendChild(im);
-            el.remove();
+            for (const im of el.querySelectorAll("img.nsc-zoomable-img")) {
+              const linkWrap = im.closest(".nsc-img-link-wrap");
+              if (linkWrap && el.contains(linkWrap)) {
+                if (linkWrap.parentNode !== grid) grid.appendChild(linkWrap);
+                continue;
+              }
+              const anchor = im.closest("a[href]");
+              const href = anchor ? (anchor.getAttribute("href") || "").trim() : "";
+              if (anchor && el.contains(anchor) && href && !/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(href)) {
+                if (anchor.parentNode !== grid) grid.appendChild(anchor);
+              } else {
+                grid.appendChild(im);
+              }
+            }
+            if (el.parentNode !== grid) el.remove();
           }
         }
         applyGridAspectLayout();
@@ -2675,6 +3057,31 @@
     if (!containerEl) return;
     for (const el of Array.from(containerEl.querySelectorAll("iframe, video"))) {
       if (el.closest("pre, code, .nsc-video-box, .nsc-sd-card, .nsc-vote-card, .nsc-hub-iframe")) continue;
+      if (el.tagName === "VIDEO") {
+        const src =
+          el.getAttribute("src") ||
+          el.currentSrc ||
+          (el.querySelector("source") && el.querySelector("source").getAttribute("src")) ||
+          "";
+        const wAttr = parseFloat(el.getAttribute("width") || "0") || 0;
+        const hAttr = parseFloat(el.getAttribute("height") || "0") || 0;
+        const wStyle = parseFloat((el.style && el.style.width) || "0") || 0;
+        const hStyle = parseFloat((el.style && el.style.height) || "0") || 0;
+        const isSmallStickerAttr =
+          (wAttr > 0 && wAttr <= 80) ||
+          (hAttr > 0 && hAttr <= 80) ||
+          (wStyle > 0 && wStyle <= 80) ||
+          (hStyle > 0 && hStyle <= 80);
+        if (
+          el.classList.contains("sticker") ||
+          el.classList.contains("emoji") ||
+          el.closest(".sticker, .emoji") ||
+          /\/sticker\/|\/emotion\//i.test(src) ||
+          isSmallStickerAttr
+        ) {
+          continue;
+        }
+      }
       if (el.tagName === "IFRAME") {
         el.removeAttribute("onload");
         el.removeAttribute("width");

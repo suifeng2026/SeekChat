@@ -61,7 +61,11 @@
       clearTimeout(t);
       t = setTimeout(() => {
         if (!document.getElementById("nsc-mode-switch-btn")) ensureHeaderSwitch();
-        const shouldActive = state.enabled && isForumBrowseRoute();
+        let isTempNative = false;
+        try {
+          isTempNative = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+        } catch (_) {}
+        const shouldActive = state.enabled && isForumBrowseRoute() && !isTempNative;
         if (document.body.classList.contains("nsc-app-active") !== shouldActive) {
           toggleAppMode(state.enabled);
         } else if (shouldActive) {

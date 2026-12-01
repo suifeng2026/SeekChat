@@ -85,10 +85,15 @@
 
     function findCachedUidByName(name) {
       if (!name || !state.userCache) return "";
+      const target = String(name).trim();
+      const lower = target.toLowerCase();
+      let ciMatch = "";
       for (const [uid, info] of Object.entries(state.userCache)) {
-        if (info && info.name === name) return String(uid);
+        if (!info || !info.name) continue;
+        if (info.name === target) return String(uid);
+        if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
       }
-      return "";
+      return ciMatch;
     }
 
     const creditEngine = createFeedEngine({
@@ -334,8 +339,12 @@
     });
 
     // =========================================================================
-    // 2. 全量星辰账本分析器（收到/送出点赞 + 转账收支 + 全列排序 + 瀑布流 + 排行榜）
+    // 2. 全量星辰账本分析器（支持任意用户查询 + 分 UID 缓存 + 双向转账分类 + 侧滑预览抽屉）
     // =========================================================================
+    const _stardustUidCache = new Map();
+    const _sdIdbChecked = new Set();
+    const _sdIdbLoading = new Set();
+
     const stardustUi = {
       filter: "all",
       search: "",
@@ -344,11 +353,20 @@
       visibleCount: STARDUST_PAGE_SIZE,
       rankCat: "upvote_in",
       showRank: true,
-      resolveSeq: 0,
       failedUids: new Set(),
+      resolveQueue: [],
+      pendingResolveSet: new Set(),
+      resolvingWorker: false,
       myUid: null,
+      resolvingSelfUid: false,
+      targetUid: "",
+      targetInput: "",
+      targetError: "",
+      resolvingTarget: false,
+      runCtx: null,
       lastTableHost: null,
       lastRecords: [],
+      drawerSeq: 0,
     };
 
     function formatExactTime(val) {
@@ -412,14 +430,23 @@
       const rawCreatedAt = typeof r.created_at === "number"
         ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000)
         : new Date(r.created_at).getTime();
-      const base = r.id || `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
+      const base = (r.id !== undefined && r.id !== null && r.id !== "")
+        ? String(r.id)
+        : `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
       return `${side}:${base}`;
     }
 
     function normalizeStardustRecords(rawRows, selfUid) {
       const uidNum = Number(selfUid) || 0;
       const list = [];
+      const seenKeys = new Set();
+
       for (const r of rawRows || []) {
+        const rawId = (r.id !== undefined && r.id !== null && r.id !== "") ? String(r.id) : "";
+        const dedupId = rawId ? `raw:${rawId}` : stardustRecordKey(r);
+        if (seenKeys.has(dedupId)) continue;
+        seenKeys.add(dedupId);
+
         const rawCreatedAt = typeof r.created_at === "number"
           ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000)
           : new Date(r.created_at).getTime();
@@ -429,65 +456,77 @@
         const refId = parseInt(r.ref_id || r.refId || 0, 10);
         const extractedNum = extractAmount(r);
         const isUpvote = (refId === 10) || rawType.includes("upvote") || rawType.includes("like") || Boolean(r.comment_id);
+        const absAmt = Math.abs(extractedNum || 1);
+        const side = r._querySide || "recv";
 
-        if (r._querySide === "sent") {
-          // peer_id=uid 查询仅提取「送出点赞」，转账支出已由 member_id=uid 完整覆盖以防重复计账
-          if (!isUpvote) continue;
-          const targetUid = mId && mId !== uidNum ? mId : (pId && pId !== uidNum ? pId : 0);
-          list.push({
-            id: stardustRecordKey(r),
-            rawCreatedAt: rawCreatedAt || 0,
-            amount: Math.abs(extractedNum || 1),
-            targetUid: targetUid ? String(targetUid) : "",
-            memo: r.memo || r.reason || r.description || r.note || "",
-            balance: null,
-            category: "upvote_out",
-            postId: r.post_id ? String(r.post_id) : "",
-            refId: refId > 0 ? String(refId) : "",
-            time: formatExactTime(r.created_at),
-          });
-          continue;
-        }
-
-        let category = "transfer_out";
-        let finalAmount = 0;
-
-        if (isUpvote) {
-          category = "upvote_in";
-          finalAmount = extractedNum > 0 ? extractedNum : 1;
+        // 先依据 _querySide 与 peer_id(发送方)/member_id(接收方) 判定方向，再看数额正负
+        let isOutgoing = false;
+        if (uidNum > 0 && pId === uidNum && mId !== uidNum) {
+          isOutgoing = true;
+        } else if (uidNum > 0 && mId === uidNum && pId > 0 && pId !== uidNum) {
+          isOutgoing = false;
+        } else if (side === "sent") {
+          isOutgoing = true;
+        } else if (extractedNum < 0 || rawType.includes("out") || rawType.includes("send") || rawType.includes("pay")) {
+          isOutgoing = true;
         } else {
-          if (extractedNum > 0 || rawType.includes("in") || rawType.includes("receive") || (uidNum > 0 && mId !== uidNum && mId > 0)) {
-            category = "transfer_in";
-            finalAmount = Math.abs(extractedNum || 1);
-          } else if (extractedNum < 0 || rawType.includes("out") || rawType.includes("send") || rawType.includes("pay")) {
-            category = "transfer_out";
-            finalAmount = -Math.abs(extractedNum || 1);
-          } else {
-            category = (mId === uidNum && pId) ? "transfer_out" : "transfer_in";
-            finalAmount = category === "transfer_out" ? -1 : 1;
-          }
+          isOutgoing = false;
         }
 
-        const targetUid = (pId && pId !== uidNum)
-          ? pId
-          : ((mId && mId !== uidNum) ? mId : (pId || mId || null));
+        let category;
+        let finalAmount;
+        if (isUpvote) {
+          category = isOutgoing ? "upvote_out" : "upvote_in";
+          finalAmount = absAmt;
+        } else {
+          category = isOutgoing ? "transfer_out" : "transfer_in";
+          finalAmount = isOutgoing ? -absAmt : absAmt;
+        }
+
+        let peerUid = 0;
+        if (uidNum > 0) {
+          if (isOutgoing) {
+            peerUid = (mId && mId !== uidNum) ? mId : ((pId && pId !== uidNum) ? pId : (mId || pId || 0));
+          } else {
+            peerUid = (pId && pId !== uidNum) ? pId : ((mId && mId !== uidNum) ? mId : (pId || mId || 0));
+          }
+        } else {
+          peerUid = side === "sent" ? (mId || pId || 0) : (pId || mId || 0);
+        }
 
         list.push({
           id: stardustRecordKey(r),
+          rawId,
+          side,
           rawCreatedAt: rawCreatedAt || 0,
           amount: finalAmount,
-          targetUid: targetUid ? String(targetUid) : "",
+          targetUid: peerUid ? String(peerUid) : "",
           memo: r.memo || r.reason || r.description || r.note || "",
           balance: extractBalance(r),
           category,
           postId: r.post_id ? String(r.post_id) : "",
+          commentId: r.comment_id ? String(r.comment_id) : "",
           refId: refId > 0 ? String(refId) : "",
           time: formatExactTime(r.created_at),
         });
       }
 
-      list.sort((a, b) => b.rawCreatedAt - a.rawCreatedAt);
+      list.sort((a, b) => (b.rawCreatedAt - a.rawCreatedAt) || (Number(b.rawId || 0) - Number(a.rawId || 0)));
       return list;
+    }
+
+    function mergeStardustRecords(freshList, cachedList) {
+      const map = new Map();
+      const dedupKey = (r) => (r.rawId ? `raw:${r.rawId}` : `key:${r.id}`);
+      for (const r of cachedList || []) {
+        map.set(dedupKey(r), r);
+      }
+      for (const r of freshList || []) {
+        map.set(dedupKey(r), r);
+      }
+      const merged = Array.from(map.values());
+      merged.sort((a, b) => (b.rawCreatedAt - a.rawCreatedAt) || (Number(b.rawId || 0) - Number(a.rawId || 0)));
+      return merged;
     }
 
     function getResolvedStardustUserName(uid) {
@@ -497,6 +536,11 @@
       if (cached && cached.name && cached.name !== "Seeker") {
         return cached.name;
       }
+      const uidEntry = _stardustUidCache.get(key);
+      if (uidEntry && uidEntry.name) return uidEntry.name;
+      if (key === String(state.currentUserId || stardustUi.myUid || "") && state.currentUser) {
+        return state.currentUser;
+      }
       return "";
     }
 
@@ -505,25 +549,28 @@
       return name ? `@${name}` : `@UID:${uid}`;
     }
 
-    function getBalanceFallback() {
-      const uid = stardustUi.myUid || state.currentUserId;
-      if (uid && state.userCache && state.userCache[String(uid)]) {
-        const parsed = Number(state.userCache[String(uid)].stars);
+    function getBalanceFallback(targetUid) {
+      const uid = String(targetUid || stardustUi.myUid || state.currentUserId || "");
+      if (uid && state.userCache && state.userCache[uid]) {
+        const parsed = Number(state.userCache[uid].stars);
         if (!Number.isNaN(parsed) && parsed > 0) return parsed;
       }
-      try {
-        const card = document.querySelector("#nsk-right-panel-container .user-card, .nsc-right-user .user-card");
-        const text = card ? card.innerText : "";
-        const m = text.match(/星辰\s*[:：]?\s*([0-9]+)/);
-        if (m && m[1]) {
-          const num = parseInt(m[1], 10);
-          if (!Number.isNaN(num) && num > 0) return num;
-        }
-      } catch (_) {}
+      const selfUid = String(stardustUi.myUid || state.currentUserId || "");
+      if (uid && selfUid && uid === selfUid) {
+        try {
+          const card = document.querySelector("#nsk-right-panel-container .user-card, .nsc-right-user .user-card");
+          const text = card ? card.innerText : "";
+          const m = text.match(/星辰\s*[:：]?\s*([0-9]+)/);
+          if (m && m[1]) {
+            const num = parseInt(m[1], 10);
+            if (!Number.isNaN(num) && num > 0) return num;
+          }
+        } catch (_) {}
+      }
       return 0;
     }
 
-    function computeStardustSummary(records) {
+    function computeStardustSummary(records, targetUid) {
       let totalIncome = 0;
       let totalExpense = 0;
       let upvoteInCount = 0;
@@ -554,7 +601,7 @@
       }
 
       const netCalculated = totalIncome - totalExpense;
-      const displayBal = netCalculated > 0 ? netCalculated : (getBalanceFallback() || netCalculated);
+      const displayBal = netCalculated > 0 ? netCalculated : (getBalanceFallback(targetUid) || netCalculated);
 
       return {
         displayBal,
@@ -594,78 +641,421 @@
       throw new Error("未能识别当前登录 UID，请先登录或刷新页面");
     }
 
+    function getActiveStardustUid() {
+      if (stardustUi.targetUid) return String(stardustUi.targetUid);
+      detectCurrentUser();
+      if (state.currentUserId) {
+        stardustUi.myUid = Number(state.currentUserId);
+        return String(state.currentUserId);
+      }
+      if (stardustUi.myUid) return String(stardustUi.myUid);
+      return "";
+    }
+
+    async function loadStardustCacheFromIdb(uid) {
+      const suid = String(uid || "");
+      if (!suid || _stardustUidCache.has(suid) || _sdIdbChecked.has(suid) || _sdIdbLoading.has(suid)) return;
+      if (typeof nscIdbGet !== "function") {
+        _sdIdbChecked.add(suid);
+        return;
+      }
+      _sdIdbLoading.add(suid);
+      try {
+        const stored = await nscIdbGet("sd_ledger_" + suid);
+        _sdIdbChecked.add(suid);
+        if (stored && Array.isArray(stored.records) && !_stardustUidCache.has(suid)) {
+          const normalized = stored.records.map((r) => ({
+            ...r,
+            id: String(r.id || ""),
+            rawId: r.rawId ? String(r.rawId) : "",
+            side: r.side || (r.category === "upvote_out" || r.category === "transfer_out" ? "sent" : "recv"),
+            targetUid: r.targetUid ? String(r.targetUid) : "",
+            postId: r.postId ? String(r.postId) : "",
+            commentId: r.commentId ? String(r.commentId) : "",
+            refId: r.refId ? String(r.refId) : "",
+          }));
+          _stardustUidCache.set(suid, {
+            uid: suid,
+            name: stored.name || getResolvedStardustUserName(suid) || "",
+            records: normalized,
+            lastSyncTs: Number(stored.lastSyncTs) || 0,
+            fullFetched: Boolean(stored.fullFetched),
+          });
+          if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+            renderUserHubIfOpen();
+          }
+        }
+      } catch (_) {
+        _sdIdbChecked.add(suid);
+      } finally {
+        _sdIdbLoading.delete(suid);
+      }
+    }
+
+    function saveStardustCache(uid, records, fullFetched) {
+      const suid = String(uid || "");
+      if (!suid) return;
+      const entry = {
+        uid: suid,
+        name: getResolvedStardustUserName(suid) || "",
+        records: Array.isArray(records) ? records : [],
+        lastSyncTs: Date.now(),
+        fullFetched: Boolean(fullFetched),
+      };
+      _stardustUidCache.set(suid, entry);
+      _sdIdbChecked.add(suid);
+      if (typeof nscIdbSet === "function") {
+        nscIdbSet("sd_ledger_" + suid, entry);
+      }
+    }
+
+    async function resolveTargetStardustUser(rawInput) {
+      const cleaned = String(rawInput || "").trim().replace(/^@+/, "").trim();
+      stardustUi.targetInput = rawInput;
+      stardustUi.targetError = "";
+
+      if (!cleaned) {
+        stardustUi.resolvingTarget = true;
+        renderUserHubIfOpen();
+        try {
+          const selfUid = String(await ensureStardustUid());
+          if (stardustUi.runCtx && stardustUi.runCtx.uid !== selfUid) {
+            stardustEngine.abort();
+            stardustUi.runCtx = null;
+          }
+          stardustUi.targetUid = selfUid;
+          stardustUi.targetInput = "";
+          stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+          closeStardustDrawer();
+          loadStardustCacheFromIdb(selfUid);
+        } catch (err) {
+          stardustUi.targetError = err && err.message ? err.message : "未能识别当前用户";
+        } finally {
+          stardustUi.resolvingTarget = false;
+          renderUserHubIfOpen();
+        }
+        return;
+      }
+
+      if (/^\d+$/.test(cleaned)) {
+        const uid = String(parseInt(cleaned, 10) || cleaned);
+        if (stardustUi.runCtx && stardustUi.runCtx.uid !== uid) {
+          stardustEngine.abort();
+          stardustUi.runCtx = null;
+        }
+        stardustUi.targetUid = uid;
+        stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+        closeStardustDrawer();
+        loadStardustCacheFromIdb(uid);
+        if (!getResolvedStardustUserName(uid) && typeof fetchUserProfile === "function") {
+          fetchUserProfile(uid, "").then(() => {
+            if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+              renderUserHubIfOpen();
+            }
+          });
+        }
+        renderUserHubIfOpen();
+        return;
+      }
+
+      stardustUi.resolvingTarget = true;
+      renderUserHubIfOpen();
+
+      let resolvedUid = findCachedUidByName(cleaned);
+
+      if (!resolvedUid) {
+        try {
+          const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(cleaned)}`, { credentials: "include" });
+          if (resp.ok) {
+            const data = await resp.json().catch(() => null);
+            if (data && data.success && data.detail) {
+              const d = data.detail;
+              const parsed = parseInt(d.member_id || d.id || d.uid, 10);
+              if (parsed) {
+                resolvedUid = String(parsed);
+                if (state.userCache) {
+                  state.userCache[resolvedUid] = {
+                    ...(state.userCache[resolvedUid] || {}),
+                    v: 2,
+                    uid: resolvedUid,
+                    name: d.member_name || cleaned,
+                    avatar: `/avatar/${resolvedUid}.png`,
+                    stars: d.stardust !== undefined ? String(d.stardust) : "--",
+                    ts: Date.now(),
+                  };
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!resolvedUid) {
+        try {
+          const resp = await fetch(`/space/${encodeURIComponent(cleaned)}`, { credentials: "include" });
+          if (resp.ok) {
+            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
+            if (urlM && urlM[1]) {
+              resolvedUid = urlM[1];
+            } else {
+              const html = await resp.text();
+              const doc = new DOMParser().parseFromString(html, "text/html");
+              const metaUrl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
+              const metaHref = metaUrl ? (metaUrl.getAttribute("href") || metaUrl.getAttribute("content") || "") : "";
+              const metaM = metaHref.match(/\/space\/(\d+)/);
+              if (metaM && metaM[1]) {
+                resolvedUid = metaM[1];
+              }
+              if (!resolvedUid) {
+                const avatarEl = doc.querySelector('.user-card img[src*="/avatar/"], #nsk-body-left img[src*="/avatar/"], .nsk-container img[src*="/avatar/"]');
+                const avSrc = avatarEl ? (avatarEl.getAttribute("src") || "") : "";
+                const avM = avSrc.match(/\/avatar\/(\d+)\.png/);
+                if (avM && avM[1]) resolvedUid = avM[1];
+              }
+              if (!resolvedUid) {
+                const spaceLink = doc.querySelector('.user-card a[href*="/space/"], #nsk-body-left a[href*="/space/"]');
+                const spHref = spaceLink ? (spaceLink.getAttribute("href") || "") : "";
+                const spM = spHref.match(/\/space\/(\d+)/);
+                if (spM && spM[1]) resolvedUid = spM[1];
+              }
+              if (!resolvedUid && typeof parseTempScriptConfig === "function") {
+                const cfg = parseTempScriptConfig(doc);
+                if (cfg) {
+                  const walkFind = (node) => {
+                    if (!node || typeof node !== "object" || resolvedUid) return;
+                    if (Array.isArray(node)) {
+                      for (const x of node) walkFind(x);
+                      return;
+                    }
+                    const nm = node.member_name || node.username || node.name;
+                    const idVal = node.member_id || node.uid || node.user_id;
+                    if (nm && idVal && String(nm).toLowerCase() === cleaned.toLowerCase()) {
+                      resolvedUid = String(idVal);
+                      return;
+                    }
+                    for (const k of Object.keys(node)) {
+                      walkFind(node[k]);
+                    }
+                  };
+                  walkFind(cfg);
+                }
+              }
+              if (!resolvedUid) {
+                const escaped = cleaned.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const nearRe = new RegExp(`"(?:member_id|uid)"\\s*:\\s*(\\d+)[^}]{0,180}"(?:member_name|username|name)"\\s*:\\s*"${escaped}"`, "i");
+                const revRe = new RegExp(`"(?:member_name|username|name)"\\s*:\\s*"${escaped}"[^}]{0,180}"(?:member_id|uid)"\\s*:\\s*(\\d+)`, "i");
+                const m1 = html.match(nearRe) || html.match(revRe);
+                if (m1 && m1[1]) resolvedUid = m1[1];
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      stardustUi.resolvingTarget = false;
+      if (!resolvedUid) {
+        stardustUi.targetError = `未找到用户「${cleaned}」，请核对用户名或直接输入数字 UID`;
+        renderUserHubIfOpen();
+        return;
+      }
+
+      if (stardustUi.runCtx && stardustUi.runCtx.uid !== resolvedUid) {
+        stardustEngine.abort();
+        stardustUi.runCtx = null;
+      }
+      stardustUi.targetUid = resolvedUid;
+      stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+      closeStardustDrawer();
+      if (!getResolvedStardustUserName(resolvedUid) && typeof fetchUserProfile === "function") {
+        await fetchUserProfile(resolvedUid, cleaned);
+      }
+      loadStardustCacheFromIdb(resolvedUid);
+      renderUserHubIfOpen();
+    }
+
     const stardustEngine = createFeedEngine({
       key: "hub-stardust-full",
       mutexGroup: "nodeseek-heavy-scan",
       delayMs: 300,
       keyOf: stardustRecordKey,
       async fetchPage({ cursor, signal }) {
-        const uid = await ensureStardustUid(signal);
+        const ctx = stardustUi.runCtx;
+        const uid = (ctx && ctx.uid) || String(await ensureStardustUid(signal));
+        const isInc = Boolean(ctx && ctx.mode === "incremental");
+
+        const fetchSidePage = async (side, beforeId) => {
+          const paramKey = side === "sent" ? "peer_id" : "member_id";
+          let url = `/api/stardust/list?count=1000&${paramKey}=${encodeURIComponent(String(uid))}`;
+          if (beforeId) url += `&before_id=${encodeURIComponent(beforeId)}`;
+
+          const resp = await fetch(url, { credentials: "include", signal });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json().catch(() => null);
+          const rawRows = (data && data.success !== false && Array.isArray(data.records))
+            ? data.records.map((r) => ({ ...r, _querySide: side }))
+            : [];
+
+          let hitCached = false;
+          let outRows = rawRows;
+          if (isInc && rawRows.length > 0) {
+            const keySet = side === "sent" ? ctx.cachedSentKeys : ctx.cachedRecvKeys;
+            if (keySet && keySet.size > 0) {
+              const freshOnly = [];
+              for (const row of rawRows) {
+                const rk = (row.id !== undefined && row.id !== null && row.id !== "")
+                  ? `raw:${row.id}`
+                  : `key:${stardustRecordKey(row)}`;
+                if (keySet.has(rk)) {
+                  hitCached = true;
+                  break;
+                }
+                freshOnly.push(row);
+              }
+              outRows = freshOnly;
+            }
+          }
+
+          const hasMoreSide = Boolean(data && data.exist_more && data.cursor && rawRows.length > 0 && !hitCached);
+          return {
+            rows: outRows,
+            cursor: data && data.cursor ? String(data.cursor) : "",
+            hasMore: hasMoreSide,
+          };
+        };
+
         let side = "recv";
         let beforeId = "";
         if (typeof cursor === "string" && cursor.includes(":")) {
-          const parts = cursor.split(":");
-          side = parts[0] === "sent" ? "sent" : "recv";
-          beforeId = parts[1] || "";
+          const idx = cursor.indexOf(":");
+          side = cursor.slice(0, idx) === "sent" ? "sent" : "recv";
+          beforeId = cursor.slice(idx + 1);
         }
-
-        const paramKey = side === "sent" ? "peer_id" : "member_id";
-        let url = `/api/stardust/list?count=1000&${paramKey}=${encodeURIComponent(String(uid))}`;
-        if (beforeId) url += `&before_id=${encodeURIComponent(beforeId)}`;
-
-        const resp = await fetch(url, { credentials: "include", signal });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const data = await resp.json().catch(() => null);
-        const rows = (data && data.success !== false && Array.isArray(data.records))
-          ? data.records.map((r) => ({ ...r, _querySide: side }))
-          : [];
 
         if (side === "recv") {
-          if (data && data.exist_more && data.cursor && rows.length > 0) {
-            return { rows, nextCursor: `recv:${data.cursor}`, hasMore: true };
+          const recvRes = await fetchSidePage("recv", beforeId);
+          if (recvRes.hasMore) {
+            return { rows: recvRes.rows, nextCursor: `recv:${recvRes.cursor}`, hasMore: true };
           }
-          // 第一阶段（收到/账户主流水）结束后无缝切换第二阶段（peer_id 送出点赞）
-          return { rows, nextCursor: "sent:", hasMore: true };
+          if (recvRes.rows.length === 0) {
+            // 避免 createFeedEngine 在 recv 返回空数组时提前终止而跳过 peer_id 查询
+            const sentRes = await fetchSidePage("sent", "");
+            return {
+              rows: sentRes.rows,
+              nextCursor: sentRes.hasMore ? `sent:${sentRes.cursor}` : null,
+              hasMore: sentRes.hasMore,
+            };
+          }
+          return { rows: recvRes.rows, nextCursor: "sent:", hasMore: true };
         }
 
-        if (data && data.exist_more && data.cursor && rows.length > 0) {
-          return { rows, nextCursor: `sent:${data.cursor}`, hasMore: true };
-        }
-        return { rows, nextCursor: null, hasMore: false };
+        const sentRes = await fetchSidePage("sent", beforeId);
+        return {
+          rows: sentRes.rows,
+          nextCursor: sentRes.hasMore ? `sent:${sentRes.cursor}` : null,
+          hasMore: sentRes.hasMore,
+        };
       },
-      onUpdate() {
+      onUpdate(snap) {
+        const ctx = stardustUi.runCtx;
+        if (ctx && !snap.running && !snap.error) {
+          if (snap.lastDoneAt > 0) {
+            const freshRecords = normalizeStardustRecords(snap.items || [], ctx.uid);
+            const merged = ctx.mode === "incremental"
+              ? mergeStardustRecords(freshRecords, ctx.baseRecords)
+              : freshRecords;
+            saveStardustCache(ctx.uid, merged, true);
+            stardustUi.runCtx = null;
+          } else if (snap.items && snap.items.length > 0) {
+            // 用户手动停止时也保留已拉取部分至缓存，避免进度丢失
+            const freshRecords = normalizeStardustRecords(snap.items, ctx.uid);
+            const merged = ctx.mode === "incremental"
+              ? mergeStardustRecords(freshRecords, ctx.baseRecords)
+              : freshRecords;
+            const prevEntry = _stardustUidCache.get(ctx.uid);
+            saveStardustCache(ctx.uid, merged, Boolean(prevEntry && prevEntry.fullFetched));
+          }
+        }
         if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
           renderUserHubIfOpen();
         }
       },
     });
 
-    async function resolveVisibleStardustUids(uids) {
-      const seq = ++stardustUi.resolveSeq;
-      const missing = Array.from(new Set(uids.filter((id) => (
-        id && !getResolvedStardustUserName(id) && !stardustUi.failedUids.has(String(id))
-      ))));
-      if (missing.length === 0) return;
+    function startStardustSync(uid, mode) {
+      const suid = String(uid || "");
+      if (!suid) return;
+      const cached = _stardustUidCache.get(suid);
+      const effectiveMode = (mode === "incremental" && cached && cached.records && cached.records.length > 0)
+        ? "incremental"
+        : "full";
 
-      for (const uid of missing) {
-        if (seq !== stardustUi.resolveSeq) return;
-        if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") return;
-        const bd = document.getElementById("nsc-hub-backdrop");
-        if (!bd || !bd.classList.contains("is-open")) return;
-
-        await fetchUserProfile(String(uid), "");
-        if (seq !== stardustUi.resolveSeq) return;
-        if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") return;
-
-        const name = getResolvedStardustUserName(uid);
-        if (!name) {
-          stardustUi.failedUids.add(String(uid));
-        } else {
-          document.querySelectorAll(`[data-nsc-sd-uid="${CSS.escape(String(uid))}"]`).forEach((el) => {
-            el.textContent = `@${name}`;
-          });
+      const cachedRecvKeys = new Set();
+      const cachedSentKeys = new Set();
+      if (effectiveMode === "incremental" && cached) {
+        for (const r of cached.records) {
+          const k = r.rawId ? `raw:${r.rawId}` : `key:${r.id}`;
+          if (r.side === "sent" || r.category === "upvote_out" || r.category === "transfer_out") {
+            cachedSentKeys.add(k);
+          }
+          if (r.side === "recv" || r.category === "upvote_in" || r.category === "transfer_in") {
+            cachedRecvKeys.add(k);
+          }
         }
-        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      stardustUi.runCtx = {
+        uid: suid,
+        mode: effectiveMode,
+        baseRecords: (effectiveMode === "incremental" && cached) ? cached.records : [],
+        cachedRecvKeys,
+        cachedSentKeys,
+      };
+      stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+      stardustEngine.runBatch({ maxPages: 300, delayMs: 300 });
+    }
+
+    async function processStardustUidResolveQueue() {
+      if (stardustUi.resolvingWorker) return;
+      stardustUi.resolvingWorker = true;
+      try {
+        while (stardustUi.resolveQueue.length > 0) {
+          if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") break;
+          const bd = document.getElementById("nsc-hub-backdrop");
+          if (!bd || !bd.classList.contains("is-open")) break;
+
+          const uid = stardustUi.resolveQueue.shift();
+          stardustUi.pendingResolveSet.delete(uid);
+          if (!uid || getResolvedStardustUserName(uid) || stardustUi.failedUids.has(uid)) continue;
+
+          await fetchUserProfile(uid, "");
+          if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") break;
+
+          const name = getResolvedStardustUserName(uid);
+          if (!name) {
+            stardustUi.failedUids.add(uid);
+          } else {
+            document.querySelectorAll(`[data-nsc-sd-uid="${CSS.escape(uid)}"]`).forEach((el) => {
+              el.textContent = `@${name}`;
+            });
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      } finally {
+        stardustUi.resolvingWorker = false;
+      }
+    }
+
+    function resolveVisibleStardustUids(uids) {
+      for (const rawId of uids || []) {
+        const uid = String(rawId || "");
+        if (!uid || getResolvedStardustUserName(uid) || stardustUi.failedUids.has(uid) || stardustUi.pendingResolveSet.has(uid)) {
+          continue;
+        }
+        stardustUi.pendingResolveSet.add(uid);
+        stardustUi.resolveQueue.push(uid);
+      }
+      if (stardustUi.resolveQueue.length > 0) {
+        processStardustUidResolveQueue();
       }
     }
 
@@ -709,7 +1099,7 @@
       return md;
     }
 
-    async function exportStardustSummaryMarkdown(records, btnEl) {
+    async function exportStardustSummaryMarkdown(records, btnEl, activeUid) {
       if (!records || records.length === 0) return;
       const origText = btnEl ? btnEl.textContent : "📋 复制统计排行";
 
@@ -738,7 +1128,7 @@
         if (btnEl) btnEl.disabled = false;
       }
 
-      const summary = computeStardustSummary(records);
+      const summary = computeStardustSummary(records, activeUid);
       let fullMd = ":::: tabs\n";
 
       fullMd += "::: tab-item 📊 统计总览\n";
@@ -753,7 +1143,7 @@
       fullMd += ":::\n";
 
       fullMd += `::: tab-item 💖 获赞排行 Top 20\n`;
-      fullMd += `共 ${rankUpIn.length} 位社区好友为你点赞（合计 +${summary.upvoteInStardust} 星辰）\n\n`;
+      fullMd += `共 ${rankUpIn.length} 位社区好友点赞（合计 +${summary.upvoteInStardust} 星辰）\n\n`;
       fullMd += buildMarkdownTopRankTable(rankUpIn, "upvote_in", 20);
       fullMd += ":::\n";
 
@@ -763,12 +1153,12 @@
       fullMd += ":::\n";
 
       fullMd += `::: tab-item 💰 收到转账 Top 20\n`;
-      fullMd += `共 ${rankTrIn.length} 位用户向你转账（合计 +${summary.transferInStardust} 星辰）\n\n`;
+      fullMd += `共 ${rankTrIn.length} 位用户转入星辰（合计 +${summary.transferInStardust} 星辰）\n\n`;
       fullMd += buildMarkdownTopRankTable(rankTrIn, "transfer_in", 20);
       fullMd += ":::\n";
 
       fullMd += `::: tab-item 💸 送出转账 Top 20\n`;
-      fullMd += `共向 ${rankTrOut.length} 位用户转账（合计 -${summary.transferOutStardust} 星辰）\n\n`;
+      fullMd += `共向 ${rankTrOut.length} 位用户转出星辰（合计 -${summary.transferOutStardust} 星辰）\n\n`;
       fullMd += buildMarkdownTopRankTable(rankTrOut, "transfer_out", 20);
       fullMd += ":::\n";
 
@@ -789,6 +1179,297 @@
       });
     }
 
+    function ensureStardustDrawer() {
+      const modal = document.querySelector("#nsc-hub-backdrop .nsc-hub-modal");
+      if (!modal) return null;
+      let drawer = modal.querySelector("#nsc-sd-drawer");
+      if (!drawer) {
+        drawer = document.createElement("aside");
+        drawer.id = "nsc-sd-drawer";
+        drawer.setAttribute("aria-label", "星辰流水预览");
+        drawer.innerHTML = `
+          <div class="nsc-sd-drawer-head">
+            <div style="min-width:0;flex:1;">
+              <div id="nsc-sd-drawer-title" style="font-size:13.5px;font-weight:700;color:var(--nsc-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+              <div id="nsc-sd-drawer-sub" style="font-size:11px;color:var(--nsc-muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+            </div>
+            <div id="nsc-sd-drawer-actions" style="display:flex;align-items:center;gap:6px;flex:0 0 auto;"></div>
+          </div>
+          <div class="nsc-sd-drawer-body" id="nsc-sd-drawer-body"></div>
+        `;
+        modal.appendChild(drawer);
+
+        if (!modal.dataset.nscSdDrawerTabWatch) {
+          modal.dataset.nscSdDrawerTabWatch = "1";
+          const tabsEl = modal.querySelector("#nsc-hub-tabs");
+          if (tabsEl) {
+            tabsEl.addEventListener("click", () => {
+              if (state.hubTab !== "stardust") closeStardustDrawer();
+            });
+          }
+          const closeBtn = modal.querySelector("#nsc-hub-close");
+          if (closeBtn) {
+            closeBtn.addEventListener("click", () => closeStardustDrawer());
+          }
+        }
+      }
+      return drawer;
+    }
+
+    function closeStardustDrawer() {
+      const drawer = document.querySelector("#nsc-hub-backdrop .nsc-hub-modal #nsc-sd-drawer");
+      if (drawer) drawer.classList.remove("is-open");
+    }
+
+    function formatCategoryMeta(category) {
+      if (category === "upvote_in") return { badge: `<span class="nsc-ana-badge in">💖 收到点赞</span>` };
+      if (category === "upvote_out") return { badge: `<span class="nsc-ana-badge star">👍 送出点赞</span>` };
+      if (category === "transfer_in") return { badge: `<span class="nsc-ana-badge star">💰 收到转账</span>` };
+      return { badge: `<span class="nsc-ana-badge out">💸 送出转账</span>` };
+    }
+
+    function formatAmountHtml(item) {
+      if (item.category === "upvote_out") {
+        return `<span style="color:var(--nsc-muted);font-weight:600;">👍 赞</span>`;
+      }
+      if (item.amount > 0) {
+        return `<span style="color:#16a34a;font-weight:700;">+${item.amount}</span>`;
+      }
+      if (item.amount < 0) {
+        return `<span style="color:#ff3b30;font-weight:700;">${item.amount}</span>`;
+      }
+      return `<span>0</span>`;
+    }
+
+    async function openStardustPreviewDrawer({ item = null, peerUid = "", activeUid = "", records = [] }) {
+      const drawer = ensureStardustDrawer();
+      if (!drawer) return;
+
+      const seq = ++stardustUi.drawerSeq;
+      const postId = item && item.postId ? String(item.postId) : "";
+      const pUid = String(peerUid || (item && item.targetUid) || "");
+      const qUid = String(activeUid || getActiveStardustUid() || "");
+
+      const titleEl = drawer.querySelector("#nsc-sd-drawer-title");
+      const subEl = drawer.querySelector("#nsc-sd-drawer-sub");
+      const actionsEl = drawer.querySelector("#nsc-sd-drawer-actions");
+      const bodyEl = drawer.querySelector("#nsc-sd-drawer-body");
+
+      const peerHandle = pUid ? getDisplayUserHandle(pUid) : "";
+      if (postId) {
+        titleEl.textContent = `帖子 #${postId} · 流水预览`;
+        subEl.textContent = pUid ? `互动对象：${peerHandle} (UID: ${pUid})` : (item && item.time ? item.time : "");
+      } else {
+        titleEl.textContent = pUid ? `${peerHandle} · 星辰往来明细` : "星辰流水预览";
+        subEl.textContent = pUid ? `查询 UID: ${qUid || "-"} ↔ 对方 UID: ${pUid}` : "";
+      }
+
+      actionsEl.innerHTML = "";
+      if (qUid && pUid) {
+        const ledgerHref = `/stardust/list?member_id=${encodeURIComponent(qUid)}&peer_id=${encodeURIComponent(pUid)}${item && item.refId ? `&ref_id=${encodeURIComponent(item.refId)}` : ""}`;
+        const extLink = document.createElement("a");
+        extLink.className = "nsc-mini-btn";
+        extLink.href = ledgerHref;
+        extLink.target = "_blank";
+        extLink.rel = "noopener noreferrer";
+        extLink.style.textDecoration = "none";
+        extLink.textContent = "原版流水 ↗";
+        actionsEl.appendChild(extLink);
+      }
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "nsc-mini-btn";
+      closeBtn.style.padding = "3px 8px";
+      closeBtn.textContent = "✕";
+      closeBtn.addEventListener("click", () => closeStardustDrawer());
+      actionsEl.appendChild(closeBtn);
+
+      bodyEl.innerHTML = "";
+      drawer.classList.add("is-open");
+
+      // 1. 帖子/楼层摘录卡片（若存在 postId）
+      if (postId) {
+        const postCard = document.createElement("div");
+        postCard.className = "nsc-ana-card";
+        postCard.style.marginBottom = "12px";
+        const nativePostHref = `https://www.nodeseek.com/post-${encodeURIComponent(postId)}-1`;
+        postCard.innerHTML = `
+          <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
+            <span id="nsc-sd-drawer-post-title">📄 帖子 #${escHtml(postId)}</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-drawer-open-chat" style="padding:3px 9px;font-size:11px;">在群聊中打开</button>
+              <a class="nsc-mini-btn" href="${nativePostHref}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">原版链接 ↗</a>
+            </div>
+          </div>
+          <div id="nsc-sd-drawer-post-content" style="font-size:12px;color:var(--nsc-muted);line-height:1.55;">正在加载帖子与楼层摘要...</div>
+        `;
+        let loadedTitle = `帖子 #${postId}`;
+        postCard.querySelector("#nsc-sd-drawer-open-chat").addEventListener("click", () => {
+          closeStardustDrawer();
+          const bd = document.getElementById("nsc-hub-backdrop");
+          if (bd) bd.classList.remove("is-open");
+          if (typeof openPostInChat === "function") {
+            openPostInChat({
+              postId,
+              url: `/post-${postId}-1`,
+              title: loadedTitle,
+              targetFloor: item && item.commentId ? String(item.commentId) : "",
+            });
+          }
+        });
+        bodyEl.appendChild(postCard);
+
+        const contentSlot = postCard.querySelector("#nsc-sd-drawer-post-content");
+        const postTitleSlot = postCard.querySelector("#nsc-sd-drawer-post-title");
+        if (typeof fetchPostPageDoc === "function" && typeof extractCommentObject === "function") {
+          fetchPostPageDoc(`/post-${encodeURIComponent(postId)}-1`)
+            .then((doc) => {
+              if (seq !== stardustUi.drawerSeq || !drawer.classList.contains("is-open")) return;
+              const tEl = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
+              if (tEl && tEl.textContent.trim()) {
+                loadedTitle = tEl.textContent.trim();
+                postTitleSlot.textContent = loadedTitle;
+              }
+              const tempMetaMap = typeof extractPostMetaFromTempScript === "function"
+                ? extractPostMetaFromTempScript(doc)
+                : null;
+              const opNode = doc.querySelector(".nsk-post .content-item");
+              const opObj = opNode ? extractCommentObject(opNode, true, 1, tempMetaMap) : null;
+
+              let commentObj = null;
+              const targetCid = item && item.commentId ? String(item.commentId) : "";
+              if (targetCid) {
+                for (const cEl of doc.querySelectorAll("ul.comments li.content-item")) {
+                  if (String(cEl.getAttribute("data-comment-id") || "").trim() === targetCid) {
+                    commentObj = extractCommentObject(cEl, false, 1, tempMetaMap);
+                    break;
+                  }
+                }
+              }
+
+              const renderObjExcerpt = (label, obj) => {
+                if (!obj) return "";
+                const tmp = document.createElement("div");
+                tmp.innerHTML = obj.bodyHtml || "";
+                const plain = (tmp.textContent || "").replace(/\s+/g, " ").trim();
+                const snippet = plain.length > 360 ? `${plain.slice(0, 360)}...` : (plain || "（无纯文本正文，可点击「在群聊中打开」查看完整内容）");
+                return `
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--nsc-hover);border:1px solid var(--nsc-border);margin-top:6px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:11px;color:var(--nsc-muted);">
+                      <strong style="color:var(--nsc-text);">${escHtml(label)} · ${escHtml(obj.author || "匿名")}</strong>
+                      <span>${escHtml(obj.timeText || "")}</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--nsc-text);line-height:1.55;word-break:break-word;">${escHtml(snippet)}</div>
+                  </div>
+                `;
+              };
+
+              let html = "";
+              if (commentObj) {
+                html += renderObjExcerpt(`命中评论 #${commentObj.floorId || targetCid}`, commentObj);
+              } else if (targetCid) {
+                html += `<div style="font-size:11px;color:var(--nsc-muted);margin-bottom:4px;">关联评论 ID #${escHtml(targetCid)}（未在第 1 页找到，可点击「在群聊中打开」定位）</div>`;
+              }
+              if (opObj) {
+                html += renderObjExcerpt("主帖摘要", opObj);
+              }
+              contentSlot.innerHTML = html || `<div style="font-size:12px;color:var(--nsc-muted);">未能提取正文摘要，请点击上方按钮打开查看。</div>`;
+            })
+            .catch((err) => {
+              if (seq !== stardustUi.drawerSeq) return;
+              contentSlot.innerHTML = `<div style="font-size:12px;color:#ff3b30;">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
+            });
+        } else {
+          contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接 ↗」查看。";
+        }
+      }
+
+      // 2. 双方星辰往来明细列表
+      if (pUid) {
+        const bilateral = (records || [])
+          .filter((r) => String(r.targetUid || "") === pUid)
+          .sort((a, b) => (b.rawCreatedAt - a.rawCreatedAt) || (Number(b.rawId || 0) - Number(a.rawId || 0)));
+
+        let upIn = 0;
+        let upInAmt = 0;
+        let upOut = 0;
+        let trIn = 0;
+        let trInAmt = 0;
+        let trOut = 0;
+        let trOutAmt = 0;
+        for (const r of bilateral) {
+          if (r.category === "upvote_in") { upIn++; upInAmt += Math.abs(r.amount); }
+          else if (r.category === "upvote_out") { upOut++; }
+          else if (r.category === "transfer_in") { trIn++; trInAmt += Math.abs(r.amount); }
+          else if (r.category === "transfer_out") { trOut++; trOutAmt += Math.abs(r.amount); }
+        }
+
+        const biCard = document.createElement("div");
+        biCard.className = "nsc-ana-card";
+        biCard.innerHTML = `
+          <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
+            <span>🤝 双向星辰往来记录（共 ${bilateral.length} 条）</span>
+            <button type="button" class="nsc-mini-btn" id="nsc-sd-drawer-profile">查看名片</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;">
+            ${upIn > 0 ? `<span class="nsc-ana-badge in">收到赞 ${upIn}次 (+${upInAmt})</span>` : ""}
+            ${upOut > 0 ? `<span class="nsc-ana-badge star">送出赞 ${upOut}次</span>` : ""}
+            ${trIn > 0 ? `<span class="nsc-ana-badge star">收到转账 ${trIn}笔 (+${trInAmt})</span>` : ""}
+            ${trOut > 0 ? `<span class="nsc-ana-badge out">送出转账 ${trOut}笔 (-${trOutAmt})</span>` : ""}
+          </div>
+          <div id="nsc-sd-drawer-bi-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+        `;
+        biCard.querySelector("#nsc-sd-drawer-profile").addEventListener("click", () => {
+          if (typeof openUserProfileModal === "function") {
+            openUserProfileModal({ uid: pUid, name: getResolvedStardustUserName(pUid) || `用户 #${pUid}` });
+          }
+        });
+
+        const biListEl = biCard.querySelector("#nsc-sd-drawer-bi-list");
+        if (bilateral.length === 0) {
+          biListEl.innerHTML = `<div style="font-size:12px;color:var(--nsc-muted);padding:8px 0;">暂无与该用户的缓存往来记录</div>`;
+        } else {
+          bilateral.forEach((r) => {
+            const isCurrent = Boolean(item && r.id === item.id);
+            const rowEl = document.createElement("div");
+            rowEl.className = "nsc-hub-row";
+            rowEl.style.marginBottom = "0";
+            rowEl.style.padding = "8px 10px";
+            rowEl.style.cursor = "default";
+            if (isCurrent) {
+              rowEl.style.borderColor = "var(--nsc-accent)";
+              rowEl.style.background = "var(--nsc-accent-soft)";
+            }
+            const meta = formatCategoryMeta(r.category);
+            rowEl.innerHTML = `
+              <div class="nsc-hub-row-main">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${meta.badge}
+                    <span style="font-family:ui-monospace,monospace;font-size:11px;color:var(--nsc-muted);">${escHtml(r.time)}</span>
+                  </div>
+                  <div>${formatAmountHtml(r)}</div>
+                </div>
+                <div class="nsc-hub-row-sub" style="margin-top:4px;flex-wrap:wrap;">
+                  ${r.refId ? `<span>Ref #${escHtml(r.refId)}</span>` : ""}
+                  ${r.postId ? `<button type="button" class="nsc-mini-btn" data-sd-bi-post="${escHtml(r.postId)}" style="padding:0 5px;font-size:10.5px;">帖子 #${escHtml(r.postId)}</button>` : ""}
+                  ${r.memo ? `<span style="color:var(--nsc-text);">📝 ${escHtml(r.memo)}</span>` : ""}
+                </div>
+              </div>
+            `;
+            const postBtn = rowEl.querySelector("[data-sd-bi-post]");
+            if (postBtn) {
+              postBtn.addEventListener("click", () => {
+                openStardustPreviewDrawer({ item: r, peerUid: pUid, activeUid: qUid, records });
+              });
+            }
+            biListEl.appendChild(rowEl);
+          });
+        }
+        bodyEl.appendChild(biCard);
+      }
+    }
+
     function sortStardustList(list) {
       const dir = stardustUi.sortDir === "asc" ? 1 : -1;
       const key = stardustUi.sortKey || "time";
@@ -806,7 +1487,26 @@
       });
     }
 
-    function renderStardustTableSection(hostEl, records) {
+    function getEmptyFilterText(filterId, hasAnyRecords, activeUid) {
+      const labelMap = {
+        all: "星辰流水",
+        upvote_in: "收到点赞",
+        upvote_out: "送出点赞",
+        transfer_out: "送出转账",
+        transfer_in: "收到转账",
+      };
+      const lbl = labelMap[filterId] || "星辰流水";
+      if (!hasAnyRecords) {
+        return filterId === "all"
+          ? `尚未拉取${activeUid ? ` UID:${activeUid} 的` : ""}星辰账本数据，点击「开始全量拉取」即可分析双向点赞与转账排行。`
+          : `当前暂无「${lbl}」记录（尚未拉取数据或尚无此类流水）。`;
+      }
+      return filterId === "all"
+        ? "未找到符合搜索条件的星辰流水记录"
+        : `未找到符合条件的「${lbl}」记录`;
+    }
+
+    function renderStardustTableSection(hostEl, records, activeUid) {
       stardustUi.lastTableHost = hostEl;
       stardustUi.lastRecords = records;
       const kw = stardustUi.search.trim().toLowerCase();
@@ -832,13 +1532,13 @@
       hostEl.innerHTML = "";
 
       if (filtered.length === 0) {
-        hostEl.innerHTML = `<div class="nsc-empty-state">未找到符合条件的星辰流水记录</div>`;
+        hostEl.innerHTML = `<div class="nsc-empty-state">${escHtml(getEmptyFilterText(stardustUi.filter, records.length > 0, activeUid))}</div>`;
         return;
       }
 
       const sliceCount = Math.min(filtered.length, stardustUi.visibleCount);
       const visibleRecords = filtered.slice(0, sliceCount);
-      const selfUid = stardustUi.myUid || state.currentUserId || "";
+      const qUid = String(activeUid || getActiveStardustUid() || "");
 
       const wrap = document.createElement("div");
       wrap.className = "nsc-ana-table-wrap";
@@ -850,24 +1550,11 @@
       const sortCls = (key) => "nsc-ana-sort-th" + (stardustUi.sortKey === key ? " is-sorted" : "");
 
       const visibleUids = [];
-      const rowsHtml = visibleRecords.map((item) => {
-        let amountHtml = `<span>0</span>`;
-        if (item.category === "upvote_out") {
-          amountHtml = `<span style="color:var(--nsc-muted);font-weight:600;">👍 赞</span>`;
-        } else if (item.amount > 0) {
-          amountHtml = `<span style="color:#16a34a;font-weight:700;">+${item.amount}</span>`;
-        } else if (item.amount < 0) {
-          amountHtml = `<span style="color:#ff3b30;font-weight:700;">${item.amount}</span>`;
-        }
-
-        let badgeHtml = `<span class="nsc-ana-badge out">💸 送出转账</span>`;
-        if (item.category === "upvote_in") {
-          badgeHtml = `<span class="nsc-ana-badge in">💖 收到点赞</span>`;
-        } else if (item.category === "upvote_out") {
-          badgeHtml = `<span class="nsc-ana-badge star">👍 送出点赞</span>`;
-        } else if (item.category === "transfer_in") {
-          badgeHtml = `<span class="nsc-ana-badge star">💰 收到转账</span>`;
-        }
+      const itemByRowIdx = new Map();
+      const rowsHtml = visibleRecords.map((item, idx) => {
+        itemByRowIdx.set(String(idx), item);
+        const amountHtml = formatAmountHtml(item);
+        const badgeHtml = formatCategoryMeta(item.category).badge;
 
         let uidCellHtml = "-";
         const detailParts = [];
@@ -882,10 +1569,9 @@
           detailParts.push(`<span class="nsc-badge-read">余额: ${escHtml(String(item.balance))}</span>`);
         }
         if (item.postId) {
-          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-post="${escHtml(item.postId)}" style="padding:0 6px;font-size:10.5px;">帖子 #${escHtml(item.postId)}</button>`);
-        } else if (selfUid && item.targetUid && (item.category === "transfer_in" || item.category === "transfer_out")) {
-          const ledgerUrl = `/stardust/list?member_id=${encodeURIComponent(String(selfUid))}&peer_id=${encodeURIComponent(item.targetUid)}${item.refId ? `&ref_id=${encodeURIComponent(item.refId)}` : ""}`;
-          detailParts.push(`<a class="nsc-mini-btn" href="${ledgerUrl}" target="_blank" rel="noopener noreferrer" style="padding:0 6px;font-size:10.5px;text-decoration:none;">流水 ↗</a>`);
+          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">帖子 #${escHtml(item.postId)} ▸</button>`);
+        } else if (item.targetUid) {
+          detailParts.push(`<button type="button" class="nsc-mini-btn" data-sd-preview-idx="${idx}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button>`);
         }
         if (item.memo) {
           detailParts.push(`<span style="color:var(--nsc-text);">📝 ${escHtml(item.memo)}</span>`);
@@ -929,7 +1615,7 @@
             stardustUi.sortDir = (k === "uid" || k === "detail" || k === "category") ? "asc" : "desc";
           }
           stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-          renderStardustTableSection(hostEl, records);
+          renderStardustTableSection(hostEl, records, qUid);
         });
       });
 
@@ -945,15 +1631,17 @@
         });
       });
 
-      wrap.querySelectorAll("[data-sd-post]").forEach((btn) => {
+      wrap.querySelectorAll("[data-sd-preview-idx]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const pid = btn.getAttribute("data-sd-post");
-          if (!pid) return;
-          const bd = document.getElementById("nsc-hub-backdrop");
-          if (bd) bd.classList.remove("is-open");
-          if (typeof openPostInChat === "function") {
-            openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: `帖子 #${pid}` });
-          }
+          const idx = btn.getAttribute("data-sd-preview-idx");
+          const item = itemByRowIdx.get(String(idx));
+          if (!item) return;
+          openStardustPreviewDrawer({
+            item,
+            peerUid: item.targetUid,
+            activeUid: qUid,
+            records,
+          });
         });
       });
 
@@ -972,33 +1660,111 @@
     }
 
     function renderStardustAnalytics(body, subbar) {
+      let activeUid = getActiveStardustUid();
+      if (!activeUid && !stardustUi.resolvingSelfUid) {
+        stardustUi.resolvingSelfUid = true;
+        ensureStardustUid()
+          .then((uid) => {
+            stardustUi.myUid = uid;
+            if (!stardustUi.targetUid) stardustUi.targetUid = String(uid);
+            loadStardustCacheFromIdb(stardustUi.targetUid);
+            if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+              renderUserHubIfOpen();
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            stardustUi.resolvingSelfUid = false;
+          });
+      }
+      if (activeUid) {
+        loadStardustCacheFromIdb(activeUid);
+      }
+
       const snap = stardustEngine.getState();
-      const rawItems = snap.items || [];
-      const selfUid = stardustUi.myUid || state.currentUserId || 0;
-      const records = normalizeStardustRecords(rawItems, selfUid);
+      const isRunningForTarget = Boolean(snap.running && stardustUi.runCtx && stardustUi.runCtx.uid === activeUid);
+      const cached = activeUid ? _stardustUidCache.get(activeUid) : null;
+
+      let records = [];
+      if (isRunningForTarget) {
+        const freshRecords = normalizeStardustRecords(snap.items || [], activeUid);
+        records = stardustUi.runCtx.mode === "incremental"
+          ? mergeStardustRecords(freshRecords, stardustUi.runCtx.baseRecords)
+          : freshRecords;
+      } else if (cached && Array.isArray(cached.records)) {
+        records = cached.records;
+      }
 
       const banner = document.createElement("div");
       banner.className = "nsc-ana-banner";
+
+      // 任意用户查询栏
+      const queryRow = document.createElement("div");
+      queryRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;padding-bottom:8px;border-bottom:1px dashed var(--nsc-border);";
+
+      const targetQueryWrap = document.createElement("div");
+      targetQueryWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex:1;min-width:240px;flex-wrap:wrap;";
+      targetQueryWrap.innerHTML = `
+        <input type="text" id="nsc-sd-target-input" class="nsc-search-input" placeholder="UID 或用户名（留空查自己）" style="flex:1;min-width:190px;max-width:280px;height:28px;" />
+        <button type="button" class="nsc-checkin-btn primary" id="nsc-sd-target-btn" ${stardustUi.resolvingTarget ? "disabled" : ""}>${stardustUi.resolvingTarget ? "查询中..." : "查询"}</button>
+      `;
+      const targetInp = targetQueryWrap.querySelector("#nsc-sd-target-input");
+      targetInp.value = stardustUi.targetInput || "";
+      const triggerTargetQuery = () => {
+        resolveTargetStardustUser(targetInp.value);
+      };
+      targetInp.addEventListener("input", () => {
+        stardustUi.targetInput = targetInp.value;
+      });
+      targetInp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          triggerTargetQuery();
+        }
+      });
+      targetQueryWrap.querySelector("#nsc-sd-target-btn").addEventListener("click", triggerTargetQuery);
+
+      const targetBadge = document.createElement("div");
+      targetBadge.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px;color:var(--nsc-muted);";
+      if (activeUid) {
+        const activeHandle = getDisplayUserHandle(activeUid);
+        const selfFlag = (String(activeUid) === String(stardustUi.myUid || state.currentUserId || "")) ? "（自己）" : "";
+        targetBadge.innerHTML = `
+          <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(activeUid)}.png" alt="" loading="lazy" />
+          <span style="font-weight:600;color:var(--nsc-text);" data-nsc-sd-uid="${escHtml(activeUid)}">${escHtml(activeHandle)}</span>
+          <span>UID:${escHtml(activeUid)}${selfFlag}</span>
+        `;
+      } else {
+        targetBadge.textContent = "正在识别当前用户...";
+      }
+
+      queryRow.appendChild(targetQueryWrap);
+      queryRow.appendChild(targetBadge);
+      banner.appendChild(queryRow);
 
       const topRow = document.createElement("div");
       topRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;";
 
       const statusBox = document.createElement("div");
       statusBox.style.cssText = "min-width:200px;flex:1;";
-      const statusText = snap.running
-        ? `正在全量拉取第 ${snap.page + 1} 批（已去重 ${records.length} 条记录）...`
+      const cacheTimeText = (cached && cached.lastSyncTs)
+        ? ` · 缓存于 ${formatExactTime(cached.lastSyncTs)}`
+        : "";
+      const statusText = isRunningForTarget
+        ? `正在${stardustUi.runCtx.mode === "incremental" ? "增量更新" : "全量拉取"}第 ${snap.page + 1} 批（已汇总 ${records.length} 条记录）...`
         : records.length > 0
-          ? `已就绪 · 共分析 ${records.length} 条交互与转账记录`
+          ? `已就绪 · 共分析 ${records.length} 条交互与转账记录${cacheTimeText}`
           : "点击「开始全量拉取」获取完整星辰收支与双向点赞统计";
       statusBox.innerHTML = `
         <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusText)}</div>
+        ${stardustUi.targetError ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(stardustUi.targetError)}</div>` : ""}
         ${snap.error ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(snap.error)}</div>` : ""}
       `;
 
       const btnGroup = document.createElement("div");
       btnGroup.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
 
-      if (snap.running) {
+      if (isRunningForTarget) {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "nsc-checkin-btn";
@@ -1006,14 +1772,31 @@
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
         btnGroup.appendChild(stopBtn);
+      } else if (records.length > 0) {
+        const incBtn = document.createElement("button");
+        incBtn.type = "button";
+        incBtn.className = "nsc-checkin-btn primary";
+        incBtn.textContent = "⚡ 增量更新";
+        incBtn.disabled = !activeUid || snap.running;
+        incBtn.addEventListener("click", () => startStardustSync(activeUid, "incremental"));
+        btnGroup.appendChild(incBtn);
+
+        const fullBtn = document.createElement("button");
+        fullBtn.type = "button";
+        fullBtn.className = "nsc-checkin-btn";
+        fullBtn.textContent = "🔄 重新全量";
+        fullBtn.disabled = !activeUid || snap.running;
+        fullBtn.addEventListener("click", () => startStardustSync(activeUid, "full"));
+        btnGroup.appendChild(fullBtn);
       } else {
         const fetchBtn = document.createElement("button");
         fetchBtn.type = "button";
         fetchBtn.className = "nsc-checkin-btn primary";
-        fetchBtn.textContent = records.length > 0 ? "🔄 重新抓取" : "开始全量拉取";
-        fetchBtn.addEventListener("click", () => {
-          stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-          stardustEngine.runBatch({ maxPages: 300, delayMs: 300 });
+        fetchBtn.textContent = "开始全量拉取";
+        fetchBtn.disabled = !activeUid || snap.running;
+        fetchBtn.addEventListener("click", async () => {
+          const uid = activeUid || String(await ensureStardustUid());
+          startStardustSync(uid, "full");
         });
         btnGroup.appendChild(fetchBtn);
       }
@@ -1022,8 +1805,8 @@
       exportBtn.type = "button";
       exportBtn.className = "nsc-checkin-btn";
       exportBtn.textContent = "📋 复制统计排行";
-      exportBtn.disabled = records.length === 0 || snap.running;
-      exportBtn.addEventListener("click", () => exportStardustSummaryMarkdown(records, exportBtn));
+      exportBtn.disabled = records.length === 0 || isRunningForTarget;
+      exportBtn.addEventListener("click", () => exportStardustSummaryMarkdown(records, exportBtn, activeUid));
       btnGroup.appendChild(exportBtn);
 
       topRow.appendChild(statusBox);
@@ -1055,7 +1838,7 @@
           stardustUi.visibleCount = STARDUST_PAGE_SIZE;
           seg.querySelectorAll(".nsc-ns-switch-item").forEach((el) => el.classList.remove("is-active"));
           b.classList.add("is-active");
-          if (records.length > 0) renderStardustTableSection(tableHost, records);
+          renderStardustTableSection(tableHost, records, activeUid);
         });
         seg.appendChild(b);
       });
@@ -1075,14 +1858,14 @@
         syncSearchClear();
         stardustUi.search = searchInput.value;
         stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-        if (records.length > 0) renderStardustTableSection(tableHost, records);
+        renderStardustTableSection(tableHost, records, activeUid);
       });
       searchClearBtn.addEventListener("click", () => {
         searchInput.value = "";
         syncSearchClear();
         stardustUi.search = "";
         stardustUi.visibleCount = STARDUST_PAGE_SIZE;
-        if (records.length > 0) renderStardustTableSection(tableHost, records);
+        renderStardustTableSection(tableHost, records, activeUid);
         searchInput.focus();
       });
 
@@ -1092,16 +1875,14 @@
       body.appendChild(banner);
 
       if (records.length === 0) {
-        if (!snap.running) {
-          const empty = document.createElement("div");
-          empty.className = "nsc-empty-state";
-          empty.textContent = "尚未拉取星辰账本数据，点击「开始全量拉取」即可完整核算双向点赞与转账排行。";
-          body.appendChild(empty);
+        if (!isRunningForTarget) {
+          body.appendChild(tableHost);
+          renderStardustTableSection(tableHost, records, activeUid);
         }
         return;
       }
 
-      const summary = computeStardustSummary(records);
+      const summary = computeStardustSummary(records, activeUid);
       const kpi = document.createElement("div");
       kpi.className = "nsc-hub-kpi-grid";
       kpi.innerHTML = `
@@ -1136,7 +1917,7 @@
       `;
       body.appendChild(kpi);
 
-      // 星辰互动排行榜卡片（可点击直接定位该用户的星辰转账/互动记录）
+      // 星辰互动排行榜卡片
       const rankCard = document.createElement("div");
       rankCard.className = "nsc-ana-card";
       rankCard.style.marginBottom = "12px";
@@ -1193,9 +1974,6 @@
               ? `${u.count} 次`
               : `${activeRankDef.sign}${u.totalAmount} (${u.count}次)`;
             const badgeCls = activeRankDef.sign === "-" ? "neg" : "pos";
-            const ledgerHref = selfUid
-              ? `/stardust/list?member_id=${encodeURIComponent(String(selfUid))}&peer_id=${encodeURIComponent(u.uid)}`
-              : `/stardust/list?member_id=${encodeURIComponent(u.uid)}`;
 
             const row = document.createElement("div");
             row.className = "nsc-hub-row";
@@ -1204,13 +1982,22 @@
             row.title = "点击筛选并跳转到该用户的星辰往来明细";
             row.innerHTML = `
               <span style="width:26px;text-align:center;font-weight:700;font-size:12px;flex:0 0 26px;">${rankLabel}</span>
+              <img class="nsc-sd-rank-avatar" src="/avatar/${escHtml(u.uid)}.png" alt="" loading="lazy" decoding="async" />
               <div class="nsc-hub-row-main">
                 <div class="nsc-hub-row-title" data-nsc-sd-uid="${escHtml(u.uid)}">${escHtml(handle)}</div>
-                <div class="nsc-hub-row-sub"><span>UID: ${escHtml(u.uid)}</span><a href="${ledgerHref}" target="_blank" rel="noopener noreferrer" data-sd-ext style="color:var(--nsc-accent);text-decoration:none;">原版流水 ↗</a></div>
+                <div class="nsc-hub-row-sub"><span>UID: ${escHtml(u.uid)}</span><button type="button" class="nsc-mini-btn" data-sd-rank-preview="${escHtml(u.uid)}" style="padding:0 6px;font-size:10.5px;">流水预览 ▸</button></div>
               </div>
               <span class="nsc-hub-delta ${badgeCls}">${escHtml(valText)}</span>
             `;
-            row.querySelector("[data-sd-ext]").addEventListener("click", (e) => e.stopPropagation());
+            row.querySelector("[data-sd-rank-preview]").addEventListener("click", (e) => {
+              e.stopPropagation();
+              openStardustPreviewDrawer({
+                item: null,
+                peerUid: u.uid,
+                activeUid,
+                records,
+              });
+            });
             row.addEventListener("click", () => {
               stardustUi.search = String(u.uid);
               stardustUi.filter = activeRankDef.id;
@@ -1220,7 +2007,7 @@
               seg.querySelectorAll(".nsc-ns-switch-item").forEach((el, sIdx) => {
                 el.classList.toggle("is-active", filterDefs[sIdx] && filterDefs[sIdx].id === activeRankDef.id);
               });
-              renderStardustTableSection(tableHost, records);
+              renderStardustTableSection(tableHost, records, activeUid);
               tableHost.scrollIntoView({ behavior: "smooth", block: "start" });
             });
             rListEl.appendChild(row);
@@ -1231,7 +2018,7 @@
       body.appendChild(rankCard);
       body.appendChild(tableHost);
 
-      renderStardustTableSection(tableHost, records);
+      renderStardustTableSection(tableHost, records, activeUid);
     }
 
     registerHubSubView("stardust", {
@@ -1258,7 +2045,7 @@
           stardustUi.visibleCount += STARDUST_PAGE_SIZE;
           const hubBody = document.getElementById("nsc-hub-body");
           const prevTop = hubBody ? hubBody.scrollTop : 0;
-          renderStardustTableSection(host, recs);
+          renderStardustTableSection(host, recs, getActiveStardustUid());
           if (hubBody) hubBody.scrollTop = prevTop;
         }
       },

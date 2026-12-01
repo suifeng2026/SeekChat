@@ -545,6 +545,15 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           </div>
           <button type="button" class="nsc-mini-btn" id="nsc-ruling-clear-cache">清空记录缓存 (${cachedCount})</button>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--nsc-border);">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+            <button type="button" class="nsc-switch ${state.autoNativeOnDoubleCollapse ? "is-on" : ""}" id="nsc-auto-native-collapse-sw" aria-pressed="${state.autoNativeOnDoubleCollapse ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+            <div style="min-width:0;">
+              <div style="font-size:12px;font-weight:600;color:var(--nsc-text);">左栏双收缩联动原版阅读</div>
+              <div style="font-size:11px;color:var(--nsc-muted);margin-top:1px;">当左侧导航与列表栏均收缩且正在看帖时，自动切为原版帖子视图</div>
+            </div>
+          </div>
+        </div>
       `;
       interBox.querySelectorAll("[data-jmode]").forEach((b) => {
         b.addEventListener("click", () => {
@@ -561,6 +570,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       interBox.querySelector("#nsc-ruling-clear-cache").addEventListener("click", () => {
         state.rulingCache = {};
         saveJson(LS.RULING_CACHE, {});
+        renderBaseModalIfOpen();
+      });
+      interBox.querySelector("#nsc-auto-native-collapse-sw").addEventListener("click", () => {
+        state.autoNativeOnDoubleCollapse = !state.autoNativeOnDoubleCollapse;
+        localStorage.setItem(LS.AUTO_NATIVE_ON_COLLAPSE, state.autoNativeOnDoubleCollapse ? "1" : "0");
         renderBaseModalIfOpen();
       });
       body.appendChild(interBox);

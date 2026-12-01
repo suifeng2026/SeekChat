@@ -264,6 +264,8 @@
     }
   }
 
+  // triggerNativePostView 统一由 05-shell-composer.js 定义并挂载 window.nscTriggerNativePostView
+
   function extractCommentObject(el, isOpFloor = false, pageNum = 1, tempMetaMap = null) {
     const floorId = isOpFloor ? "0" : String(el.id || "").trim();
     const tempMeta = tempMetaMap ? tempMetaMap.get(floorId) : null;
@@ -1175,57 +1177,186 @@
     if (!html) return "";
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
+    const isBlockEl = (el) =>
+      Boolean(
+        el &&
+          el.nodeType === 1 &&
+          /^(p|div|blockquote|pre|ul|ol|li|h[1-6]|hr|table|thead|tbody|tfoot|tr|details|figure|section|article)$/.test(
+            el.tagName.toLowerCase()
+          )
+      );
     const walk = (node) => {
       if (!node) return "";
-      if (node.nodeType === 3) return node.nodeValue || "";
+      if (node.nodeType === 3) {
+        let val = (node.nodeValue || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\r\n?/g, "\n");
+        const parentTag = node.parentElement ? node.parentElement.tagName.toLowerCase() : "";
+        if (
+          /^(ul|ol|table|thead|tbody|tfoot|tr|blockquote)$/.test(parentTag) &&
+          !/[^\s]/.test(val)
+        ) {
+          return "";
+        }
+        const prev = node.previousSibling;
+        const next = node.nextSibling;
+        const prevIsBreak = (prev && prev.nodeType === 1 && prev.tagName.toLowerCase() === "br") || isBlockEl(prev);
+        const nextIsBreak = (next && next.nodeType === 1 && next.tagName.toLowerCase() === "br") || isBlockEl(next);
+        if (!/[^\s]/.test(val) && (prevIsBreak || nextIsBreak || !parentTag)) {
+          return "";
+        }
+        if (prevIsBreak) val = val.replace(/^[ \t\n]+/, "");
+        if (nextIsBreak) val = val.replace(/[ \t\n]+$/, "");
+        return val;
+      }
       if (node.nodeType !== 1) return "";
       const tag = node.tagName.toLowerCase();
       if (tag === "br") return "\n";
-      if (tag === "hr") return "\n---\n";
+      if (tag === "hr") return "\n---\n\n";
       if (tag === "img") {
-        const src = node.getAttribute("src") || "";
+        const src = (node.getAttribute("src") || "").trim();
+        if (!src) return "";
         const stickerMatch = src.match(/\/static\/image\/sticker\/([a-z]+)\/([0-9]+)\./i);
         if (stickerMatch) return `:${stickerMatch[1]}${stickerMatch[2]}:`;
-        const alt = node.getAttribute("alt") || "image";
+        const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
         return `![${alt}](${src})`;
       }
       if (tag === "pre") {
-        const code = node.textContent || "";
-        return `\n\`\`\`\n${code.replace(/^\n+|\n+$/g, "")}\n\`\`\`\n`;
+        const preClone = node.cloneNode(true);
+        preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
+        const codeEl = preClone.querySelector("code");
+        const cls = `${(codeEl && codeEl.className) || ""} ${preClone.className || ""}`;
+        const langMatch = cls.match(/(?:^|\s)language-([a-z0-9_+-]+)/i);
+        const lang = langMatch ? langMatch[1] : "";
+        const code = (preClone.textContent || "").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+        let fence = "```";
+        while (code.includes(fence)) fence += "`";
+        return `\n${fence}${lang}\n${code}\n${fence}\n\n`;
       }
       if (tag === "code") {
         if (node.parentElement && node.parentElement.tagName.toLowerCase() === "pre") return node.textContent || "";
-        return `\`${node.textContent || ""}\``;
+        const codeTxt = (node.textContent || "").replace(/[\r\n]+/g, " ");
+        if (!codeTxt.includes("`")) return `\`${codeTxt}\``;
+        let ticks = "``";
+        while (codeTxt.includes(ticks)) ticks += "`";
+        const pad = codeTxt.startsWith("`") || codeTxt.endsWith("`") ? " " : "";
+        return `${ticks}${pad}${codeTxt}${pad}${ticks}`;
       }
-      const inner = Array.from(node.childNodes).map(walk).join("");
       if (tag === "a") {
-        const href = node.getAttribute("href") || "";
+        let href = (node.getAttribute("href") || "").trim();
+        if (typeof parseJumpTargetUrl === "function") {
+          const jumpInfo = parseJumpTargetUrl(href);
+          if (jumpInfo && jumpInfo.targetUrl) href = jumpInfo.targetUrl;
+        }
+        const childEls = Array.from(node.children || []);
+        const onlyImg =
+          childEls.length === 1 &&
+          childEls[0].tagName &&
+          childEls[0].tagName.toLowerCase() === "img" &&
+          !(node.textContent || "").trim();
+        if (onlyImg) {
+          const imgMd = walk(childEls[0]);
+          if (!href || href.startsWith("#")) return imgMd;
+          return `[${imgMd}](${href})`;
+        }
+        const inner = Array.from(node.childNodes).map(walk).join("");
         const txt = inner.trim() || href;
         if (!href || href.startsWith("#")) return txt;
         return `[${txt}](${href})`;
       }
-      if (tag === "strong" || tag === "b") return `**${inner}**`;
-      if (tag === "em" || tag === "i") return `*${inner}*`;
-      if (tag === "del" || tag === "s") return `~~${inner}~~`;
-      if (/^h([1-6])$/.test(tag)) return `\n${"#".repeat(Number(RegExp.$1))} ${inner.trim()}\n`;
+      if (tag === "table") {
+        const rowEls = Array.from(node.querySelectorAll("tr"));
+        if (rowEls.length === 0) return "";
+        const rows = rowEls
+          .map((tr) => {
+            const cells = Array.from(tr.children || []).filter((c) => c.tagName && /^(th|td)$/i.test(c.tagName));
+            return cells.map((cell) =>
+              Array.from(cell.childNodes).map(walk).join("").replace(/\s*\n+\s*/g, " ").trim().replace(/\|/g, "\\|")
+            );
+          })
+          .filter((r) => r.length > 0);
+        if (rows.length === 0) return "";
+        const colCount = Math.max(...rows.map((r) => r.length));
+        const padRow = (r) => {
+          const copy = r.slice();
+          while (copy.length < colCount) copy.push("");
+          return `| ${copy.join(" | ")} |`;
+        };
+        const outRows = [padRow(rows[0]), `| ${Array(colCount).fill("---").join(" | ")} |`];
+        for (let i = 1; i < rows.length; i++) outRows.push(padRow(rows[i]));
+        return `\n${outRows.join("\n")}\n\n`;
+      }
+      const inner = Array.from(node.childNodes).map(walk).join("");
+      if (tag === "strong" || tag === "b") {
+        const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return m && m[2] ? `${m[1]}**${m[2]}**${m[3]}` : inner;
+      }
+      if (tag === "em" || tag === "i") {
+        const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return m && m[2] ? `${m[1]}*${m[2]}*${m[3]}` : inner;
+      }
+      if (tag === "del" || tag === "s") {
+        const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return m && m[2] ? `${m[1]}~~${m[2]}~~${m[3]}` : inner;
+      }
+      if (/^h([1-6])$/.test(tag)) {
+        const txt = inner.trim();
+        return txt ? `\n${"#".repeat(Number(RegExp.$1))} ${txt}\n\n` : "";
+      }
       if (tag === "blockquote") {
-        const lines = inner.trim().split(/\n/).map((l) => `> ${l}`).join("\n");
-        return `\n${lines}\n`;
+        const trimmed = inner.trim();
+        if (!trimmed) return "";
+        const lines = trimmed.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n");
+        return `\n${lines}\n\n`;
       }
       if (tag === "li") {
-        const parentTag = node.parentElement && node.parentElement.tagName.toLowerCase();
-        const prefix = parentTag === "ol" ? "1. " : "- ";
-        return `${prefix}${inner.trim()}\n`;
+        const parentEl = node.parentElement;
+        const parentTag = parentEl && parentEl.tagName.toLowerCase();
+        let prefix = "- ";
+        if (parentTag === "ol") {
+          const siblings = Array.from(parentEl.children || []).filter((c) => c.tagName && c.tagName.toLowerCase() === "li");
+          const idx = Math.max(0, siblings.indexOf(node)) + 1;
+          prefix = `${idx}. `;
+        }
+        const cleaned = inner.replace(/^\n+|\n+$/g, "");
+        if (!cleaned.trim()) return "";
+        const liLines = cleaned.split("\n");
+        const first = liLines[0].trim();
+        const rest = liLines.slice(1).map((l) => (l ? `  ${l}` : "")).join("\n");
+        return rest ? `${prefix}${first}\n${rest}\n` : `${prefix}${first}\n`;
       }
-      if (tag === "ul" || tag === "ol") return `\n${inner}`;
-      if (tag === "p" || tag === "div") return `${inner.trim()}\n\n`;
+      if (tag === "ul" || tag === "ol") {
+        const trimmed = inner.replace(/^\n+|\n+$/g, "");
+        return trimmed ? `\n${trimmed}\n\n` : "";
+      }
+      if (tag === "p" || tag === "div") {
+        const trimmed = inner.trim();
+        return trimmed ? `${trimmed}\n\n` : "";
+      }
       return inner;
     };
-    return Array.from(tpl.content.childNodes)
-      .map(walk)
-      .join("")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+
+    const rawMd = Array.from(tpl.content.childNodes).map(walk).join("");
+    const lines = rawMd.split("\n");
+    const out = [];
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    for (const line of lines) {
+      const fm = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fm) {
+        const marker = fm[1];
+        if (!inFence) {
+          inFence = true;
+          fenceChar = marker[0];
+          fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
+          inFence = false;
+        }
+        out.push(line.replace(/[ \t]+$/, ""));
+        continue;
+      }
+      out.push(inFence ? line : line.replace(/[ \t]+$/, ""));
+    }
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   let _editModalCtx = null;
@@ -1254,7 +1385,7 @@
               <input type="text" class="nsc-newpost-title" id="nsc-edit-title" placeholder="请输入帖子标题..." />
             </div>
             <div class="nsc-newpost-editor" style="position:relative;">
-              ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit" })}
+              ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit", includeList: true })}
               <textarea class="nsc-newpost-ta" id="nsc-edit-content" placeholder="支持 Markdown 语法，Ctrl+V 可直接粘贴传图，Ctrl+Enter 保存..."></textarea>
             </div>
           </div>
@@ -1313,7 +1444,9 @@
       const doSaveEdit = async () => {
         if (!_editModalCtx) return;
         const { obj: curObj, isTopic: curIsTopic, pid: curPid } = _editModalCtx;
-        const newContent = edContent.value.trim();
+        const newContent = typeof sanitizeMarkdownBeforeSubmit === "function"
+          ? sanitizeMarkdownBeforeSubmit(edContent.value)
+          : edContent.value.trim();
         const newTitle = edTitle.value.trim();
         if (!newContent) {
           edStatus.textContent = "正文内容不能为空";
@@ -1820,12 +1953,112 @@
     const tpl = document.createElement("template");
     tpl.innerHTML = obj.bodyHtml || "";
     tpl.content.querySelectorAll("blockquote, script, style, .nsc-sd-card, .nsc-vote-card").forEach((n) => n.remove());
-    tpl.content.querySelectorAll("br").forEach((br) => br.replaceWith(" "));
-    const rawText = (tpl.content.textContent || "").replace(/\s+/g, " ").trim();
-    const excerpt = rawText.length > 100 ? `${rawText.slice(0, 100)}...` : rawText;
-    return excerpt
-      ? `> @${obj.author} #${obj.floorId}\n> ${excerpt}\n\n`
-      : `> @${obj.author} #${obj.floorId}\n\n`;
+
+    const lines = [{ text: "", isCode: false, isPre: false }];
+    const pushNewline = () => {
+      lines.push({ text: "", isCode: false, isPre: false });
+    };
+    const ensureLineStart = () => {
+      if (lines[lines.length - 1].text !== "") {
+        pushNewline();
+      }
+    };
+    const appendText = (str, isCode, isPre) => {
+      const normalized = String(str || "").replace(/\r\n?/g, "\n");
+      const parts = normalized.split("\n");
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) pushNewline();
+        const cur = lines[lines.length - 1];
+        if (isCode) cur.isCode = true;
+        if (isPre) cur.isPre = true;
+        cur.text += isCode ? parts[i] : parts[i].replace(/[ \t]+/g, " ");
+      }
+    };
+    const walk = (node, inCode = false, inPre = false) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const val = node.nodeValue || "";
+        if (inCode || inPre) {
+          appendText(val, inCode, inPre);
+        } else {
+          appendText(val.replace(/[\r\n]+/g, " "), false, false);
+        }
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName.toLowerCase();
+      if (tag === "br") {
+        pushNewline();
+        return;
+      }
+      if (tag === "hr") {
+        ensureLineStart();
+        appendText("---", false, false);
+        pushNewline();
+        return;
+      }
+      if (tag === "pre") {
+        ensureLineStart();
+        const preClone = node.cloneNode(true);
+        preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
+        const codeText = (preClone.textContent || "").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+        if (codeText) {
+          appendText(codeText, true, true);
+          pushNewline();
+        }
+        return;
+      }
+      if (tag === "code") {
+        appendText(node.textContent || "", true, inPre);
+        return;
+      }
+      if (tag === "p" || /^h[1-6]$/.test(tag)) {
+        ensureLineStart();
+        for (const ch of node.childNodes) walk(ch, inCode, inPre);
+        ensureLineStart();
+        pushNewline();
+        return;
+      }
+      if (tag === "div" || tag === "li" || tag === "tr") {
+        ensureLineStart();
+        for (const ch of node.childNodes) walk(ch, inCode, inPre);
+        ensureLineStart();
+        return;
+      }
+      if (tag === "td" || tag === "th") {
+        for (const ch of node.childNodes) walk(ch, inCode, inPre);
+        appendText(" ", false, false);
+        return;
+      }
+      for (const ch of node.childNodes) walk(ch, inCode, inPre);
+    };
+
+    for (const ch of tpl.content.childNodes) walk(ch, false, false);
+
+    const cleanedLines = [];
+    let blankRun = 0;
+    for (const ln of lines) {
+      const txt = ln.isPre
+        ? ln.text.replace(/[ \t]+$/, "")
+        : (ln.isCode ? ln.text.trim() : ln.text.replace(/[ \t]+/g, " ").trim());
+      if (!txt) {
+        if (cleanedLines.length === 0) continue;
+        blankRun++;
+        if (blankRun <= 1) cleanedLines.push("");
+      } else {
+        blankRun = 0;
+        cleanedLines.push(txt);
+      }
+    }
+    while (cleanedLines.length > 0 && cleanedLines[cleanedLines.length - 1] === "") {
+      cleanedLines.pop();
+    }
+
+    const rawText = cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    const excerpt = rawText.length > 2000 ? `${rawText.slice(0, 2000)}...` : rawText;
+    if (!excerpt) return `> @${obj.author} #${obj.floorId}\n\n`;
+    const quotedLines = excerpt.split("\n").map((ln) => `> ${ln}`).join("\n");
+    return `> @${obj.author} #${obj.floorId}\n${quotedLines}\n\n`;
   }
 
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl, hoverBar) {
