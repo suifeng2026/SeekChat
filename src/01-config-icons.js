@@ -332,6 +332,19 @@
       boardLayout: "center",
       sysNoticeTitleColor: "text",
       sysNoticeTitleCustomColor: "#007aff",
+      navTuning: {
+        enabled: false,
+        presetId: "default",
+        browseFg: "#007aff",
+        browseActive: "#1f6feb",
+        msgFg: "#db2777",
+        msgActive: "#f45b9a",
+        boardFg: "#5856d6",
+        boardActive: "#007aff",
+        adminFg: "#8b7355",
+        unreadDotColor: "auto",
+        unreadDotCustom: "#38bdf8",
+      },
       customTheme: {
         enabled: false,
         baseScheme: "light",
@@ -346,7 +359,7 @@
       },
     }),
     cardShops: loadJson(LS.CARD_SHOPS, [
-      { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade" },
+      { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade", group: "common", pinned: false },
     ]),
     activePmPeer: null,
     pmMessages: [],
@@ -409,7 +422,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,

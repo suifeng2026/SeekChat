@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.0
+// @version      7.29.1
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -371,6 +371,19 @@
       boardLayout: "center",
       sysNoticeTitleColor: "text",
       sysNoticeTitleCustomColor: "#007aff",
+      navTuning: {
+        enabled: false,
+        presetId: "default",
+        browseFg: "#007aff",
+        browseActive: "#1f6feb",
+        msgFg: "#db2777",
+        msgActive: "#f45b9a",
+        boardFg: "#5856d6",
+        boardActive: "#007aff",
+        adminFg: "#8b7355",
+        unreadDotColor: "auto",
+        unreadDotCustom: "#38bdf8",
+      },
       customTheme: {
         enabled: false,
         baseScheme: "light",
@@ -385,7 +398,7 @@
       },
     }),
     cardShops: loadJson(LS.CARD_SHOPS, [
-      { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade" },
+      { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade", group: "common", pinned: false },
     ]),
     activePmPeer: null,
     pmMessages: [],
@@ -448,7 +461,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.1",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2852,22 +2865,56 @@
     const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
       ? String(ui.sysNoticeTitleCustomColor).trim()
       : "#007aff";
-    const snColorMap = {
-      text: "var(--nsc-text)",
-      accent: "var(--nsc-accent)",
-      emerald: "#059669",
-      amber: "#d97706",
-      indigo: "#5856d6",
-      custom: safeSnHex,
-    };
-    if (snColorMode === "emerald" && body && body.classList.contains("dark-layout")) {
-      root.style.setProperty("--nsc-sn-post-color", "#34d399");
-    } else if (snColorMode === "amber" && body && body.classList.contains("dark-layout")) {
-      root.style.setProperty("--nsc-sn-post-color", "#fbbf24");
-    } else if (snColorMode === "indigo" && body && body.classList.contains("dark-layout")) {
-      root.style.setProperty("--nsc-sn-post-color", "#9c9aff");
+    root.style.removeProperty("--nsc-sn-post-color");
+    if (body) {
+      if (snColorMode === "custom") body.style.setProperty("--nsc-sn-post-color", safeSnHex);
+      else body.style.removeProperty("--nsc-sn-post-color");
+    }
+
+    let ntStyle = document.getElementById("nsc-nav-tuning-style");
+    const nt = ui.navTuning && typeof ui.navTuning === "object" ? ui.navTuning : null;
+    if (nt && (nt.enabled || (nt.unreadDotColor && nt.unreadDotColor !== "auto"))) {
+      const safeNt = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const decls = [];
+      if (nt.enabled) {
+        decls.push(`--nsc-nav-browse-fg: ${safeNt(nt.browseFg, "#007aff")};`);
+        decls.push(`--nsc-nav-browse-active: ${safeNt(nt.browseActive, "#1f6feb")};`);
+        decls.push(`--nsc-nav-msg-fg: ${safeNt(nt.msgFg, "#db2777")};`);
+        decls.push(`--nsc-nav-msg-active: ${safeNt(nt.msgActive, "#f45b9a")};`);
+        decls.push(`--nsc-nav-board-fg: ${safeNt(nt.boardFg, "#5856d6")};`);
+        decls.push(`--nsc-nav-board-active: ${safeNt(nt.boardActive, "#007aff")};`);
+        decls.push(`--nsc-nav-admin-fg: ${safeNt(nt.adminFg, "#8b7355")};`);
+      }
+      const dotMode = nt.unreadDotColor || "auto";
+      const dotPresetMap = {
+        cyan: { bg: "#38bdf8", glow: "rgba(56, 189, 248, 0.50)" },
+        emerald: { bg: "#10b981", glow: "rgba(16, 185, 129, 0.48)" },
+        coral: { bg: "#fb7185", glow: "rgba(251, 113, 133, 0.48)" },
+        amber: { bg: "#f59e0b", glow: "rgba(245, 158, 11, 0.48)" },
+        violet: { bg: "#a78bfa", glow: "rgba(167, 139, 250, 0.50)" },
+      };
+      if (dotMode === "custom") {
+        const cHex = safeNt(nt.unreadDotCustom, "#38bdf8");
+        decls.push(`--nsc-unread-dot-bg: ${cHex};`);
+        decls.push(`--nsc-unread-dot-glow: ${cHex}66;`);
+      } else if (dotPresetMap[dotMode]) {
+        decls.push(`--nsc-unread-dot-bg: ${dotPresetMap[dotMode].bg};`);
+        decls.push(`--nsc-unread-dot-glow: ${dotPresetMap[dotMode].glow};`);
+      }
+      if (!ntStyle && document.head) {
+        ntStyle = document.createElement("style");
+        ntStyle.id = "nsc-nav-tuning-style";
+        document.head.appendChild(ntStyle);
+      }
+      if (ntStyle) {
+        ntStyle.textContent = decls.length > 0
+          ? `body.nsc-app-active, body.nsc-app-active.dark-layout, body.nsc-app-active.nsc-theme-dusk { ${decls.join(" ")} }`
+          : "";
+      }
+      if (body) body.classList.toggle("nsc-nav-tuning-on", Boolean(nt.enabled));
     } else {
-      root.style.setProperty("--nsc-sn-post-color", snColorMap[snColorMode] || "var(--nsc-text)");
+      if (body) body.classList.remove("nsc-nav-tuning-on");
+      if (ntStyle) ntStyle.textContent = "";
     }
 
     const ct = ui.customTheme || {};
@@ -3820,7 +3867,7 @@
         --nsc-quote-bg: rgba(120, 88, 52, 0.085);
         --nsc-border: rgba(115, 86, 52, 0.14);
         --nsc-text: #3a3025;
-        --nsc-muted: #7b6b59;
+        --nsc-muted: #665746;
         --nsc-accent: #b8621c;
         --nsc-accent-soft: rgba(184, 98, 28, 0.13);
         --nsc-green: #2f9e44;
@@ -3866,26 +3913,26 @@
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
         box-shadow: 0 2px 8px rgba(61, 96, 148, 0.22);
       }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse { color: #9c4e12; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse:hover { background: rgba(184, 98, 28, 0.11); color: #84400c; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse { color: var(--nsc-nav-browse-fg, #9c4e12); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse:hover { background: rgba(184, 98, 28, 0.11); color: var(--nsc-nav-browse-fg, #84400c); }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse.is-active {
-        background: linear-gradient(135deg, #c97329, #a85513); color: #fff;
+        background: var(--nsc-nav-browse-active, linear-gradient(135deg, #c97329, #a85513)); color: #fff;
         box-shadow: 0 2px 8px rgba(184, 98, 28, 0.24);
       }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse .nsc-nav-badge { background: rgba(184, 98, 28, 0.14); color: #9c4e12; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg { color: #b34a2f; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg:hover { background: rgba(179, 74, 47, 0.11); color: #963820; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg .nsc-nav-badge { background: rgba(179, 74, 47, 0.14); color: #a84126; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-browse .nsc-nav-badge { background: rgba(184, 98, 28, 0.14); color: var(--nsc-nav-browse-fg, #9c4e12); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg { color: var(--nsc-nav-msg-fg, #b34a2f); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg:hover { background: rgba(179, 74, 47, 0.11); color: var(--nsc-nav-msg-fg, #963820); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg .nsc-nav-badge { background: rgba(179, 74, 47, 0.14); color: var(--nsc-nav-msg-fg, #a84126); }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-msg.is-active {
-        background: linear-gradient(135deg, #cf6749, #b34a2f); color: #fff;
+        background: var(--nsc-nav-msg-active, linear-gradient(135deg, #cf6749, #b34a2f)); color: #fff;
         box-shadow: 0 2px 8px rgba(179, 74, 47, 0.24);
       }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board { color: #594a3a; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board:hover { background: rgba(120, 88, 52, 0.09); color: #3a3025; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board .nsc-nav-badge { background: rgba(120, 88, 52, 0.13); color: #785834; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board.is-active { background: #b8621c; color: #fff; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin { color: #7b6750; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: #9c4e12; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board { color: var(--nsc-nav-board-fg, #594a3a); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board:hover { background: rgba(120, 88, 52, 0.09); color: var(--nsc-nav-board-fg, #3a3025); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board .nsc-nav-badge { background: rgba(120, 88, 52, 0.13); color: var(--nsc-nav-board-fg, #785834); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-board.is-active { background: var(--nsc-nav-board-active, #b8621c); color: #fff; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin { color: var(--nsc-nav-admin-fg, #6e5942); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: var(--nsc-nav-admin-fg, #9c4e12); }
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: transparent; color: #3d6094; }
 
       #nsc-mode-switch-btn {
@@ -4030,38 +4077,43 @@
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
         font-variant-numeric: tabular-nums;
       }
-      /* macOS 分区色彩搭配：浏览(访达蓝) / 消息中心(樱花粉) / 版块(清雅靛蓝) / 站务(暖琥珀) */
-      .nsc-nav-item.group-browse { color: #007aff; }
-      body.dark-layout .nsc-nav-item.group-browse { color: #7bc0ff; }
-      .nsc-nav-item.group-browse:hover { background: rgba(0, 122, 255, 0.09); color: #0066d6; }
-      body.dark-layout .nsc-nav-item.group-browse:hover { background: rgba(56, 139, 253, 0.14); color: #a8d7ff; }
-      .nsc-nav-item.group-browse .nsc-nav-badge { background: rgba(0, 122, 255, 0.13); color: #007aff; }
-      body.dark-layout .nsc-nav-item.group-browse .nsc-nav-badge { background: rgba(56, 139, 253, 0.20); color: #8ac9ff; }
+      /* macOS 分区色彩搭配：支持四分区变量与自定义微调 */
+      .nsc-nav-item.group-browse { color: var(--nsc-nav-browse-fg, #007aff); }
+      body.dark-layout .nsc-nav-item.group-browse { color: var(--nsc-nav-browse-fg, #7bc0ff); }
+      .nsc-nav-item.group-browse:hover { background: rgba(0, 122, 255, 0.09); color: var(--nsc-nav-browse-fg, #0066d6); }
+      body.dark-layout .nsc-nav-item.group-browse:hover { background: rgba(56, 139, 253, 0.14); color: var(--nsc-nav-browse-fg, #a8d7ff); }
+      .nsc-nav-item.group-browse .nsc-nav-badge { background: rgba(0, 122, 255, 0.13); color: var(--nsc-nav-browse-fg, #007aff); }
+      body.dark-layout .nsc-nav-item.group-browse .nsc-nav-badge { background: rgba(56, 139, 253, 0.20); color: var(--nsc-nav-browse-fg, #8ac9ff); }
       .nsc-nav-item.group-browse.is-active,
       body.dark-layout .nsc-nav-item.group-browse.is-active {
-        background: linear-gradient(135deg, #2b7de9, #1f6feb); color: #fff;
+        background: var(--nsc-nav-browse-active, linear-gradient(135deg, #2b7de9, #1f6feb)); color: #fff;
         box-shadow: 0 2px 10px rgba(31, 111, 235, 0.30);
       }
 
-      .nsc-nav-item.group-msg { color: #f45b9a; font-weight: 600; }
-      body.dark-layout .nsc-nav-item.group-msg { color: #f592ba; }
-      .nsc-nav-item.group-msg:hover { background: rgba(244, 114, 182, 0.13); color: #ec4899; }
-      body.dark-layout .nsc-nav-item.group-msg:hover { background: rgba(244, 114, 182, 0.14); color: #ffb3d1; }
-      .nsc-nav-item.group-msg .nsc-nav-badge { background: rgba(244, 114, 182, 0.18); color: #ec4899; }
-      body.dark-layout .nsc-nav-item.group-msg .nsc-nav-badge { background: rgba(244, 114, 182, 0.20); color: #ffaad0; }
+      .nsc-nav-item.group-msg { color: var(--nsc-nav-msg-fg, #db2777); font-weight: 600; }
+      body.dark-layout .nsc-nav-item.group-msg { color: var(--nsc-nav-msg-fg, #f592ba); }
+      .nsc-nav-item.group-msg:hover { background: rgba(244, 114, 182, 0.13); color: var(--nsc-nav-msg-fg, #be185d); }
+      body.dark-layout .nsc-nav-item.group-msg:hover { background: rgba(244, 114, 182, 0.14); color: var(--nsc-nav-msg-fg, #ffb3d1); }
+      .nsc-nav-item.group-msg .nsc-nav-badge { background: rgba(244, 114, 182, 0.18); color: var(--nsc-nav-msg-fg, #db2777); }
+      body.dark-layout .nsc-nav-item.group-msg .nsc-nav-badge { background: rgba(244, 114, 182, 0.20); color: var(--nsc-nav-msg-fg, #ffaad0); }
       .nsc-nav-item.group-msg.is-active,
       body.dark-layout .nsc-nav-item.group-msg.is-active {
-        background: linear-gradient(135deg, #ff7eb3, #f45b9a); color: #fff;
+        background: var(--nsc-nav-msg-active, linear-gradient(135deg, #ff7eb3, #f45b9a)); color: #fff;
         box-shadow: 0 2px 8px rgba(244, 91, 154, 0.30);
       }
 
-      .nsc-nav-item.group-board .nsc-nav-badge { background: rgba(88, 86, 214, 0.11); color: #5856d6; }
-      body.dark-layout .nsc-nav-item.group-board .nsc-nav-badge { background: rgba(120, 118, 255, 0.22); color: #a5a3ff; }
+      body.nsc-nav-tuning-on .nsc-nav-item.group-board { color: var(--nsc-nav-board-fg, var(--nsc-muted)); }
+      .nsc-nav-item.group-board.is-active,
+      body.dark-layout .nsc-nav-item.group-board.is-active {
+        background: var(--nsc-nav-board-active, var(--nsc-accent)); color: #fff;
+      }
+      .nsc-nav-item.group-board .nsc-nav-badge { background: rgba(88, 86, 214, 0.11); color: var(--nsc-nav-board-fg, #5856d6); }
+      body.dark-layout .nsc-nav-item.group-board .nsc-nav-badge { background: rgba(120, 118, 255, 0.22); color: var(--nsc-nav-board-fg, #a5a3ff); }
 
-      .nsc-nav-item.group-admin { color: #8b7355; }
-      body.dark-layout .nsc-nav-item.group-admin { color: #c4a47c; }
-      .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.10); color: #d97706; }
-      body.dark-layout .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.12); color: #fbbf24; }
+      .nsc-nav-item.group-admin { color: var(--nsc-nav-admin-fg, #8b7355); }
+      body.dark-layout .nsc-nav-item.group-admin { color: var(--nsc-nav-admin-fg, #c4a47c); }
+      .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.10); color: var(--nsc-nav-admin-fg, #b45309); }
+      body.dark-layout .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.12); color: var(--nsc-nav-admin-fg, #fbbf24); }
 
       .nsc-sn-card {
         display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 2px;
@@ -4070,7 +4122,8 @@
       }
       .nsc-sn-card:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
       .nsc-sn-card.is-selected { background: var(--nsc-active-item); }
-      .nsc-sn-card.is-read { opacity: 0.78; }
+      .nsc-sn-card.is-read .nsc-sn-post,
+      .nsc-sn-card.is-read .nsc-sn-text { font-weight: 500; opacity: 0.84; }
       .nsc-sn-avatar {
         width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
         flex: 0 0 34px; margin-top: 1px; background: var(--nsc-hover);
@@ -4109,9 +4162,10 @@
         overflow: hidden; text-overflow: ellipsis; padding-left: 2px;
       }
       .nsc-sn-user {
-        color: #007aff; font-weight: 600; background: rgba(0, 122, 255, 0.10);
+        color: #0066d6; font-weight: 600; background: rgba(0, 122, 255, 0.10);
         padding: 0 4px; border-radius: 4px; display: inline;
       }
+      body.nsc-theme-dusk .nsc-sn-user { color: #2b5086; background: rgba(68, 104, 158, 0.14); }
       body.dark-layout .nsc-sn-user { color: #64b5ff; background: rgba(10, 132, 255, 0.20); }
       .nsc-sn-kw-post {
         color: #15803d; font-weight: 600; background: rgba(52, 199, 89, 0.15);
@@ -4119,7 +4173,7 @@
       }
       body.dark-layout .nsc-sn-kw-post { color: #4ade80; background: rgba(48, 209, 88, 0.20); }
       .nsc-sn-kw-comment {
-        color: #c2410c; font-weight: 600; background: rgba(255, 149, 0, 0.16);
+        color: #b45309; font-weight: 600; background: rgba(255, 149, 0, 0.16);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
       }
       body.dark-layout .nsc-sn-kw-comment { color: #fbbf24; background: rgba(255, 159, 10, 0.22); }
@@ -4132,8 +4186,18 @@
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
       }
+      body.dark-layout .nsc-sn-kw-warn { color: #ff6961; background: rgba(255, 69, 58, 0.22); }
+      .nsc-sn-text { color: var(--nsc-text); }
       .nsc-sn-post { color: var(--nsc-sn-post-color, var(--nsc-text)); font-weight: 600; text-decoration: none; }
       .nsc-sn-post:hover { color: var(--nsc-accent); text-decoration: underline; }
+      body[data-nsc-sn-color="text"] { --nsc-sn-post-color: var(--nsc-text); }
+      body[data-nsc-sn-color="accent"] { --nsc-sn-post-color: var(--nsc-accent); }
+      body[data-nsc-sn-color="emerald"] { --nsc-sn-post-color: #047857; }
+      body.dark-layout[data-nsc-sn-color="emerald"] { --nsc-sn-post-color: #34d399; }
+      body[data-nsc-sn-color="amber"] { --nsc-sn-post-color: #b45309; }
+      body.dark-layout[data-nsc-sn-color="amber"] { --nsc-sn-post-color: #fbbf24; }
+      body[data-nsc-sn-color="indigo"] { --nsc-sn-post-color: #4f46e5; }
+      body.dark-layout[data-nsc-sn-color="indigo"] { --nsc-sn-post-color: #9c9aff; }
       .nsc-nav-divider { width: 100%; height: 1px; background: var(--nsc-border); margin: 4px 0; flex: 0 0 1px; }
       .nsc-nav-bottom { flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
       .nsc-nav-bottom .nsc-nav-item { flex: 0 0 auto; height: clamp(26px, 3.2vh, 34px); }
@@ -4260,6 +4324,7 @@
       .nsc-topic-item:hover { background: var(--nsc-hover); }
       .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
       .nsc-topic-item.is-read .nsc-topic-title { color: var(--nsc-muted); font-weight: 400; }
+      .nsc-topic-item.is-selected.is-read .nsc-topic-title { color: var(--nsc-text); font-weight: 500; }
 
       .nsc-topic-avatar { width: 32px; height: 32px; border-radius: 50%; flex: 0 0 32px; object-fit: cover; background: var(--nsc-hover); }
       .nsc-topic-avatar-fb {
@@ -4274,7 +4339,19 @@
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
       .nsc-topic-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--nsc-muted); gap: 6px; }
-      .nsc-badge-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--nsc-accent); flex: 0 0 7px; margin-top: 5px; }
+      .nsc-badge-dot {
+        width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; margin-top: 5px;
+        background: var(--nsc-unread-dot-bg, var(--nsc-accent));
+        box-shadow: 0 0 0 2px var(--nsc-unread-dot-glow, rgba(0, 122, 255, 0.14));
+      }
+      body.nsc-app-active.nsc-theme-dusk .nsc-badge-dot {
+        background: var(--nsc-unread-dot-bg, #d97706);
+        box-shadow: 0 0 0 2px var(--nsc-unread-dot-glow, rgba(217, 119, 6, 0.18));
+      }
+      body.nsc-app-active.dark-layout .nsc-badge-dot {
+        background: var(--nsc-unread-dot-bg, #38bdf8);
+        box-shadow: 0 0 6px var(--nsc-unread-dot-glow, rgba(56, 189, 248, 0.58));
+      }
       .nsc-badge-delta { padding: 1px 5px; border-radius: 5px; background: var(--nsc-accent); color: #fff; font-size: 10px; font-weight: 700; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
       .nsc-badge-read { padding: 0 5px; border-radius: 4px; border: 1px solid var(--nsc-border); color: var(--nsc-muted); font-size: 10px; flex: 0 0 auto; }
       .nsc-load-more-btn {
@@ -4367,8 +4444,9 @@
       .nsc-chat-copy-tip {
         display: none; flex: 0 0 auto; font-size: 11px; font-weight: 600;
         padding: 1px 6px; border-radius: 5px;
-        background: rgba(52, 199, 89, 0.16); color: #16a34a;
+        background: rgba(52, 199, 89, 0.16); color: #15803d;
       }
+      body.dark-layout .nsc-chat-copy-tip { color: #4ade80; }
       .nsc-chat-copy-tip.is-show { display: inline-flex; align-items: center; }
       .nsc-chat-meta-bar {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0;
@@ -4615,19 +4693,19 @@
       /* 帖子/评论正文超链接绿色高亮（排除楼层引用、卡片与图片链接） */
       .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
       .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
-        color: #059669;
-        background: rgba(16, 185, 129, 0.10);
+        color: #047857;
+        background: rgba(16, 185, 129, 0.11);
         padding: 0 4px;
         border-radius: 5px;
         text-decoration: underline;
         text-underline-offset: 2px;
-        text-decoration-color: rgba(5, 150, 105, 0.45);
+        text-decoration-color: rgba(4, 120, 87, 0.45);
         font-weight: 500;
         transition: background 0.12s ease, color 0.12s ease;
       }
       .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
       .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
-        color: #047857;
+        color: #065f46;
         background: rgba(16, 185, 129, 0.18);
       }
       body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
@@ -4924,6 +5002,10 @@
         color: inherit !important;
         padding: 0 !important;
       }
+      .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre) .hljs *,
+      .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) .hljs * {
+        color: inherit !important;
+      }
 
       /* ANSI 终端代码块渲染样式 */
       .nsc-bubble pre.nsc-ansi-pre,
@@ -5012,7 +5094,9 @@
       .nsc-bubble blockquote,
       .nsc-thread-content blockquote {
         margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--nsc-accent);
-        background: var(--nsc-quote-bg); border-radius: 6px; font-size: 12px; color: var(--nsc-muted);
+        background: var(--nsc-quote-bg); border-radius: 6px; font-size: 12px;
+        color: var(--nsc-muted);
+        color: color-mix(in srgb, var(--nsc-text) 80%, var(--nsc-muted));
         max-height: 68px; overflow: hidden; cursor: pointer;
       }
       .nsc-msg.is-op-card .nsc-bubble blockquote,
@@ -5147,11 +5231,25 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-thread-content code:not(pre code) {
         background: rgba(120, 88, 52, 0.11); color: #9a3412;
       }
+      .nsc-msg.is-self .nsc-bubble details,
+      .nsc-thread-item.is-self-thread .nsc-thread-content details,
+      .nsc-msg.is-self .nsc-bubble .markdown-alert,
+      .nsc-thread-item.is-self-thread .nsc-thread-content .markdown-alert {
+        background: var(--nsc-bg-card); color: var(--nsc-text); border-color: var(--nsc-border);
+      }
+      .nsc-msg.is-self .nsc-bubble table:not(.nsc-table-wrap table),
+      .nsc-thread-item.is-self-thread .nsc-thread-content table:not(.nsc-table-wrap table) {
+        background: var(--nsc-bg-card); color: var(--nsc-text); border-radius: 8px; overflow: hidden;
+      }
+      .nsc-msg.is-self .nsc-bubble mark,
+      .nsc-thread-item.is-self-thread .nsc-thread-content mark {
+        background: #fde047; color: #1d1d1f;
+      }
       .nsc-msg.is-self .nsc-bubble blockquote,
       .nsc-thread-item.is-self-thread .nsc-thread-content blockquote {
-        color: rgba(255, 255, 255, 0.92);
-        background: rgba(255, 255, 255, 0.14);
-        border-left-color: rgba(255, 255, 255, 0.72);
+        color: #ffffff;
+        background: rgba(0, 0, 0, 0.18);
+        border-left-color: rgba(255, 255, 255, 0.85);
       }
       .nsc-msg.is-self .nsc-bubble code:not(pre code),
       .nsc-thread-item.is-self-thread .nsc-thread-content code:not(pre code) {
@@ -6059,6 +6157,10 @@
         background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
         color: #fff; border-color: transparent; box-shadow: 0 2px 6px rgba(0, 122, 255, 0.26);
       }
+      body.nsc-theme-dusk .nsc-quick-btn.is-primary {
+        background: linear-gradient(180deg, #c97329 0%, #b8621c 100%);
+        box-shadow: 0 2px 6px rgba(184, 98, 28, 0.24);
+      }
       .nsc-quick-btn.is-primary:hover { filter: brightness(1.06); color: #fff; }
       .nsc-pm-preview { font-size: 11px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
       .nsc-right-modebar {
@@ -6098,8 +6200,54 @@
       .nsc-qq-main { display: flex; align-items: center; gap: 7px; cursor: pointer; }
       .nsc-qq-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: 0 0 32px; }
       .nsc-qq-info { flex: 1; min-width: 0; }
-      .nsc-qq-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .nsc-qq-name { font-size: 12.5px; font-weight: 600; color: var(--nsc-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .nsc-qq-sub { font-size: 10.5px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .nsc-bm-item {
+        position: relative;
+        display: flex; flex-direction: column; gap: 4px; padding: 7px 8px;
+        border-radius: 9px; border: 1px solid transparent; margin-bottom: 3px;
+        transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      .nsc-bm-item:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
+      .nsc-bm-item.is-pinned {
+        border-left: 2.5px solid var(--nsc-accent);
+        background: var(--nsc-accent-soft);
+      }
+      .nsc-bm-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .nsc-bm-ico-wrap {
+        width: 24px; height: 24px; border-radius: 6px; flex: 0 0 24px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .nsc-bm-ico-wrap svg { width: 12.5px; height: 12.5px; }
+      .nsc-bm-pin-mark {
+        color: var(--nsc-accent); display: inline-flex; align-items: center; flex: 0 0 auto;
+        opacity: 0.85;
+      }
+      .nsc-bm-pin-mark svg { width: 11px; height: 11px; }
+      .nsc-bm-item:hover .nsc-bm-pin-mark,
+      .nsc-bm-item:focus-within .nsc-bm-pin-mark { opacity: 0; }
+      .nsc-bm-acts {
+        position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+        display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px;
+        border-radius: 6px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+        opacity: 0; pointer-events: none; transition: opacity 0.14s ease;
+      }
+      .nsc-bm-item:hover .nsc-bm-acts,
+      .nsc-bm-item:focus-within .nsc-bm-acts {
+        opacity: 1; pointer-events: auto;
+      }
+      .nsc-bm-act-btn {
+        width: 20px; height: 20px; padding: 0; border: none; border-radius: 4px;
+        background: transparent; color: var(--nsc-muted); cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+        text-decoration: none !important; transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-bm-act-btn svg { width: 11.5px; height: 11.5px; }
+      .nsc-bm-act-btn:hover { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
+      .nsc-bm-act-btn.is-pinned { color: var(--nsc-accent); }
+      .nsc-bm-act-btn.danger:hover { background: rgba(255, 59, 48, 0.14); color: #ff3b30; }
       .nsc-eye-btn,
       .nsc-icon-btn {
         width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 1px solid var(--nsc-border);
@@ -6131,7 +6279,7 @@
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 2px;
       }
       .nsc-hot-rank.rank1 { background: #ff3b30; color: #fff; }
-      .nsc-hot-rank.rank2 { background: #ff9500; color: #fff; }
+      .nsc-hot-rank.rank2 { background: #d97706; color: #fff; }
       .nsc-hot-rank.rank3 { background: #ffcc00; color: #1d1d1f; }
       .nsc-hot-title {
         font-size: 12.5px; font-weight: 500; line-height: 1.38; color: var(--nsc-text);
@@ -6813,6 +6961,11 @@
         background: rgba(255, 255, 255, 0.06);
         border-color: rgba(255, 255, 255, 0.12);
       }
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+        background: rgba(250, 244, 232, 0.62);
+        border-color: rgba(184, 98, 28, 0.18);
+      }
       body[data-nsc-kpi-style="neon"] .nsc-hub-kpi-chip {
         border: 1px solid rgba(0, 122, 255, 0.42);
         background: linear-gradient(180deg, rgba(0, 122, 255, 0.08), transparent);
@@ -7175,7 +7328,8 @@
       .nsc-sd-dot.is-paid { background: var(--nsc-green); opacity: 1; }
       .nsc-sd-dot.is-pending { background: #f59e0b; opacity: 1; }
       .nsc-sd-state { font-weight: 600; color: var(--nsc-muted); }
-      .nsc-sd-state.is-paid { color: var(--nsc-green); }
+      .nsc-sd-state.is-paid { color: #15803d; }
+      body.dark-layout .nsc-sd-state.is-paid { color: #30d158; }
       .nsc-sd-link { font-size: 11px; font-weight: 600; }
       .nsc-sd-refresh {
         width: 22px; height: 22px; padding: 0; border-radius: 6px;
@@ -20384,6 +20538,13 @@
   }
 
   let _editingBookmarkIdx = -1;
+  let _bookmarkGroupFilter = "all";
+  const BOOKMARK_GROUPS = [
+    { id: "common", label: "常用" },
+    { id: "tutorial", label: "教程" },
+    { id: "tool", label: "工具" },
+    { id: "other", label: "其他" },
+  ];
 
   function renderRightPanelModeContent(mode, tabsEl, scrollEl) {
     if (!scrollEl) return;
@@ -20402,25 +20563,46 @@
 
     if (mode === "cards") {
       const shops = Array.isArray(state.cardShops) ? state.cardShops : [];
+      const normGroup = (g) => (BOOKMARK_GROUPS.some((x) => x.id === g) ? g : "common");
+      const groupLabel = (g) => (BOOKMARK_GROUPS.find((x) => x.id === normGroup(g)) || BOOKMARK_GROUPS[0]).label;
+      const defaultAddGroup = _bookmarkGroupFilter !== "all" ? _bookmarkGroupFilter : "common";
+
       const formBox = document.createElement("div");
-      formBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:6px;";
+      formBox.style.cssText = "padding:9px 10px;border-radius:10px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:8px;display:flex;flex-direction:column;gap:6px;";
       formBox.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.bookmark}</span>
-            常用书签
+            <span style="display:inline-flex;width:13px;height:13px;color:var(--nsc-accent);">${ICONS.bookmark}</span>
+            书签
           </span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">共 ${shops.length} 个</span>
+          <span style="font-size:10.5px;color:var(--nsc-muted);">${shops.length} 条</span>
         </div>
-        <input type="text" class="nsc-search-input" id="nsc-card-name" autocomplete="off" data-lpignore="true" placeholder="书签名称或备忘（如 某发卡网 / VPS / 备注）" style="height:26px;font-size:11.5px;" />
+        <div class="nsc-ns-switch" id="nsc-bm-group-seg" style="width:100%;" role="group" aria-label="书签分组">
+          <button type="button" class="nsc-ns-switch-item ${_bookmarkGroupFilter === "all" ? "is-active" : ""}" data-bm-grp="all" style="flex:1;padding:3px 4px;">全部</button>
+          ${BOOKMARK_GROUPS.map((g) => `<button type="button" class="nsc-ns-switch-item ${_bookmarkGroupFilter === g.id ? "is-active" : ""}" data-bm-grp="${g.id}" style="flex:1;padding:3px 4px;">${g.label}</button>`).join("")}
+        </div>
         <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动识别 https:// 重复）" style="flex:1;height:26px;font-size:11.5px;" />
-          <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:26px;padding:0 10px;font-size:11.5px;">添加</button>
+          <input type="text" class="nsc-search-input" id="nsc-card-name" autocomplete="off" data-lpignore="true" placeholder="名称或备忘（如 某VPS / 节点）" style="flex:1;height:25px;font-size:11.5px;" />
+          <select id="nsc-card-group" class="nsc-search-input" style="width:62px;flex:0 0 62px;height:25px;padding:0 4px;font-size:11px;cursor:pointer;" title="选择书签分组">
+            ${BOOKMARK_GROUPS.map((g) => `<option value="${g.id}" ${defaultAddGroup === g.id ? "selected" : ""}>${g.label}</option>`).join("")}
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动去重）" style="flex:1;height:25px;font-size:11.5px;" />
+          <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:25px;padding:0 10px;font-size:11.5px;">添加</button>
         </div>
         <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
       `;
+      formBox.querySelectorAll("[data-bm-grp]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          _bookmarkGroupFilter = btn.dataset.bmGrp || "all";
+          _editingBookmarkIdx = -1;
+          renderRightBody();
+        });
+      });
       const nameInput = formBox.querySelector("#nsc-card-name");
       const urlInput = formBox.querySelector("#nsc-card-url");
+      const groupSelect = formBox.querySelector("#nsc-card-group");
       const errEl = formBox.querySelector("#nsc-card-err");
       const isDuplicateBookmark = (name, url, excludeIdx = -1) => {
         const normUrl = url ? url.replace(/\/+$/, "").toLowerCase() : "";
@@ -20437,13 +20619,13 @@
         const nm = nameInput.value.trim();
         const urlRes = normalizeBookmarkUrl(urlInput.value);
         if (!urlRes.ok) {
-          errEl.textContent = "网址格式无效（可留空仅添加名称，或输入如 example.com）";
+          errEl.textContent = "网址格式无效（可留空或输入如 example.com）";
           errEl.style.display = "block";
           return;
         }
         const cleanUrl = urlRes.url;
         if (!nm && !cleanUrl) {
-          errEl.textContent = "请至少填写书签名称或网址";
+          errEl.textContent = "请至少填写名称或网址";
           errEl.style.display = "block";
           return;
         }
@@ -20452,13 +20634,14 @@
           try { hostLabel = new URL(cleanUrl, location.origin).hostname; } catch (_) { hostLabel = cleanUrl; }
         }
         if (isDuplicateBookmark(hostLabel, cleanUrl, -1)) {
-          errEl.textContent = cleanUrl ? "该网址已存在于书签中" : "该名称书签已存在";
+          errEl.textContent = cleanUrl ? "该网址已存在" : "该名称已存在";
           errEl.style.display = "block";
           return;
         }
         errEl.style.display = "none";
         _editingBookmarkIdx = -1;
-        state.cardShops = [{ name: hostLabel, url: cleanUrl }, ...shops];
+        const chosenGroup = normGroup(groupSelect ? groupSelect.value : defaultAddGroup);
+        state.cardShops = [{ name: hostLabel, url: cleanUrl, group: chosenGroup, pinned: false }, ...shops];
         saveJson(LS.CARD_SHOPS, state.cardShops);
         renderRightBody();
       };
@@ -20473,24 +20656,34 @@
       });
       scrollEl.appendChild(formBox);
 
-      if (shops.length === 0) {
+      const indexedEntries = shops
+        .map((shop, idx) => ({ shop, idx, group: normGroup(shop && shop.group), pinned: Boolean(shop && shop.pinned) }))
+        .filter((entry) => _bookmarkGroupFilter === "all" || entry.group === _bookmarkGroupFilter)
+        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.idx - b.idx);
+
+      if (indexedEntries.length === 0) {
         const empty = document.createElement("div");
         empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        empty.textContent = "暂无书签记录，可在上方输入名称或链接添加";
+        empty.textContent = shops.length === 0 ? "暂无书签，可在上方添加" : `「${groupLabel(_bookmarkGroupFilter)}」分组暂无书签`;
         scrollEl.appendChild(empty);
         return;
       }
 
-      shops.forEach((shop, idx) => {
-        const safeUrl = sanitizeExternalHttpUrl(shop.url, true);
+      indexedEntries.forEach(({ shop, idx, group, pinned }) => {
+        const safeHref = sanitizeExternalHttpUrl(shop.url, true);
         const row = document.createElement("div");
-        row.className = "nsc-qq-item";
+        row.className = "nsc-bm-item" + (pinned ? " is-pinned" : "");
         if (_editingBookmarkIdx === idx) {
           row.style.background = "var(--nsc-hover)";
           row.style.borderColor = "var(--nsc-accent)";
           row.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:5px;">
-              <input type="text" class="nsc-search-input nsc-bm-edit-name" autocomplete="off" data-lpignore="true" placeholder="书签名称..." style="height:25px;font-size:11.5px;" />
+              <div style="display:flex;gap:5px;">
+                <input type="text" class="nsc-search-input nsc-bm-edit-name" autocomplete="off" data-lpignore="true" placeholder="名称..." style="flex:1;height:25px;font-size:11.5px;" />
+                <select class="nsc-search-input nsc-bm-edit-group" style="width:62px;flex:0 0 62px;height:25px;padding:0 4px;font-size:11px;">
+                  ${BOOKMARK_GROUPS.map((g) => `<option value="${g.id}" ${group === g.id ? "selected" : ""}>${g.label}</option>`).join("")}
+                </select>
+              </div>
               <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选）..." style="height:25px;font-size:11.5px;" />
               <div class="nsc-bm-edit-err" style="display:none;font-size:10.5px;color:#ff3b30;"></div>
               <div style="display:flex;justify-content:flex-end;gap:5px;">
@@ -20501,14 +20694,15 @@
           `;
           const eName = row.querySelector(".nsc-bm-edit-name");
           const eUrl = row.querySelector(".nsc-bm-edit-url");
+          const eGrp = row.querySelector(".nsc-bm-edit-group");
           const eErr = row.querySelector(".nsc-bm-edit-err");
           eName.value = shop.name || "";
-          eUrl.value = safeUrl || "";
+          eUrl.value = safeHref || "";
           const saveEdit = () => {
             const nextNm = eName.value.trim();
             const res = normalizeBookmarkUrl(eUrl.value);
             if (!res.ok) {
-              eErr.textContent = "网址格式无效，请检查或留空";
+              eErr.textContent = "网址格式无效";
               eErr.style.display = "block";
               return;
             }
@@ -20523,12 +20717,12 @@
               try { finalName = new URL(nextUrl, location.origin).hostname; } catch (_) { finalName = nextUrl; }
             }
             if (isDuplicateBookmark(finalName, nextUrl, idx)) {
-              eErr.textContent = nextUrl ? "已存在相同网址的书签" : "已存在同名书签";
+              eErr.textContent = nextUrl ? "已存在相同网址" : "已存在同名书签";
               eErr.style.display = "block";
               return;
             }
             const nextList = [...shops];
-            nextList[idx] = { name: finalName, url: nextUrl };
+            nextList[idx] = { ...shop, name: finalName, url: nextUrl, group: normGroup(eGrp ? eGrp.value : group), pinned };
             state.cardShops = nextList;
             _editingBookmarkIdx = -1;
             saveJson(LS.CARD_SHOPS, state.cardShops);
@@ -20549,29 +20743,43 @@
           return;
         }
 
-        row.style.cursor = safeUrl ? "pointer" : "default";
+        row.style.cursor = safeHref ? "pointer" : "default";
+        const subDesc = safeHref ? safeHref : "文字备忘";
         row.innerHTML = `
-          <div class="nsc-qq-main" style="cursor:${safeUrl ? "pointer" : "default"};">
-            <span style="width:28px;height:28px;border-radius:8px;background:var(--nsc-accent-soft);color:var(--nsc-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;">
-              <span style="display:inline-flex;width:14px;height:14px;">${safeUrl ? ICONS.links : ICONS.bookmark}</span>
-            </span>
+          <div class="nsc-bm-main">
+            <span class="nsc-bm-ico-wrap">${safeHref ? ICONS.links : ICONS.bookmark}</span>
             <div class="nsc-qq-info">
-              <div class="nsc-qq-name"></div>
-              <div class="nsc-qq-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+              <div style="display:flex;align-items:center;gap:4px;min-width:0;">
+                <span class="nsc-qq-name"></span>
+                ${_bookmarkGroupFilter === "all" ? `<span class="nsc-badge-read" style="font-size:9.5px;padding:0 4px;">${escHtml(groupLabel(group))}</span>` : ""}
+                ${pinned ? `<span class="nsc-bm-pin-mark" title="已置顶">${ICONS.pinSolid}</span>` : ""}
+              </div>
+              <div class="nsc-qq-sub"></div>
             </div>
-            ${safeUrl ? `<a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>` : ""}
-            <button type="button" class="nsc-icon-btn nsc-bm-edit-btn" title="编辑书签">${ICONS.edit}</button>
-            <button type="button" class="nsc-icon-btn danger" title="删除书签">${ICONS.trash}</button>
+          </div>
+          <div class="nsc-bm-acts">
+            <button type="button" class="nsc-bm-act-btn nsc-bm-pin-btn ${pinned ? "is-pinned" : ""}" title="${pinned ? "取消置顶" : "置顶"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
+            ${safeHref ? `<a class="nsc-bm-act-btn" href="${escHtml(safeHref)}" target="_blank" rel="noopener noreferrer" title="新标签打开">${ICONS.external}</a>` : ""}
+            <button type="button" class="nsc-bm-act-btn nsc-bm-edit-btn" title="编辑">${ICONS.edit}</button>
+            <button type="button" class="nsc-bm-act-btn danger nsc-bm-del-btn" title="删除">${ICONS.trash}</button>
           </div>
         `;
-        row.querySelector(".nsc-qq-name").textContent = shop.name || safeUrl;
-        row.querySelector(".nsc-qq-sub").textContent = safeUrl || "纯名称备忘（无链接）";
+        row.querySelector(".nsc-qq-name").textContent = shop.name || safeHref;
+        row.querySelector(".nsc-qq-sub").textContent = subDesc;
+        row.querySelector(".nsc-bm-pin-btn").addEventListener("click", (e) => {
+          e.stopPropagation();
+          const nextList = [...shops];
+          nextList[idx] = { ...shop, group, pinned: !pinned };
+          state.cardShops = nextList;
+          saveJson(LS.CARD_SHOPS, state.cardShops);
+          renderRightBody();
+        });
         row.querySelector(".nsc-bm-edit-btn").addEventListener("click", (e) => {
           e.stopPropagation();
           _editingBookmarkIdx = idx;
           renderRightBody();
         });
-        row.querySelector(".danger").addEventListener("click", (e) => {
+        row.querySelector(".nsc-bm-del-btn").addEventListener("click", (e) => {
           e.stopPropagation();
           if (_editingBookmarkIdx === idx) _editingBookmarkIdx = -1;
           else if (_editingBookmarkIdx > idx) _editingBookmarkIdx -= 1;
@@ -20579,10 +20787,10 @@
           saveJson(LS.CARD_SHOPS, state.cardShops);
           renderRightBody();
         });
-        if (safeUrl) {
+        if (safeHref) {
           row.addEventListener("click", (e) => {
             if (e.target.closest("a, button")) return;
-            openExternalUrl(safeUrl);
+            openExternalUrl(safeHref);
           });
         }
         scrollEl.appendChild(row);
@@ -25766,13 +25974,15 @@
         flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
       .nsc-rs-pill.is-in {
-        background: rgba(52, 199, 89, 0.14); color: #16a34a;
+        background: rgba(52, 199, 89, 0.14); color: #15803d;
         border: 1px solid rgba(52, 199, 89, 0.38);
       }
+      body.dark-layout .nsc-rs-pill.is-in { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-pill.is-pre {
-        background: rgba(245, 158, 11, 0.14); color: #d97706;
+        background: rgba(245, 158, 11, 0.14); color: #b45309;
         border: 1px solid rgba(245, 158, 11, 0.38);
       }
+      body.dark-layout .nsc-rs-pill.is-pre { color: #fbbf24; border-color: rgba(251, 191, 36, 0.42); }
       .nsc-rs-pill.is-out {
         background: var(--nsc-hover); color: var(--nsc-muted);
         border: 1px solid var(--nsc-border);
@@ -25781,11 +25991,12 @@
         display: inline-flex; align-items: center; gap: 2px;
         padding: 1px 7px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
         flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
-        background: rgba(52, 199, 89, 0.14); color: #16a34a;
+        background: rgba(52, 199, 89, 0.14); color: #15803d;
         border: 1px solid rgba(52, 199, 89, 0.42);
         cursor: pointer; font-family: var(--mac-font); line-height: 1.45;
         transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
+      body.dark-layout .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-buy-btn:hover {
         background: #16a34a; color: #fff; border-color: #16a34a;
       }
@@ -25867,9 +26078,10 @@
       }
       .nsc-sm-otp-badge:hover { background: var(--nsc-accent); color: #fff; }
       .nsc-sm-otp-badge.is-copied {
-        background: rgba(52, 199, 89, 0.16); color: #16a34a;
+        background: rgba(52, 199, 89, 0.16); color: #15803d;
         border-color: rgba(52, 199, 89, 0.45);
       }
+      body.dark-layout .nsc-sm-otp-badge.is-copied { color: #4ade80; }
 
       /* Modals */
       #nsc-mail-detail-backdrop, #nsc-agent-backdrop {
@@ -28522,6 +28734,7 @@
     const SECTIONS = [
       { id: "theme", label: "外观主题", desc: "切换配色方案、自定义主题色及悬浮球图标。", icon: () => ICONS.palette },
       { id: "skin", label: "分区皮肤", desc: "为工作台四分区独立设置背景图与透明度。", icon: () => ICONS.photo },
+      { id: "navtune", label: "分区微调", desc: "定制左侧导航四大区块配色预设与未读提示点风格。", icon: () => ICONS.sidebarNav },
       { id: "layout", label: "栏位布局", desc: "调整左侧导航与右侧栏页签顺序及显隐。", icon: () => ICONS.layers },
       { id: "rules", label: "精选版规", desc: "管理预置站规并支持智能扫描收纳管理帖。", icon: () => ICONS.ruling },
       { id: "chat", label: "排版交互", desc: "调节卡片风格、排版间距、外链确认与表情包。", icon: () => ICONS.sliders },
@@ -28797,6 +29010,22 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         ui.sysNoticeTitleColor = "text";
       }
       ui.sysNoticeTitleCustomColor = normalizeHexColor(ui.sysNoticeTitleCustomColor, "#007aff");
+
+      if (!ui.navTuning || typeof ui.navTuning !== "object") ui.navTuning = {};
+      const nt = ui.navTuning;
+      nt.enabled = Boolean(nt.enabled);
+      nt.presetId = String(nt.presetId || "default");
+      nt.browseFg = normalizeHexColor(nt.browseFg, "#007aff");
+      nt.browseActive = normalizeHexColor(nt.browseActive, "#1f6feb");
+      nt.msgFg = normalizeHexColor(nt.msgFg, "#db2777");
+      nt.msgActive = normalizeHexColor(nt.msgActive, "#f45b9a");
+      nt.boardFg = normalizeHexColor(nt.boardFg, "#5856d6");
+      nt.boardActive = normalizeHexColor(nt.boardActive, "#007aff");
+      nt.adminFg = normalizeHexColor(nt.adminFg, "#8b7355");
+      if (!["auto", "cyan", "emerald", "coral", "amber", "violet", "custom"].includes(nt.unreadDotColor)) {
+        nt.unreadDotColor = "auto";
+      }
+      nt.unreadDotCustom = normalizeHexColor(nt.unreadDotCustom, "#38bdf8");
 
       if (!ui.customTheme || typeof ui.customTheme !== "object") ui.customTheme = {};
       const ct = ui.customTheme;
@@ -29130,6 +29359,184 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
 
       body.appendChild(ctBox);
+    }
+
+    const NAV_TUNING_PRESETS = [
+      {
+        id: "default",
+        name: "默认生态",
+        desc: "访达蓝、樱花粉、清雅靛与暖棕琥珀经典搭配",
+        colors: { browseFg: "#007aff", browseActive: "#1f6feb", msgFg: "#db2777", msgActive: "#f45b9a", boardFg: "#5856d6", boardActive: "#007aff", adminFg: "#8b7355" },
+      },
+      {
+        id: "morandi",
+        name: "莫兰迪柔光",
+        desc: "雾霾蓝、干枯玫瑰与鼠尾草灰，柔和护眼",
+        colors: { browseFg: "#5b7fa6", browseActive: "#4a6d94", msgFg: "#b56576", msgActive: "#a35264", boardFg: "#5e8b7e", boardActive: "#4d786b", adminFg: "#8d7b68" },
+      },
+      {
+        id: "macos",
+        name: "macOS 虹彩",
+        desc: "系统湛蓝、珊瑚橙、翡翠绿与紫罗兰高辨识组合",
+        colors: { browseFg: "#007aff", browseActive: "#0066d6", msgFg: "#f97316", msgActive: "#ea580c", boardFg: "#10b981", boardActive: "#059669", adminFg: "#8b5cf6" },
+      },
+      {
+        id: "mono",
+        name: "极简同色系",
+        desc: "四区统一访达蓝主色调，极净低干扰聚焦阅读",
+        colors: { browseFg: "#007aff", browseActive: "#007aff", msgFg: "#007aff", msgActive: "#007aff", boardFg: "#6e6e73", boardActive: "#007aff", adminFg: "#6e6e73" },
+      },
+      {
+        id: "neon",
+        name: "赛博霓虹",
+        desc: "霓虹青、电光粉、极光紫与琥珀金（暗黑首选）",
+        colors: { browseFg: "#22d3ee", browseActive: "#0891b2", msgFg: "#f472b6", msgActive: "#db2777", boardFg: "#a78bfa", boardActive: "#7c3aed", adminFg: "#fbbf24" },
+      },
+    ];
+
+    function renderNavTuneSection(body) {
+      const ui = ensureUiPresets();
+      const nt = ui.navTuning;
+      const commitNavTune = (rerender = false) => {
+        saveJson(LS.UI_PRESETS, state.uiPresets);
+        if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+        if (rerender) renderBaseModalIfOpen();
+      };
+
+      const presetSec = document.createElement("div");
+      presetSec.className = "nsc-base-section";
+      presetSec.innerHTML = `
+        <div class="nsc-base-title">
+          <span>左侧导航四分区配色预设</span>
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <span style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${nt.enabled ? "已启用自定义" : "跟随主题默认"}</span>
+            <button type="button" class="nsc-switch ${nt.enabled ? "is-on" : ""}" id="nsc-nt-enable-sw" aria-pressed="${nt.enabled ? "true" : "false"}" title="启用或关闭导航四区自定义配色"><span class="nsc-switch-knob"></span></button>
+          </div>
+        </div>
+        <div class="nsc-base-sub">对应左侧栏「浏览 / 消息 / 版块 / 站务」四大分割块，一键套用预设或下方逐项微调。</div>
+        <div class="nsc-base-theme-grid" id="nsc-nt-preset-grid"></div>
+      `;
+      presetSec.querySelector("#nsc-nt-enable-sw").addEventListener("click", () => {
+        nt.enabled = !nt.enabled;
+        commitNavTune(true);
+      });
+      const presetGrid = presetSec.querySelector("#nsc-nt-preset-grid");
+      NAV_TUNING_PRESETS.forEach((p) => {
+        const isAct = nt.enabled && nt.presetId === p.id;
+        const c = p.colors;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "nsc-base-theme-card" + (isAct ? " is-active" : "");
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(p.name)}</span>
+            ${isAct ? `<span class="nsc-badge-read" style="color:var(--nsc-accent);border-color:var(--nsc-accent);">当前</span>` : ""}
+          </div>
+          <div style="font-size:11px;color:var(--nsc-muted);line-height:1.4;">${escHtml(p.desc)}</div>
+          <div class="nsc-base-swatch-row">
+            <span class="nsc-base-swatch" style="background:${escHtml(c.browseFg)};" title="浏览区"></span>
+            <span class="nsc-base-swatch" style="background:${escHtml(c.msgFg)};" title="消息区"></span>
+            <span class="nsc-base-swatch" style="background:${escHtml(c.boardFg)};" title="版块区"></span>
+            <span class="nsc-base-swatch" style="background:${escHtml(c.adminFg)};" title="站务区"></span>
+          </div>
+        `;
+        card.addEventListener("click", () => {
+          if (p.id === "default") {
+            Object.assign(nt, p.colors, { presetId: "default", enabled: false });
+          } else {
+            Object.assign(nt, p.colors, { presetId: p.id, enabled: true });
+          }
+          commitNavTune(true);
+        });
+        presetGrid.appendChild(card);
+      });
+      body.appendChild(presetSec);
+
+      const NT_FIELDS = [
+        { key: "browseFg", label: "浏览区 · 文字图标" },
+        { key: "browseActive", label: "浏览区 · 激活底色" },
+        { key: "msgFg", label: "消息区 · 文字图标" },
+        { key: "msgActive", label: "消息区 · 激活底色" },
+        { key: "boardFg", label: "版块区 · 角标文字" },
+        { key: "boardActive", label: "版块区 · 激活底色" },
+        { key: "adminFg", label: "站务区 · 文字图标" },
+      ];
+      const customBox = document.createElement("div");
+      customBox.className = "nsc-base-section";
+      customBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>四分区逐项颜色微调</span>
+          <button type="button" class="nsc-mini-btn" id="nsc-nt-reset">恢复默认配色</button>
+        </div>
+        <div class="nsc-base-sub">调节任意颜色将自动启用自定义配色并实时同步到左侧导航栏。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:8px;">
+          ${NT_FIELDS.map((f) => {
+            const hex = normalizeHexColor(nt[f.key], "#007aff");
+            return `
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;border:1px solid var(--nsc-border);background:var(--nsc-hover);cursor:pointer;">
+                <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">${escHtml(f.label)}</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span data-nt-hex="${escHtml(f.key)}" style="font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">${escHtml(hex.toUpperCase())}</span>
+                  <input type="color" data-nt-key="${escHtml(f.key)}" value="${escHtml(hex)}" style="width:26px;height:22px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />
+                </span>
+              </label>
+            `;
+          }).join("")}
+        </div>
+      `;
+      customBox.querySelector("#nsc-nt-reset").addEventListener("click", () => {
+        Object.assign(nt, NAV_TUNING_PRESETS[0].colors, { presetId: "default", enabled: false });
+        commitNavTune(true);
+      });
+      customBox.querySelectorAll("input[data-nt-key]").forEach((inp) => {
+        const key = inp.dataset.ntKey;
+        const hexSpan = customBox.querySelector(`[data-nt-hex="${key}"]`);
+        const onPick = () => {
+          const val = normalizeHexColor(inp.value, "#007aff");
+          nt[key] = val;
+          nt.enabled = true;
+          nt.presetId = "custom";
+          if (hexSpan) hexSpan.textContent = val.toUpperCase();
+          const sw = presetSec.querySelector("#nsc-nt-enable-sw");
+          if (sw) sw.classList.add("is-on");
+          commitNavTune(false);
+        };
+        inp.addEventListener("input", onPick);
+        inp.addEventListener("change", onPick);
+      });
+      body.appendChild(customBox);
+
+      const dotBox = document.createElement("div");
+      dotBox.className = "nsc-base-section";
+      dotBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>未读提示圆点风格（帖子列表 & 通知中心）</span>
+        </div>
+        <div class="nsc-base-sub">默认随三套外观自动适配（暗黑模式下默认启用清透青蓝微光），也可指定专属点缀色。</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div class="nsc-ns-switch" id="nsc-nt-dot-seg">
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "auto" ? "is-active" : ""}" data-dot-mode="auto">随主题默认</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "cyan" ? "is-active" : ""}" data-dot-mode="cyan">青蓝微光</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "emerald" ? "is-active" : ""}" data-dot-mode="emerald">翡翠荧光</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "coral" ? "is-active" : ""}" data-dot-mode="coral">珊瑚红</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "amber" ? "is-active" : ""}" data-dot-mode="amber">琥珀金</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "violet" ? "is-active" : ""}" data-dot-mode="violet">极光紫</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "custom" ? "is-active" : ""}" data-dot-mode="custom">自定义</button>
+          </div>
+          ${nt.unreadDotColor === "custom" ? `<input type="color" id="nsc-nt-dot-picker" value="${escHtml(nt.unreadDotCustom || "#38bdf8")}" style="width:28px;height:24px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />` : ""}
+        </div>
+      `;
+      dotBox.querySelectorAll("[data-dot-mode]").forEach((b) => {
+        b.addEventListener("click", () => {
+          nt.unreadDotColor = b.dataset.dotMode || "auto";
+          commitNavTune(true);
+        });
+      });
+      dotBox.querySelector("#nsc-nt-dot-picker")?.addEventListener("input", (e) => {
+        nt.unreadDotCustom = normalizeHexColor(e.target.value, "#38bdf8");
+        commitNavTune(false);
+      });
+      body.appendChild(dotBox);
     }
 
     function renderSkinSection(body) {
@@ -30898,6 +31305,7 @@ sdk.registerUserAction({
         body.innerHTML = "";
         if (curSec.id === "theme") renderThemeSection(body);
         else if (curSec.id === "skin") renderSkinSection(body);
+        else if (curSec.id === "navtune") renderNavTuneSection(body);
         else if (curSec.id === "layout") renderLayoutSection(body);
         else if (curSec.id === "rules") renderRulesSection(body);
         else if (curSec.id === "chat") renderChatAndComposerSection(body);

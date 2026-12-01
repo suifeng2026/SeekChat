@@ -3,6 +3,7 @@
     const SECTIONS = [
       { id: "theme", label: "外观主题", desc: "切换配色方案、自定义主题色及悬浮球图标。", icon: () => ICONS.palette },
       { id: "skin", label: "分区皮肤", desc: "为工作台四分区独立设置背景图与透明度。", icon: () => ICONS.photo },
+      { id: "navtune", label: "分区微调", desc: "定制左侧导航四大区块配色预设与未读提示点风格。", icon: () => ICONS.sidebarNav },
       { id: "layout", label: "栏位布局", desc: "调整左侧导航与右侧栏页签顺序及显隐。", icon: () => ICONS.layers },
       { id: "rules", label: "精选版规", desc: "管理预置站规并支持智能扫描收纳管理帖。", icon: () => ICONS.ruling },
       { id: "chat", label: "排版交互", desc: "调节卡片风格、排版间距、外链确认与表情包。", icon: () => ICONS.sliders },
@@ -278,6 +279,22 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         ui.sysNoticeTitleColor = "text";
       }
       ui.sysNoticeTitleCustomColor = normalizeHexColor(ui.sysNoticeTitleCustomColor, "#007aff");
+
+      if (!ui.navTuning || typeof ui.navTuning !== "object") ui.navTuning = {};
+      const nt = ui.navTuning;
+      nt.enabled = Boolean(nt.enabled);
+      nt.presetId = String(nt.presetId || "default");
+      nt.browseFg = normalizeHexColor(nt.browseFg, "#007aff");
+      nt.browseActive = normalizeHexColor(nt.browseActive, "#1f6feb");
+      nt.msgFg = normalizeHexColor(nt.msgFg, "#db2777");
+      nt.msgActive = normalizeHexColor(nt.msgActive, "#f45b9a");
+      nt.boardFg = normalizeHexColor(nt.boardFg, "#5856d6");
+      nt.boardActive = normalizeHexColor(nt.boardActive, "#007aff");
+      nt.adminFg = normalizeHexColor(nt.adminFg, "#8b7355");
+      if (!["auto", "cyan", "emerald", "coral", "amber", "violet", "custom"].includes(nt.unreadDotColor)) {
+        nt.unreadDotColor = "auto";
+      }
+      nt.unreadDotCustom = normalizeHexColor(nt.unreadDotCustom, "#38bdf8");
 
       if (!ui.customTheme || typeof ui.customTheme !== "object") ui.customTheme = {};
       const ct = ui.customTheme;
@@ -611,6 +628,184 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
 
       body.appendChild(ctBox);
+    }
+
+    const NAV_TUNING_PRESETS = [
+      {
+        id: "default",
+        name: "默认生态",
+        desc: "访达蓝、樱花粉、清雅靛与暖棕琥珀经典搭配",
+        colors: { browseFg: "#007aff", browseActive: "#1f6feb", msgFg: "#db2777", msgActive: "#f45b9a", boardFg: "#5856d6", boardActive: "#007aff", adminFg: "#8b7355" },
+      },
+      {
+        id: "morandi",
+        name: "莫兰迪柔光",
+        desc: "雾霾蓝、干枯玫瑰与鼠尾草灰，柔和护眼",
+        colors: { browseFg: "#5b7fa6", browseActive: "#4a6d94", msgFg: "#b56576", msgActive: "#a35264", boardFg: "#5e8b7e", boardActive: "#4d786b", adminFg: "#8d7b68" },
+      },
+      {
+        id: "macos",
+        name: "macOS 虹彩",
+        desc: "系统湛蓝、珊瑚橙、翡翠绿与紫罗兰高辨识组合",
+        colors: { browseFg: "#007aff", browseActive: "#0066d6", msgFg: "#f97316", msgActive: "#ea580c", boardFg: "#10b981", boardActive: "#059669", adminFg: "#8b5cf6" },
+      },
+      {
+        id: "mono",
+        name: "极简同色系",
+        desc: "四区统一访达蓝主色调，极净低干扰聚焦阅读",
+        colors: { browseFg: "#007aff", browseActive: "#007aff", msgFg: "#007aff", msgActive: "#007aff", boardFg: "#6e6e73", boardActive: "#007aff", adminFg: "#6e6e73" },
+      },
+      {
+        id: "neon",
+        name: "赛博霓虹",
+        desc: "霓虹青、电光粉、极光紫与琥珀金（暗黑首选）",
+        colors: { browseFg: "#22d3ee", browseActive: "#0891b2", msgFg: "#f472b6", msgActive: "#db2777", boardFg: "#a78bfa", boardActive: "#7c3aed", adminFg: "#fbbf24" },
+      },
+    ];
+
+    function renderNavTuneSection(body) {
+      const ui = ensureUiPresets();
+      const nt = ui.navTuning;
+      const commitNavTune = (rerender = false) => {
+        saveJson(LS.UI_PRESETS, state.uiPresets);
+        if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+        if (rerender) renderBaseModalIfOpen();
+      };
+
+      const presetSec = document.createElement("div");
+      presetSec.className = "nsc-base-section";
+      presetSec.innerHTML = `
+        <div class="nsc-base-title">
+          <span>左侧导航四分区配色预设</span>
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <span style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${nt.enabled ? "已启用自定义" : "跟随主题默认"}</span>
+            <button type="button" class="nsc-switch ${nt.enabled ? "is-on" : ""}" id="nsc-nt-enable-sw" aria-pressed="${nt.enabled ? "true" : "false"}" title="启用或关闭导航四区自定义配色"><span class="nsc-switch-knob"></span></button>
+          </div>
+        </div>
+        <div class="nsc-base-sub">对应左侧栏「浏览 / 消息 / 版块 / 站务」四大分割块，一键套用预设或下方逐项微调。</div>
+        <div class="nsc-base-theme-grid" id="nsc-nt-preset-grid"></div>
+      `;
+      presetSec.querySelector("#nsc-nt-enable-sw").addEventListener("click", () => {
+        nt.enabled = !nt.enabled;
+        commitNavTune(true);
+      });
+      const presetGrid = presetSec.querySelector("#nsc-nt-preset-grid");
+      NAV_TUNING_PRESETS.forEach((p) => {
+        const isAct = nt.enabled && nt.presetId === p.id;
+        const c = p.colors;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "nsc-base-theme-card" + (isAct ? " is-active" : "");
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(p.name)}</span>
+            ${isAct ? `<span class="nsc-badge-read" style="color:var(--nsc-accent);border-color:var(--nsc-accent);">当前</span>` : ""}
+          </div>
+          <div style="font-size:11px;color:var(--nsc-muted);line-height:1.4;">${escHtml(p.desc)}</div>
+          <div class="nsc-base-swatch-row">
+            <span class="nsc-base-swatch" style="background:${escHtml(c.browseFg)};" title="浏览区"></span>
+            <span class="nsc-base-swatch" style="background:${escHtml(c.msgFg)};" title="消息区"></span>
+            <span class="nsc-base-swatch" style="background:${escHtml(c.boardFg)};" title="版块区"></span>
+            <span class="nsc-base-swatch" style="background:${escHtml(c.adminFg)};" title="站务区"></span>
+          </div>
+        `;
+        card.addEventListener("click", () => {
+          if (p.id === "default") {
+            Object.assign(nt, p.colors, { presetId: "default", enabled: false });
+          } else {
+            Object.assign(nt, p.colors, { presetId: p.id, enabled: true });
+          }
+          commitNavTune(true);
+        });
+        presetGrid.appendChild(card);
+      });
+      body.appendChild(presetSec);
+
+      const NT_FIELDS = [
+        { key: "browseFg", label: "浏览区 · 文字图标" },
+        { key: "browseActive", label: "浏览区 · 激活底色" },
+        { key: "msgFg", label: "消息区 · 文字图标" },
+        { key: "msgActive", label: "消息区 · 激活底色" },
+        { key: "boardFg", label: "版块区 · 角标文字" },
+        { key: "boardActive", label: "版块区 · 激活底色" },
+        { key: "adminFg", label: "站务区 · 文字图标" },
+      ];
+      const customBox = document.createElement("div");
+      customBox.className = "nsc-base-section";
+      customBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>四分区逐项颜色微调</span>
+          <button type="button" class="nsc-mini-btn" id="nsc-nt-reset">恢复默认配色</button>
+        </div>
+        <div class="nsc-base-sub">调节任意颜色将自动启用自定义配色并实时同步到左侧导航栏。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:8px;">
+          ${NT_FIELDS.map((f) => {
+            const hex = normalizeHexColor(nt[f.key], "#007aff");
+            return `
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;border:1px solid var(--nsc-border);background:var(--nsc-hover);cursor:pointer;">
+                <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">${escHtml(f.label)}</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span data-nt-hex="${escHtml(f.key)}" style="font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">${escHtml(hex.toUpperCase())}</span>
+                  <input type="color" data-nt-key="${escHtml(f.key)}" value="${escHtml(hex)}" style="width:26px;height:22px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />
+                </span>
+              </label>
+            `;
+          }).join("")}
+        </div>
+      `;
+      customBox.querySelector("#nsc-nt-reset").addEventListener("click", () => {
+        Object.assign(nt, NAV_TUNING_PRESETS[0].colors, { presetId: "default", enabled: false });
+        commitNavTune(true);
+      });
+      customBox.querySelectorAll("input[data-nt-key]").forEach((inp) => {
+        const key = inp.dataset.ntKey;
+        const hexSpan = customBox.querySelector(`[data-nt-hex="${key}"]`);
+        const onPick = () => {
+          const val = normalizeHexColor(inp.value, "#007aff");
+          nt[key] = val;
+          nt.enabled = true;
+          nt.presetId = "custom";
+          if (hexSpan) hexSpan.textContent = val.toUpperCase();
+          const sw = presetSec.querySelector("#nsc-nt-enable-sw");
+          if (sw) sw.classList.add("is-on");
+          commitNavTune(false);
+        };
+        inp.addEventListener("input", onPick);
+        inp.addEventListener("change", onPick);
+      });
+      body.appendChild(customBox);
+
+      const dotBox = document.createElement("div");
+      dotBox.className = "nsc-base-section";
+      dotBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>未读提示圆点风格（帖子列表 & 通知中心）</span>
+        </div>
+        <div class="nsc-base-sub">默认随三套外观自动适配（暗黑模式下默认启用清透青蓝微光），也可指定专属点缀色。</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div class="nsc-ns-switch" id="nsc-nt-dot-seg">
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "auto" ? "is-active" : ""}" data-dot-mode="auto">随主题默认</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "cyan" ? "is-active" : ""}" data-dot-mode="cyan">青蓝微光</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "emerald" ? "is-active" : ""}" data-dot-mode="emerald">翡翠荧光</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "coral" ? "is-active" : ""}" data-dot-mode="coral">珊瑚红</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "amber" ? "is-active" : ""}" data-dot-mode="amber">琥珀金</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "violet" ? "is-active" : ""}" data-dot-mode="violet">极光紫</button>
+            <button type="button" class="nsc-ns-switch-item ${nt.unreadDotColor === "custom" ? "is-active" : ""}" data-dot-mode="custom">自定义</button>
+          </div>
+          ${nt.unreadDotColor === "custom" ? `<input type="color" id="nsc-nt-dot-picker" value="${escHtml(nt.unreadDotCustom || "#38bdf8")}" style="width:28px;height:24px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />` : ""}
+        </div>
+      `;
+      dotBox.querySelectorAll("[data-dot-mode]").forEach((b) => {
+        b.addEventListener("click", () => {
+          nt.unreadDotColor = b.dataset.dotMode || "auto";
+          commitNavTune(true);
+        });
+      });
+      dotBox.querySelector("#nsc-nt-dot-picker")?.addEventListener("input", (e) => {
+        nt.unreadDotCustom = normalizeHexColor(e.target.value, "#38bdf8");
+        commitNavTune(false);
+      });
+      body.appendChild(dotBox);
     }
 
     function renderSkinSection(body) {
@@ -2379,6 +2574,7 @@ sdk.registerUserAction({
         body.innerHTML = "";
         if (curSec.id === "theme") renderThemeSection(body);
         else if (curSec.id === "skin") renderSkinSection(body);
+        else if (curSec.id === "navtune") renderNavTuneSection(body);
         else if (curSec.id === "layout") renderLayoutSection(body);
         else if (curSec.id === "rules") renderRulesSection(body);
         else if (curSec.id === "chat") renderChatAndComposerSection(body);

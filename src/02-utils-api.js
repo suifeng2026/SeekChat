@@ -2378,22 +2378,56 @@
     const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
       ? String(ui.sysNoticeTitleCustomColor).trim()
       : "#007aff";
-    const snColorMap = {
-      text: "var(--nsc-text)",
-      accent: "var(--nsc-accent)",
-      emerald: "#059669",
-      amber: "#d97706",
-      indigo: "#5856d6",
-      custom: safeSnHex,
-    };
-    if (snColorMode === "emerald" && body && body.classList.contains("dark-layout")) {
-      root.style.setProperty("--nsc-sn-post-color", "#34d399");
-    } else if (snColorMode === "amber" && body && body.classList.contains("dark-layout")) {
-      root.style.setProperty("--nsc-sn-post-color", "#fbbf24");
-    } else if (snColorMode === "indigo" && body && body.classList.contains("dark-layout")) {
-      root.style.setProperty("--nsc-sn-post-color", "#9c9aff");
+    root.style.removeProperty("--nsc-sn-post-color");
+    if (body) {
+      if (snColorMode === "custom") body.style.setProperty("--nsc-sn-post-color", safeSnHex);
+      else body.style.removeProperty("--nsc-sn-post-color");
+    }
+
+    let ntStyle = document.getElementById("nsc-nav-tuning-style");
+    const nt = ui.navTuning && typeof ui.navTuning === "object" ? ui.navTuning : null;
+    if (nt && (nt.enabled || (nt.unreadDotColor && nt.unreadDotColor !== "auto"))) {
+      const safeNt = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const decls = [];
+      if (nt.enabled) {
+        decls.push(`--nsc-nav-browse-fg: ${safeNt(nt.browseFg, "#007aff")};`);
+        decls.push(`--nsc-nav-browse-active: ${safeNt(nt.browseActive, "#1f6feb")};`);
+        decls.push(`--nsc-nav-msg-fg: ${safeNt(nt.msgFg, "#db2777")};`);
+        decls.push(`--nsc-nav-msg-active: ${safeNt(nt.msgActive, "#f45b9a")};`);
+        decls.push(`--nsc-nav-board-fg: ${safeNt(nt.boardFg, "#5856d6")};`);
+        decls.push(`--nsc-nav-board-active: ${safeNt(nt.boardActive, "#007aff")};`);
+        decls.push(`--nsc-nav-admin-fg: ${safeNt(nt.adminFg, "#8b7355")};`);
+      }
+      const dotMode = nt.unreadDotColor || "auto";
+      const dotPresetMap = {
+        cyan: { bg: "#38bdf8", glow: "rgba(56, 189, 248, 0.50)" },
+        emerald: { bg: "#10b981", glow: "rgba(16, 185, 129, 0.48)" },
+        coral: { bg: "#fb7185", glow: "rgba(251, 113, 133, 0.48)" },
+        amber: { bg: "#f59e0b", glow: "rgba(245, 158, 11, 0.48)" },
+        violet: { bg: "#a78bfa", glow: "rgba(167, 139, 250, 0.50)" },
+      };
+      if (dotMode === "custom") {
+        const cHex = safeNt(nt.unreadDotCustom, "#38bdf8");
+        decls.push(`--nsc-unread-dot-bg: ${cHex};`);
+        decls.push(`--nsc-unread-dot-glow: ${cHex}66;`);
+      } else if (dotPresetMap[dotMode]) {
+        decls.push(`--nsc-unread-dot-bg: ${dotPresetMap[dotMode].bg};`);
+        decls.push(`--nsc-unread-dot-glow: ${dotPresetMap[dotMode].glow};`);
+      }
+      if (!ntStyle && document.head) {
+        ntStyle = document.createElement("style");
+        ntStyle.id = "nsc-nav-tuning-style";
+        document.head.appendChild(ntStyle);
+      }
+      if (ntStyle) {
+        ntStyle.textContent = decls.length > 0
+          ? `body.nsc-app-active, body.nsc-app-active.dark-layout, body.nsc-app-active.nsc-theme-dusk { ${decls.join(" ")} }`
+          : "";
+      }
+      if (body) body.classList.toggle("nsc-nav-tuning-on", Boolean(nt.enabled));
     } else {
-      root.style.setProperty("--nsc-sn-post-color", snColorMap[snColorMode] || "var(--nsc-text)");
+      if (body) body.classList.remove("nsc-nav-tuning-on");
+      if (ntStyle) ntStyle.textContent = "";
     }
 
     const ct = ui.customTheme || {};

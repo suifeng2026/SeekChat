@@ -155,3 +155,55 @@ test("sanitizePluginCss strips @import and expression()", () => {
   assert.equal(/expression\(/i.test(clean), false);
   assert.ok(clean.includes("color: red"));
 });
+
+test("syncUiPresetsToDom keeps --nsc-sn-post-color off :root and sanitizes navTuning", () => {
+  const rootProps = new Map();
+  const bodyProps = new Map();
+  const headNodes = [];
+  const fakeBody = {
+    dataset: {},
+    classList: {
+      _set: new Set(),
+      add: (c) => fakeBody.classList._set.add(c),
+      remove: (c) => fakeBody.classList._set.delete(c),
+      toggle: (c, f) => (f ? fakeBody.classList._set.add(c) : fakeBody.classList._set.delete(c)),
+      contains: (c) => fakeBody.classList._set.has(c),
+    },
+    style: {
+      setProperty: (k, v) => bodyProps.set(k, v),
+      removeProperty: (k) => bodyProps.delete(k),
+    },
+  };
+  const prevDoc = ctx.document;
+  ctx.document = {
+    ...prevDoc,
+    documentElement: {
+      style: {
+        setProperty: (k, v) => rootProps.set(k, v),
+        removeProperty: (k) => rootProps.delete(k),
+      },
+    },
+    body: fakeBody,
+    head: { appendChild: (n) => headNodes.push(n) },
+    getElementById: (id) => headNodes.find((n) => n.id === id) || null,
+    createElement: () => ({ id: "", textContent: "", style: {} }),
+  };
+  ctx.state.uiPresets = {
+    sysNoticeTitleColor: "text",
+    navTuning: {
+      enabled: true,
+      browseFg: "red; } body { display:none",
+      msgFg: "#ff4499",
+      unreadDotColor: "cyan",
+    },
+  };
+  ctx.syncUiPresetsToDom();
+  assert.equal(rootProps.has("--nsc-sn-post-color"), false);
+  assert.equal(bodyProps.has("--nsc-sn-post-color"), false);
+  assert.equal(fakeBody.dataset.nscSnColor, "text");
+  const ntStyle = headNodes.find((n) => n.id === "nsc-nav-tuning-style");
+  assert.ok(ntStyle);
+  assert.equal(ntStyle.textContent.includes("display:none"), false);
+  assert.ok(ntStyle.textContent.includes("--nsc-nav-msg-fg: #ff4499;"));
+  assert.ok(ntStyle.textContent.includes("--nsc-unread-dot-bg: #38bdf8;"));
+});

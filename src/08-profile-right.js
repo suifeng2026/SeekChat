@@ -1971,6 +1971,13 @@
   }
 
   let _editingBookmarkIdx = -1;
+  let _bookmarkGroupFilter = "all";
+  const BOOKMARK_GROUPS = [
+    { id: "common", label: "常用" },
+    { id: "tutorial", label: "教程" },
+    { id: "tool", label: "工具" },
+    { id: "other", label: "其他" },
+  ];
 
   function renderRightPanelModeContent(mode, tabsEl, scrollEl) {
     if (!scrollEl) return;
@@ -1989,25 +1996,46 @@
 
     if (mode === "cards") {
       const shops = Array.isArray(state.cardShops) ? state.cardShops : [];
+      const normGroup = (g) => (BOOKMARK_GROUPS.some((x) => x.id === g) ? g : "common");
+      const groupLabel = (g) => (BOOKMARK_GROUPS.find((x) => x.id === normGroup(g)) || BOOKMARK_GROUPS[0]).label;
+      const defaultAddGroup = _bookmarkGroupFilter !== "all" ? _bookmarkGroupFilter : "common";
+
       const formBox = document.createElement("div");
-      formBox.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:6px;";
+      formBox.style.cssText = "padding:9px 10px;border-radius:10px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:8px;display:flex;flex-direction:column;gap:6px;";
       formBox.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <span style="font-size:12.5px;font-weight:700;color:var(--nsc-text);display:inline-flex;align-items:center;gap:5px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.bookmark}</span>
-            常用书签
+            <span style="display:inline-flex;width:13px;height:13px;color:var(--nsc-accent);">${ICONS.bookmark}</span>
+            书签
           </span>
-          <span style="font-size:10.5px;color:var(--nsc-muted);">共 ${shops.length} 个</span>
+          <span style="font-size:10.5px;color:var(--nsc-muted);">${shops.length} 条</span>
         </div>
-        <input type="text" class="nsc-search-input" id="nsc-card-name" autocomplete="off" data-lpignore="true" placeholder="书签名称或备忘（如 某发卡网 / VPS / 备注）" style="height:26px;font-size:11.5px;" />
+        <div class="nsc-ns-switch" id="nsc-bm-group-seg" style="width:100%;" role="group" aria-label="书签分组">
+          <button type="button" class="nsc-ns-switch-item ${_bookmarkGroupFilter === "all" ? "is-active" : ""}" data-bm-grp="all" style="flex:1;padding:3px 4px;">全部</button>
+          ${BOOKMARK_GROUPS.map((g) => `<button type="button" class="nsc-ns-switch-item ${_bookmarkGroupFilter === g.id ? "is-active" : ""}" data-bm-grp="${g.id}" style="flex:1;padding:3px 4px;">${g.label}</button>`).join("")}
+        </div>
         <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动识别 https:// 重复）" style="flex:1;height:26px;font-size:11.5px;" />
-          <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:26px;padding:0 10px;font-size:11.5px;">添加</button>
+          <input type="text" class="nsc-search-input" id="nsc-card-name" autocomplete="off" data-lpignore="true" placeholder="名称或备忘（如 某VPS / 节点）" style="flex:1;height:25px;font-size:11.5px;" />
+          <select id="nsc-card-group" class="nsc-search-input" style="width:62px;flex:0 0 62px;height:25px;padding:0 4px;font-size:11px;cursor:pointer;" title="选择书签分组">
+            ${BOOKMARK_GROUPS.map((g) => `<option value="${g.id}" ${defaultAddGroup === g.id ? "selected" : ""}>${g.label}</option>`).join("")}
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动去重）" style="flex:1;height:25px;font-size:11.5px;" />
+          <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:25px;padding:0 10px;font-size:11.5px;">添加</button>
         </div>
         <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
       `;
+      formBox.querySelectorAll("[data-bm-grp]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          _bookmarkGroupFilter = btn.dataset.bmGrp || "all";
+          _editingBookmarkIdx = -1;
+          renderRightBody();
+        });
+      });
       const nameInput = formBox.querySelector("#nsc-card-name");
       const urlInput = formBox.querySelector("#nsc-card-url");
+      const groupSelect = formBox.querySelector("#nsc-card-group");
       const errEl = formBox.querySelector("#nsc-card-err");
       const isDuplicateBookmark = (name, url, excludeIdx = -1) => {
         const normUrl = url ? url.replace(/\/+$/, "").toLowerCase() : "";
@@ -2024,13 +2052,13 @@
         const nm = nameInput.value.trim();
         const urlRes = normalizeBookmarkUrl(urlInput.value);
         if (!urlRes.ok) {
-          errEl.textContent = "网址格式无效（可留空仅添加名称，或输入如 example.com）";
+          errEl.textContent = "网址格式无效（可留空或输入如 example.com）";
           errEl.style.display = "block";
           return;
         }
         const cleanUrl = urlRes.url;
         if (!nm && !cleanUrl) {
-          errEl.textContent = "请至少填写书签名称或网址";
+          errEl.textContent = "请至少填写名称或网址";
           errEl.style.display = "block";
           return;
         }
@@ -2039,13 +2067,14 @@
           try { hostLabel = new URL(cleanUrl, location.origin).hostname; } catch (_) { hostLabel = cleanUrl; }
         }
         if (isDuplicateBookmark(hostLabel, cleanUrl, -1)) {
-          errEl.textContent = cleanUrl ? "该网址已存在于书签中" : "该名称书签已存在";
+          errEl.textContent = cleanUrl ? "该网址已存在" : "该名称已存在";
           errEl.style.display = "block";
           return;
         }
         errEl.style.display = "none";
         _editingBookmarkIdx = -1;
-        state.cardShops = [{ name: hostLabel, url: cleanUrl }, ...shops];
+        const chosenGroup = normGroup(groupSelect ? groupSelect.value : defaultAddGroup);
+        state.cardShops = [{ name: hostLabel, url: cleanUrl, group: chosenGroup, pinned: false }, ...shops];
         saveJson(LS.CARD_SHOPS, state.cardShops);
         renderRightBody();
       };
@@ -2060,24 +2089,34 @@
       });
       scrollEl.appendChild(formBox);
 
-      if (shops.length === 0) {
+      const indexedEntries = shops
+        .map((shop, idx) => ({ shop, idx, group: normGroup(shop && shop.group), pinned: Boolean(shop && shop.pinned) }))
+        .filter((entry) => _bookmarkGroupFilter === "all" || entry.group === _bookmarkGroupFilter)
+        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.idx - b.idx);
+
+      if (indexedEntries.length === 0) {
         const empty = document.createElement("div");
         empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-        empty.textContent = "暂无书签记录，可在上方输入名称或链接添加";
+        empty.textContent = shops.length === 0 ? "暂无书签，可在上方添加" : `「${groupLabel(_bookmarkGroupFilter)}」分组暂无书签`;
         scrollEl.appendChild(empty);
         return;
       }
 
-      shops.forEach((shop, idx) => {
-        const safeUrl = sanitizeExternalHttpUrl(shop.url, true);
+      indexedEntries.forEach(({ shop, idx, group, pinned }) => {
+        const safeHref = sanitizeExternalHttpUrl(shop.url, true);
         const row = document.createElement("div");
-        row.className = "nsc-qq-item";
+        row.className = "nsc-bm-item" + (pinned ? " is-pinned" : "");
         if (_editingBookmarkIdx === idx) {
           row.style.background = "var(--nsc-hover)";
           row.style.borderColor = "var(--nsc-accent)";
           row.innerHTML = `
             <div style="display:flex;flex-direction:column;gap:5px;">
-              <input type="text" class="nsc-search-input nsc-bm-edit-name" autocomplete="off" data-lpignore="true" placeholder="书签名称..." style="height:25px;font-size:11.5px;" />
+              <div style="display:flex;gap:5px;">
+                <input type="text" class="nsc-search-input nsc-bm-edit-name" autocomplete="off" data-lpignore="true" placeholder="名称..." style="flex:1;height:25px;font-size:11.5px;" />
+                <select class="nsc-search-input nsc-bm-edit-group" style="width:62px;flex:0 0 62px;height:25px;padding:0 4px;font-size:11px;">
+                  ${BOOKMARK_GROUPS.map((g) => `<option value="${g.id}" ${group === g.id ? "selected" : ""}>${g.label}</option>`).join("")}
+                </select>
+              </div>
               <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选）..." style="height:25px;font-size:11.5px;" />
               <div class="nsc-bm-edit-err" style="display:none;font-size:10.5px;color:#ff3b30;"></div>
               <div style="display:flex;justify-content:flex-end;gap:5px;">
@@ -2088,14 +2127,15 @@
           `;
           const eName = row.querySelector(".nsc-bm-edit-name");
           const eUrl = row.querySelector(".nsc-bm-edit-url");
+          const eGrp = row.querySelector(".nsc-bm-edit-group");
           const eErr = row.querySelector(".nsc-bm-edit-err");
           eName.value = shop.name || "";
-          eUrl.value = safeUrl || "";
+          eUrl.value = safeHref || "";
           const saveEdit = () => {
             const nextNm = eName.value.trim();
             const res = normalizeBookmarkUrl(eUrl.value);
             if (!res.ok) {
-              eErr.textContent = "网址格式无效，请检查或留空";
+              eErr.textContent = "网址格式无效";
               eErr.style.display = "block";
               return;
             }
@@ -2110,12 +2150,12 @@
               try { finalName = new URL(nextUrl, location.origin).hostname; } catch (_) { finalName = nextUrl; }
             }
             if (isDuplicateBookmark(finalName, nextUrl, idx)) {
-              eErr.textContent = nextUrl ? "已存在相同网址的书签" : "已存在同名书签";
+              eErr.textContent = nextUrl ? "已存在相同网址" : "已存在同名书签";
               eErr.style.display = "block";
               return;
             }
             const nextList = [...shops];
-            nextList[idx] = { name: finalName, url: nextUrl };
+            nextList[idx] = { ...shop, name: finalName, url: nextUrl, group: normGroup(eGrp ? eGrp.value : group), pinned };
             state.cardShops = nextList;
             _editingBookmarkIdx = -1;
             saveJson(LS.CARD_SHOPS, state.cardShops);
@@ -2136,29 +2176,43 @@
           return;
         }
 
-        row.style.cursor = safeUrl ? "pointer" : "default";
+        row.style.cursor = safeHref ? "pointer" : "default";
+        const subDesc = safeHref ? safeHref : "文字备忘";
         row.innerHTML = `
-          <div class="nsc-qq-main" style="cursor:${safeUrl ? "pointer" : "default"};">
-            <span style="width:28px;height:28px;border-radius:8px;background:var(--nsc-accent-soft);color:var(--nsc-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;">
-              <span style="display:inline-flex;width:14px;height:14px;">${safeUrl ? ICONS.links : ICONS.bookmark}</span>
-            </span>
+          <div class="nsc-bm-main">
+            <span class="nsc-bm-ico-wrap">${safeHref ? ICONS.links : ICONS.bookmark}</span>
             <div class="nsc-qq-info">
-              <div class="nsc-qq-name"></div>
-              <div class="nsc-qq-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+              <div style="display:flex;align-items:center;gap:4px;min-width:0;">
+                <span class="nsc-qq-name"></span>
+                ${_bookmarkGroupFilter === "all" ? `<span class="nsc-badge-read" style="font-size:9.5px;padding:0 4px;">${escHtml(groupLabel(group))}</span>` : ""}
+                ${pinned ? `<span class="nsc-bm-pin-mark" title="已置顶">${ICONS.pinSolid}</span>` : ""}
+              </div>
+              <div class="nsc-qq-sub"></div>
             </div>
-            ${safeUrl ? `<a class="nsc-icon-btn" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新标签页打开" style="text-decoration:none;">${ICONS.external}</a>` : ""}
-            <button type="button" class="nsc-icon-btn nsc-bm-edit-btn" title="编辑书签">${ICONS.edit}</button>
-            <button type="button" class="nsc-icon-btn danger" title="删除书签">${ICONS.trash}</button>
+          </div>
+          <div class="nsc-bm-acts">
+            <button type="button" class="nsc-bm-act-btn nsc-bm-pin-btn ${pinned ? "is-pinned" : ""}" title="${pinned ? "取消置顶" : "置顶"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
+            ${safeHref ? `<a class="nsc-bm-act-btn" href="${escHtml(safeHref)}" target="_blank" rel="noopener noreferrer" title="新标签打开">${ICONS.external}</a>` : ""}
+            <button type="button" class="nsc-bm-act-btn nsc-bm-edit-btn" title="编辑">${ICONS.edit}</button>
+            <button type="button" class="nsc-bm-act-btn danger nsc-bm-del-btn" title="删除">${ICONS.trash}</button>
           </div>
         `;
-        row.querySelector(".nsc-qq-name").textContent = shop.name || safeUrl;
-        row.querySelector(".nsc-qq-sub").textContent = safeUrl || "纯名称备忘（无链接）";
+        row.querySelector(".nsc-qq-name").textContent = shop.name || safeHref;
+        row.querySelector(".nsc-qq-sub").textContent = subDesc;
+        row.querySelector(".nsc-bm-pin-btn").addEventListener("click", (e) => {
+          e.stopPropagation();
+          const nextList = [...shops];
+          nextList[idx] = { ...shop, group, pinned: !pinned };
+          state.cardShops = nextList;
+          saveJson(LS.CARD_SHOPS, state.cardShops);
+          renderRightBody();
+        });
         row.querySelector(".nsc-bm-edit-btn").addEventListener("click", (e) => {
           e.stopPropagation();
           _editingBookmarkIdx = idx;
           renderRightBody();
         });
-        row.querySelector(".danger").addEventListener("click", (e) => {
+        row.querySelector(".nsc-bm-del-btn").addEventListener("click", (e) => {
           e.stopPropagation();
           if (_editingBookmarkIdx === idx) _editingBookmarkIdx = -1;
           else if (_editingBookmarkIdx > idx) _editingBookmarkIdx -= 1;
@@ -2166,10 +2220,10 @@
           saveJson(LS.CARD_SHOPS, state.cardShops);
           renderRightBody();
         });
-        if (safeUrl) {
+        if (safeHref) {
           row.addEventListener("click", (e) => {
             if (e.target.closest("a, button")) return;
-            openExternalUrl(safeUrl);
+            openExternalUrl(safeHref);
           });
         }
         scrollEl.appendChild(row);

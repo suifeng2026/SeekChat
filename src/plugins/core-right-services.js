@@ -184,13 +184,15 @@
         flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
       .nsc-rs-pill.is-in {
-        background: rgba(52, 199, 89, 0.14); color: #16a34a;
+        background: rgba(52, 199, 89, 0.14); color: #15803d;
         border: 1px solid rgba(52, 199, 89, 0.38);
       }
+      body.dark-layout .nsc-rs-pill.is-in { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-pill.is-pre {
-        background: rgba(245, 158, 11, 0.14); color: #d97706;
+        background: rgba(245, 158, 11, 0.14); color: #b45309;
         border: 1px solid rgba(245, 158, 11, 0.38);
       }
+      body.dark-layout .nsc-rs-pill.is-pre { color: #fbbf24; border-color: rgba(251, 191, 36, 0.42); }
       .nsc-rs-pill.is-out {
         background: var(--nsc-hover); color: var(--nsc-muted);
         border: 1px solid var(--nsc-border);
@@ -199,11 +201,12 @@
         display: inline-flex; align-items: center; gap: 2px;
         padding: 1px 7px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
         flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
-        background: rgba(52, 199, 89, 0.14); color: #16a34a;
+        background: rgba(52, 199, 89, 0.14); color: #15803d;
         border: 1px solid rgba(52, 199, 89, 0.42);
         cursor: pointer; font-family: var(--mac-font); line-height: 1.45;
         transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
+      body.dark-layout .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-buy-btn:hover {
         background: #16a34a; color: #fff; border-color: #16a34a;
       }
@@ -285,9 +288,10 @@
       }
       .nsc-sm-otp-badge:hover { background: var(--nsc-accent); color: #fff; }
       .nsc-sm-otp-badge.is-copied {
-        background: rgba(52, 199, 89, 0.16); color: #16a34a;
+        background: rgba(52, 199, 89, 0.16); color: #15803d;
         border-color: rgba(52, 199, 89, 0.45);
       }
+      body.dark-layout .nsc-sm-otp-badge.is-copied { color: #4ade80; }
 
       /* Modals */
       #nsc-mail-detail-backdrop, #nsc-agent-backdrop {
