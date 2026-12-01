@@ -85,11 +85,20 @@
         const totalMsg = Number(data.unreadCount.message) || 0;
         state.totalMessageUnread = totalMsg;
         const sysUnread = state.sysNoticeList.loaded ? Number(state.unreadCounts.sysNotice) || 0 : 0;
+        const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
+        const msgCount = pmKnownEmpty
+          ? 0
+          : state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)
+            ? state.pmList.unreadMsgIds.length
+            : Math.max(0, totalMsg - sysUnread);
+        const sysCount = state.sysNoticeList.loaded
+          ? (pmKnownEmpty ? Math.max(sysUnread, totalMsg) : sysUnread)
+          : 0;
         const nextCounts = {
           atMe: Number(data.unreadCount.atMe) || 0,
           reply: Number(data.unreadCount.reply) || 0,
-          message: Math.max(0, totalMsg - sysUnread),
-          sysNotice: sysUnread,
+          message: msgCount,
+          sysNotice: sysCount,
         };
         state.unreadCounts = nextCounts;
         state.unreadLoaded = true;
@@ -364,6 +373,9 @@
           fetchUnreadCounts().then(() => {
             if (state.totalMessageUnread > 0 && !state.sysNoticeList.loaded) {
               setTimeout(() => fetchSysNotices(true), 400);
+            }
+            if (state.totalMessageUnread > 0 && !state.pmList.loaded) {
+              setTimeout(() => fetchPmList(true), 600);
             }
           });
           setTimeout(() => fetchServerBlockList(true, false), 900);
@@ -782,39 +794,64 @@
 
     detectCurrentUser();
     try {
-      const resp = await fetch("/api/notification/message/list?page=1", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
       const myId = state.currentUserId;
       const map = new Map();
-      for (const r of rows) {
-        const sid = Number(r.sender_id);
-        const rid = Number(r.receiver_id);
-        const peerId = myId && sid === myId ? rid : myId && rid === myId ? sid : sid || rid;
-        if (!peerId || peerId === 5230 || (myId && peerId === myId)) continue;
-        const peerName = (sid === peerId ? r.sender_name : r.receiver_name) || `用户 ${peerId}`;
-        if (String(peerName).trim() === "系统通知") continue;
-        const isUnread = (!myId || rid === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0");
-        const prev = map.get(peerId);
-        const ts = new Date(r.created_at || 0).getTime() || 0;
-        if (!prev || ts >= prev.ts) {
-          map.set(peerId, {
-            uid: String(peerId),
-            name: String(peerName).trim(),
-            avatar: `/avatar/${peerId}.png`,
-            content: String(r.content || ""),
-            timeText: formatChineseTime("", r.created_at, ""),
-            ts,
-            unread: isUnread || (prev ? prev.unread : false),
-          });
+      const unreadMsgIds = [];
+      const seenRowIds = new Set();
+      for (let page = 1; page <= 5; page++) {
+        const resp = await fetch(`/api/notification/message/list?page=${page}`, {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+        });
+        if (!resp.ok) {
+          if (page === 1) throw new Error(`HTTP ${resp.status}`);
+          break;
         }
+        const json = await resp.json();
+        const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
+        if (rows.length === 0) break;
+        let newRowsOnPage = 0;
+        for (const r of rows) {
+          const ridKey = r.id ? String(r.id) : `${r.sender_id}:${r.receiver_id}:${r.created_at}`;
+          if (seenRowIds.has(ridKey)) continue;
+          seenRowIds.add(ridKey);
+          newRowsOnPage++;
+          const sid = Number(r.sender_id);
+          const rid = Number(r.receiver_id);
+          const peerId = myId && sid === myId ? rid : myId && rid === myId ? sid : sid || rid;
+          if (!peerId || peerId === 5230 || (myId && peerId === myId)) continue;
+          const peerName = (sid === peerId ? r.sender_name : r.receiver_name) || `用户 ${peerId}`;
+          if (String(peerName).trim() === "系统通知") continue;
+          const isUnread = (!myId || rid === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0");
+          if (isUnread && Number(r.id) > 0) unreadMsgIds.push(Number(r.id));
+          const prev = map.get(peerId);
+          const ts = new Date(r.created_at || 0).getTime() || 0;
+          if (!prev || ts >= prev.ts) {
+            map.set(peerId, {
+              uid: String(peerId),
+              name: String(peerName).trim(),
+              avatar: `/avatar/${peerId}.png`,
+              content: String(r.content || ""),
+              timeText: formatChineseTime("", r.created_at, ""),
+              ts,
+              unread: isUnread || (prev ? prev.unread : false),
+            });
+          } else if (isUnread && prev && !prev.unread) {
+            prev.unread = true;
+          }
+        }
+        if (newRowsOnPage === 0 || rows.length < 20) break;
       }
       state.pmList.items = Array.from(map.values()).sort((a, b) => b.ts - a.ts);
+      state.pmList.unreadMsgIds = unreadMsgIds;
       state.pmList.loaded = true;
+      state.unreadCounts.message = unreadMsgIds.length;
+      if (state.totalMessageUnread > unreadMsgIds.length && state.sysNoticeList.loaded) {
+        const rawSys = state.sysNoticeList.items.filter((x) => x.unread).length;
+        state.unreadCounts.sysNotice = Math.max(rawSys, state.totalMessageUnread - unreadMsgIds.length);
+      }
+      renderLeftNav();
+      syncUserCardNotifyBadge();
     } catch (err) {
       state.pmList.error = err.message;
     } finally {
@@ -822,6 +859,36 @@
       if (state.activeChannel === "pm") renderTopicList();
       if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     }
+  }
+
+  async function markAllPmRead() {
+    const ids = Array.isArray(state.pmList.unreadMsgIds) ? [...state.pmList.unreadMsgIds] : [];
+    try {
+      if (ids.length > 0) {
+        await fetch("/api/notification/message/markViewed", {
+          method: "POST",
+          credentials: "include",
+          headers: getNodeSeekPostHeaders(),
+          body: JSON.stringify({ messages: ids }),
+        });
+      }
+      if (ids.length === 0 || (state.unreadCounts.message || 0) > ids.length) {
+        await fetch("/api/notification/message/markViewed?all=true", {
+          method: "POST",
+          credentials: "include",
+          headers: getNodeSeekPostHeaders(),
+          body: JSON.stringify({ all: true }),
+        }).catch(() => null);
+      }
+    } catch (_) {}
+    state.pmList.items.forEach((x) => { x.unread = false; });
+    state.pmList.unreadMsgIds = [];
+    state.unreadCounts.message = 0;
+    renderLeftNav();
+    syncUserCardNotifyBadge();
+    if (state.activeChannel === "pm") renderTopicList();
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+    await fetchUnreadCounts();
   }
 
   function clearPostRoomState() {
@@ -1306,13 +1373,31 @@
 
     detectCurrentUser();
     try {
-      const resp = await fetch("/api/notification/message/with/5230", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
+      const seenIds = new Set();
+      const rows = [];
+      for (let page = 1; page <= 5; page++) {
+        const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
+        const resp = await fetch(url, {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+        });
+        if (!resp.ok) {
+          if (page === 1) throw new Error(`HTTP ${resp.status}`);
+          break;
+        }
+        const json = await resp.json();
+        const pageRows = Array.isArray(json.msgArray) ? json.msgArray : [];
+        if (pageRows.length === 0) break;
+        let added = 0;
+        for (const r of pageRows) {
+          const idKey = r.id ? String(r.id) : `${r.created_at}:${r.content}`;
+          if (seenIds.has(idKey)) continue;
+          seenIds.add(idKey);
+          rows.push(r);
+          added++;
+        }
+        if (added === 0 || pageRows.length < 20) break;
+      }
       const myId = state.currentUserId;
       const items = rows.map((r) => {
         const parsed = formatSysNoticeHtml(r.content || "");
@@ -1340,8 +1425,11 @@
       state.sysNoticeList.items = items;
       state.sysNoticeList.loaded = true;
       const sysCnt = items.filter((x) => x.unread).length;
-      state.unreadCounts.sysNotice = sysCnt;
-      if (state.totalMessageUnread > 0) {
+      const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
+      state.unreadCounts.sysNotice = pmKnownEmpty ? Math.max(sysCnt, state.totalMessageUnread) : sysCnt;
+      if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
+        state.unreadCounts.message = state.pmList.unreadMsgIds.length;
+      } else if (state.totalMessageUnread > 0) {
         state.unreadCounts.message = Math.max(0, state.totalMessageUnread - sysCnt);
       }
       renderLeftNav();
@@ -1457,8 +1545,11 @@
         if (idSet.has(x.id)) x.unread = false;
       });
       const sysCnt = state.sysNoticeList.items.filter((x) => x.unread).length;
-      state.unreadCounts.sysNotice = sysCnt;
-      if (state.totalMessageUnread > 0) {
+      const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
+      state.unreadCounts.sysNotice = pmKnownEmpty ? Math.max(sysCnt, Math.max(0, state.totalMessageUnread - validIds.length)) : sysCnt;
+      if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
+        state.unreadCounts.message = state.pmList.unreadMsgIds.length;
+      } else if (state.totalMessageUnread > 0) {
         state.unreadCounts.message = Math.max(0, state.totalMessageUnread - sysCnt);
       }
       renderLeftNav();
@@ -1550,6 +1641,14 @@
     }
 
     if (state.activeChannel === "pm") {
+      const btnAllPm = document.createElement("button");
+      btnAllPm.type = "button";
+      btnAllPm.className = "nsc-mini-btn";
+      btnAllPm.textContent = "全部标为已读";
+      btnAllPm.addEventListener("click", () => markAllPmRead());
+
+      const rightWrap = document.createElement("div");
+      rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
       const btnRef = document.createElement("button");
       btnRef.type = "button";
       btnRef.className = "nsc-icon-refresh-btn" + (state.pmList.loading ? " is-spinning" : "");
@@ -1568,8 +1667,10 @@
       linkOrig.style.display = "inline-flex";
       linkOrig.style.alignItems = "center";
       linkOrig.innerHTML = `原版私信<span class="nsc-ext-ico">${ICONS.external}</span>`;
-      bar.appendChild(btnRef);
-      bar.appendChild(linkOrig);
+      rightWrap.appendChild(btnRef);
+      rightWrap.appendChild(linkOrig);
+      bar.appendChild(btnAllPm);
+      bar.appendChild(rightWrap);
       return;
     }
 
@@ -2384,4 +2485,3 @@
     }
     restoreScroll();
   }
-

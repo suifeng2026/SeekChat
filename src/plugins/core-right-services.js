@@ -1135,7 +1135,7 @@
         ${isSettingsEdit ? `<button type="button" class="nsc-mini-btn" id="nsc-sm-cancel-cfg">返回</button>` : ""}
       </div>
       <div style="font-size:11px;color:var(--nsc-muted);line-height:1.5;">
-        Seek.li 网页端受雷池保护，站内收件箱固定使用 OpenAPI Key 直连（独立匿名请求，不传论坛 Cookie）。
+        Seek.li 网页端受雷池保护，站内收件箱固定使用 OpenAPI Key 直连。建议勾选：<code style="font-size:10.5px;">mail:read</code> + <code style="font-size:10.5px;">mailbox:read</code>（如需在脚本内新建邮箱再加 <code style="font-size:10.5px;">mailbox:write</code>）。
       </div>
       <div style="display:flex;align-items:center;gap:5px;">
         <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="粘贴 Seek.li API Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;-webkit-text-security:disc;" />
