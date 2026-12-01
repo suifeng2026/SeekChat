@@ -650,6 +650,66 @@
     return { username: "", uid: "" };
   }
 
+  const _uidResolveInFlight = new Map();
+
+  async function resolveUidByUsername(username) {
+    const clean = String(username || "").trim();
+    if (!clean) return "";
+    const lower = clean.toLowerCase();
+    if (state.userCache && typeof state.userCache === "object") {
+      let ciUid = "";
+      for (const [k, rec] of Object.entries(state.userCache)) {
+        if (!rec || !rec.name) continue;
+        const recName = String(rec.name).trim();
+        const recUid = String(rec.uid || k || "").trim();
+        if (!recUid) continue;
+        if (recName === clean) return recUid;
+        if (!ciUid && recName.toLowerCase() === lower) ciUid = recUid;
+      }
+      if (ciUid) return ciUid;
+    }
+    if (_uidResolveInFlight.has(lower)) {
+      return _uidResolveInFlight.get(lower);
+    }
+    const reqPromise = (async () => {
+      try {
+        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(clean)}`, {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+        });
+        if (!resp.ok) return "";
+        const json = await resp.json().catch(() => null);
+        const detail = json && json.detail;
+        if (!json || json.success === false || !detail) return "";
+        const rawId = detail.member_id || detail.id || detail.uid;
+        const uid = rawId !== undefined && rawId !== null && String(rawId).trim() !== "" ? String(rawId).trim() : "";
+        if (!uid) return "";
+        if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
+        const prev = state.userCache[uid] || {};
+        state.userCache[uid] = {
+          ...prev,
+          v: prev.v || 1,
+          uid,
+          name: String(detail.member_name || detail.username || prev.name || clean).trim(),
+          avatar: prev.avatar || `/avatar/${uid}.png`,
+          ...(detail.rank !== undefined ? { level: `Lv ${detail.rank}` } : {}),
+          ...(detail.coin !== undefined ? { legs: String(detail.coin) } : {}),
+          ...(detail.stardust !== undefined ? { stars: String(detail.stardust) } : {}),
+          ts: Date.now(),
+        };
+        pruneTimedCache(state.userCache, 400, 300);
+        scheduleSaveJson(LS.USER_CACHE, state.userCache);
+        return uid;
+      } catch (_) {
+        return "";
+      }
+    })().finally(() => {
+      _uidResolveInFlight.delete(lower);
+    });
+    _uidResolveInFlight.set(lower, reqPromise);
+    return reqPromise;
+  }
+
   function getCurrentUserRank() {
     const uid = state.currentUserId !== undefined && state.currentUserId !== null && state.currentUserId !== ""
       ? String(state.currentUserId)
@@ -2392,6 +2452,33 @@
         status: "已兼容",
         detail: "工作台隔离容器与原站节点独立渲染，互不抢占样式与事件",
         techHint: "检测到 ns-pro / nodeseek-pro 特征节点",
+      });
+    }
+    const niConflictNodes = Array.from(document.querySelectorAll(
+      '[id*="max-isen"], [class*="max-isen"], [id*="nodeimage"]:not([id^="nsc-"]), [class*="nodeimage"]:not([class*="nsc-"]), [data-nodeimage], script[src*="nodeimage"], script[src*="max-isen"], style[id*="nodeimage"], style[id*="max-isen"]'
+    )).filter((el) => !el.closest("#nsc-app-shell, #nsc-ni-backdrop, #nsc-newpost-backdrop, #nsc-base-backdrop, #nsc-hub-backdrop"));
+    const hasNiConflictBtn = Array.from(document.querySelectorAll(
+      '.mde-toolbar button, .mde-toolbar .toolbar-item, .editor-toolbar button, #nsk-frame button, #nsk-frame a'
+    )).some((el) => {
+      if (el.closest("#nsc-app-shell, #nsc-ni-backdrop, #nsc-newpost-backdrop, #nsc-base-backdrop, #nsc-hub-backdrop")) return false;
+      const cls = typeof el.className === "string" ? el.className : "";
+      if (cls.includes("nsc-") || (el.id && el.id.startsWith("nsc-"))) return false;
+      const sig = `${el.id || ""} ${cls} ${el.getAttribute("title") || ""} ${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`.toLowerCase();
+      return sig.includes("nodeimage") || sig.includes("max-isen");
+    });
+    if (niConflictNodes.length > 0 || hasNiConflictBtn) {
+      const builtInNiOn = typeof isPluginEnabled === "function" ? isPluginEnabled("feature:nodeimage") : true;
+      items.push({
+        id: "external-nodeimage",
+        name: "外部 NodeImage 图床脚本",
+        kind: "油猴脚本",
+        status: builtInNiOn ? "可能冲突" : "已让位",
+        detail: builtInNiOn
+          ? "检测到第三方图床脚本/按钮（如 max-isen / NodeImage），建议在「插件开关」按需关闭内置 NodeImage 粘贴传图以避免重复上传。"
+          : "已关闭内置 NodeImage 粘贴/拖拽传图，完全让位给外部图床脚本处理。",
+        techHint: niConflictNodes.length > 0
+          ? `检测到 ${niConflictNodes.length} 个外部 nodeimage / max-isen 特征节点`
+          : "检测到外部编辑器工具栏 nodeimage / max-isen 按钮",
       });
     }
     const userCss = Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="/userstyle/"]'));

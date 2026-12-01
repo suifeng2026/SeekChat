@@ -230,6 +230,7 @@
         return true;
       };
       containerEl.addEventListener("paste", (e) => {
+        if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
         const cd = e.clipboardData;
         if (!cd) return;
         const files = [];
@@ -253,6 +254,7 @@
         }
       }, true);
       containerEl.addEventListener("drop", (e) => {
+        if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
         const files = e.dataTransfer && e.dataTransfer.files;
         if (files && Array.from(files).some((f) => f.type && f.type.startsWith("image/"))) {
           e.preventDefault();
@@ -488,23 +490,22 @@
             if (!idKey) return;
             if (delBtn.dataset.armed !== "1") {
               delBtn.dataset.armed = "1";
-              delBtn.style.width = "auto";
-              delBtn.style.padding = "0 6px";
-              delBtn.style.fontSize = "10.5px";
-              delBtn.style.fontWeight = "700";
-              delBtn.style.color = "#ff3b30";
-              delBtn.textContent = "删?";
+              delBtn.classList.add("is-armed");
+              delBtn.textContent = "确认删除";
+              delBtn.title = "再次点击确认删除";
               clearTimeout(delConfirmTimer);
               delConfirmTimer = setTimeout(() => {
                 if (!delBtn.isConnected) return;
                 delBtn.dataset.armed = "";
-                delBtn.style.width = "";
-                delBtn.style.padding = "";
+                delBtn.classList.remove("is-armed");
+                delBtn.title = "删除图片";
                 delBtn.innerHTML = ICONS.trash;
-              }, 2600);
+              }, 2800);
               return;
             }
+            clearTimeout(delConfirmTimer);
             delBtn.disabled = true;
+            delBtn.textContent = "删除中...";
             const ok = await NodeImage.deleteImage(idKey).catch(() => false);
             if (ok) {
               _niImages = _niImages.filter((x) => String(x.image_id || "") !== idKey);
@@ -514,6 +515,10 @@
               if (tip) tip.textContent = `已删除图片，当前共 ${_niImages.length} 张`;
             } else {
               delBtn.disabled = false;
+              delBtn.dataset.armed = "";
+              delBtn.classList.remove("is-armed");
+              delBtn.title = "删除图片";
+              delBtn.innerHTML = ICONS.trash;
               if (tip) tip.textContent = "删除失败，请稍后重试";
             }
           });

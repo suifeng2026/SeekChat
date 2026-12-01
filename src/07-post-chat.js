@@ -826,6 +826,13 @@
 
   function applyFloorRefMeta(linkEl, num, floorColorMap) {
     if (!linkEl || !num) return;
+    if (Array.from(linkEl.querySelectorAll("img, video, svg")).some((n) => !n.classList.contains("nsc-floor-ref-dot"))) {
+      return;
+    }
+    const rawTxt = (linkEl.textContent || "").trim();
+    if (!rawTxt) {
+      linkEl.appendChild(document.createTextNode("#" + num));
+    }
     linkEl.classList.add("nsc-floor-ref");
     linkEl.dataset.floorTarget = String(num);
     const slot = getFloorColorSlot(num, floorColorMap);
@@ -1045,6 +1052,30 @@
     colBtn.title = isCollected ? "点击取消收藏该帖子" : "点击收藏该帖子";
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
     actionGroup.appendChild(colBtn);
+
+    const shareIcon = ICONS.share || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>';
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.id = "nsc-share-post-btn";
+    shareBtn.className = "nsc-pill-btn";
+    shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+    shareBtn.title = "复制 Markdown 链接：[标题](帖子URL)";
+    let shareTimer = 0;
+    shareBtn.addEventListener("click", async () => {
+      const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
+      const mdLink = `[${mdTitle}](${location.origin}/post-${room.pid}-1)`;
+      const ok = await copyTextToClipboard(mdLink);
+      if (ok) {
+        shareBtn.classList.add("is-active");
+        shareBtn.innerHTML = `${ICONS.check}<span>已复制</span>`;
+        clearTimeout(shareTimer);
+        shareTimer = setTimeout(() => {
+          shareBtn.classList.remove("is-active");
+          shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+        }, 1500);
+      }
+    });
+    actionGroup.appendChild(shareBtn);
 
     syncComposerMode("post");
 
@@ -1461,6 +1492,9 @@
             node.setAttribute("target", "_blank");
             node.setAttribute("rel", "noopener noreferrer");
           }
+        }
+        if (tag === "PRE") {
+          node.querySelectorAll("button, .copy-code, .copy-btn").forEach((n) => n.remove());
         }
         walkClean(node);
       }

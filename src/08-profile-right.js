@@ -1613,6 +1613,120 @@
     }
   }
 
+  if (typeof LS === "object" && LS && !LS.BATCH_QUERY_DELAY) {
+    LS.BATCH_QUERY_DELAY = "nsc_v7_batch_query_delay";
+  }
+
+  const BATCH_DELAY_PRESETS = [
+    { ms: 350, label: "温和 350ms" },
+    { ms: 650, label: "稳妥 650ms" },
+    { ms: 180, label: "较快 180ms" },
+  ];
+
+  function getBatchQueryDelayMs() {
+    let v = Number(state.batchQueryDelayMs);
+    if (![180, 350, 650].includes(v)) {
+      const raw = typeof safeGetLs === "function" ? safeGetLs(LS.BATCH_QUERY_DELAY, "350") : "350";
+      const saved = Number(raw);
+      v = [180, 350, 650].includes(saved) ? saved : 350;
+      state.batchQueryDelayMs = v;
+    }
+    return v;
+  }
+
+  function setBatchQueryDelayMs(ms) {
+    const v = [180, 350, 650].includes(Number(ms)) ? Number(ms) : 350;
+    state.batchQueryDelayMs = v;
+    if (typeof safeSetLs === "function") safeSetLs(LS.BATCH_QUERY_DELAY, String(v));
+    else try { localStorage.setItem(LS.BATCH_QUERY_DELAY, String(v)); } catch (_) {}
+    return v;
+  }
+
+  function formatBatchDelayLabel(ms) {
+    const hit = BATCH_DELAY_PRESETS.find((p) => p.ms === Number(ms));
+    return hit ? hit.label : `温和 ${ms}ms`;
+  }
+
+  let _batchRatePopoverEl = null;
+  function closeBatchRatePopover() {
+    if (_batchRatePopoverEl) {
+      try { _batchRatePopoverEl.remove(); } catch (_) {}
+      _batchRatePopoverEl = null;
+    }
+  }
+
+  function createBatchRateControlBtn(onChanged) {
+    const curMs = getBatchQueryDelayMs();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nsc-icon-btn";
+    btn.style.cssText = "width:26px;height:26px;flex:0 0 26px;border-radius:6px;";
+    btn.title = `批量查询速率：${formatBatchDelayLabel(curMs)}（点击调整）`;
+    btn.setAttribute("aria-label", "查询速率设置");
+    btn.innerHTML = ICONS.tools;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (_batchRatePopoverEl && _batchRatePopoverEl._ownerBtn === btn) {
+        closeBatchRatePopover();
+        return;
+      }
+      closeBatchRatePopover();
+      const pop = document.createElement("div");
+      pop._ownerBtn = btn;
+      pop.style.cssText = [
+        "position:fixed;z-index:9700;min-width:138px;padding:6px;border-radius:9px;",
+        "background:var(--nsc-bg-card);border:1px solid var(--nsc-border);",
+        "box-shadow:var(--nsc-shadow);display:flex;flex-direction:column;gap:4px;",
+        "font-family:var(--mac-font);",
+      ].join("");
+      const head = document.createElement("div");
+      head.style.cssText = "font-size:10.5px;color:var(--nsc-muted);padding:2px 4px;font-weight:600;";
+      head.textContent = "查询速率（防风控）";
+      pop.appendChild(head);
+
+      const nowMs = getBatchQueryDelayMs();
+      BATCH_DELAY_PRESETS.forEach((p) => {
+        const opt = document.createElement("button");
+        opt.type = "button";
+        const isAct = p.ms === nowMs;
+        opt.className = "nsc-mini-btn" + (isAct ? " is-active" : "");
+        opt.style.cssText = "width:100%;justify-content:space-between;padding:4px 8px;font-size:11.5px;";
+        opt.innerHTML = `<span>${escHtml(p.label)}</span>${isAct ? "<span>✓</span>" : ""}`;
+        opt.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setBatchQueryDelayMs(p.ms);
+          btn.title = `批量查询速率：${formatBatchDelayLabel(p.ms)}（点击调整）`;
+          closeBatchRatePopover();
+          if (typeof onChanged === "function") onChanged(p.ms);
+        });
+        pop.appendChild(opt);
+      });
+
+      document.body.appendChild(pop);
+      const rect = btn.getBoundingClientRect();
+      const popW = pop.offsetWidth || 142;
+      const popH = pop.offsetHeight || 110;
+      const left = Math.max(8, Math.min(rect.right - popW, window.innerWidth - popW - 8));
+      const top = rect.bottom + 6 + popH > window.innerHeight ? Math.max(8, rect.top - popH - 6) : rect.bottom + 6;
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+      _batchRatePopoverEl = pop;
+
+      const onOutside = (ev) => {
+        if (!_batchRatePopoverEl) {
+          document.removeEventListener("mousedown", onOutside, true);
+          return;
+        }
+        if (!_batchRatePopoverEl.contains(ev.target) && ev.target !== btn && !btn.contains(ev.target)) {
+          closeBatchRatePopover();
+          document.removeEventListener("mousedown", onOutside, true);
+        }
+      };
+      setTimeout(() => document.addEventListener("mousedown", onOutside, true), 0);
+    });
+    return btn;
+  }
+
   async function runBatchLastSpeakQuery(items) {
     if (state.batchQuery.running) {
       state.batchQuery.stopRequested = true;
@@ -1641,7 +1755,8 @@
         renderUserHubIfOpen();
       }
       if (!state.batchQuery.stopRequested && state.batchQuery.done < state.batchQuery.total) {
-        await new Promise((r) => setTimeout(r, 260));
+        const delayMs = getBatchQueryDelayMs();
+        await new Promise((r) => setTimeout(r, delayMs));
       }
     }
     state.batchQuery.running = false;
@@ -1653,9 +1768,16 @@
   function renderUserListPane(container, listItems, storeObj, typeLabel, onRemove) {
     const toolbar = document.createElement("div");
     toolbar.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:5px;";
+
+    const opSwitch = document.createElement("div");
+    opSwitch.className = "nsc-ns-switch";
+    opSwitch.style.flex = "1";
+    opSwitch.setAttribute("role", "group");
+    opSwitch.setAttribute("aria-label", `${typeLabel}排序与批量查询`);
+
     const sortBtn = document.createElement("button");
     sortBtn.type = "button";
-    sortBtn.className = "nsc-mini-btn" + (storeObj.sortByActive ? " is-active" : "");
+    sortBtn.className = "nsc-ns-switch-item" + (storeObj.sortByActive ? " is-active" : "");
     sortBtn.style.flex = "1";
     sortBtn.title = "按最后发言时间排序";
     sortBtn.textContent = "排序";
@@ -1666,15 +1788,23 @@
 
     const batchBtn = document.createElement("button");
     batchBtn.type = "button";
-    batchBtn.className = "nsc-mini-btn" + (state.batchQuery.running ? " is-active" : "");
+    batchBtn.className = "nsc-ns-switch-item" + (state.batchQuery.running ? " is-active" : "");
     batchBtn.style.flex = "1";
-    batchBtn.title = state.batchQuery.running ? "点击停止批量查询" : "一键查询当前列表全部用户的最后发言时间";
+    batchBtn.title = state.batchQuery.running
+      ? "点击停止批量查询"
+      : `一键查询当前列表最后发言时间（${formatBatchDelayLabel(getBatchQueryDelayMs())}）`;
     batchBtn.textContent = state.batchQuery.running ? `${state.batchQuery.done}/${state.batchQuery.total}` : "查询";
     batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems));
+
+    opSwitch.appendChild(sortBtn);
+    opSwitch.appendChild(batchBtn);
+
+    const rateBtn = createBatchRateControlBtn(() => renderRightBody());
 
     const refBtn = document.createElement("button");
     refBtn.type = "button";
     refBtn.className = "nsc-icon-refresh-btn" + (storeObj.loading ? " is-spinning" : "");
+    refBtn.style.cssText = "width:26px;height:26px;flex:0 0 26px;";
     refBtn.disabled = Boolean(storeObj.loading);
     refBtn.title = `刷新${typeLabel}列表`;
     refBtn.setAttribute("aria-label", `刷新${typeLabel}列表`);
@@ -1683,8 +1813,8 @@
       fetchFansOrFollow(typeLabel === "好友" ? "follow" : "fans");
     });
 
-    toolbar.appendChild(sortBtn);
-    toolbar.appendChild(batchBtn);
+    toolbar.appendChild(opSwitch);
+    toolbar.appendChild(rateBtn);
     toolbar.appendChild(refBtn);
     container.appendChild(toolbar);
 
@@ -4069,13 +4199,13 @@
       const seg = document.createElement("div");
       seg.className = "nsc-ns-switch";
       [
-        { id: "fans", label: `我的粉丝 (${state.fansData.items.length})` },
-        { id: "follow", label: `我的关注 (${state.followData.items.length})` },
+        { id: "fans", label: "粉丝", cnt: state.fansData.items.length },
+        { id: "follow", label: "关注", cnt: state.followData.items.length },
       ].forEach((m) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "nsc-ns-switch-item" + (subMode === m.id ? " is-active" : "");
-        b.textContent = m.label;
+        b.innerHTML = `${m.label}<span style="margin-left:3px;font-size:10.5px;opacity:0.68;font-weight:500;">${m.cnt}</span>`;
         b.addEventListener("click", () => {
           state._hubFansMode = m.id;
           const tStore = m.id === "follow" ? state.followData : state.fansData;
@@ -4088,9 +4218,14 @@
       const ops = document.createElement("div");
       ops.style.cssText = "display:flex;align-items:center;gap:6px;";
 
+      const opSwitch = document.createElement("div");
+      opSwitch.className = "nsc-ns-switch";
+      opSwitch.setAttribute("role", "group");
+      opSwitch.setAttribute("aria-label", "粉丝排序与批量查询");
+
       const sortBtn = document.createElement("button");
       sortBtn.type = "button";
-      sortBtn.className = "nsc-mini-btn" + (state._hubFansSortByActive ? " is-active" : "");
+      sortBtn.className = "nsc-ns-switch-item" + (state._hubFansSortByActive ? " is-active" : "");
       sortBtn.title = "按最后发言时间排序";
       sortBtn.textContent = "排序";
       sortBtn.addEventListener("click", () => {
@@ -4100,22 +4235,30 @@
 
       const batchBtn = document.createElement("button");
       batchBtn.type = "button";
-      batchBtn.className = "nsc-mini-btn" + (state.batchQuery.running ? " is-active" : "");
-      batchBtn.title = state.batchQuery.running ? "点击停止批量查询" : "一键查询当前列表全部用户的最后发言时间";
+      batchBtn.className = "nsc-ns-switch-item" + (state.batchQuery.running ? " is-active" : "");
+      batchBtn.title = state.batchQuery.running
+        ? "点击停止批量查询"
+        : `一键查询当前列表最后发言时间（${formatBatchDelayLabel(getBatchQueryDelayMs())}）`;
       batchBtn.textContent = state.batchQuery.running ? `${state.batchQuery.done}/${state.batchQuery.total}` : "查询";
       batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(store.items));
+
+      opSwitch.appendChild(sortBtn);
+      opSwitch.appendChild(batchBtn);
+
+      const rateBtn = createBatchRateControlBtn(() => renderUserHub());
 
       const refBtn = document.createElement("button");
       refBtn.type = "button";
       refBtn.className = "nsc-icon-refresh-btn" + (store.loading ? " is-spinning" : "");
+      refBtn.style.cssText = "width:26px;height:26px;flex:0 0 26px;";
       refBtn.disabled = Boolean(store.loading);
       refBtn.title = "刷新";
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
       refBtn.addEventListener("click", () => fetchFansOrFollow(subMode).then(() => renderUserHubIfOpen()));
 
-      ops.appendChild(sortBtn);
-      ops.appendChild(batchBtn);
+      ops.appendChild(opSwitch);
+      ops.appendChild(rateBtn);
       ops.appendChild(refBtn);
       subbar.appendChild(seg);
       subbar.appendChild(ops);

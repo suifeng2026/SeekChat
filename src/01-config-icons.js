@@ -48,6 +48,7 @@
     RULE_POSTS: "nsc_v7_rule_posts",
     RULE_PRESETS_INIT: "nsc_v7_rule_presets_init",
     UI_PRESETS: "nsc_v7_ui_presets",
+    BATCH_QUERY_DELAY: "nsc_v7_batch_query_delay",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -180,6 +181,9 @@
     imgLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 17l4.5-4.5a1.5 1.5 0 0 1 2.1 0L13 15"/><path d="M14 14l2-2a2 2 0 0 1 2.8 2.8l-1.8 1.8"/></svg>`,
     chevronLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
     chevronRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+    chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+    chevronUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
+    share: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
     close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
     external: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
     server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
@@ -281,6 +285,7 @@
     fansData: { items: [], loading: false, loaded: false, error: null, sortByActive: false },
     blockListState: { items: [], loading: false, loaded: false, error: null },
     batchQuery: { running: false, done: 0, total: 0, stopRequested: false },
+    batchQueryDelayMs: (function () { const n = Number(safeGetLs("nsc_v7_batch_query_delay", "350")); return [180, 350, 650].includes(n) ? n : 350; })(),
     removedFans: new Set(),
     searchKeyword: "",
     readFilterMode: "all",
@@ -390,7 +395,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.27.0",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.28.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,

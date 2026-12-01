@@ -195,6 +195,27 @@
         background: var(--nsc-hover); color: var(--nsc-muted);
         border: 1px solid var(--nsc-border);
       }
+      .nsc-rs-buy-btn {
+        display: inline-flex; align-items: center; gap: 2px;
+        padding: 1px 7px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
+        flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums;
+        background: rgba(52, 199, 89, 0.14); color: #16a34a;
+        border: 1px solid rgba(52, 199, 89, 0.42);
+        cursor: pointer; font-family: var(--mac-font); line-height: 1.45;
+        transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+      }
+      .nsc-rs-buy-btn:hover {
+        background: #16a34a; color: #fff; border-color: #16a34a;
+      }
+      .nsc-rs-buy-btn .nsc-ext-ico {
+        width: 10px; height: 10px; margin-left: 1px; vertical-align: 0;
+      }
+      .nsc-ns-switch-item.is-active.is-soldout {
+        background: #d97706; color: #fff;
+      }
+      .nsc-ns-switch-item.is-busy {
+        opacity: 0.65; pointer-events: none;
+      }
       .nsc-rs-watch-btn {
         width: 24px; height: 24px; padding: 0; border-radius: 6px;
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
@@ -229,12 +250,16 @@
 
       /* Seek.li */
       .nsc-sm-select {
-        flex: 1; min-width: 0; height: 28px; padding: 0 8px;
-        border-radius: 8px; border: 1px solid var(--nsc-border);
+        flex: 1; min-width: 0; height: 26px; padding: 0 7px;
+        border-radius: 7px; border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-text);
         font-size: 12px; font-family: var(--mac-font); outline: none;
       }
       .nsc-sm-select:focus { border-color: var(--nsc-accent); }
+      .nsc-sm-icon-26 {
+        width: 26px !important; height: 26px !important; padding: 0 !important;
+        flex: 0 0 26px !important; border-radius: 6px !important;
+      }
       .nsc-sm-popover {
         padding: 9px 10px; border-radius: 10px;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-accent);
@@ -251,7 +276,7 @@
       .nsc-sm-mail-item.is-unread { border-left: 3px solid var(--nsc-accent); }
       .nsc-sm-otp-badge {
         display: inline-flex; align-items: center; gap: 4px;
-        padding: 2px 7px; border-radius: 6px;
+        padding: 2px 7px; border-radius: 5px;
         background: rgba(0, 122, 255, 0.12); color: var(--nsc-accent);
         border: 1px solid rgba(0, 122, 255, 0.34);
         font-size: 11px; font-weight: 700; cursor: pointer;
@@ -415,10 +440,14 @@
   // =========================================================================
   // 1. 库存监控 (https://stockping.meowvps.com/v1)
   // =========================================================================
+  const CHEVRON_DOWN_ICON = ICONS.chevronDown || ICONS.down;
+  const CHEVRON_UP_ICON = ICONS.chevronUp || ICONS.up;
+
   const restockState = {
     subTab: "subs", // subs | instock | merchants | events
     search: "",
-    merchantStatusFilter: "all", // all | online | offline
+    sortSoldoutFirst: false,
+    merchantStatusFilter: "all", // all | instock | outstock
     merchantSortByStock: false,
     streamConnected: false,
     merchants: [],
@@ -495,7 +524,7 @@
     const watch = getRestockWatch();
     const wantInstock = scopeOverride
       ? scopeOverride === "instock"
-      : (restockState.subTab === "instock" && watch.merchants.length === 0 && watch.products.length === 0);
+      : (restockState.subTab === "instock" && watch.onlyInStock && watch.merchants.length === 0 && watch.products.length === 0);
     const scope = wantInstock ? "instock" : "full";
 
     if (!force) {
@@ -665,19 +694,18 @@
     const st = String(p?.status || "").toLowerCase();
     const qty = typeof p?.stock_qty === "number" ? p.stock_qty : null;
     if (p?.in_stock === true || st === "in_stock" || st === "available") {
-      return { cls: "is-in", text: qty !== null && qty > 0 ? `有货 (${qty})` : "有货" };
+      return { cls: "is-in", text: qty !== null && qty > 0 ? `有货 (${qty})` : "有货", qty };
     }
     if (st.includes("pre") || st.includes("预售")) {
-      return { cls: "is-pre", text: "预售" };
+      return { cls: "is-pre", text: "预售", qty };
     }
-    return { cls: "is-out", text: "缺货" };
+    return { cls: "is-out", text: "售罄", qty };
   }
 
   function renderRestockMonitor(container) {
     ensureServicesStyles();
     const host = container || document.getElementById("nsc-right-scroll");
     if (!host) return;
-    const watch = getRestockWatch();
 
     let root = host.querySelector(":scope > .nsc-rs-wrap");
     if (!root) {
@@ -692,14 +720,19 @@
           <button type="button" class="nsc-ns-switch-item" data-rstab="events" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;">实时动态<span class="nsc-rs-live-dot" id="nsc-rs-live-dot"></span></button>
         </div>
         <div class="nsc-rs-toolbar">
-          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:96px;height:28px;font-size:11.5px;" />
-          <button type="button" class="nsc-mini-btn" id="nsc-rs-only-instock" style="height:28px;flex:0 0 auto;">仅看有货</button>
-          <div class="nsc-ns-switch" id="nsc-rs-merchant-ctrls" style="display:none;flex:0 0 auto;" role="group" aria-label="商家状态筛选">
-            <button type="button" class="nsc-ns-switch-item" data-mstatus="online" title="仅看在线商家">在线</button>
-            <button type="button" class="nsc-ns-switch-item" data-mstatus="offline" title="仅看离线商家">离线</button>
+          <input type="text" class="nsc-search-input" id="nsc-rs-search" autocomplete="off" data-lpignore="true" placeholder="搜索商家、线路、配置..." style="flex:1;min-width:72px;height:26px;font-size:11.5px;" />
+          <div class="nsc-ns-switch" id="nsc-rs-list-ctrls" style="flex:0 0 auto;" role="group" aria-label="刷新与状态">
+            <button type="button" class="nsc-ns-switch-item" id="nsc-rs-refresh-btn" title="强制拉取最新数据并将有货商品排在最前">刷新</button>
+            <button type="button" class="nsc-ns-switch-item" id="nsc-rs-only-instock" title="切换仅看有货与售罄优先">仅看有货</button>
           </div>
-          <button type="button" class="nsc-mini-btn" id="nsc-rs-merchant-sort" style="display:none;height:28px;flex:0 0 auto;" title="按在线与有货数量排序（已关注优先）">排序</button>
-          <button type="button" class="nsc-icon-refresh-btn" id="nsc-rs-refresh-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
+          <div class="nsc-ns-switch" id="nsc-rs-merchant-ctrls" style="display:none;flex:0 0 auto;" role="group" aria-label="商家库存筛选">
+            <button type="button" class="nsc-ns-switch-item" data-mstatus="instock" title="仅看有货商家（再点取消）">有货</button>
+            <button type="button" class="nsc-ns-switch-item" data-mstatus="outstock" title="仅看无货或离线商家（再点取消）">缺货</button>
+          </div>
+          <div class="nsc-ns-switch" id="nsc-rs-merchant-ops" style="display:none;flex:0 0 auto;" role="group" aria-label="商家刷新与排序">
+            <button type="button" class="nsc-ns-switch-item" id="nsc-rs-merchant-refresh" title="同步最新商家">刷新</button>
+            <button type="button" class="nsc-ns-switch-item" id="nsc-rs-merchant-sort" title="按已关注优先与有货数降序排序">排序</button>
+          </div>
         </div>
         <div id="nsc-rs-list-host" style="display:flex;flex-direction:column;gap:6px;"></div>
       `;
@@ -712,17 +745,24 @@
         renderRestockListOnly(root);
       });
 
-      root.querySelector("#nsc-rs-only-instock").addEventListener("click", () => {
+      root.querySelector("#nsc-rs-only-instock").addEventListener("click", async () => {
         const w = getRestockWatch();
         w.onlyInStock = !w.onlyInStock;
+        restockState.sortSoldoutFirst = !w.onlyInStock;
         persistRestockWatch();
         syncRestockControls(root);
-        renderRestockListOnly(root);
+        if (!w.onlyInStock && (restockState.subTab === "instock" || restockState.subTab === "subs") && !restockState.productsFullLoaded) {
+          await fetchRestockProducts(false, "full");
+        }
+        if (root.isConnected) {
+          syncRestockControls(root);
+          renderRestockListOnly(root);
+        }
       });
 
       root.querySelectorAll("#nsc-rs-merchant-ctrls [data-mstatus]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const val = btn.dataset.mstatus || "online";
+          const val = btn.dataset.mstatus || "instock";
           restockState.merchantStatusFilter = restockState.merchantStatusFilter === val ? "all" : val;
           syncRestockControls(root);
           renderRestockListOnly(root);
@@ -733,20 +773,33 @@
         syncRestockControls(root);
         renderRestockListOnly(root);
       });
+      root.querySelector("#nsc-rs-merchant-refresh").addEventListener("click", async () => {
+        const p = fetchRestockMerchants(true);
+        syncRestockControls(root);
+        await p;
+        if (root.isConnected) {
+          syncRestockControls(root);
+          renderRestockListOnly(root);
+        }
+      });
 
       root.querySelector("#nsc-rs-refresh-btn").addEventListener("click", async () => {
-        if (restockState.subTab === "merchants") {
-          await fetchRestockMerchants(true);
-        } else if (restockState.subTab === "events") {
-          await fetchRestockEvents(true);
+        restockState.sortSoldoutFirst = false;
+        let req;
+        if (restockState.subTab === "events") {
+          req = fetchRestockEvents(true);
         } else {
           restockState.productsLoaded = false;
           restockState.productsFullLoaded = false;
           restockState.productsInstockLoaded = false;
-          await fetchRestockProducts(true);
+          req = fetchRestockProducts(true);
         }
         syncRestockControls(root);
-        renderRestockListOnly(root);
+        await req;
+        if (root.isConnected) {
+          syncRestockControls(root);
+          renderRestockListOnly(root);
+        }
       });
 
       root.querySelectorAll("[data-rstab]").forEach((btn) => {
@@ -754,6 +807,9 @@
           const next = btn.dataset.rstab || "subs";
           if (restockState.subTab === next) return;
           restockState.subTab = next;
+          if (next === "events") {
+            restockState.eventsLoaded = false;
+          }
           renderRestockMonitor(host);
         });
       });
@@ -775,32 +831,55 @@
       dot.classList.toggle("is-live", live);
       dot.title = live ? "SSE 实时推送已连接，打开即自动更新" : "正在连接实时推送...";
     }
+    const isMerchants = restockState.subTab === "merchants";
+    const listCtrls = root.querySelector("#nsc-rs-list-ctrls");
+    if (listCtrls) {
+      listCtrls.style.display = isMerchants ? "none" : "inline-flex";
+    }
     const onlyBtn = root.querySelector("#nsc-rs-only-instock");
     if (onlyBtn) {
-      onlyBtn.classList.toggle("is-active", watch.onlyInStock);
-      onlyBtn.style.display = (restockState.subTab === "subs" || restockState.subTab === "events") ? "" : "none";
+      if (watch.onlyInStock) {
+        onlyBtn.textContent = "仅看有货";
+        onlyBtn.classList.add("is-active");
+        onlyBtn.classList.remove("is-soldout");
+      } else if (restockState.sortSoldoutFirst) {
+        onlyBtn.textContent = "售罄优先";
+        onlyBtn.classList.add("is-active", "is-soldout");
+      } else {
+        onlyBtn.textContent = "有货优先";
+        onlyBtn.classList.add("is-active");
+        onlyBtn.classList.remove("is-soldout");
+      }
     }
     const mStatusCtrls = root.querySelector("#nsc-rs-merchant-ctrls");
+    const mOpsCtrls = root.querySelector("#nsc-rs-merchant-ops");
     const mSortBtn = root.querySelector("#nsc-rs-merchant-sort");
-    const isMerchants = restockState.subTab === "merchants";
+    const mRefBtn = root.querySelector("#nsc-rs-merchant-refresh");
     if (mStatusCtrls) {
       mStatusCtrls.style.display = isMerchants ? "inline-flex" : "none";
       mStatusCtrls.querySelectorAll("[data-mstatus]").forEach((b) => {
         b.classList.toggle("is-active", b.dataset.mstatus === restockState.merchantStatusFilter);
       });
     }
+    if (mOpsCtrls) {
+      mOpsCtrls.style.display = isMerchants ? "inline-flex" : "none";
+    }
     if (mSortBtn) {
-      mSortBtn.style.display = isMerchants ? "" : "none";
       mSortBtn.classList.toggle("is-active", Boolean(restockState.merchantSortByStock));
     }
-    const isLoading =
-      (restockState.subTab === "merchants" && restockState.merchantsLoading) ||
+    if (mRefBtn) {
+      mRefBtn.textContent = restockState.merchantsLoading ? "同步中" : "刷新";
+      mRefBtn.classList.toggle("is-busy", Boolean(restockState.merchantsLoading));
+      mRefBtn.disabled = Boolean(restockState.merchantsLoading);
+    }
+    const isListLoading =
       (restockState.subTab === "events" && restockState.eventsLoading) ||
       ((restockState.subTab === "subs" || restockState.subTab === "instock") && restockState.productsLoading);
     const refBtn = root.querySelector("#nsc-rs-refresh-btn");
     if (refBtn) {
-      refBtn.classList.toggle("is-spinning", Boolean(isLoading));
-      refBtn.disabled = Boolean(isLoading);
+      refBtn.textContent = isListLoading ? "刷新中" : "刷新";
+      refBtn.classList.toggle("is-busy", Boolean(isListLoading));
+      refBtn.disabled = Boolean(isListLoading);
     }
   }
 
@@ -808,26 +887,30 @@
     renderRestockListOnly(root);
     if (restockState.subTab === "merchants") {
       if (!restockState.merchantsLoaded && !restockState.merchantsLoading) {
-        await fetchRestockMerchants(false);
+        const p = fetchRestockMerchants(false);
+        syncRestockControls(root);
+        await p;
         if (root.isConnected) {
           syncRestockControls(root);
           renderRestockListOnly(root);
         }
       }
     } else if (restockState.subTab === "events") {
-      if (!restockState.eventsLoaded && !restockState.eventsLoading) {
-        await fetchRestockEvents(false);
-        if (root.isConnected) {
-          syncRestockControls(root);
-          renderRestockListOnly(root);
-        }
+      const p = fetchRestockEvents(true);
+      syncRestockControls(root);
+      await p;
+      if (root.isConnected) {
+        syncRestockControls(root);
+        renderRestockListOnly(root);
       }
     } else {
       const watch = getRestockWatch();
       if (restockState.subTab === "subs" && watch.merchants.length === 0 && watch.products.length === 0) {
         return;
       }
-      await fetchRestockProducts(false);
+      const p = fetchRestockProducts(false);
+      syncRestockControls(root);
+      await p;
       if (root.isConnected) {
         syncRestockControls(root);
         renderRestockListOnly(root);
@@ -842,23 +925,36 @@
     const isIn = badge.cls === "is-in";
     const priceText = typeof p?.price === "object" ? (p.price?.text || "") : (p?.price || "");
     const cardUrl = safeUrl(p?.url || "");
+    const statusHtml = isIn
+      ? (cardUrl
+        ? `<button type="button" class="nsc-rs-buy-btn" title="${escHtml(badge.qty > 0 ? `库存 ${badge.qty} · 点击打开购买链接` : "点击打开购买链接")}">购买<span class="nsc-ext-ico">${ICONS.external}</span></button>`
+        : `<span class="nsc-rs-pill is-in">购买</span>`)
+      : `<span class="nsc-rs-pill ${badge.cls}">${badge.cls === "is-pre" ? "预售" : "售罄"}</span>`;
 
     const card = document.createElement("div");
     card.className = `nsc-rs-card${isIn ? " is-instock" : " is-out"}${cardUrl ? " is-clickable" : ""}`;
     card.innerHTML = `
       <div class="nsc-rs-head">
         <div class="nsc-rs-title">${escHtml(p?.name || "未命名套餐")}</div>
-        <span class="nsc-rs-pill ${badge.cls}">${escHtml(badge.text)}</span>
+        ${statusHtml}
         <button type="button" class="nsc-rs-watch-btn${watched ? " is-active" : ""}" title="${watched ? "取消关注此商品" : "关注此商品"}" aria-label="关注商品">${ICONS.award}</button>
       </div>
       <div class="nsc-rs-meta">
         ${p?.merchant_name || p?.merchant ? `<span style="font-weight:600;color:var(--nsc-text);">${escHtml(p.merchant_name || p.merchant)}</span>` : ""}
         ${p?.line ? `<span>· ${escHtml(p.line)}</span>` : ""}
         ${priceText ? `<span style="color:var(--nsc-accent);font-weight:700;">· ${escHtml(priceText)}</span>` : ""}
+        ${isIn && badge.qty !== null && badge.qty > 0 ? `<span>· 余 ${escHtml(String(badge.qty))}</span>` : ""}
       </div>
       ${p?.spec_text ? `<div class="nsc-rs-meta">${escHtml(p.spec_text)}</div>` : ""}
       ${p?.last_change || p?.last_checked ? `<div class="nsc-rs-meta" style="font-size:10px;">${p.last_change ? `变更: ${escHtml(formatTs(p.last_change))}` : ""}${p.last_change && p.last_checked ? " · " : ""}${p.last_checked ? `检测: ${escHtml(formatTs(p.last_checked))}` : ""}</div>` : ""}
     `;
+    const buyBtn = card.querySelector(".nsc-rs-buy-btn");
+    if (buyBtn && cardUrl) {
+      buyBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openUrl(cardUrl);
+      });
+    }
     card.querySelector(".nsc-rs-watch-btn").addEventListener("click", (e) => {
       e.stopPropagation();
       toggleWatchProduct(pid);
@@ -891,8 +987,9 @@
       }
       let filtered = restockState.merchants.filter((m) => {
         const isOnline = m.online !== false;
-        if (restockState.merchantStatusFilter === "online" && !isOnline) return false;
-        if (restockState.merchantStatusFilter === "offline" && isOnline) return false;
+        const hasStock = (Number(m.in_stock) || 0) > 0;
+        if (restockState.merchantStatusFilter === "instock" && !(isOnline && hasStock)) return false;
+        if (restockState.merchantStatusFilter === "outstock" && (isOnline && hasStock)) return false;
         if (!kw) return true;
         const lines = Array.isArray(m.lines)
           ? m.lines.map((l) => (typeof l === "string" ? l : (l?.id || l?.name || ""))).join(" ")
@@ -904,12 +1001,12 @@
           const aWatch = watch.merchants.includes(String(a.id || a.name || "")) ? 1 : 0;
           const bWatch = watch.merchants.includes(String(b.id || b.name || "")) ? 1 : 0;
           if (aWatch !== bWatch) return bWatch - aWatch;
-          const aOn = a.online !== false ? 1 : 0;
-          const bOn = b.online !== false ? 1 : 0;
-          if (aOn !== bOn) return bOn - aOn;
           const aIn = Number(a.in_stock) || 0;
           const bIn = Number(b.in_stock) || 0;
           if (aIn !== bIn) return bIn - aIn;
+          const aOn = a.online !== false ? 1 : 0;
+          const bOn = b.online !== false ? 1 : 0;
+          if (aOn !== bOn) return bOn - aOn;
           return (Number(b.products) || 0) - (Number(a.products) || 0);
         });
       }
@@ -937,7 +1034,7 @@
                 </div>
               </div>
             </label>
-            <button type="button" class="nsc-mini-btn nsc-rs-m-expand" title="展开挑选该商家的单个套餐（无需订阅整家全部产品）" style="height:22px;padding:0 6px;font-size:10.5px;">单品 ▾</button>
+            <button type="button" class="nsc-icon-btn nsc-rs-m-expand" title="展开挑选该商家的单个套餐（无需订阅整家全部产品）" aria-label="展开单品" style="width:22px;height:22px;flex:0 0 22px;">${CHEVRON_DOWN_ICON}</button>
             <span class="nsc-rs-pill ${Number(m.in_stock) > 0 ? "is-in" : "is-out"}">${Number(m.in_stock) || 0}/${Number(m.products) || 0}</span>
           </div>
           <div class="nsc-rs-m-products" style="display:none;flex-direction:column;gap:4px;padding-top:6px;border-top:1px dashed var(--nsc-border);"></div>
@@ -957,17 +1054,18 @@
           prodBox.innerHTML = "";
           mProds.forEach((p) => {
             const pid = String(p.id || "");
+            const pName = String(p.name || pid);
             const pChecked = curWatch.products.includes(pid);
             const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
             const badge = getProductStockBadge(p);
             const pRow = document.createElement("label");
-            pRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
+            pRow.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:6px;padding:4px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
             pRow.innerHTML = `
-              <span style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
-                <input type="checkbox" ${pChecked ? "checked" : ""} />
-                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--nsc-text);">${escHtml(p.name || pid)}</span>
+              <span style="display:flex;align-items:flex-start;gap:6px;min-width:0;flex:1;">
+                <input type="checkbox" style="margin-top:2px;flex:0 0 auto;" ${pChecked ? "checked" : ""} />
+                <span title="${escHtml(pName)}" style="white-space:normal;word-break:break-word;line-height:1.35;color:var(--nsc-text);min-width:0;flex:1;">${escHtml(pName)}</span>
               </span>
-              <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;">
+              <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap;margin-top:1px;">
                 ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
                 <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
               </span>
@@ -981,7 +1079,8 @@
         expandBtn.addEventListener("click", async () => {
           const opening = prodBox.style.display === "none";
           prodBox.style.display = opening ? "flex" : "none";
-          expandBtn.textContent = opening ? "收起 ▴" : "单品 ▾";
+          expandBtn.innerHTML = opening ? CHEVRON_UP_ICON : CHEVRON_DOWN_ICON;
+          expandBtn.title = opening ? "收起单品列表" : "展开挑选该商家的单个套餐（无需订阅整家全部产品）";
           if (!opening) return;
           if (!restockState.productsFullLoaded) {
             prodBox.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:4px 2px;">正在加载商家套餐...</div>`;
@@ -1003,16 +1102,25 @@
         listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.eventsError)}</div>`;
         return;
       }
-      const filtered = restockState.events.filter((ev) => {
+      const isEvRestock = (ev) => {
         const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
-        const mId = String(prod.merchant || ev.merchant || "");
-        const pId = String(prod.id || ev.id || "");
-        if (watch.onlyInStock && ev.type === "soldout") return false;
+        const typeStr = String(ev.type || ev.event || prod.status || "").toLowerCase();
+        return typeStr === "restock" || (typeStr !== "soldout" && prod.in_stock === true);
+      };
+      let filtered = restockState.events.filter((ev) => {
+        const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
+        const restockFlag = isEvRestock(ev);
+        if (watch.onlyInStock && !restockFlag) return false;
         if (kw) {
           const hay = `${prod.merchant_name || prod.merchant || ev.merchant || ""} ${prod.name || ev.name || ""} ${prod.line || ""} ${prod.spec_text || ""} ${ev.type || ""}`.toLowerCase();
           if (!hay.includes(kw)) return false;
         }
         return true;
+      });
+      filtered = [...filtered].sort((a, b) => {
+        const aIn = isEvRestock(a) ? 1 : 0;
+        const bIn = isEvRestock(b) ? 1 : 0;
+        return restockState.sortSoldoutFirst ? (aIn - bIn) : (bIn - aIn);
       });
       if (filtered.length === 0) {
         listHost.innerHTML = `<div class="nsc-rs-empty">暂无补货/售罄动态</div>`;
@@ -1020,30 +1128,60 @@
       }
       filtered.slice(0, 80).forEach((ev) => {
         const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
-        const typeStr = String(ev.type || ev.event || prod.status || "").toLowerCase();
-        const isRestock = typeStr === "restock" || (typeStr !== "soldout" && prod.in_stock === true);
+        const isRestock = isEvRestock(ev);
         const evUrl = safeUrl(prod.url || ev.url || "");
-        const isWatched = watch.merchants.includes(String(prod.merchant || ev.merchant || "")) || watch.products.includes(String(prod.id || ev.id || ""));
+        const pid = String(prod.id ?? ev.product_id ?? ev.id ?? "");
+        const mid = String(prod.merchant || ev.merchant || "");
+        const isProdWatched = Boolean(pid && watch.products.includes(pid));
+        const isMerchWatched = Boolean(mid && watch.merchants.includes(mid));
         const card = document.createElement("div");
         card.className = `nsc-rs-card${isRestock ? " is-instock" : " is-out"}${evUrl ? " is-clickable" : ""}`;
         const priceText = typeof prod.price === "object" ? (prod.price?.text || "") : (prod.price || "");
-        const durationTip = !isRestock && typeof ev.in_stock_seconds === "number"
-          ? ` (持续 ${ev.in_stock_seconds < 60 ? `${ev.in_stock_seconds}秒` : `${Math.round(ev.in_stock_seconds / 60)}分`})`
+        const durationText = !isRestock && typeof ev.in_stock_seconds === "number"
+          ? `持续 ${ev.in_stock_seconds < 60 ? `${ev.in_stock_seconds}秒` : `${Math.round(ev.in_stock_seconds / 60)}分`}`
           : "";
+        const statusHtml = isRestock
+          ? (evUrl
+            ? `<button type="button" class="nsc-rs-buy-btn" title="点击打开购买链接">购买<span class="nsc-ext-ico">${ICONS.external}</span></button>`
+            : `<span class="nsc-rs-pill is-in">购买</span>`)
+          : `<span class="nsc-rs-pill is-out"${durationText ? ` title="${escHtml(durationText)}"` : ""}>售罄</span>`;
         card.innerHTML = `
           <div class="nsc-rs-head">
-            <div class="nsc-rs-title">${isWatched ? "⭐ " : ""}${escHtml(prod.name || ev.name || "库存变动")}</div>
-            <span class="nsc-rs-pill ${isRestock ? "is-in" : "is-out"}">${isRestock ? "补货" : "售罄"}${escHtml(durationTip)}</span>
+            <div class="nsc-rs-title">${escHtml(prod.name || ev.name || "库存变动")}</div>
+            ${statusHtml}
+            <button type="button" class="nsc-rs-watch-btn${isProdWatched ? " is-active" : ""}" title="${isProdWatched ? "取消订阅此单品" : (isMerchWatched ? "已关注该商家 · 点击单独订阅此单品" : "订阅此单品")}" aria-label="订阅单品">${ICONS.award}</button>
           </div>
           <div class="nsc-rs-meta">
             ${prod.merchant_name || prod.merchant || ev.merchant ? `<span style="font-weight:600;color:var(--nsc-text);">${escHtml(prod.merchant_name || prod.merchant || ev.merchant)}</span>` : ""}
             ${prod.line ? `<span>· ${escHtml(prod.line)}</span>` : ""}
             ${priceText ? `<span style="color:var(--nsc-accent);font-weight:700;">· ${escHtml(priceText)}</span>` : ""}
+            ${durationText ? `<span>· ${escHtml(durationText)}</span>` : ""}
             ${ev.ts || ev.created_at ? `<span>· ${escHtml(formatTs(ev.ts || ev.created_at))}</span>` : ""}
           </div>
           ${prod.spec_text ? `<div class="nsc-rs-meta">${escHtml(prod.spec_text)}</div>` : ""}
         `;
-        if (evUrl) card.addEventListener("click", () => openUrl(evUrl));
+        const buyBtn = card.querySelector(".nsc-rs-buy-btn");
+        if (buyBtn && evUrl) {
+          buyBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openUrl(evUrl);
+          });
+        }
+        const watchBtn = card.querySelector(".nsc-rs-watch-btn");
+        if (watchBtn) {
+          watchBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (!pid) return;
+            toggleWatchProduct(pid);
+            renderRestockListOnly(root);
+          });
+        }
+        if (evUrl) {
+          card.addEventListener("click", (e) => {
+            if (e.target.closest("button")) return;
+            openUrl(evUrl);
+          });
+        }
         listHost.appendChild(card);
       });
       return;
@@ -1081,10 +1219,8 @@
       if (restockState.subTab === "subs") {
         const matchSub = watch.merchants.includes(mid) || watch.products.includes(pid);
         if (!matchSub) return false;
-        if (watch.onlyInStock && !p.in_stock) return false;
-      } else {
-        if (!p.in_stock) return false;
       }
+      if (watch.onlyInStock && !p.in_stock) return false;
       if (kw) {
         const hay = `${p.merchant_name || ""} ${p.merchant || ""} ${p.line || ""} ${p.name || ""} ${p.spec_text || ""}`.toLowerCase();
         if (!hay.includes(kw)) return false;
@@ -1092,10 +1228,14 @@
       return true;
     });
 
-    items = [...items].sort((a, b) => (b.in_stock ? 1 : 0) - (a.in_stock ? 1 : 0));
+    items = [...items].sort((a, b) => {
+      const aIn = a.in_stock ? 1 : 0;
+      const bIn = b.in_stock ? 1 : 0;
+      return restockState.sortSoldoutFirst ? (aIn - bIn) : (bIn - aIn);
+    });
 
     if (items.length === 0) {
-      listHost.innerHTML = `<div class="nsc-rs-empty">${restockState.subTab === "subs" && watch.onlyInStock ? "当前关注中暂无有货套餐，可取消「仅看有货」查看全部" : "暂无匹配套餐"}</div>`;
+      listHost.innerHTML = `<div class="nsc-rs-empty">${watch.onlyInStock ? (restockState.subTab === "subs" ? "当前关注中暂无有货套餐，可切换「状态」查看含售罄" : "暂无有货套餐，可切换「状态」查看含售罄") : "暂无匹配套餐"}</div>`;
       return;
     }
 
@@ -1463,14 +1603,14 @@
       root = document.createElement("div");
       root.className = "nsc-sm-wrap";
       root.innerHTML = `
-        <div class="nsc-sm-toolbar">
+        <div class="nsc-sm-toolbar" style="flex-wrap:nowrap;gap:4px;">
           <select class="nsc-sm-select" id="nsc-sm-mailbox-sel" title="选择邮箱">
             <option value="">全部邮箱</option>
           </select>
-          <button type="button" class="nsc-icon-btn" id="nsc-sm-copy-addr" title="复制当前邮箱地址">${ICONS.copy}</button>
-          <button type="button" class="nsc-mini-btn" id="nsc-sm-new-btn" style="height:24px;padding:0 7px;">+ 新建邮箱</button>
-          <button type="button" class="nsc-icon-btn" id="nsc-sm-gear-btn" title="API Key 设置">${ICONS.tools}</button>
-          <button type="button" class="nsc-icon-refresh-btn" id="nsc-sm-refresh-btn" title="刷新收件箱" aria-label="刷新">${ICONS.refresh}</button>
+          <button type="button" class="nsc-icon-btn nsc-sm-icon-26" id="nsc-sm-copy-addr" title="复制当前邮箱地址" aria-label="复制当前邮箱地址">${ICONS.copy}</button>
+          <button type="button" class="nsc-icon-btn nsc-sm-icon-26" id="nsc-sm-new-btn" title="新建临时/别名邮箱" aria-label="新建邮箱">${ICONS.plus}</button>
+          <button type="button" class="nsc-icon-refresh-btn nsc-sm-icon-26" id="nsc-sm-refresh-btn" title="刷新收件箱" aria-label="刷新">${ICONS.refresh}</button>
+          <button type="button" class="nsc-icon-btn nsc-sm-icon-26" id="nsc-sm-gear-btn" title="API Key 设置" aria-label="设置">${ICONS.tools}</button>
         </div>
         <div id="nsc-sm-popover-host"></div>
         <div class="nsc-sm-toolbar">

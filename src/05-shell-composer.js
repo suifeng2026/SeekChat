@@ -2496,6 +2496,10 @@
         b.classList.toggle("is-active", b.dataset.rmode === (state.rightPanelMode || "social"));
       });
     }
+    const niOn = typeof isPluginEnabled !== "function" || isPluginEnabled("feature:nodeimage");
+    document.querySelectorAll(".nsc-mde-ni-btn, [data-role='ni-btn']").forEach((b) => {
+      b.style.display = niOn ? "" : "none";
+    });
     const tabsEl = document.getElementById("nsc-right-tabs");
     if (tabsEl) {
       tabsEl.style.display = (state.rightPanelMode || "social") === "social" ? "" : "none";
@@ -3444,6 +3448,7 @@
     for (const pre of containerEl.querySelectorAll("pre")) {
       if (pre.dataset.nscCopyInit === "1") continue;
       pre.dataset.nscCopyInit = "1";
+      pre.querySelectorAll(':scope > button:not(.nsc-copy-code-btn), :scope > .copy-code, :scope > .copy-btn, :scope > [class*="copy"]:not(.nsc-copy-code-btn)').forEach((n) => n.remove());
       const codeEl = pre.querySelector("code");
       const rawText = (pre.dataset.nscPlainText || (codeEl ? codeEl.textContent : pre.textContent) || "").replace(/\n+$/, "");
       if (!rawText.trim()) continue;
