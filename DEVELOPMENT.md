@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.4`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.5`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -233,7 +233,7 @@ node build.mjs --local
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.4`）
+### 6.1 已完成能力清单（基线：`v7.29.5`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）

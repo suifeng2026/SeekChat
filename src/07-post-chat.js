@@ -217,29 +217,7 @@
         ? computeRailAnchors(totalPages, 11)
         : Array.from({ length: totalPages }, (_, i) => i + 1);
 
-      rail.innerHTML = `
-        <div class="nsc-page-rail-loupe" id="nsc-page-rail-loupe">
-          <span class="nsc-page-rail-loupe-num"></span>
-        </div>
-      `;
-      const loupe = rail.querySelector("#nsc-page-rail-loupe");
-      const loupeNum = loupe.querySelector(".nsc-page-rail-loupe-num");
-
-      const showLoupe = (pageNum, clientY = null) => {
-        const curRoom = state.currentRoom;
-        if (!curRoom || curRoom.pid !== room.pid) return;
-        loupeNum.textContent = `${pageNum} / ${totalPages}`;
-        if (clientY !== null) {
-          const rRect = rail.getBoundingClientRect();
-          const relY = Math.max(10, Math.min(rRect.height - 10, clientY - rRect.top));
-          loupe.style.top = `${Math.round(relY)}px`;
-        } else {
-          loupe.style.top = "50%";
-        }
-        loupe.classList.add("is-visible");
-      };
-      const hideLoupe = () => loupe.classList.remove("is-visible");
-
+      rail.innerHTML = "";
       for (const pNum of anchors) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -247,11 +225,6 @@
         btn.dataset.page = String(pNum);
         btn.textContent = String(pNum);
         btn.setAttribute("aria-label", `第 ${pNum} 页`);
-        btn.addEventListener("mouseenter", () => {
-          if (rail.classList.contains("is-scrubbing")) return;
-          const bRect = btn.getBoundingClientRect();
-          showLoupe(pNum, bRect.top + bRect.height / 2);
-        });
         btn.addEventListener("click", (e) => {
           if (rail.dataset.justScrubbed === "1") {
             delete rail.dataset.justScrubbed;
@@ -262,10 +235,6 @@
         });
         rail.appendChild(btn);
       }
-
-      rail.onmouseleave = () => {
-        if (!rail.classList.contains("is-scrubbing")) hideLoupe();
-      };
 
       let scrubbing = false;
       let startY = 0;
@@ -279,6 +248,21 @@
         const usable = Math.max(1, rRect.height - pad * 2);
         const ratio = Math.max(0, Math.min(1, (clientY - rRect.top - pad) / usable));
         return Math.min(totalPages, Math.max(1, Math.round(1 + ratio * (totalPages - 1))));
+      };
+
+      const highlightRailPage = (targetP) => {
+        let bestBtn = null;
+        let bestD = Infinity;
+        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+          const d = Math.abs(Number(btn.dataset.page) - targetP);
+          if (d < bestD) {
+            bestD = d;
+            bestBtn = btn;
+          }
+        });
+        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+          btn.classList.toggle("is-current", btn === bestBtn);
+        });
       };
 
       rail.onpointerdown = (e) => {
@@ -301,7 +285,7 @@
         }
         if (moved) {
           scrubPage = calcPageFromY(e.clientY);
-          showLoupe(scrubPage, e.clientY);
+          highlightRailPage(scrubPage);
         }
       };
       const finishScrub = () => {
@@ -316,7 +300,6 @@
           } catch (_) {}
           capturedPid = null;
         }
-        hideLoupe();
         if (moved) {
           rail.dataset.justScrubbed = "1";
           setTimeout(() => { delete rail.dataset.justScrubbed; }, 60);
@@ -434,6 +417,14 @@
 
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
+    if (state._nextPageAbortCtrl) {
+      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+      state._nextPageAbortCtrl = null;
+    }
+    if (state._prevPageAbortCtrl) {
+      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+      state._prevPageAbortCtrl = null;
+    }
     msgsEl.classList.add("is-switching");
     try {
       const doc = await fetchPostPageDoc(targetUrl);

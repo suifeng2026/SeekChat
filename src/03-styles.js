@@ -1726,17 +1726,6 @@
         background: var(--nsc-accent); color: #ffffff; font-weight: 700;
         box-shadow: 0 1px 4px rgba(0, 122, 255, 0.30);
       }
-      .nsc-page-rail-loupe {
-        position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%);
-        pointer-events: none; display: none; align-items: center; gap: 6px;
-        padding: 5px 10px; border-radius: 8px; white-space: nowrap;
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border);
-        box-shadow: var(--nsc-shadow);
-        font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
-      }
-      .nsc-page-rail-loupe.is-visible { display: inline-flex; }
-      .nsc-page-rail-loupe-sub { font-size: 10.5px; font-weight: 500; color: var(--nsc-muted); }
 
       .nsc-composer-dock {
         border-top: 1px solid var(--nsc-border);

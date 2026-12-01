@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.4
+// @version      7.29.5
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -463,7 +463,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.4",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.5",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -5530,17 +5530,6 @@
         background: var(--nsc-accent); color: #ffffff; font-weight: 700;
         box-shadow: 0 1px 4px rgba(0, 122, 255, 0.30);
       }
-      .nsc-page-rail-loupe {
-        position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%);
-        pointer-events: none; display: none; align-items: center; gap: 6px;
-        padding: 5px 10px; border-radius: 8px; white-space: nowrap;
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border);
-        box-shadow: var(--nsc-shadow);
-        font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
-      }
-      .nsc-page-rail-loupe.is-visible { display: inline-flex; }
-      .nsc-page-rail-loupe-sub { font-size: 10.5px; font-weight: 500; color: var(--nsc-muted); }
 
       .nsc-composer-dock {
         border-top: 1px solid var(--nsc-border);
@@ -15873,29 +15862,7 @@
         ? computeRailAnchors(totalPages, 11)
         : Array.from({ length: totalPages }, (_, i) => i + 1);
 
-      rail.innerHTML = `
-        <div class="nsc-page-rail-loupe" id="nsc-page-rail-loupe">
-          <span class="nsc-page-rail-loupe-num"></span>
-        </div>
-      `;
-      const loupe = rail.querySelector("#nsc-page-rail-loupe");
-      const loupeNum = loupe.querySelector(".nsc-page-rail-loupe-num");
-
-      const showLoupe = (pageNum, clientY = null) => {
-        const curRoom = state.currentRoom;
-        if (!curRoom || curRoom.pid !== room.pid) return;
-        loupeNum.textContent = `${pageNum} / ${totalPages}`;
-        if (clientY !== null) {
-          const rRect = rail.getBoundingClientRect();
-          const relY = Math.max(10, Math.min(rRect.height - 10, clientY - rRect.top));
-          loupe.style.top = `${Math.round(relY)}px`;
-        } else {
-          loupe.style.top = "50%";
-        }
-        loupe.classList.add("is-visible");
-      };
-      const hideLoupe = () => loupe.classList.remove("is-visible");
-
+      rail.innerHTML = "";
       for (const pNum of anchors) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -15903,11 +15870,6 @@
         btn.dataset.page = String(pNum);
         btn.textContent = String(pNum);
         btn.setAttribute("aria-label", `第 ${pNum} 页`);
-        btn.addEventListener("mouseenter", () => {
-          if (rail.classList.contains("is-scrubbing")) return;
-          const bRect = btn.getBoundingClientRect();
-          showLoupe(pNum, bRect.top + bRect.height / 2);
-        });
         btn.addEventListener("click", (e) => {
           if (rail.dataset.justScrubbed === "1") {
             delete rail.dataset.justScrubbed;
@@ -15918,10 +15880,6 @@
         });
         rail.appendChild(btn);
       }
-
-      rail.onmouseleave = () => {
-        if (!rail.classList.contains("is-scrubbing")) hideLoupe();
-      };
 
       let scrubbing = false;
       let startY = 0;
@@ -15935,6 +15893,21 @@
         const usable = Math.max(1, rRect.height - pad * 2);
         const ratio = Math.max(0, Math.min(1, (clientY - rRect.top - pad) / usable));
         return Math.min(totalPages, Math.max(1, Math.round(1 + ratio * (totalPages - 1))));
+      };
+
+      const highlightRailPage = (targetP) => {
+        let bestBtn = null;
+        let bestD = Infinity;
+        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+          const d = Math.abs(Number(btn.dataset.page) - targetP);
+          if (d < bestD) {
+            bestD = d;
+            bestBtn = btn;
+          }
+        });
+        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+          btn.classList.toggle("is-current", btn === bestBtn);
+        });
       };
 
       rail.onpointerdown = (e) => {
@@ -15957,7 +15930,7 @@
         }
         if (moved) {
           scrubPage = calcPageFromY(e.clientY);
-          showLoupe(scrubPage, e.clientY);
+          highlightRailPage(scrubPage);
         }
       };
       const finishScrub = () => {
@@ -15972,7 +15945,6 @@
           } catch (_) {}
           capturedPid = null;
         }
-        hideLoupe();
         if (moved) {
           rail.dataset.justScrubbed = "1";
           setTimeout(() => { delete rail.dataset.justScrubbed; }, 60);
@@ -16090,6 +16062,14 @@
 
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
+    if (state._nextPageAbortCtrl) {
+      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+      state._nextPageAbortCtrl = null;
+    }
+    if (state._prevPageAbortCtrl) {
+      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+      state._prevPageAbortCtrl = null;
+    }
     msgsEl.classList.add("is-switching");
     try {
       const doc = await fetchPostPageDoc(targetUrl);
