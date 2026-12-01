@@ -27,6 +27,7 @@
 
   function startApp() {
     injectStyles();
+    if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);

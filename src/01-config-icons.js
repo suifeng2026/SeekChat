@@ -40,8 +40,11 @@
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
     RESTOCK_API_URL: "nsc_v7_restock_api_url",
+    RESTOCK_WATCH: "nsc_v7_restock_watch",
+    SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
     RULE_POSTS: "nsc_v7_rule_posts",
+    UI_PRESETS: "nsc_v7_ui_presets",
   };
 
   function isBrowsePath(pathname) {
@@ -169,6 +172,7 @@
     external: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
     server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
     creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
+    shieldCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
   };
 
   const STICKER_GROUPS = [
@@ -292,7 +296,26 @@
     autoNativeOnDoubleCollapse: localStorage.getItem(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
     rightPanelMode: localStorage.getItem(LS.RIGHT_PANEL_MODE) || "social",
     restockApiUrl: localStorage.getItem(LS.RESTOCK_API_URL) || "",
+    restockWatch: loadJson(LS.RESTOCK_WATCH, { merchants: [], products: [], onlyInStock: true }),
     restockData: { items: [], loading: false, error: null, ts: 0 },
+    seekMailKey: localStorage.getItem(LS.SEEK_MAIL_KEY) || "",
+    uiPresets: loadJson(LS.UI_PRESETS, {
+      levelStyle: "card",
+      levelCustom: { radius: 10, align: "center", showIcon: true, topBar: true, barStyle: "solid" },
+      boardLayout: "center",
+      customTheme: {
+        enabled: false,
+        baseScheme: "light",
+        bg: "#f5f5f7",
+        cardBg: "#ffffff",
+        text: "#1d1d1f",
+        accent: "#007aff",
+        selfBg: "#007aff",
+        selfText: "#ffffff",
+        codeBg: "#f1f5f9",
+        codeText: "#1e293b",
+      },
+    }),
     cardShops: loadJson(LS.CARD_SHOPS, [
       { name: "NodeSeek 交易版", url: "https://www.nodeseek.com/categories/trade" },
     ]),
@@ -349,7 +372,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.23.2",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,

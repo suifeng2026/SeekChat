@@ -1931,16 +1931,59 @@
       const rankList = buildStardustRankList(records, activeRankDef.id);
       const topRank = rankList.slice(0, 20);
 
+      const curBoardLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
+        ? state.uiPresets.boardLayout
+        : "center";
+      const boardLayouts = [
+        { id: "center", label: "居中" },
+        { id: "compact", label: "紧凑" },
+        { id: "grid", label: "双栏" },
+      ];
+
       rankCard.innerHTML = `
         <div class="nsc-ana-card-title" style="flex-wrap:wrap;">
           <span>🏆 星辰互动排行榜（点击用户直达其明细记录）</span>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <div class="nsc-ns-switch" id="nsc-sd-rank-tabs"></div>
+            <div class="nsc-ns-switch" id="nsc-sd-rank-layout-switch" role="group" aria-label="排行榜布局">
+              ${boardLayouts.map((l) => `<button type="button" class="nsc-ns-switch-item ${curBoardLayout === l.id ? "is-active" : ""}" data-boardlayout="${l.id}">${l.label}</button>`).join("")}
+            </div>
             <button type="button" class="nsc-mini-btn" id="nsc-sd-rank-toggle">${stardustUi.showRank ? "收起" : "展开"}</button>
           </div>
         </div>
-        <div id="nsc-sd-rank-list" style="display:${stardustUi.showRank ? "grid" : "none"};grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;"></div>
+        <div id="nsc-sd-rank-list" class="is-layout-${curBoardLayout}"></div>
       `;
+      const applyRankListLayout = (listEl, layout) => {
+        if (!listEl) return;
+        const mode = ["center", "compact", "grid"].includes(layout) ? layout : "center";
+        listEl.classList.remove("is-layout-center", "is-layout-compact", "is-layout-grid");
+        listEl.classList.add(`is-layout-${mode}`);
+        if (!stardustUi.showRank) {
+          listEl.style.display = "none";
+          return;
+        }
+        listEl.style.display = "grid";
+        if (mode === "compact") {
+          listEl.style.gridTemplateColumns = "1fr";
+          listEl.style.gap = "2px";
+          listEl.style.maxWidth = "100%";
+          listEl.style.margin = "0";
+          listEl.style.width = "100%";
+        } else if (mode === "center") {
+          listEl.style.gridTemplateColumns = "1fr";
+          listEl.style.gap = "6px";
+          listEl.style.maxWidth = "660px";
+          listEl.style.margin = "0 auto";
+          listEl.style.width = "100%";
+        } else {
+          listEl.style.gridTemplateColumns = "repeat(auto-fill,minmax(260px,1fr))";
+          listEl.style.gap = "6px";
+          listEl.style.maxWidth = "100%";
+          listEl.style.margin = "0";
+          listEl.style.width = "100%";
+        }
+      };
+
       const rTabs = rankCard.querySelector("#nsc-sd-rank-tabs");
       rankCats.forEach((rc) => {
         const b = document.createElement("button");
@@ -1954,12 +1997,26 @@
         });
         rTabs.appendChild(b);
       });
+      const rListEl = rankCard.querySelector("#nsc-sd-rank-list");
+      applyRankListLayout(rListEl, curBoardLayout);
+
+      rankCard.querySelectorAll("#nsc-sd-rank-layout-switch [data-boardlayout]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const nextLayout = b.dataset.boardlayout || "center";
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.boardLayout = nextLayout;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          rankCard.querySelectorAll("#nsc-sd-rank-layout-switch [data-boardlayout]").forEach((btn) => {
+            btn.classList.toggle("is-active", btn === b);
+          });
+          applyRankListLayout(rListEl, nextLayout);
+        });
+      });
       rankCard.querySelector("#nsc-sd-rank-toggle").addEventListener("click", () => {
         stardustUi.showRank = !stardustUi.showRank;
         renderUserHub();
       });
-
-      const rListEl = rankCard.querySelector("#nsc-sd-rank-list");
       if (stardustUi.showRank) {
         if (topRank.length === 0) {
           rListEl.innerHTML = `<div style="font-size:12px;color:var(--nsc-muted);padding:8px 2px;">暂无该分类排行数据</div>`;

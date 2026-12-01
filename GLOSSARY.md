@@ -27,5 +27,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 ## Right Info Panel
 
-- **右栏功能区 (Right Panel Mode)**: Top-level mode switch in the right column (`社交 | 补货 | 卡网 | 邮箱`) sharing space below the user identity card.
-- **Seek.li 邮箱联动 (Seek.li Mail Integration)**: Quick launch (`✉` icon before check-in) and multi-alias mailbox panel connected to `https://seek.li/`.
+- **右栏功能区 (Right Panel Mode)**: Top-level mode switch in the right column (`社交 | 监控 | 邮箱 | 卡网`) sharing space below the user identity card.
+- **Seek.li 邮箱联动 (Seek.li Mail Integration)**: Quick launch (`✉` icon in `.user-head .menu`) and isolated OpenAPI (`https://seek.li/openapi/v1`) multi-mailbox inbox with OTP auto-extraction.
+- **官方中介助手 (Official Agent Assistant)**: Lightweight modal (`#nsc-agent-backdrop`) integrating `https://agent-api.nodeseek.org` via HMAC-SHA256 request signing and `ns-connect` auth for browsing online agents, initiating trades/DMs, and checking user risk.
+- **UI 样式预设系统 (UI Preset System)**: Configurable level KPI presets (`card` / `minimal` / `glass` / `neon`), leaderboard layout presets (`center` / `compact` / `grid`), and custom theme color combinations with code-block contrast protection.

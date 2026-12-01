@@ -1574,6 +1574,57 @@
     root.style.setProperty("--nsc-chat-img-max-h", `${mh}px`);
   }
 
+  function syncUiPresetsToDom() {
+    const root = document.documentElement;
+    const body = document.body;
+    if (!root) return;
+    const ui = state.uiPresets || {};
+    const lc = ui.levelCustom || {};
+    const radius = Math.min(20, Math.max(0, Number(lc.radius ?? 10)));
+    root.style.setProperty("--nsc-kpi-radius", `${radius}px`);
+    root.style.setProperty("--nsc-kpi-align", lc.align === "left" ? "flex-start" : "center");
+    root.style.setProperty("--nsc-kpi-text-align", lc.align === "left" ? "left" : "center");
+    if (body) {
+      body.dataset.nscKpiStyle = ui.levelStyle || "card";
+      body.dataset.nscKpiIcon = lc.showIcon === false ? "0" : "1";
+      body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
+      body.dataset.nscKpiBar = lc.barStyle || "solid";
+      body.dataset.nscBoardLayout = ui.boardLayout || "center";
+    }
+
+    const ct = ui.customTheme || {};
+    const customVars = [
+      "--nsc-bg", "--nsc-bg-elev", "--nsc-bg-card", "--nsc-text",
+      "--nsc-accent", "--nsc-bubble-self", "--nsc-bubble-self-text",
+      "--nsc-code-bg", "--nsc-code-text",
+    ];
+    if (ct.enabled) {
+      if (body) body.classList.add("nsc-custom-theme-on");
+      const safeColor = (v, fb) => (/^#[0-9a-fA-F]{3,8}$|^rgba?\([^)]+\)$/.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const isDarkBase = ct.baseScheme === "dark";
+      const bg = safeColor(ct.bg, isDarkBase ? "#181a1f" : "#f5f5f7");
+      const cardBg = safeColor(ct.cardBg, isDarkBase ? "#22252c" : "#ffffff");
+      const text = safeColor(ct.text, isDarkBase ? "#e5e7eb" : "#1d1d1f");
+      const accent = safeColor(ct.accent, "#007aff");
+      const selfBg = safeColor(ct.selfBg, accent);
+      const selfText = safeColor(ct.selfText, "#ffffff");
+      const codeBg = safeColor(ct.codeBg, isDarkBase ? "rgba(15,23,42,0.72)" : "#f1f5f9");
+      const codeText = safeColor(ct.codeText, isDarkBase ? "#e2e8f0" : "#1e293b");
+      root.style.setProperty("--nsc-bg", bg);
+      root.style.setProperty("--nsc-bg-elev", cardBg);
+      root.style.setProperty("--nsc-bg-card", cardBg);
+      root.style.setProperty("--nsc-text", text);
+      root.style.setProperty("--nsc-accent", accent);
+      root.style.setProperty("--nsc-bubble-self", selfBg);
+      root.style.setProperty("--nsc-bubble-self-text", selfText);
+      root.style.setProperty("--nsc-code-bg", codeBg);
+      root.style.setProperty("--nsc-code-text", codeText);
+    } else {
+      if (body) body.classList.remove("nsc-custom-theme-on");
+      for (const v of customVars) root.style.removeProperty(v);
+    }
+  }
+
   function detectThirdPartyEnv() {
     const items = [];
     if (document.getElementById("hanabi-toggle-btn") || document.getElementById("hanabi-emoji-panel") || document.getElementById("hanabi-custom-styles")) {

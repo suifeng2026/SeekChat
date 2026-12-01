@@ -175,6 +175,118 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       return box;
     }
 
+    const CUSTOM_THEME_DEFAULTS = {
+      light: {
+        bg: "#f5f5f7",
+        cardBg: "#ffffff",
+        text: "#1d1d1f",
+        accent: "#007aff",
+        selfBg: "#007aff",
+        selfText: "#ffffff",
+        codeBg: "#f1f5f9",
+        codeText: "#1e293b",
+      },
+      dark: {
+        bg: "#181a1f",
+        cardBg: "#22252c",
+        text: "#e5e7eb",
+        accent: "#0a84ff",
+        selfBg: "#0a84ff",
+        selfText: "#ffffff",
+        codeBg: "#0f172a",
+        codeText: "#e2e8f0",
+      },
+    };
+
+    const DEFAULT_LEVEL_CUSTOM = {
+      radius: 10,
+      align: "center",
+      showIcon: true,
+      topBar: true,
+      barStyle: "solid",
+    };
+
+    function normalizeHexColor(val, fallback = "#000000") {
+      const s = String(val || "").trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+      if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+        return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+      }
+      if (/^#[0-9a-fA-F]{8}$/.test(s)) return s.slice(0, 7).toLowerCase();
+      return normalizeHexColor(fallback, "#000000");
+    }
+
+    function hexToRgb(hex) {
+      const n = normalizeHexColor(hex, "#000000");
+      return [
+        parseInt(n.slice(1, 3), 16),
+        parseInt(n.slice(3, 5), 16),
+        parseInt(n.slice(5, 7), 16),
+      ];
+    }
+
+    function relLuminance(hex) {
+      const [r, g, b] = hexToRgb(hex).map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    function contrastRatio(hex1, hex2) {
+      const l1 = relLuminance(hex1);
+      const l2 = relLuminance(hex2);
+      const hi = Math.max(l1, l2);
+      const lo = Math.min(l1, l2);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
+      const cLight = contrastRatio(bgHex, lightCandidate);
+      const cDark = contrastRatio(bgHex, darkCandidate);
+      return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
+    }
+
+    function ensureUiPresets() {
+      if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+      const ui = state.uiPresets;
+      if (!["card", "minimal", "glass", "neon"].includes(ui.levelStyle)) ui.levelStyle = "card";
+      if (!ui.levelCustom || typeof ui.levelCustom !== "object") ui.levelCustom = {};
+      const lc = ui.levelCustom;
+      lc.radius = Math.min(20, Math.max(0, Number.isFinite(Number(lc.radius)) ? Number(lc.radius) : DEFAULT_LEVEL_CUSTOM.radius));
+      lc.align = lc.align === "left" ? "left" : "center";
+      lc.showIcon = lc.showIcon !== false;
+      lc.topBar = lc.topBar !== false;
+      lc.barStyle = lc.barStyle === "gradient" ? "gradient" : "solid";
+      if (!["center", "compact", "grid"].includes(ui.boardLayout)) ui.boardLayout = "center";
+
+      if (!ui.customTheme || typeof ui.customTheme !== "object") ui.customTheme = {};
+      const ct = ui.customTheme;
+      ct.enabled = Boolean(ct.enabled);
+      ct.baseScheme = ct.baseScheme === "dark" ? "dark" : "light";
+      const fb = CUSTOM_THEME_DEFAULTS[ct.baseScheme];
+      ct.bg = normalizeHexColor(ct.bg, fb.bg);
+      ct.cardBg = normalizeHexColor(ct.cardBg, fb.cardBg);
+      ct.text = normalizeHexColor(ct.text, fb.text);
+      ct.accent = normalizeHexColor(ct.accent, fb.accent);
+      ct.selfBg = normalizeHexColor(ct.selfBg, fb.selfBg);
+      ct.selfText = normalizeHexColor(ct.selfText, fb.selfText);
+      ct.codeBg = normalizeHexColor(ct.codeBg, fb.codeBg);
+      ct.codeText = normalizeHexColor(ct.codeText, fb.codeText);
+      return ui;
+    }
+
+    function evaluateCustomThemeContrast(ct) {
+      const bgVsText = contrastRatio(ct.bg, ct.text);
+      const cardVsText = contrastRatio(ct.cardBg, ct.text);
+      const codeVsText = contrastRatio(ct.codeBg, ct.codeText);
+      const issues = [];
+      if (bgVsText < 4.5) issues.push(`页面背景与正文文字对比度过低 (${bgVsText.toFixed(2)}:1 < 4.5:1)`);
+      if (cardVsText < 4.5) issues.push(`卡片表面与正文文字对比度过低 (${cardVsText.toFixed(2)}:1 < 4.5:1)`);
+      if (codeVsText < 4.5) issues.push(`代码块背景与文字对比度过低 (${codeVsText.toFixed(2)}:1 < 4.5:1)`);
+      return { ok: issues.length === 0, bgVsText, cardVsText, codeVsText, issues };
+    }
+
     function renderThemeSection(body) {
       const themes = state.registry.themes || [];
       const curId = getEffectiveThemeMode();
@@ -219,6 +331,167 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         grid.appendChild(card);
       }
       body.appendChild(sec);
+
+      const ui = ensureUiPresets();
+      const ct = ui.customTheme;
+      const COLOR_FIELDS = [
+        { key: "bg", label: "页面背景" },
+        { key: "cardBg", label: "卡片表面" },
+        { key: "text", label: "正文文字" },
+        { key: "accent", label: "主题强调色" },
+        { key: "selfBg", label: "己方气泡底色" },
+        { key: "codeBg", label: "代码块背景" },
+        { key: "codeText", label: "代码块文字" },
+      ];
+
+      const ctBox = document.createElement("div");
+      ctBox.className = "nsc-base-section";
+      ctBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>自定义配色组合（含阅读区代码块安全保护）</span>
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <span style="font-size:11.5px;font-weight:600;color:var(--nsc-muted);">${ct.enabled ? "已启用" : "未启用"}</span>
+            <button type="button" class="nsc-switch ${ct.enabled ? "is-on" : ""}" id="nsc-ct-enable-sw" aria-pressed="${ct.enabled ? "true" : "false"}" title="启用或关闭自定义配色"><span class="nsc-switch-knob"></span></button>
+          </div>
+        </div>
+        <div class="nsc-base-sub">开启后将覆写当前主题的页面底色、卡片、文字、强调色、己方气泡与代码块色彩；内置实时亮度对比度检测，防止代码块或阅读区文字难以辨认。</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">基底明暗方案</span>
+          <div class="nsc-ns-switch" id="nsc-ct-scheme-seg">
+            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme !== "dark" ? "is-active" : ""}" data-ct-scheme="light">浅色基底</button>
+            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "dark" ? "is-active" : ""}" data-ct-scheme="dark">暗黑基底</button>
+          </div>
+        </div>
+        <div id="nsc-ct-picker-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:8px;margin-bottom:10px;">
+          ${COLOR_FIELDS.map((f) => {
+            const hex = normalizeHexColor(ct[f.key], CUSTOM_THEME_DEFAULTS[ct.baseScheme][f.key]);
+            return `
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;border:1px solid var(--nsc-border);background:var(--nsc-hover);cursor:pointer;">
+                <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">${escHtml(f.label)}</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span data-ct-hex="${escHtml(f.key)}" style="font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">${escHtml(hex.toUpperCase())}</span>
+                  <input type="color" data-ct-key="${escHtml(f.key)}" value="${escHtml(hex)}" style="width:26px;height:22px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />
+                </span>
+              </label>
+            `;
+          }).join("")}
+        </div>
+        <div id="nsc-ct-contrast-box" style="padding:8px 10px;border-radius:9px;margin-bottom:10px;font-size:11.5px;line-height:1.5;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="nsc-mini-btn" id="nsc-ct-fix-contrast">一键修正安全对比度</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-ct-reset">恢复默认配色</button>
+          </div>
+          <span style="font-size:11px;color:var(--nsc-muted);">建议正文与代码块对比度均 ≥ 4.5:1</span>
+        </div>
+      `;
+
+      const commitCustomTheme = (rerenderModal = false) => {
+        saveJson(LS.UI_PRESETS, state.uiPresets);
+        if (typeof applyThemeMode === "function") applyThemeMode(state.themeMode || "auto");
+        if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+        if (rerenderModal) renderBaseModalIfOpen();
+      };
+
+      const updateContrastBox = () => {
+        const box = ctBox.querySelector("#nsc-ct-contrast-box");
+        const fixBtn = ctBox.querySelector("#nsc-ct-fix-contrast");
+        if (!box) return;
+        const res = evaluateCustomThemeContrast(ct);
+        const ratiosText = `正文/背景 ${res.bgVsText.toFixed(2)}:1 · 卡片 ${res.cardVsText.toFixed(2)}:1 · 代码块 ${res.codeVsText.toFixed(2)}:1`;
+        if (res.ok) {
+          box.style.background = "rgba(52, 199, 89, 0.10)";
+          box.style.border = "1px solid rgba(52, 199, 89, 0.28)";
+          box.style.color = "var(--nsc-text)";
+          box.innerHTML = `<div style="font-weight:700;color:#15803d;">对比度检测通过 · 阅读区与代码块安全可读</div><div style="font-size:11px;color:var(--nsc-muted);margin-top:2px;">${escHtml(ratiosText)}</div>`;
+          if (fixBtn) {
+            fixBtn.style.borderColor = "";
+            fixBtn.style.color = "";
+          }
+        } else {
+          box.style.background = "rgba(255, 149, 0, 0.12)";
+          box.style.border = "1px solid rgba(255, 149, 0, 0.36)";
+          box.style.color = "var(--nsc-text)";
+          box.innerHTML = `
+            <div style="font-weight:700;color:#c25900;">安全对比度警告：可能出现文字与底色融色</div>
+            <div style="margin-top:2px;">${res.issues.map((m) => `<div>• ${escHtml(m)}</div>`).join("")}</div>
+            <div style="font-size:11px;color:var(--nsc-muted);margin-top:2px;">${escHtml(ratiosText)}（点击下方「一键修正安全对比度」可自动拉高文字可读性）</div>
+          `;
+          if (fixBtn) {
+            fixBtn.style.borderColor = "#ff9500";
+            fixBtn.style.color = "#c25900";
+          }
+        }
+      };
+
+      updateContrastBox();
+
+      ctBox.querySelector("#nsc-ct-enable-sw").addEventListener("click", () => {
+        ct.enabled = !ct.enabled;
+        commitCustomTheme(true);
+      });
+
+      ctBox.querySelectorAll("[data-ct-scheme]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextScheme = btn.dataset.ctScheme === "dark" ? "dark" : "light";
+          const prevScheme = ct.baseScheme === "dark" ? "dark" : "light";
+          if (nextScheme === prevScheme) return;
+          const prevDef = CUSTOM_THEME_DEFAULTS[prevScheme];
+          const isPristine = COLOR_FIELDS.every((f) => normalizeHexColor(ct[f.key]) === normalizeHexColor(prevDef[f.key]));
+          ct.baseScheme = nextScheme;
+          if (isPristine) {
+            Object.assign(ct, CUSTOM_THEME_DEFAULTS[nextScheme]);
+          }
+          commitCustomTheme(true);
+        });
+      });
+
+      ctBox.querySelectorAll("input[data-ct-key]").forEach((inp) => {
+        const key = inp.dataset.ctKey;
+        const hexSpan = ctBox.querySelector(`[data-ct-hex="${key}"]`);
+        const onColorUpdate = () => {
+          const val = normalizeHexColor(inp.value, CUSTOM_THEME_DEFAULTS[ct.baseScheme][key]);
+          ct[key] = val;
+          if (key === "selfBg") {
+            ct.selfText = pickReadableText(val, "#ffffff", "#111827");
+          }
+          if (hexSpan) hexSpan.textContent = val.toUpperCase();
+          updateContrastBox();
+          commitCustomTheme(false);
+        };
+        inp.addEventListener("input", onColorUpdate);
+        inp.addEventListener("change", onColorUpdate);
+      });
+
+      ctBox.querySelector("#nsc-ct-fix-contrast").addEventListener("click", () => {
+        if (contrastRatio(ct.cardBg, ct.text) < 4.5) {
+          ct.text = pickReadableText(ct.cardBg, "#f8fafc", "#1d1d1f");
+        }
+        if (contrastRatio(ct.bg, ct.text) < 4.5) {
+          const textLum = relLuminance(ct.text);
+          if (contrastRatio(ct.cardBg, "#f8fafc") >= 4.5 && contrastRatio(ct.bg, "#f8fafc") >= 4.5) {
+            ct.text = "#f8fafc";
+          } else if (contrastRatio(ct.cardBg, "#1d1d1f") >= 4.5 && contrastRatio(ct.bg, "#1d1d1f") >= 4.5) {
+            ct.text = "#1d1d1f";
+          } else {
+            ct.bg = textLum > 0.35 ? "#181a1f" : "#f5f5f7";
+            ct.text = pickReadableText(ct.cardBg, "#f8fafc", "#1d1d1f");
+          }
+        }
+        if (contrastRatio(ct.codeBg, ct.codeText) < 4.5) {
+          ct.codeText = pickReadableText(ct.codeBg, "#e2e8f0", "#1e293b");
+        }
+        ct.selfText = pickReadableText(ct.selfBg, "#ffffff", "#111827");
+        commitCustomTheme(true);
+      });
+
+      ctBox.querySelector("#nsc-ct-reset").addEventListener("click", () => {
+        const scheme = ct.baseScheme === "dark" ? "dark" : "light";
+        Object.assign(ct, CUSTOM_THEME_DEFAULTS[scheme]);
+        commitCustomTheme(true);
+      });
+
+      body.appendChild(ctBox);
     }
 
     function renderSkinSection(body) {
@@ -504,6 +777,134 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
     }
 
     function renderChatAndComposerSection(body) {
+      const ui = ensureUiPresets();
+      const lc = ui.levelCustom;
+      const presetBox = document.createElement("div");
+      presetBox.className = "nsc-base-section";
+      presetBox.innerHTML = `
+        <div class="nsc-base-title">
+          <span>功能区样式预设与自定义组合</span>
+          <button type="button" class="nsc-mini-btn" id="nsc-ui-presets-reset">恢复默认样式</button>
+        </div>
+        <div class="nsc-base-sub">统一调整个人中心等级与数据卡片视觉组合及签到榜/星辰互动榜布局，所有改动实时生效。</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">等级与数据卡片风格</span>
+          <div class="nsc-ns-switch" id="nsc-ui-kpi-style-seg">
+            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "card" ? "is-active" : ""}" data-kpi-style="card">卡片</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "minimal" ? "is-active" : ""}" data-kpi-style="minimal">极简</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "glass" ? "is-active" : ""}" data-kpi-style="glass">玻璃</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.levelStyle === "neon" ? "is-active" : ""}" data-kpi-style="neon">霓虹</button>
+          </div>
+        </div>
+        <div id="nsc-ui-kpi-custom-host"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--nsc-border);">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">排行榜布局预设（签到榜 / 星辰互动榜）</span>
+          <div class="nsc-ns-switch" id="nsc-ui-board-layout-seg">
+            <button type="button" class="nsc-ns-switch-item ${ui.boardLayout === "center" ? "is-active" : ""}" data-board-layout="center">居中榜单</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.boardLayout === "compact" ? "is-active" : ""}" data-board-layout="compact">紧凑列表</button>
+            <button type="button" class="nsc-ns-switch-item ${ui.boardLayout === "grid" ? "is-active" : ""}" data-board-layout="grid">双栏卡片</button>
+          </div>
+        </div>
+      `;
+
+      const commitUiPresets = (rerenderModal = true) => {
+        saveJson(LS.UI_PRESETS, state.uiPresets);
+        if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        if (rerenderModal) renderBaseModalIfOpen();
+      };
+
+      const customHost = presetBox.querySelector("#nsc-ui-kpi-custom-host");
+      customHost.appendChild(buildRangeControl({
+        label: "卡片圆角",
+        min: 0, max: 20, step: 1, value: Number(lc.radius ?? 10), unit: "px",
+        onLive: (v) => {
+          lc.radius = v;
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+        },
+        onCommit: (v) => {
+          lc.radius = v;
+          commitUiPresets(false);
+        },
+      }));
+
+      const extraRows = document.createElement("div");
+      extraRows.style.cssText = "display:flex;flex-direction:column;gap:8px;margin-top:9px;";
+      extraRows.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:11.5px;color:var(--nsc-muted);">内容对齐</span>
+          <div class="nsc-ns-switch" id="nsc-ui-kpi-align-seg">
+            <button type="button" class="nsc-ns-switch-item ${lc.align !== "left" ? "is-active" : ""}" data-kpi-align="center">居中</button>
+            <button type="button" class="nsc-ns-switch-item ${lc.align === "left" ? "is-active" : ""}" data-kpi-align="left">居左</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:11.5px;color:var(--nsc-muted);">进度条样式</span>
+          <div class="nsc-ns-switch" id="nsc-ui-kpi-bar-seg">
+            <button type="button" class="nsc-ns-switch-item ${lc.barStyle !== "gradient" ? "is-active" : ""}" data-kpi-bar="solid">纯色</button>
+            <button type="button" class="nsc-ns-switch-item ${lc.barStyle === "gradient" ? "is-active" : ""}" data-kpi-bar="gradient">渐变</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <button type="button" class="nsc-switch ${lc.showIcon !== false ? "is-on" : ""}" id="nsc-ui-kpi-icon-sw" aria-pressed="${lc.showIcon !== false ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+            <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">显示图标</span>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <button type="button" class="nsc-switch ${lc.topBar !== false ? "is-on" : ""}" id="nsc-ui-kpi-topbar-sw" aria-pressed="${lc.topBar !== false ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
+            <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">顶部色条</span>
+          </div>
+        </div>
+      `;
+      customHost.appendChild(extraRows);
+
+      presetBox.querySelector("#nsc-ui-presets-reset").addEventListener("click", () => {
+        ui.levelStyle = "card";
+        ui.levelCustom = { ...DEFAULT_LEVEL_CUSTOM };
+        ui.boardLayout = "center";
+        commitUiPresets(true);
+      });
+
+      presetBox.querySelectorAll("[data-kpi-style]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.levelStyle = btn.dataset.kpiStyle || "card";
+          commitUiPresets(true);
+        });
+      });
+
+      presetBox.querySelectorAll("[data-kpi-align]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          lc.align = btn.dataset.kpiAlign === "left" ? "left" : "center";
+          commitUiPresets(true);
+        });
+      });
+
+      presetBox.querySelectorAll("[data-kpi-bar]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          lc.barStyle = btn.dataset.kpiBar === "gradient" ? "gradient" : "solid";
+          commitUiPresets(true);
+        });
+      });
+
+      presetBox.querySelector("#nsc-ui-kpi-icon-sw").addEventListener("click", () => {
+        lc.showIcon = lc.showIcon === false;
+        commitUiPresets(true);
+      });
+
+      presetBox.querySelector("#nsc-ui-kpi-topbar-sw").addEventListener("click", () => {
+        lc.topBar = lc.topBar === false;
+        commitUiPresets(true);
+      });
+
+      presetBox.querySelectorAll("[data-board-layout]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.boardLayout = btn.dataset.boardLayout || "center";
+          commitUiPresets(true);
+        });
+      });
+
+      body.appendChild(presetBox);
+
       const p = state.chatPrefs || { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 };
       const typoBox = document.createElement("div");
       typoBox.className = "nsc-base-section";

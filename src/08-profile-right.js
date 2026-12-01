@@ -1891,6 +1891,15 @@
     if (tabsEl) tabsEl.style.display = "none";
     scrollEl.innerHTML = "";
 
+    if (mode === "restock" && typeof window.nscRenderRestockMonitor === "function") {
+      window.nscRenderRestockMonitor(scrollEl);
+      return;
+    }
+    if (mode === "mail" && typeof window.nscRenderSeekMailPanel === "function") {
+      window.nscRenderSeekMailPanel(scrollEl);
+      return;
+    }
+
     if (mode === "restock") {
       const cfgCard = document.createElement("div");
       cfgCard.style.cssText = "padding:10px;border-radius:11px;background:var(--nsc-bg-card);border:1px solid var(--nsc-border);margin-bottom:9px;display:flex;flex-direction:column;gap:7px;";
@@ -4362,6 +4371,14 @@
         ? `今日已签到${todayGain !== null ? ` · +${todayGain} 鸡腿` : ""}${todayCurrent !== null ? ` · 当前余额 ${todayCurrent} 鸡腿` : ""}`
         : (res && !res.ok ? `${res.mode}：${res.message}` : "点击右侧按钮立即签到");
       const subColor = signedToday ? "var(--nsc-green)" : (res && !res.ok ? "#ff9f0a" : "var(--nsc-muted)");
+      const curBoardLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
+        ? state.uiPresets.boardLayout
+        : "center";
+      const boardLayouts = [
+        { id: "center", label: "居中" },
+        { id: "compact", label: "紧凑" },
+        { id: "grid", label: "双栏" },
+      ];
       const ckCard = document.createElement("div");
       ckCard.className = "nsc-checkin-card";
       ckCard.style.cssText = "max-width:660px;margin:0 auto 12px;";
@@ -4383,6 +4400,9 @@
             <span style="font-size:11px;color:var(--nsc-muted);">每日首次访问</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="nsc-ns-switch" id="nsc-board-layout-switch" role="group" aria-label="排行榜布局">
+              ${boardLayouts.map((l) => `<button type="button" class="nsc-ns-switch-item ${curBoardLayout === l.id ? "is-active" : ""}" data-boardlayout="${l.id}">${l.label}</button>`).join("")}
+            </div>
             <button type="button" class="nsc-icon-refresh-btn${st.loading ? " is-spinning" : ""}" id="nsc-board-ref-btn" title="刷新" aria-label="刷新" ${st.loading ? "disabled" : ""}>${ICONS.refresh}</button>
             <div class="nsc-ns-switch nsc-checkin-auto-seg ${state.autoCheckin ? "" : "is-dim"}" id="nsc-auto-ck-mode">
               <button type="button" class="nsc-ns-switch-item ${state.autoCheckinMode !== "random" ? "is-active" : ""}" data-ckmode="fixed">固定 +5</button>
@@ -4411,8 +4431,23 @@
       body.appendChild(ckCard);
 
       const boardWrap = document.createElement("div");
-      boardWrap.className = "nsc-board-list";
+      boardWrap.className = `nsc-board-list is-layout-${curBoardLayout}`;
       body.appendChild(boardWrap);
+
+      ckCard.querySelectorAll("#nsc-board-layout-switch [data-boardlayout]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const nextLayout = b.dataset.boardlayout || "center";
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.boardLayout = nextLayout;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          ckCard.querySelectorAll("#nsc-board-layout-switch [data-boardlayout]").forEach((btn) => {
+            btn.classList.toggle("is-active", btn === b);
+          });
+          boardWrap.classList.remove("is-layout-center", "is-layout-compact", "is-layout-grid");
+          boardWrap.classList.add(`is-layout-${nextLayout}`);
+        });
+      });
 
       if (st.loading && st.items.length === 0) {
         const tip = document.createElement("div");
@@ -4475,6 +4510,7 @@
     }
 
     if (state.hubTab === "progress") {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       const st = state.hubData.progress;
       if (st.loading && !st.data) {
         body.innerHTML = `<div class="nsc-empty-state">正在读取账号进度...</div>`;
@@ -4525,11 +4561,28 @@
         `;
       }).join("");
 
+      const curLvStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const lvPresets = [
+        { id: "card", label: "卡片" },
+        { id: "minimal", label: "极简" },
+        { id: "glass", label: "玻璃" },
+        { id: "neon", label: "霓虹" },
+      ];
+
       body.innerHTML = `
         <div class="nsc-progress-card">
-          <div class="nsc-progress-head">
+          <div class="nsc-progress-head" style="flex-wrap:wrap;">
             <span style="font-size:13.5px;font-weight:700;color:var(--nsc-text);">账号等级与每日互动额度</span>
-            <button type="button" class="nsc-icon-refresh-btn${st.loading ? " is-spinning" : ""}" id="nsc-progress-ref-btn" title="刷新" aria-label="刷新" ${st.loading ? "disabled" : ""}>${ICONS.refresh}</button>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div class="nsc-ns-switch" id="nsc-progress-style-switch" role="group" aria-label="等级卡片风格">
+                ${lvPresets.map((p) => `<button type="button" class="nsc-ns-switch-item${curLvStyle === p.id ? " is-active" : ""}" data-lvstyle="${p.id}">${p.label}</button>`).join("")}
+              </div>
+              <button type="button" class="nsc-mini-btn" id="nsc-progress-custom-btn" title="自定义外观与排版" style="display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;font-size:11px;">
+                <span style="display:inline-flex;width:12px;height:12px;">${ICONS.sliders}</span>
+                <span>自定义</span>
+              </button>
+              <button type="button" class="nsc-icon-refresh-btn${st.loading ? " is-spinning" : ""}" id="nsc-progress-ref-btn" title="刷新" aria-label="刷新" ${st.loading ? "disabled" : ""}>${ICONS.refresh}</button>
+            </div>
           </div>
           <div class="nsc-hub-kpi-strip">
             ${kpis.map((k) => `
@@ -4542,6 +4595,22 @@
           ${barsHtml ? `<div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}</div>` : ""}
         </div>
       `;
+      body.querySelectorAll("#nsc-progress-style-switch [data-lvstyle]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextStyle = btn.dataset.lvstyle || "card";
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.levelStyle = nextStyle;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          body.querySelectorAll("#nsc-progress-style-switch [data-lvstyle]").forEach((b) => {
+            b.classList.toggle("is-active", b === btn);
+          });
+        });
+      });
+      body.querySelector("#nsc-progress-custom-btn")?.addEventListener("click", () => {
+        if (typeof state._openWorkbenchBase === "function") state._openWorkbenchBase("chat");
+        else if (typeof openWorkbenchBase === "function") openWorkbenchBase("chat");
+      });
       body.querySelector("#nsc-progress-ref-btn")?.addEventListener("click", () => loadHubProgress(true));
       return;
     }

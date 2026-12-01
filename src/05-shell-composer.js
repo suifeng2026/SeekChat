@@ -479,13 +479,19 @@
     const headThemeBtn = document.querySelector("#nsk-head .color-theme-switcher");
     const isDark = document.body.classList.contains("dark-layout");
     const regTheme = (state.registry.themes || []).find((t) => t.id === targetMode);
-    const effId = targetMode === "auto" ? (isDark ? "dark" : "light") : targetMode;
+    const customTheme = state.uiPresets && state.uiPresets.customTheme;
+    const customActive = Boolean(customTheme && customTheme.enabled);
+    const effId = customActive
+      ? (customTheme.baseScheme === "dark" ? "dark" : "light")
+      : (targetMode === "auto" ? (isDark ? "dark" : "light") : targetMode);
 
     document.body.dataset.nscTheme = effId;
-    document.body.classList.toggle("nsc-theme-dusk", effId === "dusk");
+    document.body.classList.toggle("nsc-theme-dusk", !customActive && effId === "dusk");
 
-    const wantDark = regTheme ? regTheme.baseScheme === "dark" : effId === "dark";
-    if (targetMode !== "auto" && wantDark !== isDark) {
+    const wantDark = customActive
+      ? customTheme.baseScheme === "dark"
+      : (regTheme ? regTheme.baseScheme === "dark" : effId === "dark");
+    if ((targetMode !== "auto" || customActive) && wantDark !== isDark) {
       state._suppressThemeObsUntil = Date.now() + 260;
       if (headThemeBtn) headThemeBtn.click();
       else {
@@ -493,6 +499,7 @@
         document.body.classList.toggle("light-layout", !wantDark);
       }
     }
+    if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
     syncThemeButtons();
     if (typeof renderUserHubIfOpen === "function" && state.hubTab === "workbench") {
       renderUserHubIfOpen();
@@ -616,19 +623,18 @@
 
       <aside class="nsc-pane-right">
         <div class="nsc-right-user" id="nsc-right-user"></div>
-        <div class="nsc-right-quickbar" id="nsc-right-quickbar" style="grid-template-columns: 1.15fr 28px 1fr 1fr 1fr;">
+        <div class="nsc-right-quickbar" id="nsc-right-quickbar" style="grid-template-columns: 1.15fr 1fr 1fr 1fr;">
           <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布新主题帖">+ 发帖</button>
-          <a id="nsc-qb-mail" class="nsc-quick-btn nsc-qb-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" style="padding:0;"><span style="display:inline-flex;width:14px;height:14px;">${ICONS.pm}</span></a>
-          <button type="button" class="nsc-quick-btn" id="nsc-qb-checkin" title="每日签到与自动签到设置">签到</button>
+          <button type="button" class="nsc-quick-btn" id="nsc-qb-agent" title="NodeSeek 官方中介交易助手">中介</button>
           <a class="nsc-quick-btn" id="nsc-qb-lucky" href="/lucky" target="_blank" rel="noopener noreferrer" title="幸运抽奖">抽奖</a>
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
         </div>
         <div class="nsc-right-modebar">
           <div class="nsc-ns-switch" id="nsc-right-mode-switch" style="width:100%;">
             <button type="button" class="nsc-ns-switch-item" data-rmode="social" style="flex:1;">社交</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">补货</button>
-            <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">卡网</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="restock" style="flex:1;">监控</button>
             <button type="button" class="nsc-ns-switch-item" data-rmode="mail" style="flex:1;">邮箱</button>
+            <button type="button" class="nsc-ns-switch-item" data-rmode="cards" style="flex:1;">卡网</button>
           </div>
         </div>
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
@@ -1345,10 +1351,11 @@
     shell.querySelector("#nsc-qb-post").addEventListener("click", () => {
       shell.querySelector("#nsc-newpost-open-btn").click();
     });
-    const qbCheckin = shell.querySelector("#nsc-qb-checkin");
-    if (qbCheckin) {
-      qbCheckin.addEventListener("click", () => {
-        if (typeof openUserHubModal === "function") openUserHubModal("attendance");
+    const qbAgent = shell.querySelector("#nsc-qb-agent");
+    if (qbAgent) {
+      qbAgent.addEventListener("click", () => {
+        if (typeof window.nscOpenAgentModal === "function") window.nscOpenAgentModal();
+        else openExternalUrl("https://agent.nodeseek.org/chat/");
       });
     }
     const qbLucky = shell.querySelector("#nsc-qb-lucky");
@@ -1485,13 +1492,14 @@
     shell.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
       b.addEventListener("click", () => applyThemeMode(b.dataset.theme));
     });
-    if (state.themeMode && state.themeMode !== "auto") {
-      applyThemeMode(state.themeMode);
+    if ((state.themeMode && state.themeMode !== "auto") || (state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled)) {
+      applyThemeMode(state.themeMode || "auto");
     } else {
       syncThemeButtons();
     }
     applyPaneSkinsToDom();
     applyChatPrefsToDom();
+    if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
 
     const updBtn = shell.querySelector("#nsc-update-btn");
     if (updBtn) {
