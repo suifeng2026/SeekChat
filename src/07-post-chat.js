@@ -826,7 +826,7 @@
 
   function applyFloorRefMeta(linkEl, num, floorColorMap) {
     if (!linkEl || !num) return;
-    if (Array.from(linkEl.querySelectorAll("img, video, svg")).some((n) => !n.classList.contains("nsc-floor-ref-dot"))) {
+    if (linkEl.querySelector("img, video, svg")) {
       return;
     }
     const rawTxt = (linkEl.textContent || "").trim();
@@ -837,12 +837,6 @@
     linkEl.dataset.floorTarget = String(num);
     const slot = getFloorColorSlot(num, floorColorMap);
     if (slot) linkEl.dataset.floorColor = slot;
-    if (!linkEl.querySelector(".nsc-floor-ref-dot")) {
-      const dot = document.createElement("span");
-      dot.className = "nsc-floor-ref-dot";
-      dot.setAttribute("aria-hidden", "true");
-      linkEl.insertBefore(dot, linkEl.firstChild);
-    }
     const tagEl = document.querySelector(`#nsc-chat-messages .nsc-floor-tag[data-floor-tag="${CSS.escape(String(num))}"]`);
     if (tagEl && !tagEl.dataset.floorColor && slot) {
       tagEl.dataset.floorColor = slot;
@@ -852,6 +846,27 @@
   function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
     const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
+    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"]')) {
+      const txt = (a.textContent || "").trim();
+      if (!txt.startsWith("@")) continue;
+      a.classList.add("nsc-mention-link");
+      if (a.dataset.nscMentionBound !== "1") {
+        a.dataset.nscMentionBound = "1";
+        a.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+          const href = a.getAttribute("href") || "";
+          const sm = href.match(/\/space\/(\d+)/);
+          const mm = href.match(/\/member\?t=([^&#]+)/);
+          const uname = txt.replace(/^@+/, "").trim() || (mm ? decodeURIComponent(mm[1]) : "");
+          if (typeof openUserProfileModal === "function" && (sm || uname)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const uid = sm ? sm[1] : (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
+            openUserProfileModal({ uid: uid || "", name: uname });
+          }
+        });
+      }
+    }
     for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
       const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
       if (m) {
@@ -1704,6 +1719,7 @@
         }
         const inner = Array.from(node.childNodes).map(walk).join("");
         const txt = inner.trim() || href;
+        if (/^\/member\?t=/i.test(href) && txt.startsWith("@")) return txt;
         if (!href || href.startsWith("#")) return txt;
         return `[${txt}](${href})`;
       }

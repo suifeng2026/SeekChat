@@ -1901,144 +1901,188 @@ sdk.registerUserAction({
       body.appendChild(compatBox);
     }
 
-    const _uidByNameCache = new Map();
-    const _uidByNameInFlight = new Map();
+    async function resolveUidByPostUrl(postUrl, expectedAuthor = "") {
+      const m = String(postUrl || "").match(/\/post-(\d+)/);
+      if (!m) return "";
+      const pid = m[1];
+      try {
+        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
+        if (!resp.ok) return "";
+        const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+        const opItem = doc.querySelector(".nsk-post .content-item");
+        if (!opItem) return "";
+        const authorLink = opItem.querySelector('.author-name[href*="/space/"]');
+        const avImg = opItem.querySelector('.avatar-wrapper img[src*="/avatar/"]');
+        const spaceMatch = (authorLink ? authorLink.getAttribute("href") || "" : "").match(/\/space\/(\d+)/);
+        const avMatch = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
+        const uid = (spaceMatch && spaceMatch[1]) || (avMatch && avMatch[1]) || "";
+        if (!uid) return "";
+        const name = (authorLink ? authorLink.textContent.trim() : "") || expectedAuthor;
+        if (name && state.userCache && typeof state.userCache === "object") {
+          state.userCache[uid] = {
+            ...(state.userCache[uid] || {}),
+            v: (state.userCache[uid] && state.userCache[uid].v) || 1,
+            uid,
+            name,
+            avatar: `/avatar/${uid}.png`,
+            ts: Date.now(),
+          };
+          if (typeof pruneTimedCache === "function") pruneTimedCache(state.userCache, 400, 300);
+          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.USER_CACHE, state.userCache);
+        }
+        return uid;
+      } catch (_) {
+        return "";
+      }
+    }
 
-    async function resolveUidByUsername(username) {
+    async function resolveUidViaSpaceIframe(username) {
       const clean = String(username || "").trim();
-      if (!clean) return "";
-      const lower = clean.toLowerCase();
-      if (_uidByNameCache.has(lower)) return _uidByNameCache.get(lower);
+      if (!clean || typeof withHiddenIframe !== "function") return "";
+      try {
+        const uid = await withHiddenIframe(`/space/${encodeURIComponent(clean)}`, {
+          pollMs: 220,
+          timeoutMs: 4500,
+          onPoll(idoc, attempts, finish) {
+            const imgs = idoc.querySelectorAll('.user-card img[src*="/avatar/"], #nsk-body-left img[src*="/avatar/"], .nsk-container img[src*="/avatar/"]');
+            for (const im of imgs) {
+              const mm = (im.getAttribute("src") || "").match(/\/avatar\/(\d+)\.png/);
+              if (mm && mm[1]) {
+                finish(mm[1]);
+                return;
+              }
+            }
+            const links = idoc.querySelectorAll('.user-card a[href*="/space/"], #nsk-body-left a[href*="/space/"]');
+            for (const a of links) {
+              const sm = (a.getAttribute("href") || "").match(/\/space\/(\d+)/);
+              if (sm && sm[1]) {
+                finish(sm[1]);
+                return;
+              }
+            }
+            if (attempts > 16) finish("");
+          },
+        });
+        if (uid && state.userCache && typeof state.userCache === "object") {
+          state.userCache[uid] = {
+            ...(state.userCache[uid] || {}),
+            v: (state.userCache[uid] && state.userCache[uid].v) || 1,
+            uid,
+            name: clean,
+            avatar: `/avatar/${uid}.png`,
+            ts: Date.now(),
+          };
+          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.USER_CACHE, state.userCache);
+        }
+        return uid || "";
+      } catch (_) {
+        return "";
+      }
+    }
+
+    const _creditUidCache = new Map();
+    const _creditUidInFlight = new Map();
+
+    async function resolveCreditItemUid(item) {
+      if (!item || item.isOfficial) return "";
+      if (item.uid) return String(item.uid);
+      const author = String(item.author || "").trim();
+      if (!author) return "";
+      const lower = author.toLowerCase();
+      if (_creditUidCache.has(lower)) return _creditUidCache.get(lower);
 
       if (state.currentUser && String(state.currentUser).trim().toLowerCase() === lower && state.currentUserId) {
         const selfUid = String(state.currentUserId);
-        _uidByNameCache.set(lower, selfUid);
+        _creditUidCache.set(lower, selfUid);
         return selfUid;
       }
-
       if (state.userCache && typeof state.userCache === "object") {
         for (const [k, v] of Object.entries(state.userCache)) {
           if (v && v.name && String(v.name).trim().toLowerCase() === lower && /^\d+$/.test(String(v.uid || k))) {
             const hit = String(v.uid || k);
-            _uidByNameCache.set(lower, hit);
+            _creditUidCache.set(lower, hit);
             return hit;
           }
         }
       }
+      if (_creditUidInFlight.has(lower)) return _creditUidInFlight.get(lower);
 
-      if (_uidByNameInFlight.has(lower)) return _uidByNameInFlight.get(lower);
-
-      const p = (async () => {
+      const work = (async () => {
         let uid = "";
-        try {
-          const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(clean)}`, { credentials: "include" });
-          if (resp.ok) {
-            const data = await resp.json().catch(() => null);
-            const d = data && data.success && data.detail ? data.detail : null;
-            const parsed = d ? parseInt(d.member_id || d.id || d.uid, 10) : 0;
-            if (parsed > 0) uid = String(parsed);
-          }
-        } catch (_) {}
-
-        if (!uid) {
-          try {
-            const resp = await fetch(`/space/${encodeURIComponent(clean)}`, { credentials: "include" });
-            if (resp.ok) {
-              const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
-              if (urlM && urlM[1]) {
-                uid = urlM[1];
-              } else {
-                const html = await resp.text();
-                const doc = new DOMParser().parseFromString(html, "text/html");
-                const metaEl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
-                const metaHref = metaEl ? (metaEl.getAttribute("href") || metaEl.getAttribute("content") || "") : "";
-                const metaM = metaHref.match(/\/space\/(\d+)/);
-                if (metaM && metaM[1]) uid = metaM[1];
-                if (!uid) {
-                  const avEl = doc.querySelector('.user-card img[src*="/avatar/"], #nsk-body-left img[src*="/avatar/"]');
-                  const avM = (avEl ? avEl.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
-                  if (avM && avM[1]) uid = avM[1];
-                }
-                if (!uid && typeof parseTempScriptConfig === "function") {
-                  const cfg = parseTempScriptConfig(doc);
-                  if (cfg) {
-                    const walk = (node) => {
-                      if (!node || typeof node !== "object" || uid) return;
-                      if (Array.isArray(node)) { node.forEach(walk); return; }
-                      const nm = node.member_name || node.username || node.name;
-                      const idVal = node.member_id || node.uid || node.user_id;
-                      if (nm && idVal && String(nm).trim().toLowerCase() === lower && /^\d+$/.test(String(idVal))) {
-                        uid = String(idVal);
-                        return;
-                      }
-                      for (const k of Object.keys(node)) walk(node[k]);
-                    };
-                    walk(cfg);
-                  }
-                }
-              }
-            }
-          } catch (_) {}
+        const nsPostLink = (item.links || []).find((lk) => lk && /nodeseek\.com\/post-\d+/i.test(lk.url || ""));
+        if (nsPostLink) {
+          uid = await resolveUidByPostUrl(nsPostLink.url, author);
         }
-
-        _uidByNameCache.set(lower, uid);
-        return uid;
+        if (!uid && typeof resolveUidByUsername === "function") {
+          uid = await resolveUidByUsername(author);
+        }
+        if (!uid) {
+          uid = await resolveUidViaSpaceIframe(author);
+        }
+        _creditUidCache.set(lower, uid || "");
+        return uid || "";
       })().finally(() => {
-        _uidByNameInFlight.delete(lower);
+        _creditUidInFlight.delete(lower);
       });
 
-      _uidByNameInFlight.set(lower, p);
-      return p;
+      _creditUidInFlight.set(lower, work);
+      return work;
     }
 
     const CREDITS_GROUPS = [
       {
-        title: "NodeSeek 官方与社区生态基建",
-        sub: "致谢 NodeSeek 官方生态与社区基础设施提供的图床、邮箱、中介与监控能力。",
+        title: "NodeSeek 官方与生态基建",
+        sub: "致谢 NodeSeek 官方生态提供的图床、邮箱与中介授权体系。",
         items: [
           {
-            name: "NodeSeek 官方图床（NodeImage）",
+            name: "NodeImage 官方图床",
             author: "NodeSeek",
             isOfficial: true,
             tag: "官方图床",
-            desc: "提供论坛专用图床与 API 鉴权，支撑工作台粘贴上传与图库管理。",
+            desc: "提供论坛专用图床服务与 API 鉴权支持。",
             links: [{ label: "图床主页", url: "https://www.nodeimage.com/" }],
           },
           {
-            name: "Seek.li 论坛邮箱 & OpenAPI",
+            name: "Seek.li 论坛邮箱",
             author: "NodeSeek",
             isOfficial: true,
-            tag: "专业接口",
-            desc: "提供多别名邮箱 OpenAPI 接口，支撑右栏收件箱与验证码提取。",
+            tag: "OpenAPI",
+            desc: "提供规范完备的 OpenAPI 文档与多别名邮件接口。",
             links: [{ label: "Seek.li", url: "https://seek.li/" }],
           },
           {
-            name: "NodeSeek 官方中介交易系统（nTrade）",
+            name: "nTrade 中介系统",
             author: "NodeSeek",
             isOfficial: true,
             tag: "中介系统",
-            desc: "提供中介交易 API 与授权规范，支撑在线中介筛选与信用查验。",
+            desc: "提供清晰的中介 API 说明与授权体系。",
             links: [{ label: "中介系统", url: "https://agent.nodeseek.org/" }],
-          },
-          {
-            name: "NodeSeek 免费补货监控生态（StockPing）",
-            author: "推广版块 / StockPing",
-            isOfficial: true,
-            tag: "库存监控",
-            desc: "源自社区分享的补货监控接口与方案，支撑右栏实时 SSE 推流。",
-            links: [{ label: "推广版块", url: "https://www.nodeseek.com/categories/promotion" }],
           },
         ],
       },
       {
-        title: "NodeSeek 社区大佬与插件灵感致谢",
-        sub: "感谢以下社区开发者分享的开源脚本、兼容性建议与交互灵感。",
+        title: "社区开发者与灵感来源",
+        sub: "排名不分先后，按进论坛后安装各类插件与借鉴思路的先后顺序排列。",
         items: [
           {
-            name: "原版扩展 CSS 冲突修复与管理记录时区适配建议",
+            name: "「花火」悬浮表情包面板",
+            author: "花火",
+            tag: "表情灵感",
+            desc: "提供悬浮表情面板灵感，并支持编辑区跨脚本协同插入。",
+            links: [{ label: "花火原帖", url: "https://www.nodeseek.com/post-472759-1" }],
+          },
+          {
+            name: "NS 综合插件",
+            author: "dajie000",
+            tag: "综合增强",
+            desc: "社区早期综合增强脚本，提供诸多论坛效率交互参考。",
+            links: [{ label: "综合原帖", url: "https://www.nodeseek.com/post-680034-1" }],
+          },
+          {
+            name: "萌系封边排查 & Pro/时区建议",
             author: "sss1231",
             tag: "兼容排错",
-            desc: "指出萌系封边 CSS 冲突点并提出 Pro 兼容与管理记录 UTC+8 时区适配建议。",
+            desc: "指出封边 CSS 冲突点并提出 Pro Bug 与管理记录时区适配建议。",
             links: [
               { label: "封边排错", url: "https://www.nodeseek.com/post-873573-1" },
               { label: "时区建议", url: "https://www.nodeseek.com/post-954830-1" },
@@ -2048,68 +2092,51 @@ sdk.registerUserAction({
             name: "NodeSeek 热榜插件",
             author: "小号",
             tag: "热榜数据",
-            desc: "提供实时 / 日榜 / 周榜热帖接口思路，启发右栏热榜模块实现。",
+            desc: "提供实时 / 日榜 / 周榜热帖接口思路，启发右栏热榜实现。",
             links: [{ label: "热榜原帖", url: "https://www.nodeseek.com/post-556551-1" }],
           },
           {
-            name: "NS 用户管理记录脚本 & api.xxboxx.de",
+            name: "NS 用户管理记录查询脚本",
             author: "slugger",
             tag: "管理记录",
-            desc: "提供管理记录查询脚本与 api.xxboxx.de 数据源，支撑名片记录主查询。",
+            desc: "提供管理记录查询油猴脚本与 api.xxboxx.de 网页查询源。",
             links: [
               { label: "脚本原帖", url: "https://www.nodeseek.com/post-632572-1" },
               { label: "xxboxx", url: "https://api.xxboxx.de/" },
             ],
           },
           {
-            name: "NodeSeek 管理记录网页版查询源",
+            name: "管理记录网页版查询源",
             author: "昶-",
             tag: "备用源",
-            desc: "分享 nodeseek-rulings.898252.xyz 网页查询服务，构成名片双源容灾。",
+            desc: "分享 nodeseek-rulings.898252.xyz 网页查询页，组成双源容灾。",
             links: [
               { label: "rulings", url: "https://nodeseek-rulings.898252.xyz/" },
             ],
           },
           {
-            name: "补货监控 API & 自建监控思路",
+            name: "主题 / 评论 / 收藏 全量增量检索",
+            author: "ceocok",
+            tag: "历史检索",
+            desc: "提供全量/增量检索思路，启发工作台 IndexedDB 检索设计。",
+            links: [{ label: "思路原帖", url: "https://www.nodeseek.com/post-1088483-1" }],
+          },
+          {
+            name: "免费补货监控生态",
             author: "ICMP不可达喵",
             uid: "28302",
-            tag: "监控方案",
-            desc: "分享免费补货监控 API 与自建监控思路，启发并支撑站内补货监控面板。",
+            tag: "库存监控",
+            desc: "分享免费补货监控 API 与自建方案，支撑右栏实时库存监控。",
             links: [
               { label: "监控原帖", url: "https://www.nodeseek.com/post-1088748-1" },
               { label: "作者空间", url: "https://www.nodeseek.com/space/28302" },
             ],
           },
           {
-            name: "NodeSeek Pro 全能增强脚本",
-            author: "",
-            fallbackBadge: "Pro",
-            tag: "全能脚本",
-            desc: "NodeSeek 生态标杆级全能增强脚本，为功能设计与共存兼容测试提供宝贵参照。",
-            links: [
-              { label: "脚本原帖", url: "https://www.nodeseek.com/post-625378-1" },
-            ],
-          },
-          {
-            name: "主题 / 评论 / 收藏 全量增量检索方案",
-            author: "ceocok",
-            tag: "历史检索",
-            desc: "开创高效翻页检索思路，启发工作台 IndexedDB 全量索引与增量同步。",
-            links: [{ label: "思路原帖", url: "https://www.nodeseek.com/post-1088483-1" }],
-          },
-          {
-            name: "「花火」悬浮表情包面板",
-            author: "花火",
-            tag: "表情灵感",
-            desc: "启发工作台编辑区表情分组交互，并实现跨脚本协同插入兼容。",
-            links: [{ label: "花火原帖", url: "https://www.nodeseek.com/post-472759-1" }],
-          },
-          {
-            name: "鸡腿百页统计 · 星辰账本 · 萌系封边样式",
+            name: "鸡腿百页统计 · 星辰账本 · 萌系封边",
             author: "80hou",
             tag: "核心插件",
-            desc: "内置百页鸡腿收支聚合、星辰流水分析及萌系半透明封边样式预设。",
+            desc: "内置百页鸡腿统计、全量星辰流水分析及原版萌系半透明封边样式。",
             links: [{ label: "封边原帖", url: "https://www.nodeseek.com/post-884174-1" }],
           },
         ],
@@ -2135,21 +2162,30 @@ sdk.registerUserAction({
             .join("");
 
           let initUid = c.uid ? String(c.uid) : "";
-          if (!initUid && c.author && !c.isOfficial) {
-            if (state.currentUser && String(state.currentUser).trim().toLowerCase() === c.author.trim().toLowerCase() && state.currentUserId) {
+          const authorClean = String(c.author || "").trim();
+          const authorLower = authorClean.toLowerCase();
+          if (!initUid && authorClean && !c.isOfficial) {
+            if (state.currentUser && String(state.currentUser).trim().toLowerCase() === authorLower && state.currentUserId) {
               initUid = String(state.currentUserId);
-            } else if (_uidByNameCache.has(c.author.trim().toLowerCase())) {
-              initUid = _uidByNameCache.get(c.author.trim().toLowerCase()) || "";
+            } else if (_creditUidCache.has(authorLower)) {
+              initUid = _creditUidCache.get(authorLower) || "";
+            } else if (state.userCache && typeof state.userCache === "object") {
+              for (const [k, v] of Object.entries(state.userCache)) {
+                if (v && v.name && String(v.name).trim().toLowerCase() === authorLower && /^\d+$/.test(String(v.uid || k))) {
+                  initUid = String(v.uid || k);
+                  break;
+                }
+              }
             }
           }
 
           const avatarBoxStyle = "width:34px;height:34px;border-radius:7px;flex:0 0 34px;border:1px solid var(--nsc-border);background:var(--nsc-bg-card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--nsc-accent);";
-          const monogram = c.fallbackBadge || (c.author ? c.author.slice(0, 1).toUpperCase() : "NS");
+          const monogram = c.fallbackBadge || (authorClean ? authorClean.slice(0, 1).toUpperCase() : "NS");
           let avatarInnerHtml = "";
           if (c.isOfficial) {
             avatarInnerHtml = `<img src="/static/image/favicon/android-chrome-192x192.png" loading="lazy" decoding="async" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
           } else if (initUid) {
-            avatarInnerHtml = `<img src="/avatar/${escHtml(initUid)}.png" loading="lazy" decoding="async" alt="${escHtml(c.author || c.name)}" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
+            avatarInnerHtml = `<img src="/avatar/${escHtml(initUid)}.png" loading="lazy" decoding="async" alt="${escHtml(authorClean || c.name)}" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
           } else {
             avatarInnerHtml = `<span>${escHtml(monogram)}</span>`;
           }
@@ -2163,7 +2199,7 @@ sdk.registerUserAction({
               <div class="nsc-compat-title" style="flex-wrap:wrap;">
                 <span>${escHtml(c.name)}</span>
                 ${c.tag ? `<span class="nsc-compat-tag" style="border-radius:5px;">${escHtml(c.tag)}</span>` : ""}
-                ${c.author ? `<span class="nsc-badge-read" style="border-radius:5px;">${escHtml(c.author)}</span>` : ""}
+                ${authorClean ? `<span class="nsc-badge-read" style="border-radius:5px;">${escHtml(authorClean)}</span>` : ""}
               </div>
               <div class="nsc-compat-desc">${escHtml(c.desc)}</div>
             </div>
@@ -2181,14 +2217,14 @@ sdk.registerUserAction({
           };
           bindFallbackOnImg(avBox.querySelector("img"));
 
-          if (!c.isOfficial && !initUid && c.author) {
-            resolveUidByUsername(c.author).then((resolvedUid) => {
+          if (!c.isOfficial && !initUid && authorClean) {
+            resolveCreditItemUid(c).then((resolvedUid) => {
               if (!resolvedUid || !avBox.isConnected) return;
               const img = document.createElement("img");
               img.src = `/avatar/${encodeURIComponent(resolvedUid)}.png`;
               img.loading = "lazy";
               img.decoding = "async";
-              img.alt = c.author;
+              img.alt = authorClean;
               img.style.cssText = "width:100%;height:100%;object-fit:cover;display:block;";
               bindFallbackOnImg(img);
               avBox.innerHTML = "";

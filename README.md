@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.28.1-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.28.3-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -101,20 +101,21 @@ node build.mjs --local
 ## 社区生态与大佬鸣谢
 
 ### NodeSeek 官方与生态基建
-- **NodeImage 官方图床**：提供论坛专用图床与 API 鉴权，支撑工作台粘贴/拖拽直传（[nodeimage.com](https://www.nodeimage.com/)）
-- **Seek.li 论坛邮箱**：提供规范专业的 OpenAPI 文档与多别名邮件接口（[seek.li](https://seek.li/)）
-- **NodeSeek 中介系统（nTrade）**：提供完善的中介 API 接口体系与授权规范（[agent.nodeseek.org](https://agent.nodeseek.org/)）
-- **社区补货监控生态（StockPing）**：源自社区分享的免费补货监控 API 与自建监控参考（[推广版块](https://www.nodeseek.com/categories/promotion)）
+- **NodeImage 官方图床**：提供论坛专用图床服务与 API 鉴权支持（[nodeimage.com](https://www.nodeimage.com/)）
+- **Seek.li 论坛邮箱**：提供规范完备的 OpenAPI 文档与多别名邮件接口（[seek.li](https://seek.li/)）
+- **nTrade 中介系统**：提供清晰的中介 API 说明与授权体系（[agent.nodeseek.org](https://agent.nodeseek.org/)）
 
-### 社区大佬与灵感致谢
+### 社区开发者与灵感来源
+> 排名不分先后，纯粹按进论坛后安装各类插件与借鉴思路的先后顺序来排。
+
+- **花火**：[「花火」悬浮表情包面板灵感](https://www.nodeseek.com/post-472759-1)
+- **dajie000**：[NS 综合插件](https://www.nodeseek.com/post-680034-1)
 - **sss1231**：[萌系封边 CSS 与 Pro/X 冲突排查注释](https://www.nodeseek.com/post-873573-1) · [Pro 脚本 Bug 与管理处罚记录时区适配建议](https://www.nodeseek.com/post-954830-1)
 - **小号**：[NodeSeek 热榜插件](https://www.nodeseek.com/post-556551-1)
-- **slugger**：[NS 用户管理记录查询油猴脚本](https://www.nodeseek.com/post-632572-1) · [api.xxboxx.de 网页端](https://api.xxboxx.de/)
-- **昶-**：分享 [nodeseek-rulings 管理记录网页查询源](https://nodeseek-rulings.898252.xyz/)
-- **ICMP不可达喵**：[免费补货监控 API & 自建监控分享](https://www.nodeseek.com/post-1088748-1)（[个人主页](https://www.nodeseek.com/space/28302)）
-- **NodeSeek Pro**：[NodeSeek Pro 全能增强脚本](https://www.nodeseek.com/post-625378-1)（脚本兼容性参照）
+- **slugger**：[NS 用户管理记录查询油猴脚本](https://www.nodeseek.com/post-632572-1) · [api.xxboxx.de](https://api.xxboxx.de/)
+- **昶-**：分享 [nodeseek-rulings 管理记录网页查询页](https://nodeseek-rulings.898252.xyz/)
 - **ceocok**：[主题 / 评论 / 收藏全量增量检索方案](https://www.nodeseek.com/post-1088483-1)
-- **花火**：[「花火」悬浮表情包面板灵感](https://www.nodeseek.com/post-472759-1)
+- **ICMP不可达喵**：[免费补货监控生态](https://www.nodeseek.com/post-1088748-1)（[个人主页](https://www.nodeseek.com/space/28302)）
 - **80hou**：鸡腿百页统计 · 星辰账本分析 · [原版论坛萌系半透明封边 CSS](https://www.nodeseek.com/post-884174-1)
 
 ---

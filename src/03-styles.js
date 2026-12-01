@@ -834,8 +834,8 @@
       }
 
       /* 帖子/评论正文超链接绿色高亮（排除楼层引用、卡片与图片链接） */
-      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
         color: #059669;
         background: rgba(16, 185, 129, 0.10);
         padding: 0 4px;
@@ -846,21 +846,36 @@
         font-weight: 500;
         transition: background 0.12s ease, color 0.12s ease;
       }
-      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
         color: #047857;
         background: rgba(16, 185, 129, 0.18);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
+      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email),
+      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email) {
         color: #34d399;
         background: rgba(52, 211, 153, 0.14);
         text-decoration-color: rgba(52, 211, 153, 0.45);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
+      body.nsc-app-active.dark-layout .nsc-bubble a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover,
+      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email):hover {
         color: #6ee7b7;
         background: rgba(52, 211, 153, 0.24);
+      }
+      .nsc-bubble a.nsc-mention-link,
+      .nsc-thread-content a.nsc-mention-link {
+        display: inline-block; padding: 0 4px; margin: 0 1px; border-radius: 5px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent) !important;
+        font-weight: 600; text-decoration: none !important; cursor: pointer;
+        transition: background 0.12s ease;
+      }
+      .nsc-bubble a.nsc-mention-link:hover,
+      .nsc-thread-content a.nsc-mention-link:hover {
+        background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
+      }
+      .nsc-msg.is-self .nsc-bubble a.nsc-mention-link,
+      .nsc-thread-item.is-self-thread .nsc-thread-content a.nsc-mention-link {
+        background: rgba(255, 255, 255, 0.20); color: #ffffff !important;
       }
       .nsc-bubble a.nsc-decoded-email,
       .nsc-thread-content a.nsc-decoded-email {
@@ -1378,26 +1393,16 @@
         color: #ffffff;
       }
       a.nsc-floor-ref {
-        display: inline-flex; align-items: center; gap: 4px;
-        padding: 0 5px; margin: 0 1px; border-radius: 5px;
+        display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 5px;
         background: var(--nsc-fc-bg, var(--nsc-accent-soft));
         color: var(--nsc-fc-fg, var(--nsc-accent)) !important;
         font-weight: 600; font-size: 12px; text-decoration: none !important; cursor: pointer;
         transition: box-shadow 0.14s ease, filter 0.14s ease;
       }
-      a.nsc-floor-ref .nsc-floor-ref-dot {
-        width: 5px; height: 5px; border-radius: 50%; flex: 0 0 5px;
-        background: var(--nsc-fc-fg, var(--nsc-accent));
-      }
       .nsc-msg.is-self a.nsc-floor-ref,
       .nsc-thread-item.is-self-thread a.nsc-floor-ref {
         background: rgba(255, 255, 255, 0.22);
         color: #ffffff !important;
-      }
-      .nsc-msg.is-self a.nsc-floor-ref .nsc-floor-ref-dot,
-      .nsc-thread-item.is-self-thread a.nsc-floor-ref .nsc-floor-ref-dot {
-        background: var(--nsc-fc-fg, #ffffff);
-        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72);
       }
       a.nsc-floor-ref:hover,
       a.nsc-floor-ref.is-floor-hover {
