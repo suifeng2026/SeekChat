@@ -1124,28 +1124,34 @@
   }
 
   function renderSeekMailSetupCard(host, isSettingsEdit = false) {
+    const scopeHint = "Seek.li 网页端受雷池保护，站内收件箱固定使用 OpenAPI Key 直连。建议勾选：mail:read + mailbox:read（如需新建邮箱再加 mailbox:write）";
     const card = document.createElement("div");
     card.className = "nsc-rs-card";
     card.innerHTML = `
-      <div class="nsc-rs-head">
+      <div class="nsc-rs-head" style="align-items:center;">
         <span style="font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
           <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.pm}</span>
-          ${isSettingsEdit ? "Seek.li API Key 设置" : "连接 Seek.li 收件箱"}
+          <span>${isSettingsEdit ? "Seek.li API Key" : "Seek.li 收件箱"}</span>
+          <button type="button" class="nsc-icon-btn" id="nsc-sm-help-btn" title="${escHtml(scopeHint)}" aria-label="权限说明" style="width:20px;height:20px;color:var(--nsc-muted);">${ICONS.note}</button>
         </span>
-        ${isSettingsEdit ? `<button type="button" class="nsc-mini-btn" id="nsc-sm-cancel-cfg">返回</button>` : ""}
+        <div style="display:inline-flex;align-items:center;gap:2px;">
+          ${state.seekMailKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:#ff3b30;">${ICONS.trash}</button>` : ""}
+          ${isSettingsEdit ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-cancel-cfg" title="返回" style="width:24px;height:24px;">${ICONS.close}</button>` : ""}
+        </div>
       </div>
-      <div style="font-size:11px;color:var(--nsc-muted);line-height:1.5;">
-        Seek.li 网页端受雷池保护，站内收件箱固定使用 OpenAPI Key 直连。建议勾选：<code style="font-size:10.5px;">mail:read</code> + <code style="font-size:10.5px;">mailbox:read</code>（如需在脚本内新建邮箱再加 <code style="font-size:10.5px;">mailbox:write</code>）。
+      <div id="nsc-sm-help-box" style="display:none;font-size:11px;color:var(--nsc-muted);line-height:1.5;padding:6px 8px;border-radius:8px;background:var(--nsc-hover);">
+        ${escHtml(scopeHint)}
       </div>
-      <div style="display:flex;align-items:center;gap:5px;">
-        <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="粘贴 Seek.li API Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;-webkit-text-security:disc;" />
-        <button type="button" class="nsc-mini-btn" id="nsc-sm-save-key" style="height:28px;white-space:nowrap;flex:0 0 auto;">保存 Key</button>
-      </div>
-      ${state.seekMailKey ? `<div style="display:flex;justify-content:flex-end;"><button type="button" class="nsc-mini-btn" id="nsc-sm-clear-key" style="color:#ff3b30;">清除 Key</button></div>` : ""}
-      <div style="margin-top:2px;">
-        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="width:100%;height:28px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;">获取 API Key<span class="nsc-ext-ico">${ICONS.external}</span></a>
+      <div style="display:flex;align-items:center;gap:4px;">
+        <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="粘贴 OpenAPI Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;-webkit-text-security:disc;" />
+        <button type="button" class="nsc-icon-btn" id="nsc-sm-save-key" title="保存 API Key" aria-label="保存 API Key" style="width:28px;height:28px;color:var(--nsc-accent);background:var(--nsc-accent-soft);border-radius:7px;">${ICONS.check}</button>
+        <a class="nsc-icon-btn" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" title="前往 Seek.li 获取 API Key" aria-label="获取 API Key" style="width:28px;height:28px;border:1px solid var(--nsc-border);border-radius:7px;text-decoration:none;">${ICONS.key}</a>
       </div>
     `;
+    const helpBox = card.querySelector("#nsc-sm-help-box");
+    card.querySelector("#nsc-sm-help-btn")?.addEventListener("click", () => {
+      if (helpBox) helpBox.style.display = helpBox.style.display === "none" ? "block" : "none";
+    });
     const keyInp = card.querySelector("#nsc-sm-key-input");
     keyInp.value = state.seekMailKey || "";
     const doSave = () => {
