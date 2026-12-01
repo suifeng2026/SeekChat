@@ -372,7 +372,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.1",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.2",
       latest: "",
       installUrl: "",
       hasUpdate: false,

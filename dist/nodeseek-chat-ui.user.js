@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.24.1
+// @version      7.24.2
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -411,7 +411,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.1",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.24.2",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -22626,15 +22626,61 @@
     restockState.eventsLoading = true;
     restockState.eventsError = "";
     try {
-      const res = await gmRequestJson(`${RESTOCK_BASE}/events?since=0`, { anonymous: true });
-      const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      restockState.events = list;
+      let cursor = 0;
+      let all = [];
+      for (let i = 0; i < 12; i++) {
+        const res = await gmRequestJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, { anonymous: true });
+        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        if (list.length === 0) break;
+        all = all.concat(list);
+        const nextCur = Number(res?.next);
+        if (!Number.isFinite(nextCur) || nextCur <= cursor || list.length < 1000) break;
+        cursor = nextCur;
+      }
+      if (all.length > 0) {
+        restockState.lastSeq = Number(all[all.length - 1]?.seq) || restockState.lastSeq || 0;
+      }
+      restockState.events = all.slice(-120).reverse();
       restockState.eventsLoaded = true;
     } catch (err) {
       restockState.eventsError = err.message || "加载动态失败";
     } finally {
       restockState.eventsLoading = false;
     }
+  }
+
+  let _restockEs = null;
+  function ensureRestockStream(root) {
+    if (typeof EventSource !== "function") return;
+    if (_restockEs && _restockEs.readyState !== 2) return;
+    try {
+      const since = restockState.lastSeq ? `&since=${restockState.lastSeq}` : "";
+      const es = new EventSource(`${RESTOCK_BASE}/stream?${since.replace(/^&/, "")}`);
+      const onEv = (m) => {
+        try {
+          const ev = JSON.parse(m.data);
+          if (!ev) return;
+          const seq = Number(ev.seq) || 0;
+          if (seq && seq <= (restockState.lastSeq || 0)) return;
+          if (seq) restockState.lastSeq = seq;
+          restockState.events.unshift(ev);
+          if (restockState.events.length > 150) restockState.events.length = 150;
+          const prod = ev.product && typeof ev.product === "object" ? ev.product : null;
+          if (prod && prod.id && restockState.products.length > 0) {
+            const idx = restockState.products.findIndex((p) => String(p.id) === String(prod.id));
+            if (idx >= 0) restockState.products[idx] = { ...restockState.products[idx], ...prod };
+            else restockState.products.unshift(prod);
+          }
+          if (root && root.isConnected && (state.rightPanelMode || "social") === "restock") {
+            renderRestockListOnly(root);
+          }
+        } catch (_) {}
+      };
+      es.addEventListener("restock", onEv);
+      es.addEventListener("soldout", onEv);
+      es.onmessage = onEv;
+      _restockEs = es;
+    } catch (_) {}
   }
 
   function getProductStockBadge(p) {
@@ -22716,6 +22762,7 @@
 
     syncRestockControls(root);
     ensureRestockDataAndRender(root);
+    ensureRestockStream(root);
   }
 
   function syncRestockControls(root) {
@@ -22726,7 +22773,7 @@
     const onlyBtn = root.querySelector("#nsc-rs-only-instock");
     if (onlyBtn) {
       onlyBtn.classList.toggle("is-active", watch.onlyInStock);
-      onlyBtn.style.display = restockState.subTab === "subs" ? "" : "none";
+      onlyBtn.style.display = (restockState.subTab === "subs" || restockState.subTab === "events") ? "" : "none";
     }
     const isLoading =
       (restockState.subTab === "merchants" && restockState.merchantsLoading) ||
@@ -22875,32 +22922,44 @@
         return;
       }
       const filtered = restockState.events.filter((ev) => {
-        if (!kw) return true;
-        return `${ev.merchant_name || ev.merchant || ""} ${ev.name || ev.product_name || ""} ${ev.spec_text || ""} ${ev.type || ev.event || ""}`.toLowerCase().includes(kw);
+        const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
+        const mId = String(prod.merchant || ev.merchant || "");
+        const pId = String(prod.id || ev.id || "");
+        if (watch.onlyInStock && ev.type === "soldout") return false;
+        if (kw) {
+          const hay = `${prod.merchant_name || prod.merchant || ev.merchant || ""} ${prod.name || ev.name || ""} ${prod.line || ""} ${prod.spec_text || ""} ${ev.type || ""}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
       });
       if (filtered.length === 0) {
         listHost.innerHTML = `<div class="nsc-rs-empty">暂无补货/售罄动态</div>`;
         return;
       }
       filtered.slice(0, 80).forEach((ev) => {
-        const typeStr = String(ev.type || ev.event || ev.status || ev.to_status || "").toLowerCase();
-        const isRestock = ev.in_stock === true || /restock|in_stock|new|available|补货|上新/.test(typeStr);
-        const evUrl = safeUrl(ev.url || "");
+        const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
+        const typeStr = String(ev.type || ev.event || prod.status || "").toLowerCase();
+        const isRestock = typeStr === "restock" || (typeStr !== "soldout" && prod.in_stock === true);
+        const evUrl = safeUrl(prod.url || ev.url || "");
+        const isWatched = watch.merchants.includes(String(prod.merchant || ev.merchant || "")) || watch.products.includes(String(prod.id || ev.id || ""));
         const card = document.createElement("div");
-        card.className = `nsc-rs-card${isRestock ? " is-instock" : ""}${evUrl ? " is-clickable" : ""}`;
-        const priceText = typeof ev.price === "object" ? (ev.price?.text || "") : (ev.price || "");
+        card.className = `nsc-rs-card${isRestock ? " is-instock" : " is-out"}${evUrl ? " is-clickable" : ""}`;
+        const priceText = typeof prod.price === "object" ? (prod.price?.text || "") : (prod.price || "");
+        const durationTip = !isRestock && typeof ev.in_stock_seconds === "number"
+          ? ` (持续 ${ev.in_stock_seconds < 60 ? `${ev.in_stock_seconds}秒` : `${Math.round(ev.in_stock_seconds / 60)}分`})`
+          : "";
         card.innerHTML = `
           <div class="nsc-rs-head">
-            <div class="nsc-rs-title">${escHtml(ev.name || ev.product_name || ev.title || "库存变动")}</div>
-            <span class="nsc-rs-pill ${isRestock ? "is-in" : "is-out"}">${isRestock ? "补货" : "变动"}</span>
+            <div class="nsc-rs-title">${isWatched ? "⭐ " : ""}${escHtml(prod.name || ev.name || "库存变动")}</div>
+            <span class="nsc-rs-pill ${isRestock ? "is-in" : "is-out"}">${isRestock ? "补货" : "售罄"}${escHtml(durationTip)}</span>
           </div>
           <div class="nsc-rs-meta">
-            ${ev.merchant_name || ev.merchant ? `<span style="font-weight:600;color:var(--nsc-text);">${escHtml(ev.merchant_name || ev.merchant)}</span>` : ""}
-            ${ev.line ? `<span>· ${escHtml(ev.line)}</span>` : ""}
+            ${prod.merchant_name || prod.merchant || ev.merchant ? `<span style="font-weight:600;color:var(--nsc-text);">${escHtml(prod.merchant_name || prod.merchant || ev.merchant)}</span>` : ""}
+            ${prod.line ? `<span>· ${escHtml(prod.line)}</span>` : ""}
             ${priceText ? `<span style="color:var(--nsc-accent);font-weight:700;">· ${escHtml(priceText)}</span>` : ""}
-            ${ev.ts || ev.created_at || ev.time ? `<span>· ${escHtml(formatTs(ev.ts || ev.created_at || ev.time))}</span>` : ""}
+            ${ev.ts || ev.created_at ? `<span>· ${escHtml(formatTs(ev.ts || ev.created_at))}</span>` : ""}
           </div>
-          ${ev.spec_text ? `<div class="nsc-rs-meta">${escHtml(ev.spec_text)}</div>` : ""}
+          ${prod.spec_text ? `<div class="nsc-rs-meta">${escHtml(prod.spec_text)}</div>` : ""}
         `;
         if (evUrl) card.addEventListener("click", () => openUrl(evUrl));
         listHost.appendChild(card);
@@ -23217,16 +23276,16 @@
         ${isSettingsEdit ? `<button type="button" class="nsc-mini-btn" id="nsc-sm-cancel-cfg">返回</button>` : ""}
       </div>
       <div style="font-size:11px;color:var(--nsc-muted);line-height:1.5;">
-        使用 Seek.li OpenAPI Key 拉取多邮箱邮件并自动提取验证码（独立匿名请求，不发送 NodeSeek Cookie）。
+        Seek.li 网页端受人机盾保护，站内直读须粘贴 <b>OpenAPI Key</b>（点下方「获取 Key」登录后创建复制即可，不传输论坛 Cookie）。
       </div>
       <div style="display:flex;align-items:center;gap:5px;">
-        <input type="password" class="nsc-search-input" id="nsc-sm-key-input" placeholder="粘贴 Seek.li API Key..." style="flex:1;height:28px;font-size:11.5px;" />
-        <button type="button" class="nsc-mini-btn" id="nsc-sm-save-key" style="height:28px;">保存 Key</button>
+        <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" data-lpignore="true" placeholder="粘贴 Seek.li API Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;" />
+        <button type="button" class="nsc-mini-btn" id="nsc-sm-save-key" style="height:28px;white-space:nowrap;flex:0 0 auto;">保存 Key</button>
       </div>
       ${state.seekMailKey ? `<div style="display:flex;justify-content:flex-end;"><button type="button" class="nsc-mini-btn" id="nsc-sm-clear-key" style="color:#ff3b30;">清除 Key</button></div>` : ""}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;">
-        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">获取 API Key ↗</a>
-        <a class="nsc-guest-btn" href="https://seek.li/login" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11.5px;">NodeSeek 授权登录 ↗</a>
+        <a class="nsc-guest-btn is-primary" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">获取 API Key ↗</a>
+        <a class="nsc-guest-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="height:28px;font-size:11px;white-space:nowrap;padding:0 6px;">打开网页邮箱 ↗</a>
       </div>
     `;
     const keyInp = card.querySelector("#nsc-sm-key-input");
@@ -24134,7 +24193,11 @@
       if (prof.fee_min != null) feeParts.push(`低${prof.fee_min}`);
       if (prof.fee_cap != null) feeParts.push(`顶${prof.fee_cap}`);
       const feeRate = feeParts.length ? feeParts.join("/") : (ag.fee_rate ?? "未填写");
-      const tg = ag.telegram_username ? `@${ag.telegram_username}` : (prof.telegram || ag.tg || "--");
+      const tgRaw = String(ag.telegram_username ? `@${ag.telegram_username}` : (prof.telegram || ag.tg || "")).trim();
+      const tgClean = tgRaw.replace(/^@+/, "").replace(/^https?:\/\/t\.me\//i, "");
+      const tgHtml = tgClean && tgClean !== "--"
+        ? `<a href="https://t.me/${encodeURIComponent(tgClean)}" target="_blank" rel="noopener noreferrer" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;" title="点击打开 Telegram 对话">@${escHtml(tgClean)} ↗</a>`
+        : `<strong>--</strong>`;
 
       const card = document.createElement("div");
       card.className = "nsc-ag-card";
@@ -24159,8 +24222,8 @@
           <div>取消率: <strong>${escHtml(String(cancelRate))}</strong></div>
           <div>响应: <strong>${escHtml(String(respTime))}</strong></div>
           <div>费率: <strong>${escHtml(String(feeRate))}</strong></div>
-          <div style="grid-column:span 2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">在线时段: <strong>${escHtml(String(onlineHours))}</strong></div>
-          <div style="grid-column:span 2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TG: <strong>${escHtml(String(tg))}</strong></div>
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">在线: <strong>${escHtml(String(onlineHours))}</strong></div>
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TG: ${tgHtml}</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" class="nsc-mini-btn nsc-ag-pm-btn" style="flex:1;height:28px;">私聊</button>
