@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.28.3
+// @version      7.29.0
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -88,6 +88,7 @@
     RULE_PRESETS_INIT: "nsc_v7_rule_presets_init",
     UI_PRESETS: "nsc_v7_ui_presets",
     BATCH_QUERY_DELAY: "nsc_v7_batch_query_delay",
+    CREDIT_UID_CACHE: "nsc_v7_credit_uid_cache",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -194,6 +195,12 @@
     undo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`,
     redo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>`,
     fullscreen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+    screenMedium: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><polyline points="15 9 18 9 18 12"/><polyline points="9 15 6 15 6 12"/></svg>`,
+    screenWide: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/></svg>`,
+    command: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>`,
+    sidebarNav: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="5.5" y1="9" x2="6.8" y2="9"/><line x1="5.5" y1="12" x2="6.8" y2="12"/><line x1="5.5" y1="15" x2="6.8" y2="15"/></svg>`,
+    sidebarList: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><line x1="8" y1="16" x2="13" y2="16"/></svg>`,
+    sidebarRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.2" y1="9.5" x2="18.5" y2="9.5"/><line x1="17.2" y1="13" x2="18.5" y2="13"/></svg>`,
     eraser: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21h10"/><path d="M5.5 13.5l8-8a2.1 2.1 0 0 1 3 0l3 3a2.1 2.1 0 0 1 0 3l-6.5 6.5a2 2 0 0 1-1.4.6H7.2a2 2 0 0 1-1.4-.6l-1.3-1.3a2.1 2.1 0 0 1 0-3z"/><path d="M10.5 8.5l5 5"/></svg>`,
     bold: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/></svg>`,
     italic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="4" x2="10" y2="4"/><line x1="14" y1="20" x2="5" y2="20"/><line x1="15" y1="4" x2="9" y2="20"/></svg>`,
@@ -353,6 +360,7 @@
     notifSortUnreadFirst: true,
     notifFilterReadOnly: false,
     rulePosts: loadJson(LS.RULE_POSTS, []),
+    ruleBannerOpen: false,
     autoNativeOnDoubleCollapse: safeGetLs(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
     rightPanelMode: safeGetLs(LS.RIGHT_PANEL_MODE) || "social",
     restockWatch: loadJson(LS.RESTOCK_WATCH, { merchants: [], products: [], onlyInStock: true }),
@@ -361,6 +369,8 @@
       levelStyle: "card",
       levelCustom: { radius: 10, align: "center", showIcon: true, topBar: true, barStyle: "solid" },
       boardLayout: "center",
+      sysNoticeTitleColor: "text",
+      sysNoticeTitleCustomColor: "#007aff",
       customTheme: {
         enabled: false,
         baseScheme: "light",
@@ -438,7 +448,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.28.3",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.0",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2114,7 +2124,7 @@
 
   function sanitizePluginCss(cssText) {
     return String(cssText || "")
-      .replace(/@import\b[^;]*(?:;|$)/gi, "/* blocked @import */")
+      .replace(/@import\b[^;]*(?:;|$)/gi, "/* blocked-import */")
       .replace(/expression\s*\(/gi, "/* blocked */(")
       .replace(/behavior\s*:/gi, "/* blocked */:")
       .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
@@ -2834,6 +2844,30 @@
       body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
       body.dataset.nscKpiBar = lc.barStyle || "solid";
       body.dataset.nscBoardLayout = ui.boardLayout || "center";
+      body.dataset.nscSnColor = ui.sysNoticeTitleColor || "text";
+    }
+
+    const snColorMode = ui.sysNoticeTitleColor || "text";
+    const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+    const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
+      ? String(ui.sysNoticeTitleCustomColor).trim()
+      : "#007aff";
+    const snColorMap = {
+      text: "var(--nsc-text)",
+      accent: "var(--nsc-accent)",
+      emerald: "#059669",
+      amber: "#d97706",
+      indigo: "#5856d6",
+      custom: safeSnHex,
+    };
+    if (snColorMode === "emerald" && body && body.classList.contains("dark-layout")) {
+      root.style.setProperty("--nsc-sn-post-color", "#34d399");
+    } else if (snColorMode === "amber" && body && body.classList.contains("dark-layout")) {
+      root.style.setProperty("--nsc-sn-post-color", "#fbbf24");
+    } else if (snColorMode === "indigo" && body && body.classList.contains("dark-layout")) {
+      root.style.setProperty("--nsc-sn-post-color", "#9c9aff");
+    } else {
+      root.style.setProperty("--nsc-sn-post-color", snColorMap[snColorMode] || "var(--nsc-text)");
     }
 
     const ct = ui.customTheme || {};
@@ -2846,21 +2880,26 @@
     let ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
-      const safeColor = (v, fb) => (/^#[0-9a-fA-F]{3,8}$|^rgba?\([^)]+\)$/.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const isDarkBase = ct.baseScheme === "dark";
-      const bg = safeColor(ct.bg, isDarkBase ? "#181a1f" : "#f5f5f7");
-      const cardBg = safeColor(ct.cardBg, isDarkBase ? "#22252c" : "#ffffff");
+      const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
+      const schemeDefaults = {
+        light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
+        dusk: { bg: "#efe6d6", cardBg: "#faf4e8", text: "#3a3025", accent: "#b8621c", codeBg: "#e9e4d9", codeText: "#2d2926" },
+        dark: { bg: "#181a1f", cardBg: "#22252c", text: "#e5e7eb", accent: "#0a84ff", codeBg: "rgba(15,23,42,0.72)", codeText: "#e2e8f0" },
+      }[baseScheme];
+      const bg = safeColor(ct.bg, schemeDefaults.bg);
+      const cardBg = safeColor(ct.cardBg, schemeDefaults.cardBg);
       const navBg = safeColor(ct.navBg, bg);
       const listBg = safeColor(ct.listBg, cardBg);
       const chatBg = safeColor(ct.chatBg, bg);
       const rightBg = safeColor(ct.rightBg, cardBg);
       const otherBubble = safeColor(ct.otherBg, cardBg);
-      const text = safeColor(ct.text, isDarkBase ? "#e5e7eb" : "#1d1d1f");
-      const accent = safeColor(ct.accent, "#007aff");
+      const text = safeColor(ct.text, schemeDefaults.text);
+      const accent = safeColor(ct.accent, schemeDefaults.accent);
       const selfBg = safeColor(ct.selfBg, accent);
       const selfText = safeColor(ct.selfText, "#ffffff");
-      const codeBg = safeColor(ct.codeBg, isDarkBase ? "rgba(15,23,42,0.72)" : "#f1f5f9");
-      const codeText = safeColor(ct.codeText, isDarkBase ? "#e2e8f0" : "#1e293b");
+      const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
+      const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       if (!ctStyle && document.head) {
         ctStyle = document.createElement("style");
         ctStyle.id = "nsc-custom-theme-style";
@@ -2918,8 +2957,21 @@
         techHint: "检测到 ns-pro / nodeseek-pro 特征节点",
       });
     }
+    const maxIsenNodes = Array.from(document.querySelectorAll(
+      '.callout-inserter-wrapper, [title*="Max-iSen"], [id*="max-isen"], [class*="max-isen"], script[src*="max-isen"], style[id*="max-isen"]'
+    )).filter((el) => !el.closest("#nsc-app-shell, #nsc-ni-backdrop, #nsc-newpost-backdrop, #nsc-base-backdrop, #nsc-hub-backdrop"));
+    if (maxIsenNodes.length > 0) {
+      items.push({
+        id: "max-isen",
+        name: "Nodeseek Max-iSen",
+        kind: "油猴脚本",
+        status: "已兼容",
+        detail: "已隔离工具栏 Callout 按钮布局与下拉菜单层级，防止工具栏换行溢出",
+        techHint: `检测到 ${maxIsenNodes.length} 个 Max-iSen 特征节点`,
+      });
+    }
     const niConflictNodes = Array.from(document.querySelectorAll(
-      '[id*="max-isen"], [class*="max-isen"], [id*="nodeimage"]:not([id^="nsc-"]), [class*="nodeimage"]:not([class*="nsc-"]), [data-nodeimage], script[src*="nodeimage"], script[src*="max-isen"], style[id*="nodeimage"], style[id*="max-isen"]'
+      '[id*="nodeimage"]:not([id^="nsc-"]), [class*="nodeimage"]:not([class*="nsc-"]), [data-nodeimage], script[src*="nodeimage"], style[id*="nodeimage"]'
     )).filter((el) => !el.closest("#nsc-app-shell, #nsc-ni-backdrop, #nsc-newpost-backdrop, #nsc-base-backdrop, #nsc-hub-backdrop"));
     const hasNiConflictBtn = Array.from(document.querySelectorAll(
       '.mde-toolbar button, .mde-toolbar .toolbar-item, .editor-toolbar button, #nsk-frame button, #nsk-frame a'
@@ -2928,7 +2980,7 @@
       const cls = typeof el.className === "string" ? el.className : "";
       if (cls.includes("nsc-") || (el.id && el.id.startsWith("nsc-"))) return false;
       const sig = `${el.id || ""} ${cls} ${el.getAttribute("title") || ""} ${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`.toLowerCase();
-      return sig.includes("nodeimage") || sig.includes("max-isen");
+      return sig.includes("nodeimage");
     });
     if (niConflictNodes.length > 0 || hasNiConflictBtn) {
       const builtInNiOn = typeof isPluginEnabled === "function" ? isPluginEnabled("feature:nodeimage") : true;
@@ -2936,13 +2988,13 @@
         id: "external-nodeimage",
         name: "外部 NodeImage 图床脚本",
         kind: "油猴脚本",
-        status: builtInNiOn ? "可能冲突" : "已让位",
+        status: builtInNiOn ? "已对齐/建议二选一" : "已让位",
         detail: builtInNiOn
-          ? "检测到第三方图床脚本/按钮（如 max-isen / NodeImage），建议在「插件开关」按需关闭内置 NodeImage 粘贴传图以避免重复上传。"
+          ? "已对工具栏「图床已就绪」控件进行单行对齐保护；如无需重复上传，可在「插件开关」关闭内置 NodeImage 图床。"
           : "已关闭内置 NodeImage 粘贴/拖拽传图，完全让位给外部图床脚本处理。",
         techHint: niConflictNodes.length > 0
-          ? `检测到 ${niConflictNodes.length} 个外部 nodeimage / max-isen 特征节点`
-          : "检测到外部编辑器工具栏 nodeimage / max-isen 按钮",
+          ? `检测到 ${niConflictNodes.length} 个外部 nodeimage 特征节点`
+          : "检测到外部编辑器工具栏 nodeimage 按钮",
       });
     }
     const userCss = Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="/userstyle/"]'));
@@ -3618,6 +3670,47 @@
     return reqPromise;
   }
 
+  function computePagerWindow(currentPage, totalPages) {
+    const total = Math.max(1, Math.floor(Number(totalPages) || 1));
+    const cur = Math.min(total, Math.max(1, Math.floor(Number(currentPage) || 1)));
+    const items = [];
+    if (total <= 7) {
+      for (let i = 1; i <= total; i++) items.push({ type: "page", page: i });
+      return items;
+    }
+    let start = Math.max(2, cur - 1);
+    let end = Math.min(total - 1, cur + 1);
+    if (cur <= 3) {
+      start = 2;
+      end = Math.min(total - 1, 5);
+    } else if (cur >= total - 2) {
+      start = Math.max(2, total - 4);
+      end = total - 1;
+    }
+    items.push({ type: "page", page: 1 });
+    if (start > 2) items.push({ type: "ellipsis", key: "left" });
+    for (let i = start; i <= end; i++) items.push({ type: "page", page: i });
+    if (end < total - 1) items.push({ type: "ellipsis", key: "right" });
+    items.push({ type: "page", page: total });
+    return items;
+  }
+
+  function computeRailAnchors(totalPages, maxSlots = 11) {
+    const total = Math.max(1, Math.floor(Number(totalPages) || 1));
+    if (total <= 5) return [];
+    const cap = Math.max(5, Math.floor(Number(maxSlots) || 11));
+    if (total <= cap) {
+      return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    const out = [1];
+    for (let i = 1; i < cap - 1; i++) {
+      const p = Math.round(1 + (i * (total - 1)) / (cap - 1));
+      if (p > out[out.length - 1] && p < total) out.push(p);
+    }
+    if (out[out.length - 1] !== total) out.push(total);
+    return out;
+  }
+
   // ==========================================================================
   // Module: 03-styles.js
   // ==========================================================================
@@ -3890,20 +3983,31 @@
       .nsc-mac-dot.yellow { background: #ffbd2e; }
       .nsc-mac-dot.green { background: #27c93f; }
       .nsc-theme-seg {
-        display: inline-flex; align-items: center; gap: 1px; padding: 2px;
-        border-radius: 7px; background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+        display: inline-flex; align-items: stretch; gap: 0; padding: 2px;
+        border-radius: 6px;
+        background: var(--nsc-switch-track, #8c9198);
+        border: 1px solid var(--nsc-switch-border, rgba(0, 0, 0, 0.22));
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
       }
       .nsc-theme-btn {
-        width: 19px; height: 17px; border: none; border-radius: 5px; padding: 0;
-        background: transparent; color: var(--nsc-muted); cursor: pointer;
+        width: 21px; height: 17px; border: none; border-radius: 4px; padding: 0;
+        background: transparent; color: var(--nsc-switch-inactive, #ffffff); cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center;
-        transition: all 0.12s ease;
+        transition: background 0.14s ease, color 0.14s ease;
+        position: relative;
       }
+      .nsc-theme-btn + .nsc-theme-btn::before {
+        content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; width: 1px;
+        background: var(--nsc-switch-divider, rgba(255, 255, 255, 0.25));
+      }
+      .nsc-theme-btn.is-active::before,
+      .nsc-theme-btn.is-active + .nsc-theme-btn::before { display: none; }
       .nsc-theme-btn svg { width: 11px; height: 11px; }
-      .nsc-theme-btn:hover { color: var(--nsc-text); }
+      .nsc-theme-btn:not(.is-active):hover { background: rgba(255, 255, 255, 0.14); }
       .nsc-theme-btn.is-active {
-        background: var(--nsc-bg-card); color: var(--nsc-accent);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+        background: var(--nsc-switch-active-bg, #ffffff);
+        color: var(--nsc-accent);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
       }
 
       .nsc-nav-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overflow-x: hidden; }
@@ -4028,9 +4132,8 @@
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
       }
-      .nsc-sn-post { color: #5856d6; font-weight: 600; text-decoration: none; }
-      body.dark-layout .nsc-sn-post { color: #9c9aff; }
-      .nsc-sn-post:hover { text-decoration: underline; }
+      .nsc-sn-post { color: var(--nsc-sn-post-color, var(--nsc-text)); font-weight: 600; text-decoration: none; }
+      .nsc-sn-post:hover { color: var(--nsc-accent); text-decoration: underline; }
       .nsc-nav-divider { width: 100%; height: 1px; background: var(--nsc-border); margin: 4px 0; flex: 0 0 1px; }
       .nsc-nav-bottom { flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
       .nsc-nav-bottom .nsc-nav-item { flex: 0 0 auto; height: clamp(26px, 3.2vh, 34px); }
@@ -4106,10 +4209,48 @@
       .nsc-ext-ico svg { width: 100%; height: 100%; display: block; }
       .nsc-mini-btn {
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-muted);
-        font-size: 11px; padding: 3px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap;
-        display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex-shrink: 0;
+        font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
+        transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
-      .nsc-mini-btn:hover, .nsc-mini-btn.is-active { color: var(--nsc-accent); border-color: var(--nsc-accent); }
+      .nsc-mini-btn:hover, .nsc-mini-btn.is-active { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-mac-toolbar-group {
+        display: inline-flex; align-items: stretch; border-radius: 6px; overflow: hidden;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); flex-shrink: 0;
+      }
+      .nsc-mac-toolbar-group > button,
+      .nsc-mac-toolbar-group > a {
+        border: none !important; border-radius: 0 !important; margin: 0 !important;
+        background: transparent; color: var(--nsc-muted); font-size: 11.5px; font-weight: 600;
+        padding: 4px 9px; min-height: 25px; box-sizing: border-box;
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        cursor: pointer; text-decoration: none !important; white-space: nowrap;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-mac-toolbar-group > button + button,
+      .nsc-mac-toolbar-group > button + a,
+      .nsc-mac-toolbar-group > a + button,
+      .nsc-mac-toolbar-group > a + a {
+        border-left: 1px solid var(--nsc-border) !important;
+      }
+      .nsc-mac-toolbar-group > button:hover:not(:disabled),
+      .nsc-mac-toolbar-group > a:hover {
+        background: var(--nsc-hover); color: var(--nsc-text);
+      }
+      .nsc-mac-toolbar-group > button.is-active,
+      .nsc-mac-toolbar-group > a.is-active {
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+      }
+      .nsc-mac-toolbar-group > button.is-collect.is-active {
+        background: rgba(245, 158, 11, 0.14); color: #d97706;
+      }
+      .nsc-mac-toolbar-group > button svg,
+      .nsc-mac-toolbar-group > a svg { width: 12.5px; height: 12.5px; flex: 0 0 12.5px; }
+      .nsc-mac-cmd {
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        font-size: 11px; opacity: 0.72; line-height: 1;
+      }
 
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; }
       .nsc-topic-item {
@@ -4165,31 +4306,38 @@
       }
       .nsc-pane-toggle {
         position: absolute; top: 50%; left: 0; transform: translate(-50%, -50%);
-        width: 14px; height: 42px; padding: 0; border-radius: 5px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-muted);
-        display: inline-flex; align-items: center; justify-content: center;
-        font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer;
-        opacity: 0.42; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-        transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+        width: 18px; height: 48px; padding: 4px 0; border-radius: 7px;
+        border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card); color: var(--nsc-muted);
+        backdrop-filter: blur(12px);
+        display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        font-size: 10px; font-weight: 700; line-height: 1; cursor: pointer;
+        opacity: 0.54; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+        transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
       }
+      .nsc-pane-toggle svg { width: 11px; height: 11px; flex: 0 0 11px; }
+      .nsc-pane-toggle-arrow { font-size: 10.5px; line-height: 1; font-weight: 700; }
       .nsc-pane-toggle:hover,
       .nsc-pane-toggle.is-collapsed {
-        opacity: 0.96; color: var(--nsc-accent); border-color: var(--nsc-accent);
+        opacity: 0.98; color: var(--nsc-accent); border-color: var(--nsc-accent);
+        background: var(--nsc-bg-card);
       }
-      .nsc-pane-divider.for-nav .nsc-pane-toggle.is-collapsed {
-        left: 2px; transform: translate(0, -50%);
+      .nsc-pane-toggle.is-collapsed {
+        background: var(--nsc-accent-soft);
       }
-      #nsc-app-shell.is-nav-collapsed.is-list-collapsed .nsc-pane-divider.for-nav .nsc-pane-toggle {
-        top: 42%;
+      /* 错开左侧导航与帖子列表收缩按钮位置，任何折叠组合下均不重叠 */
+      .nsc-pane-divider.for-nav .nsc-pane-toggle {
+        top: 34%;
       }
-      #nsc-app-shell.is-nav-collapsed.is-list-collapsed .nsc-pane-divider.for-list .nsc-pane-toggle {
-        top: 58%;
+      .nsc-pane-divider.for-list .nsc-pane-toggle {
+        top: 66%;
       }
+      .nsc-pane-divider.for-nav .nsc-pane-toggle.is-collapsed,
       .nsc-pane-divider.for-list .nsc-pane-toggle.is-collapsed {
-        left: 2px; transform: translate(0, -50%);
+        left: 4px; transform: translate(0, -50%);
       }
       .nsc-pane-divider.for-right .nsc-pane-toggle.is-collapsed {
-        left: auto; right: 2px; transform: translate(0, -50%);
+        left: auto; right: 4px; transform: translate(0, -50%);
       }
       #nsc-app-shell.is-list-collapsed .nsc-msg-main,
       #nsc-app-shell.is-right-collapsed .nsc-msg-main {
@@ -4226,27 +4374,35 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0;
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-left: auto; }
+      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
       .nsc-chat-action-group {
-        display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap;
+        display: inline-flex; align-items: stretch; border-radius: 6px; overflow: hidden;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); flex-wrap: nowrap;
       }
       .nsc-pill-btn {
-        height: 23px; padding: 0 7.5px; border-radius: 6px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); color: var(--nsc-text); font-size: 11px; font-weight: 500; cursor: pointer;
+        height: 23px; padding: 0 8px; border-radius: 0; border: none;
+        background: transparent; color: var(--nsc-text); font-size: 11px; font-weight: 500; cursor: pointer;
         display: inline-flex; align-items: center; gap: 3.5px; white-space: nowrap;
-        box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.04);
-        transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+        box-shadow: none;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-chat-action-group > .nsc-pill-btn + .nsc-pill-btn {
+        border-left: 1px solid var(--nsc-border);
+      }
+      button.nsc-pill-btn:not(.nsc-chat-action-group > .nsc-pill-btn) {
+        border: 1px solid var(--nsc-border); border-radius: 6px; background: var(--nsc-bg-card);
       }
       .nsc-pill-btn svg { width: 12px; height: 12px; flex: 0 0 12px; color: var(--nsc-muted); }
-      .nsc-pill-btn:hover { background: var(--nsc-hover); border-color: rgba(128, 128, 128, 0.30); }
-      .nsc-pill-btn:hover svg { color: var(--nsc-text); }
+      .nsc-pill-btn:hover { background: var(--nsc-hover); color: var(--nsc-accent); }
+      .nsc-pill-btn:hover svg { color: var(--nsc-accent); }
       .nsc-pill-btn.is-active {
-        background: var(--nsc-accent-soft); border-color: rgba(0, 122, 255, 0.35);
+        background: var(--nsc-accent-soft);
         color: var(--nsc-accent); font-weight: 600;
       }
       .nsc-pill-btn.is-active svg { color: var(--nsc-accent); }
       .nsc-pill-btn.is-collect.is-active {
-        background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.38);
+        background: rgba(245, 158, 11, 0.14);
         color: #d97706; font-weight: 600;
       }
       .nsc-pill-btn.is-collect.is-active svg { color: #d97706; fill: currentColor; }
@@ -5015,6 +5171,7 @@
         background: rgba(255, 255, 255, 0.32);
         color: #ffffff;
       }
+      .nsc-floor-ref-dot { display: none !important; }
       a.nsc-floor-ref {
         display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 5px;
         background: var(--nsc-fc-bg, var(--nsc-accent-soft));
@@ -5116,31 +5273,127 @@
       .nsc-thread-content > p:first-child { margin-top: 0; }
       .nsc-thread-content > p:last-child { margin-bottom: 0; }
 
-      .nsc-chat-pager { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 0; flex-wrap: wrap; }
-      .nsc-chat-pager .nsc-pager-btn {
-        padding: 3px 9px; border-radius: 7px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); color: var(--nsc-muted);
-        font-size: 11.5px; font-weight: 500; cursor: pointer;
-        transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+      .nsc-chat-stage {
+        position: relative; flex: 1; min-height: 0;
+        display: flex; flex-direction: column; overflow: hidden;
       }
-      .nsc-chat-pager .nsc-pager-btn:hover {
-        border-color: var(--nsc-accent); color: var(--nsc-text);
+      .nsc-chat-stage.has-page-rail .nsc-chat-messages {
+        padding-right: 48px;
       }
-      .nsc-chat-pager .nsc-pager-btn.is-loaded {
-        background: var(--nsc-accent-soft); border-color: rgba(0, 122, 255, 0.28);
-        color: var(--nsc-accent); font-weight: 600;
+      #nsc-app-shell.is-right-collapsed .nsc-chat-stage.has-page-rail .nsc-chat-messages {
+        padding-right: 58px;
       }
-      body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-loaded {
-        color: #7cc0ff; border-color: rgba(10, 132, 255, 0.42);
+
+      /* macOS 底部数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页） */
+      .nsc-chat-pager-wrap {
+        display: flex; align-items: center; justify-content: center;
+        padding: 8px 0 4px;
       }
-      body.nsc-app-active.nsc-theme-dusk .nsc-chat-pager .nsc-pager-btn.is-loaded {
-        border-color: rgba(184, 98, 28, 0.34);
+      .nsc-chat-pager {
+        display: inline-flex; align-items: stretch; flex-wrap: wrap;
+        border-radius: 8px; overflow: hidden;
+        border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.045);
+        font-variant-numeric: tabular-nums;
+      }
+      .nsc-chat-pager .nsc-pager-btn,
+      .nsc-chat-pager .nsc-pager-ellipsis {
+        height: 27px; min-width: 28px; padding: 0 8px; border: none; border-radius: 0; margin: 0;
+        background: transparent; color: var(--nsc-muted);
+        font-size: 11.5px; font-weight: 600;
+        display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+        white-space: nowrap; transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
+      .nsc-chat-pager .nsc-pager-btn.is-edge { padding: 0 10px; color: var(--nsc-text); font-weight: 600; }
+      .nsc-chat-pager .nsc-pager-btn.is-step { padding: 0 7px; font-size: 13px; }
+      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; padding: 0 6px; opacity: 0.65; }
+      .nsc-chat-pager > * + * {
+        border-left: 1px solid var(--nsc-border) !important;
+      }
+      .nsc-chat-pager .nsc-pager-btn:hover:not(:disabled) {
+        background: var(--nsc-hover); color: var(--nsc-accent);
+      }
+      .nsc-chat-pager .nsc-pager-btn:disabled {
+        opacity: 0.36; cursor: default;
+      }
+      .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
+        background: var(--nsc-accent-soft);
+        color: var(--nsc-accent);
+      }
+      .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current)::after {
+        content: ""; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
+        width: 4px; height: 2px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.72;
+      }
+      body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
+        color: #7cc0ff;
       }
       .nsc-chat-pager .nsc-pager-btn.is-current,
       body.nsc-app-active .nsc-chat-pager .nsc-pager-btn.is-current {
-        background: var(--nsc-accent) !important; border-color: var(--nsc-accent) !important;
-        color: #ffffff !important; font-weight: 600;
+        background: var(--nsc-accent) !important;
+        color: #ffffff !important; font-weight: 700;
       }
+
+      /* macOS 右侧悬浮磨砂页码索引条（>5 页自动出现，支持点击与按住滑动速览） */
+      .nsc-page-rail {
+        position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+        z-index: 42;
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        padding: 5px 3px; border-radius: 10px;
+        border: 1px solid var(--nsc-border);
+        background: rgba(255, 255, 255, 0.76);
+        backdrop-filter: blur(18px) saturate(180%);
+        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        user-select: none; touch-action: none;
+        opacity: 0.74; transition: opacity 0.16s ease, right 0.16s ease, box-shadow 0.16s ease;
+      }
+      body.nsc-app-active.nsc-theme-dusk .nsc-page-rail {
+        background: rgba(250, 244, 232, 0.84);
+        border-color: rgba(115, 86, 52, 0.20);
+        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
+      }
+      body.nsc-app-active.dark-layout .nsc-page-rail {
+        background: rgba(42, 45, 53, 0.78);
+        border-color: rgba(255, 255, 255, 0.13);
+        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      .nsc-page-rail:hover,
+      .nsc-page-rail.is-scrubbing {
+        opacity: 1;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      }
+      #nsc-app-shell.is-right-collapsed .nsc-page-rail {
+        right: 26px;
+      }
+      .nsc-rail-item {
+        min-width: 22px; height: 18px; padding: 0 4px; border: none; border-radius: 5px;
+        background: transparent; color: var(--nsc-muted);
+        font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+      }
+      .nsc-rail-item:hover {
+        background: var(--nsc-hover); color: var(--nsc-text); transform: scale(1.08);
+      }
+      .nsc-rail-item.is-loaded:not(.is-current) {
+        color: var(--nsc-accent);
+      }
+      .nsc-rail-item.is-current {
+        background: var(--nsc-accent); color: #ffffff; font-weight: 700;
+        box-shadow: 0 1px 4px rgba(0, 122, 255, 0.30);
+      }
+      .nsc-page-rail-loupe {
+        position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%);
+        pointer-events: none; display: none; align-items: center; gap: 6px;
+        padding: 5px 10px; border-radius: 8px; white-space: nowrap;
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        border: 1px solid var(--nsc-border);
+        box-shadow: var(--nsc-shadow);
+        font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+      }
+      .nsc-page-rail-loupe.is-visible { display: inline-flex; }
+      .nsc-page-rail-loupe-sub { font-size: 10.5px; font-weight: 500; color: var(--nsc-muted); }
 
       .nsc-composer-dock {
         border-top: 1px solid var(--nsc-border);
@@ -5242,8 +5495,59 @@
         display: flex; align-items: center !important; flex-wrap: wrap !important; gap: 2px !important; row-gap: 3px !important;
         padding: 3px 6px !important; height: auto !important; min-height: 26px !important;
         background: rgba(0, 122, 255, 0.035) !important;
-        overflow-x: visible !important;
+        overflow: visible !important; position: relative !important;
         border-bottom: 1px solid var(--nsc-border) !important;
+      }
+      /* 外部 NodeImage 与 Nodeseek Max-iSen 工具栏兼容：单行整洁对齐 + 下拉防裁切 */
+      .nsc-composer-dock .mde-toolbar .nodeimage-toolbar-container,
+      #nsc-np-editor-host .mde-toolbar .nodeimage-toolbar-container {
+        margin-left: auto !important; flex: 0 0 auto !important;
+        display: inline-flex !important; align-items: center !important; gap: 4px !important;
+        height: 22px !important; width: auto !important; padding: 0 6px !important;
+        border-radius: 5px !important; font-size: 11px !important; line-height: 1 !important;
+        white-space: nowrap !important;
+      }
+      .nsc-composer-dock .mde-toolbar .nodeimage-toolbar-container #nodeimage-status,
+      #nsc-np-editor-host .mde-toolbar .nodeimage-toolbar-container #nodeimage-status,
+      .nsc-composer-dock .mde-toolbar .nodeimage-login-btn,
+      #nsc-np-editor-host .mde-toolbar .nodeimage-login-btn {
+        font-size: 11px !important; line-height: 1 !important; padding: 2px 5px !important;
+        margin: 0 !important; white-space: nowrap !important;
+      }
+      .nsc-composer-dock .mde-toolbar.has-ext-ni .nsc-mde-ni-btn,
+      #nsc-np-editor-host .mde-toolbar.has-ext-ni .nsc-mde-ni-btn {
+        margin-left: 2px !important;
+      }
+      .nsc-composer-dock .mde-toolbar .callout-inserter-wrapper.toolbar-item,
+      #nsc-np-editor-host .mde-toolbar .callout-inserter-wrapper.toolbar-item {
+        width: 24px !important; height: 22px !important; margin-left: 2px !important;
+        position: relative !important; display: inline-flex !important;
+        align-items: center !important; justify-content: center !important; flex: 0 0 auto !important;
+      }
+      .nsc-composer-dock .mde-toolbar .callout-inserter-btn,
+      #nsc-np-editor-host .mde-toolbar .callout-inserter-btn {
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        width: 100% !important; height: 100% !important;
+      }
+      .nsc-composer-dock .mde-toolbar .callout-inserter-dropdown,
+      #nsc-np-editor-host .mde-toolbar .callout-inserter-dropdown {
+        left: auto !important; right: 0 !important; top: calc(100% + 4px) !important;
+        z-index: 9700 !important; min-width: 152px !important; max-width: 220px !important;
+        background: var(--nsc-bg-card) !important; color: var(--nsc-text) !important;
+        border: 1px solid var(--nsc-border) !important; border-radius: 8px !important;
+        box-shadow: var(--nsc-shadow) !important; padding: 4px !important;
+      }
+      .nsc-composer-dock .mde-toolbar .callout-inserter-dropdown {
+        top: auto !important; bottom: calc(100% + 4px) !important;
+      }
+      .nsc-composer-dock .mde-toolbar .callout-inserter-item,
+      #nsc-np-editor-host .mde-toolbar .callout-inserter-item {
+        color: var(--nsc-text) !important; border-radius: 5px !important; padding: 5px 8px !important;
+        font-size: 12px !important; white-space: nowrap !important;
+      }
+      .nsc-composer-dock .mde-toolbar .callout-inserter-item:hover,
+      #nsc-np-editor-host .mde-toolbar .callout-inserter-item:hover {
+        background: var(--nsc-hover) !important; color: var(--nsc-accent) !important;
       }
       .nsc-mde-toolbar.is-toolbar-hidden,
       .nsc-composer-dock .mde-toolbar.is-toolbar-hidden,
@@ -5488,28 +5792,73 @@
         overflow: visible !important;
       }
       .nsc-composer-box.is-fullscreen,
-      .nsc-composer-dock .md-editor.fullscreen {
-        position: fixed !important; top: 54px !important; left: 50% !important; right: auto !important; bottom: auto !important;
+      .nsc-composer-dock .md-editor.fullscreen,
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"],
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"] {
+        position: fixed !important; top: 50px !important; left: 50% !important; right: auto !important; bottom: auto !important;
         transform: translateX(-50%) !important;
-        width: min(880px, 88vw) !important; height: min(76vh, 640px) !important;
+        width: min(920px, 90vw) !important; height: min(78vh, 680px) !important;
         z-index: 9500 !important; border-radius: 14px !important;
         display: flex !important; flex-direction: column !important;
         box-shadow: var(--nsc-shadow) !important;
+        transition: width 0.18s ease, height 0.18s ease;
       }
-      .nsc-composer-dock .md-editor.fullscreen #editor-body {
+      .nsc-composer-box.is-fullscreen.is-wide,
+      .nsc-composer-box[data-nsc-screen="wide"],
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"],
+      .nsc-composer-dock .md-editor.fullscreen.is-wide {
+        top: 46px !important;
+        width: min(1440px, 96vw) !important; height: min(88vh, 840px) !important;
+      }
+      .nsc-composer-dock .md-editor.fullscreen #editor-body,
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"] #editor-body,
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"] #editor-body,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .md-editor #editor-body,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .md-editor #editor-body {
         flex: 1 !important; min-height: 0 !important; display: flex !important; flex-direction: column !important;
       }
       .nsc-composer-dock .md-editor.fullscreen #cm-editor-wrapper,
       .nsc-composer-dock .md-editor.fullscreen .content-area,
-      .nsc-composer-dock .md-editor.fullscreen .split-view-container {
+      .nsc-composer-dock .md-editor.fullscreen .split-view-container,
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"] #cm-editor-wrapper,
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .content-area,
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .split-view-container,
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"] #cm-editor-wrapper,
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .content-area,
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .split-view-container,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .content-area,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .split-view-container,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .content-area,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .split-view-container {
         flex: 1 !important; min-height: 0 !important; height: 100% !important;
       }
-      .nsc-composer-dock .md-editor.fullscreen .CodeMirror {
+      .nsc-composer-dock .md-editor.fullscreen .CodeMirror,
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .CodeMirror,
+      .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .CodeMirror,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .CodeMirror,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .CodeMirror {
         height: 100% !important; min-height: 0 !important; max-height: none !important;
       }
-      .nsc-composer-box.is-fullscreen .nsc-u-body { flex: 1; min-height: 0; }
+      .nsc-composer-box.is-fullscreen .nsc-u-body,
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-u-body,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-u-body { flex: 1; min-height: 0; }
       .nsc-composer-box.is-fullscreen .nsc-fallback-textarea,
-      .nsc-composer-box.is-fullscreen .nsc-u-preview { height: 100% !important; min-height: 0 !important; max-height: none !important; }
+      .nsc-composer-box.is-fullscreen .nsc-u-preview,
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-fallback-textarea,
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-u-preview,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-fallback-textarea,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-u-preview { height: 100% !important; min-height: 0 !important; max-height: none !important; }
+      .editor-top-button[data-nsc-screen="medium"],
+      .nsc-mde-btn[data-nsc-screen="medium"] {
+        background: var(--nsc-accent-soft) !important; color: var(--nsc-accent) !important;
+      }
+      .editor-top-button[data-nsc-screen="wide"],
+      .nsc-mde-btn[data-nsc-screen="wide"] {
+        background: var(--nsc-accent) !important; color: #fff !important;
+      }
+      .nsc-screen-badge {
+        font-size: 9.5px; font-weight: 700; margin-left: 2px; line-height: 1;
+      }
       .nsc-u-app-pop {
         position: absolute; bottom: calc(100% + 4px); right: 12px; z-index: 265;
         display: none; flex-direction: column; gap: 6px; width: fit-content; min-width: 196px; max-width: 300px;
@@ -5933,14 +6282,55 @@
       .nsc-profile-btns button.primary { background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent); }
       .nsc-profile-btns button.danger { color: #ff3b30; border-color: rgba(255,59,48,0.35); }
 
-      .nsc-newpost-btn {
-        border: none; border-radius: 7px;
-        background: var(--nsc-accent); color: #fff;
-        font-size: 11.5px; font-weight: 600; padding: 3px 9px;
-        cursor: pointer; display: inline-flex; align-items: center; gap: 3px;
-        box-shadow: 0 1px 4px rgba(0, 122, 255, 0.22); transition: filter 0.14s ease;
+      .nsc-rules-toggle-btn {
+        border: 1px solid var(--nsc-border); border-radius: 6px;
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        font-size: 11.5px; font-weight: 600; padding: 3px 9px; height: 24px;
+        cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
       }
-      .nsc-newpost-btn:hover { filter: brightness(1.08); }
+      .nsc-rules-toggle-btn svg { width: 12px; height: 12px; color: var(--nsc-accent); }
+      .nsc-rules-toggle-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-rules-toggle-btn.is-active {
+        background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent);
+        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.24);
+      }
+      .nsc-rules-toggle-btn.is-active svg { color: #fff; }
+      @keyframes nscRulesReveal {
+        from { opacity: 0; transform: translateY(-6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .nsc-topic-rules-panel {
+        margin: 2px 2px 8px; padding: 8px 9px; border-radius: 9px;
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+        animation: nscRulesReveal 0.16s ease;
+      }
+      .nsc-topic-rules-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px dashed var(--nsc-border);
+        font-size: 11.5px; font-weight: 700; color: var(--nsc-text);
+      }
+      .nsc-topic-rules-list {
+        display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow-y: auto;
+      }
+      .nsc-topic-rule-row {
+        display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 6px;
+        cursor: pointer; transition: background 0.12s ease; text-align: left; border: none; background: transparent; width: 100%;
+      }
+      .nsc-topic-rule-row:hover { background: var(--nsc-hover); }
+      .nsc-topic-rule-tag {
+        font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent); flex: 0 0 auto;
+      }
+      .nsc-topic-rule-title {
+        flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--nsc-text);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .nsc-topic-rule-meta {
+        font-size: 10.5px; color: var(--nsc-muted); flex: 0 0 auto;
+      }
 
       #nsc-newpost-backdrop {
         position: fixed; inset: 0; z-index: 9500;
@@ -5954,6 +6344,29 @@
         border: 1px solid var(--nsc-border); border-radius: 16px;
         box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
         display: flex; flex-direction: column; overflow: visible;
+        transition: width 0.18s ease, height 0.18s ease;
+      }
+      .nsc-newpost-modal[data-nsc-screen="medium"] {
+        width: min(920px, 90vw); height: min(82vh, 740px); max-height: 92vh;
+      }
+      .nsc-newpost-modal[data-nsc-screen="wide"] {
+        width: min(1440px, 96vw); height: min(90vh, 880px); max-height: 94vh;
+      }
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-body,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-body {
+        flex: 1; min-height: 0;
+      }
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-np-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-np-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-editor,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-editor {
+        flex: 1; min-height: 0; display: flex; flex-direction: column;
+      }
+      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-ta,
+      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-ta {
+        flex: 1; min-height: 0; max-height: none;
       }
       @keyframes nscGuardPulse {
         0%, 100% { transform: scale(1); border-color: var(--nsc-border); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28); }
@@ -6207,24 +6620,31 @@
       .nsc-hub-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
       .nsc-hub-user img { width: 34px; height: 34px; border-radius: 9px; object-fit: cover; border: 1px solid var(--nsc-border); }
       .nsc-hub-tabs {
-        display: flex; align-items: center; gap: 4px; padding: 8px 14px;
-        background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
-        overflow-x: auto; flex: 0 0 auto;
+        display: flex; align-items: center; gap: 3px; margin: 8px 14px 0; padding: 3px;
+        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+        border-radius: 8px; overflow-x: auto; flex: 0 0 auto; scrollbar-width: none;
       }
+      .nsc-hub-tabs::-webkit-scrollbar { display: none; }
       .nsc-hub-tab {
         border: none; background: transparent; color: var(--nsc-muted);
-        font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 8px;
-        cursor: pointer; white-space: nowrap; transition: all 0.12s ease;
-        display: inline-flex; align-items: center; gap: 5px;
+        font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 6px;
+        cursor: pointer; white-space: nowrap; transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+        display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
       }
-      .nsc-hub-tab:hover { background: var(--nsc-hover); color: var(--nsc-text); }
-      .nsc-hub-tab.is-active { background: var(--nsc-accent); color: #fff; box-shadow: 0 2px 6px rgba(0, 122, 255, 0.25); }
+      .nsc-hub-tab:hover { background: rgba(128, 128, 128, 0.10); color: var(--nsc-text); }
+      .nsc-hub-tab.is-active {
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), inset 0 -2px 0 var(--nsc-accent);
+      }
+      body.dark-layout .nsc-hub-tab.is-active {
+        background: #3a3f4b; color: #f5f5f7;
+      }
       .nsc-hub-tab-cnt {
-        font-size: 10px; padding: 0 5px; border-radius: 5px;
-        background: rgba(255, 59, 48, 0.16); color: #ff3b30; font-weight: 700;
+        font-size: 10px; padding: 0 4px; border-radius: 4px;
+        background: rgba(255, 59, 48, 0.15); color: #ff3b30; font-weight: 700;
         font-variant-numeric: tabular-nums;
       }
-      .nsc-hub-tab.is-active .nsc-hub-tab-cnt { background: rgba(255,255,255,0.28); color: #fff; }
+      .nsc-hub-tab.is-active .nsc-hub-tab-cnt { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
       .nsc-hub-subbar {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
         padding: 8px 16px; border-bottom: 1px solid var(--nsc-border);
@@ -6402,6 +6822,205 @@
       body[data-nsc-kpi-bar="gradient"] .nsc-ana-progress-fill,
       body[data-nsc-kpi-bar="gradient"] .nsc-ana-bar-fill {
         background: linear-gradient(90deg, var(--nsc-accent), #5ac8fa, #34c759) !important;
+      }
+
+      /* 等级页：格子分段进度条 + 四种样式（卡片 / 极简 / 玻璃 / 霓虹）全区域联动 */
+      .nsc-lv-progress-list {
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .nsc-lv-progress-item {
+        padding: 10px 12px;
+        border-radius: var(--nsc-kpi-radius, 10px);
+        background: var(--nsc-bg-card);
+        border: 1px solid var(--nsc-border);
+        transition: all 0.15s ease;
+      }
+      .nsc-lv-progress-top {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        font-size: 12px; font-weight: 600; color: var(--nsc-text);
+      }
+      .nsc-lv-progress-sub {
+        display: flex; justify-content: space-between; align-items: center;
+        font-size: 11px; color: var(--nsc-muted); margin-top: 6px;
+      }
+      .nsc-lv-cells {
+        display: grid;
+        grid-template-columns: repeat(var(--nsc-lv-cols, 20), minmax(0, 1fr));
+        gap: 3px;
+        margin-top: 8px;
+      }
+      .nsc-lv-cell {
+        height: 9px;
+        border-radius: 2.5px;
+        background: var(--nsc-hover);
+        border: 1px solid rgba(128, 128, 128, 0.14);
+        transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+      }
+      .nsc-lv-cell.is-filled {
+        background: var(--nsc-accent);
+        border-color: transparent;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      }
+      .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
+        border-color: rgba(0, 122, 255, 0.22);
+      }
+      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
+      }
+
+      /* 极简模式联动 */
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card {
+        background: transparent; border: none; padding: 4px 2px; box-shadow: none;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-list { gap: 0; }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item {
+        border: none; border-bottom: 1px dashed var(--nsc-border); border-radius: 0;
+        background: transparent; padding: 10px 4px; box-shadow: none;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:last-child { border-bottom: none; }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:hover { background: var(--nsc-hover); }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cell {
+        height: 5px; border-radius: 1px; border: none;
+        background: rgba(128, 128, 128, 0.18);
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cell.is-filled { box-shadow: none; }
+
+      /* 玻璃模式联动 */
+      body[data-nsc-kpi-style="glass"] .nsc-progress-card {
+        background: rgba(255, 255, 255, 0.44);
+        backdrop-filter: blur(16px) saturate(160%);
+        border-color: rgba(255, 255, 255, 0.48);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      }
+      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-progress-card {
+        background: rgba(34, 38, 46, 0.62);
+        border-color: rgba(255, 255, 255, 0.12);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      body[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
+        background: rgba(255, 255, 255, 0.56);
+        backdrop-filter: blur(12px);
+        border-color: rgba(255, 255, 255, 0.55);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      }
+      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.13);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card,
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
+        background: rgba(250, 244, 232, 0.62);
+        border-color: rgba(184, 98, 28, 0.18);
+        box-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.72);
+      }
+      body[data-nsc-kpi-style="glass"] .nsc-lv-cell {
+        height: 10px; border-radius: 4px;
+        background: rgba(128, 128, 128, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+      }
+      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-lv-cell {
+        border-color: rgba(255, 255, 255, 0.10);
+      }
+      body[data-nsc-kpi-style="glass"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(180deg, rgba(255,255,255,0.32), transparent), var(--nsc-accent);
+        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+      }
+
+      /* 霓虹模式联动 */
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card {
+        border: 1px solid rgba(0, 122, 255, 0.38);
+        background: linear-gradient(160deg, rgba(0, 122, 255, 0.06), rgba(88, 86, 214, 0.04) 55%, transparent);
+        box-shadow: 0 0 22px rgba(0, 122, 255, 0.10);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
+        border: 1px solid rgba(0, 122, 255, 0.36);
+        background: linear-gradient(180deg, rgba(0, 122, 255, 0.065), rgba(88, 86, 214, 0.025));
+        box-shadow: 0 2px 12px rgba(0, 122, 255, 0.11), inset 0 1px 0 rgba(125, 211, 252, 0.20);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-lv-cell {
+        height: 10px; border-radius: 3px;
+        background: rgba(0, 122, 255, 0.06);
+        border: 1px solid rgba(0, 122, 255, 0.22);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(180deg, #38bdf8, #007aff);
+        border-color: rgba(125, 211, 252, 0.72);
+        box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+      }
+      body[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(135deg, var(--nsc-cell-c1, #06b6d4), var(--nsc-cell-c2, #a855f7));
+        box-shadow: 0 0 9px rgba(168, 85, 247, 0.45);
+      }
+
+      /* 鸡腿 & 星辰：根据内容适配语义风格与排版 */
+      .nsc-hub-feed-list {
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .nsc-hub-feed-list.is-layout-center { max-width: 720px; margin: 0 auto; }
+      .nsc-hub-feed-list.is-layout-compact { max-width: 100%; gap: 3px; }
+      .nsc-hub-feed-list.is-layout-compact .nsc-hub-row { padding: 6px 10px; border-radius: 7px; }
+      .nsc-hub-feed-list.is-layout-grid {
+        max-width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px;
+      }
+      .nsc-hub-row.has-tone { border-left-width: 3px; }
+      .nsc-hub-row.is-tone-checkin { border-left-color: #f59e0b; }
+      .nsc-hub-row.is-tone-reply { border-left-color: #3b82f6; }
+      .nsc-hub-row.is-tone-post { border-left-color: #8b5cf6; }
+      .nsc-hub-row.is-tone-feed-in,
+      .nsc-hub-row.is-tone-transfer-in { border-left-color: #10b981; }
+      .nsc-hub-row.is-tone-feed-out,
+      .nsc-hub-row.is-tone-transfer-out { border-left-color: #ef4444; }
+      .nsc-hub-row.is-tone-upvote-in { border-left-color: #06b6d4; }
+      .nsc-hub-row.is-tone-upvote-out { border-left-color: #6366f1; }
+      .nsc-hub-tone-tag {
+        display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px;
+        font-size: 10.5px; font-weight: 700; flex: 0 0 auto; line-height: 1.35;
+      }
+      .nsc-hub-tone-tag.is-checkin { background: rgba(245, 158, 11, 0.14); color: #d97706; }
+      .nsc-hub-tone-tag.is-reply { background: rgba(59, 130, 246, 0.13); color: #2563eb; }
+      .nsc-hub-tone-tag.is-post { background: rgba(139, 92, 246, 0.13); color: #7c3aed; }
+      .nsc-hub-tone-tag.is-feed-in,
+      .nsc-hub-tone-tag.is-transfer-in { background: rgba(16, 185, 129, 0.14); color: #059669; }
+      .nsc-hub-tone-tag.is-feed-out,
+      .nsc-hub-tone-tag.is-transfer-out { background: rgba(239, 68, 68, 0.13); color: #dc2626; }
+      .nsc-hub-tone-tag.is-upvote-in { background: rgba(6, 182, 212, 0.14); color: #0891b2; }
+      .nsc-hub-tone-tag.is-upvote-out { background: rgba(99, 102, 241, 0.13); color: #4f46e5; }
+      .nsc-hub-tone-tag.is-neutral { background: var(--nsc-hover); color: var(--nsc-muted); }
+      body.dark-layout .nsc-hub-tone-tag.is-checkin { color: #fbbf24; }
+      body.dark-layout .nsc-hub-tone-tag.is-reply { color: #60a5fa; }
+      body.dark-layout .nsc-hub-tone-tag.is-post { color: #a78bfa; }
+      body.dark-layout .nsc-hub-tone-tag.is-feed-in,
+      body.dark-layout .nsc-hub-tone-tag.is-transfer-in { color: #34d399; }
+      body.dark-layout .nsc-hub-tone-tag.is-feed-out,
+      body.dark-layout .nsc-hub-tone-tag.is-transfer-out { color: #f87171; }
+      body.dark-layout .nsc-hub-tone-tag.is-upvote-in { color: #22d3ee; }
+      body.dark-layout .nsc-hub-tone-tag.is-upvote-out { color: #818cf8; }
+      .nsc-hub-row-av {
+        width: 30px; height: 30px; border-radius: 7px; object-fit: cover; flex: 0 0 30px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
+      }
+      .nsc-hub-row-av-fb {
+        width: 30px; height: 30px; border-radius: 7px; flex: 0 0 30px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
+        background: transparent; border-top: none; border-right: none; border-radius: 0;
+        border-bottom: 1px dashed var(--nsc-border); box-shadow: none;
+      }
+      body[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+        background: rgba(255, 255, 255, 0.54); backdrop-filter: blur(10px);
+        border-color: rgba(255, 255, 255, 0.48);
+      }
+      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+        background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.13);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
+        border-color: rgba(0, 122, 255, 0.36);
+        background: linear-gradient(180deg, rgba(0, 122, 255, 0.06), transparent);
+        box-shadow: 0 2px 10px rgba(0, 122, 255, 0.10);
       }
       .nsc-hub-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
       .nsc-hub-iframe {
@@ -6991,9 +7610,13 @@
       .nsc-ruling-tag.tone-indigo { color: #4f46e5; }
       .nsc-ruling-tag.tone-success { color: #15803d; }
       .nsc-ruling-tag.tone-neutral { color: var(--nsc-muted); }
+      body.nsc-app-active.dark-layout .nsc-ruling-tag.tone-danger,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-tag.tone-danger { color: #ff5a52; }
+      body.nsc-app-active.dark-layout .nsc-ruling-tag.tone-warn,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-tag.tone-warn { color: #ff9f0a; }
+      body.nsc-app-active.dark-layout .nsc-ruling-tag.tone-indigo,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-tag.tone-indigo { color: #818cf8; }
+      body.nsc-app-active.dark-layout .nsc-ruling-tag.tone-success,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-tag.tone-success { color: #30d158; }
       .nsc-ruling-ops { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; white-space: nowrap; padding-top: 1px; }
       .nsc-ruling-link-btn {
@@ -7009,12 +7632,14 @@
         font-size: 11.5px; font-weight: 600;
         color: #15803d; background: rgba(21, 128, 61, 0.10);
       }
+      body.nsc-app-active.dark-layout .nsc-ruling-empty-ok,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-empty-ok {
         color: #30d158; background: rgba(48, 209, 88, 0.14);
       }
       .nsc-ruling-warn-text {
         font-size: 11.5px; font-weight: 600; color: #c25900;
       }
+      body.nsc-app-active.dark-layout .nsc-ruling-warn-text,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-warn-text { color: #ff9f0a; }
       .nsc-ruling-hover-tip {
         position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
@@ -7046,7 +7671,9 @@
       .nsc-ruling-kind.punish { color: #d93025; }
       .nsc-ruling-kind.reward { color: #15803d; }
       .nsc-ruling-kind.other { color: var(--nsc-muted); }
+      body.nsc-app-active.dark-layout .nsc-ruling-kind.punish,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-kind.punish { color: #ff5a52; }
+      body.nsc-app-active.dark-layout .nsc-ruling-kind.reward,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-kind.reward { color: #30d158; }
       .nsc-ruling-time { font-size: 10.5px; color: var(--nsc-muted); }
       .nsc-ruling-post-row {
@@ -7440,7 +8067,11 @@
       niFileInput.style.display = "none";
       document.body.appendChild(niFileInput);
 
-      const closeNi = () => niBackdrop.classList.remove("is-open");
+      const closeNi = () => {
+        niBackdrop.classList.remove("is-open");
+        const inp = niBackdrop.querySelector("#nsc-ni-key-input");
+        if (inp) inp.value = "";
+      };
       if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(niBackdrop, closeNi);
       else niBackdrop.addEventListener("click", (e) => { if (e.target === niBackdrop) closeNi(); });
       niBackdrop.querySelector("#nsc-ni-close").addEventListener("click", closeNi);
@@ -7491,7 +8122,8 @@
       };
 
       toggleSettingsBtn.addEventListener("click", () => {
-        settingsPanel.classList.toggle("is-open");
+        const nextOpen = settingsPanel.classList.toggle("is-open");
+        if (nextOpen) refreshAuthUi(true);
       });
 
       const getImgUrls = (im) => {
@@ -8334,6 +8966,10 @@
 
   function syncThemeButtons() {
     const cur = getEffectiveThemeMode();
+    if (document.body && (!state.uiPresets || !state.uiPresets.customTheme || !state.uiPresets.customTheme.enabled)) {
+      document.body.dataset.nscTheme = cur;
+      document.body.classList.toggle("nsc-theme-dusk", cur === "dusk");
+    }
     document.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
       b.classList.toggle("is-active", b.dataset.theme === cur);
     });
@@ -8350,11 +8986,11 @@
     const customTheme = state.uiPresets && state.uiPresets.customTheme;
     const customActive = Boolean(customTheme && customTheme.enabled);
     const effId = customActive
-      ? (customTheme.baseScheme === "dark" ? "dark" : "light")
+      ? (customTheme.baseScheme === "dark" ? "dark" : customTheme.baseScheme === "dusk" ? "dusk" : "light")
       : (targetMode === "auto" ? (isDark ? "dark" : "light") : targetMode);
 
     document.body.dataset.nscTheme = effId;
-    document.body.classList.toggle("nsc-theme-dusk", !customActive && effId === "dusk");
+    document.body.classList.toggle("nsc-theme-dusk", effId === "dusk");
 
     const wantDark = customActive
       ? customTheme.baseScheme === "dark"
@@ -8458,7 +9094,7 @@
             <span id="nsc-channel-title">首页</span>
             <div style="display:inline-flex;align-items:center;gap:6px;">
               <span id="nsc-channel-sub" style="font-size:11px;color:var(--nsc-muted);font-weight:500;"></span>
-              <button type="button" class="nsc-newpost-btn" id="nsc-newpost-open-btn" title="发布新主题帖">+ 发帖</button>
+              <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="点击在帖子区上方展开精选版规">${ICONS.ruling}<span>版规</span></button>
             </div>
           </div>
           <div class="nsc-search-wrap">
@@ -8482,8 +9118,11 @@
             <div class="nsc-chat-actions" id="nsc-chat-actions"></div>
           </div>
         </div>
-        <div class="nsc-chat-messages" id="nsc-chat-messages">
-          <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
+        <div class="nsc-chat-stage" id="nsc-chat-stage">
+          <div class="nsc-chat-messages" id="nsc-chat-messages">
+            <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
+          </div>
+          <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
         <div class="nsc-composer-dock" id="nsc-composer-dock">
           <div id="nsc-composer-body"></div>
@@ -8529,17 +9168,17 @@
       const rightBtn = shell.querySelector("#nsc-pane-toggle-right");
       if (navBtn) {
         navBtn.classList.toggle("is-collapsed", navCol);
-        navBtn.textContent = navCol ? "›" : "‹";
+        navBtn.innerHTML = `${ICONS.sidebarNav}<span class="nsc-pane-toggle-arrow">${navCol ? "›" : "‹"}</span>`;
         navBtn.title = navCol ? "展开左侧导航" : "收缩左侧导航";
       }
       if (listBtn) {
         listBtn.classList.toggle("is-collapsed", listCol);
-        listBtn.textContent = listCol ? "›" : "‹";
+        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCol ? "›" : "‹"}</span>`;
         listBtn.title = listCol ? "展开帖子列表" : "收缩帖子列表";
       }
       if (rightBtn) {
         rightBtn.classList.toggle("is-collapsed", rightCol);
-        rightBtn.textContent = rightCol ? "‹" : "›";
+        rightBtn.innerHTML = `${ICONS.sidebarRight}<span class="nsc-pane-toggle-arrow">${rightCol ? "‹" : "›"}</span>`;
         rightBtn.title = rightCol ? "展开右侧信息区" : "收缩右侧信息区";
       }
       syncHeaderNativePostBtn();
@@ -8844,7 +9483,26 @@
         if (hubBd) hubBd.classList.remove("is-open");
         const baseBd = document.getElementById("nsc-base-backdrop");
         if (baseBd) baseBd.classList.remove("is-open");
-        document.querySelectorAll(".nsc-composer-box.is-fullscreen").forEach((el) => el.classList.remove("is-fullscreen"));
+        document.querySelectorAll(".nsc-composer-box.is-fullscreen, .nsc-composer-box[data-nsc-screen]").forEach((el) => {
+          el.classList.remove("is-fullscreen", "is-wide");
+          delete el.dataset.nscScreen;
+          const fsBtn = el.querySelector('[data-role="toggle-fs"]');
+          if (fsBtn) {
+            delete fsBtn.dataset.nscScreen;
+            fsBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+            fsBtn.innerHTML = ICONS.fullscreen;
+          }
+        });
+        document.querySelectorAll(".nsc-composer-dock .md-editor").forEach((ed) => {
+          ed.classList.remove("fullscreen", "is-wide");
+          delete ed.dataset.nscScreen;
+          const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
+          if (btn) {
+            delete btn.dataset.nscScreen;
+            btn.title = "屏幕尺寸：默认（点击切换中屏）";
+            btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+          }
+        });
         const spaceBd = document.getElementById("nsc-space-backdrop");
         if (spaceBd) spaceBd.classList.remove("is-open");
         const jumpBd = document.getElementById("nsc-jump-backdrop");
@@ -9004,7 +9662,7 @@
         <div class="nsc-newpost-foot">
           <span id="nsc-np-status" style="font-size:11.5px;color:var(--nsc-muted);">无刷新直发社区，支持完整 Markdown / 表情 / 图床</span>
           <div style="display:flex;gap:8px;">
-            <button type="button" class="nsc-pill-btn" id="nsc-np-cancel">取消</button>
+            <button type="button" class="nsc-mac-btn" id="nsc-np-cancel">取消</button>
             <button type="button" class="nsc-send-btn" id="nsc-np-submit">发布帖子</button>
           </div>
         </div>
@@ -9071,6 +9729,9 @@
         if (!npHost.contains(nat)) {
           const curCtx = getActiveComposerContextKey();
           if (curCtx) _composerDrafts.set(curCtx, getNativeEditorValue(nat));
+          _activeComposerCtxKey = "newpost";
+          nat.classList.remove("fullscreen", "is-wide");
+          delete nat.dataset.nscScreen;
           npHost.appendChild(nat);
           enhanceNativeEditor(nat);
         }
@@ -9102,8 +9763,18 @@
     };
     const closeNp = () => {
       if (!npBackdrop.classList.contains("is-open")) return;
+      const modal = npBackdrop.querySelector(".nsc-newpost-modal");
+      if (modal) delete modal.dataset.nscScreen;
       const nat = npHost.querySelector(".md-editor:not(.nsc-unified-editor)");
       if (nat) {
+        nat.classList.remove("fullscreen", "is-wide");
+        delete nat.dataset.nscScreen;
+        const sBtn = nat.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
+        if (sBtn) {
+          delete sBtn.dataset.nscScreen;
+          sBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+          sBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+        }
         _composerDrafts.set("newpost", getNativeEditorValue(nat));
         const composerBody = document.getElementById("nsc-composer-body");
         if (composerBody) composerBody.appendChild(nat);
@@ -9112,6 +9783,17 @@
           : (state.currentPostId || isPostPath(location.pathname)) ? "post" : "none";
         syncComposerMode(dockMode);
       } else {
+        const uBox = npHost.querySelector(".nsc-composer-box");
+        if (uBox) {
+          uBox.classList.remove("is-fullscreen", "is-wide");
+          delete uBox.dataset.nscScreen;
+          const fsBtn = uBox.querySelector('[data-role="toggle-fs"]');
+          if (fsBtn) {
+            delete fsBtn.dataset.nscScreen;
+            fsBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+            fsBtn.innerHTML = ICONS.fullscreen;
+          }
+        }
         const uTa = npHost.querySelector("#nsc-np-unified-ta");
         if (uTa) _composerDrafts.set("newpost", uTa.value);
       }
@@ -9209,20 +9891,42 @@
 
     npSubmit.addEventListener("click", submitNewPost);
 
-    shell.querySelector("#nsc-newpost-open-btn").addEventListener("click", () => {
+    const openNewPostModal = () => {
       const defCat = postableChannels.some((c) => c.id === state.activeChannel) ? state.activeChannel : "daily";
       npCat.value = defCat;
       syncNpRankOptions(0);
       npNativeLink.href = `/new-discussion?category=${encodeURIComponent(defCat)}`;
       npStatus.textContent = "无刷新直发社区，支持完整 Markdown / 表情 / 图床";
+      const modal = npBackdrop.querySelector(".nsc-newpost-modal");
+      if (modal) delete modal.dataset.nscScreen;
       npBackdrop.classList.add("is-open");
       mountNpEditor();
       setTimeout(() => npTitle.focus(), 40);
-    });
+    };
 
-    shell.querySelector("#nsc-qb-post").addEventListener("click", () => {
-      shell.querySelector("#nsc-newpost-open-btn").click();
-    });
+    const syncRulesToggleBtn = () => {
+      const rBtn = shell.querySelector("#nsc-rules-toggle-btn");
+      if (!rBtn) return;
+      const open = Boolean(state.ruleBannerOpen);
+      rBtn.classList.toggle("is-active", open);
+      rBtn.innerHTML = `${ICONS.ruling}<span>${open ? "隐藏" : "版规"}</span>`;
+      rBtn.title = open ? "点击隐藏版规列表" : "点击在帖子区上方展示精选版规";
+    };
+    state._syncRulesToggleBtn = syncRulesToggleBtn;
+    const rulesToggleBtn = shell.querySelector("#nsc-rules-toggle-btn");
+    if (rulesToggleBtn) {
+      rulesToggleBtn.addEventListener("click", () => {
+        state.ruleBannerOpen = !state.ruleBannerOpen;
+        if (state.ruleBannerOpen && typeof ensurePresetRulePostsInit === "function") {
+          ensurePresetRulePostsInit();
+        }
+        syncRulesToggleBtn();
+        if (typeof renderTopicList === "function") renderTopicList();
+      });
+      syncRulesToggleBtn();
+    }
+
+    shell.querySelector("#nsc-qb-post").addEventListener("click", openNewPostModal);
     const qbAgent = shell.querySelector("#nsc-qb-agent");
     if (qbAgent) {
       qbAgent.addEventListener("click", () => {
@@ -9347,6 +10051,7 @@
       chatScrollRaf = requestAnimationFrame(() => {
         chatScrollRaf = 0;
         if (state.activePmPeer || !state.currentRoom) return;
+        if (typeof syncActivePageFromScroll === "function") syncActivePageFromScroll();
         if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
         if (msgsEl.scrollTop < 120) {
           tryAutoLoadPrevPage();
@@ -9552,8 +10257,12 @@
       }
       dock.querySelectorAll(".nsc-cpin-btn").forEach((b) => {
         b.classList.toggle("is-pinned", pinned);
-        b.innerHTML = pinned ? ICONS.pinSolid : ICONS.pin;
-        b.title = pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）";
+        const nextPinState = String(pinned);
+        if (b.dataset.nscPinState !== nextPinState) {
+          b.dataset.nscPinState = nextPinState;
+          b.innerHTML = pinned ? ICONS.pinSolid : ICONS.pin;
+          b.title = pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）";
+        }
       });
       const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
       const cm = nat ? getNativeCodeMirror(nat) : null;
@@ -9570,7 +10279,7 @@
     wrap.innerHTML = `
       <button type="button" class="nsc-ch-btn nsc-ch-dec" title="减小高度">${ICONS.minus}</button>
       <button type="button" class="nsc-ch-btn nsc-ch-inc" title="增大高度">${ICONS.plus}</button>
-      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" title="${pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
+      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" data-nsc-pin-state="${pinned ? "true" : "false"}" title="${pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
     `;
     wrap.addEventListener("mousedown", (e) => e.preventDefault());
     const stepSize = (delta) => {
@@ -9881,7 +10590,7 @@
         </div>
         <div class="nsc-u-top-acts">
           <button type="button" class="nsc-mde-btn" data-role="toggle-tb" title="显示/隐藏工具栏">${ICONS.tools}</button>
-          <button type="button" class="nsc-mde-btn" data-role="toggle-fs" title="全屏编辑">${ICONS.fullscreen}</button>
+          <button type="button" class="nsc-mde-btn" data-role="toggle-fs" title="屏幕尺寸：默认（点击切换中屏）">${ICONS.fullscreen}</button>
         </div>
       </div>
       <div class="nsc-mde-toolbar">
@@ -10042,8 +10751,39 @@
         nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
       }
     });
-    box.querySelector('[data-role="toggle-fs"]').addEventListener("click", () => {
-      box.classList.toggle("is-fullscreen");
+    const fsBtn = box.querySelector('[data-role="toggle-fs"]');
+    const applyUnifiedScreenMode = (nextMode) => {
+      const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
+      const npModal = box.closest(".nsc-newpost-modal");
+      if (npModal) {
+        if (mode === "default") delete npModal.dataset.nscScreen;
+        else npModal.dataset.nscScreen = mode;
+        box.classList.remove("is-fullscreen", "is-wide");
+      } else {
+        box.classList.toggle("is-fullscreen", mode !== "default");
+        box.classList.toggle("is-wide", mode === "wide");
+      }
+      if (mode === "default") delete box.dataset.nscScreen;
+      else box.dataset.nscScreen = mode;
+      if (fsBtn) {
+        if (mode === "default") delete fsBtn.dataset.nscScreen;
+        else fsBtn.dataset.nscScreen = mode;
+        fsBtn.title = mode === "wide"
+          ? "屏幕尺寸：宽屏（点击恢复默认）"
+          : mode === "medium"
+            ? "屏幕尺寸：中屏（点击切换宽屏）"
+            : "屏幕尺寸：默认（点击切换中屏）";
+        fsBtn.innerHTML = mode === "wide"
+          ? `${ICONS.screenWide}<span class="nsc-screen-badge">宽</span>`
+          : mode === "medium"
+            ? `${ICONS.screenMedium}<span class="nsc-screen-badge">中</span>`
+            : ICONS.fullscreen;
+      }
+    };
+    fsBtn.addEventListener("click", () => {
+      const cur = box.dataset.nscScreen || (box.classList.contains("is-fullscreen") ? "medium" : "default");
+      const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
+      applyUnifiedScreenMode(next);
       ta.focus({ preventScroll: true });
     });
 
@@ -10191,7 +10931,7 @@
         return;
       }
       if (sendBtn.disabled) return;
-      box.classList.remove("is-fullscreen");
+      applyUnifiedScreenMode("default");
       setMode("write");
       submitUnifiedComposerContent(ta.value, {
         clearFn: () => {
@@ -10245,6 +10985,17 @@
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
     if (modeOrNative === "none") {
+      if (_activeComposerCtxKey && _activeComposerCtxKey !== "newpost") {
+        const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
+        const curUni = document.getElementById("nsc-unified-composer");
+        if (curNat && curNat.style.display !== "none") {
+          _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(curNat));
+        } else if (curUni && curUni.style.display !== "none") {
+          const uTa = curUni.querySelector("#nsc-unified-ta");
+          if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+        }
+      }
+      _activeComposerCtxKey = "";
       if (dock) dock.style.display = "none";
       return;
     }
@@ -10274,10 +11025,8 @@
       nativeEditor.style.display = "block";
       if (unified) unified.style.display = "none";
       syncNativeEditorContextUi(nativeEditor);
-      if (ctxChanged && nextCtxKey && _composerDrafts.has(nextCtxKey)) {
-        setNativeEditorValue(nativeEditor, _composerDrafts.get(nextCtxKey) || "");
-      } else if (ctxChanged && state.activePmPeer) {
-        setNativeEditorValue(nativeEditor, "");
+      if (ctxChanged) {
+        setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "");
       }
       requestAnimationFrame(() => {
         const cm = getNativeCodeMirror(nativeEditor);
@@ -10375,7 +11124,7 @@
   }
 
   function ensureNativeToolbarEnhanced(editor) {
-    if (!editor) return;
+    if (!editor || !document.body.classList.contains("nsc-app-active")) return;
     const header = editor.querySelector(".tab-select.window_header");
     const expr = editor.querySelector("#editor-body > .expression, .expression");
     if (header && expr && !header.contains(expr)) {
@@ -10394,8 +11143,62 @@
       }
       applyComposerPrefsToDom();
     }
+    if (header) {
+      const fsTopBtn = Array.from(header.querySelectorAll(".editor-top-button")).find((btn) =>
+        btn.dataset.nscScreenBound === "1" || /全屏|屏幕尺寸/.test(btn.getAttribute("title") || "") || btn.querySelector(".i-icon-full-screen-one, .i-icon-off-screen-one")
+      );
+      if (fsTopBtn && fsTopBtn.dataset.nscScreenBound !== "1") {
+        fsTopBtn.dataset.nscScreenBound = "1";
+        fsTopBtn.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:24px;height:22px;";
+        const renderScreenBtnUi = (mode) => {
+          if (mode === "default") delete fsTopBtn.dataset.nscScreen;
+          else fsTopBtn.dataset.nscScreen = mode;
+          fsTopBtn.title = mode === "wide"
+            ? "屏幕尺寸：宽屏（适合对照，点击恢复默认）"
+            : mode === "medium"
+              ? "屏幕尺寸：中屏（点击切换宽屏）"
+              : "屏幕尺寸：默认（点击切换中屏）";
+          fsTopBtn.innerHTML = mode === "wide"
+            ? `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.screenWide}<span class="nsc-screen-badge">宽</span></span>`
+            : mode === "medium"
+              ? `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.screenMedium}<span class="nsc-screen-badge">中</span></span>`
+              : `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.fullscreen}</span>`;
+        };
+        const initMode = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
+        renderScreenBtnUi(initMode);
+        fsTopBtn.addEventListener("click", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          const cur = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
+          const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
+          const npModal = editor.closest(".nsc-newpost-modal");
+          if (npModal) {
+            if (next === "default") delete npModal.dataset.nscScreen;
+            else npModal.dataset.nscScreen = next;
+            editor.classList.remove("fullscreen", "is-wide");
+          } else {
+            editor.classList.toggle("fullscreen", next !== "default");
+            editor.classList.toggle("is-wide", next === "wide");
+          }
+          if (next === "default") delete editor.dataset.nscScreen;
+          else editor.dataset.nscScreen = next;
+          renderScreenBtnUi(next);
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          requestAnimationFrame(() => {
+            const cm = getNativeCodeMirror(editor);
+            if (cm && typeof cm.refresh === "function") cm.refresh();
+          });
+        }, true);
+      }
+    }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
     if (mdeToolbar) {
+      mdeToolbar.classList.toggle("has-ext-ni", Boolean(mdeToolbar.querySelector("#nodeimage-toolbar-container, .nodeimage-toolbar-container")));
       if (!mdeToolbar.dataset.nscNoBlur) {
         mdeToolbar.dataset.nscNoBlur = "1";
         mdeToolbar.addEventListener("mousedown", (e) => {
@@ -10409,7 +11212,7 @@
 
       const isCodeToolbarBtn = (el) => {
         if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
-        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn") || el.classList.contains("callout-inserter-wrapper") || el.closest("#nodeimage-toolbar-container, .nodeimage-toolbar-container")) return false;
         const title = el.getAttribute("title") || "";
         if (/代码|code/i.test(title)) return true;
         const useEl = el.querySelector("svg use");
@@ -10427,8 +11230,12 @@
       mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
         if (item.dataset.nscCodeBound === "1" || !isCodeToolbarBtn(item)) return;
         item.dataset.nscCodeBound = "1";
-        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("mousedown", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+        }, true);
         item.addEventListener("click", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeEditorWriteTab(editor);
           const cm = getNativeCodeMirror(editor);
           if (!cm) return;
@@ -10454,7 +11261,7 @@
 
       const isTableToolbarBtn = (el) => {
         if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
-        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn") || el.classList.contains("callout-inserter-wrapper") || el.closest("#nodeimage-toolbar-container, .nodeimage-toolbar-container")) return false;
         const title = el.getAttribute("title") || "";
         if (/表格|table/i.test(title)) return true;
         const useEl = el.querySelector("svg use");
@@ -10467,8 +11274,12 @@
       mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
         if (item.dataset.nscTableBound === "1" || !isTableToolbarBtn(item)) return;
         item.dataset.nscTableBound = "1";
-        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("mousedown", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+        }, true);
         item.addEventListener("click", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeEditorWriteTab(editor);
           const cm = getNativeCodeMirror(editor);
           if (!cm) return;
@@ -10623,18 +11434,28 @@
         });
       });
       tbObs.observe(editor, { childList: true, subtree: true });
+      editor._nscTbObs = tbObs;
     }
 
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer) {
+      if (editor._nscAppObs && typeof editor._nscAppObs.disconnect === "function") {
+        try { editor._nscAppObs.disconnect(); } catch (_) {}
+      }
       const appObs = new MutationObserver(() => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
         if (expContainer.classList.contains("cur-sticker-group-app")) {
           positionAppPopover(editor);
         }
       });
       appObs.observe(expContainer, { attributes: true, attributeFilter: ["class"] });
+      editor._nscAppObs = appObs;
 
-      document.addEventListener("pointerdown", (e) => {
+      if (editor._nscDocPointerDown) {
+        document.removeEventListener("pointerdown", editor._nscDocPointerDown, true);
+      }
+      const onDocPointerDown = (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
         if (!editor.isConnected || editor.style.display === "none") return;
         const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
         const grp = m ? m[1] : "";
@@ -10651,7 +11472,9 @@
           editor.querySelector(`.expression .exp-item.sticker-group-${grp}`) ||
           editor.querySelector(".expression .exp-item.active");
         if (activeTab) activeTab.click();
-      }, true);
+      };
+      editor._nscDocPointerDown = onDocPointerDown;
+      document.addEventListener("pointerdown", onDocPointerDown, true);
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
@@ -12205,14 +13028,16 @@
           document.body.dataset.nscTheme = nextMode;
           if (typeof safeSetLs === "function") safeSetLs(LS.THEME, nextMode);
           else try { localStorage.setItem(LS.THEME, nextMode); } catch (_) {}
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           syncThemeButtons();
         }, 40);
       });
     }
 
-    if (state.themeMode && state.themeMode !== "auto") {
-      applyThemeMode(state.themeMode);
+    if ((state.themeMode && state.themeMode !== "auto") || (state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled)) {
+      applyThemeMode(state.themeMode || "auto");
     } else {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       syncThemeButtons();
     }
     if (typeof applyPaneSkinsToDom === "function") applyPaneSkinsToDom();
@@ -12302,6 +13127,22 @@
 
     const cleanupNativeEditor = (ed) => {
       if (!ed) return;
+      if (ed._nscTbObs && typeof ed._nscTbObs.disconnect === "function") {
+        try { ed._nscTbObs.disconnect(); } catch (_) {}
+        ed._nscTbObs = null;
+      }
+      if (ed._nscAppObs && typeof ed._nscAppObs.disconnect === "function") {
+        try { ed._nscAppObs.disconnect(); } catch (_) {}
+        ed._nscAppObs = null;
+      }
+      if (ed._nscDocPointerDown) {
+        document.removeEventListener("pointerdown", ed._nscDocPointerDown, true);
+        ed._nscDocPointerDown = null;
+      }
+      delete ed.dataset.nscTbObs;
+      delete ed.dataset.nscEnhanced;
+      ed.classList.remove("is-wide");
+      delete ed.dataset.nscScreen;
       ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
       const editorBody = ed.querySelector("#editor-body");
       const expr = ed.querySelector(".expression");
@@ -12929,6 +13770,7 @@
     state.currentPostUrl = null;
     state.opAuthor = "";
     state.members = [];
+    if (typeof hidePageRail === "function") hidePageRail();
   }
 
   function updateTopicListSelection(postId) {
@@ -12982,22 +13824,25 @@
       if (subEl) subEl.innerHTML = `<span>UID: ${escHtml(state.activePmPeer.uid)}</span><span>与 ${escHtml(state.activePmPeer.name)} 的站内对话</span>`;
       if (actionsEl) {
         actionsEl.innerHTML = "";
+        const grp = document.createElement("div");
+        grp.className = "nsc-chat-action-group";
         const refBtn = document.createElement("button");
         refBtn.type = "button";
         refBtn.className = "nsc-pill-btn";
-        refBtn.textContent = "刷新记录";
+        refBtn.innerHTML = `${ICONS.refresh}<span>刷新记录</span>`;
         refBtn.addEventListener("click", () => {
           if (state.activePmPeer) openPmConversation(state.activePmPeer);
         });
         const profBtn = document.createElement("button");
         profBtn.type = "button";
         profBtn.className = "nsc-pill-btn";
-        profBtn.textContent = "TA的名片";
+        profBtn.innerHTML = `${ICONS.opOnly}<span>TA的名片</span>`;
         profBtn.addEventListener("click", () => {
           if (state.activePmPeer) openUserProfileModal(state.activePmPeer);
         });
-        actionsEl.appendChild(refBtn);
-        actionsEl.appendChild(profBtn);
+        grp.appendChild(refBtn);
+        grp.appendChild(profBtn);
+        actionsEl.appendChild(grp);
       }
       if (msgsEl) {
         if (msgsEl.children.length > 0) msgsEl.classList.add("is-switching");
@@ -13282,7 +14127,7 @@
         .trim();
       const summaryText = clean;
       if (firstPost && firstPost.title && clean.includes(firstPost.title)) {
-        clean = escHtml(clean).replace(escHtml(firstPost.title), makePostHtml(firstPost));
+        clean = escHtml(clean).replace(escHtml(firstPost.title), () => makePostHtml(firstPost));
       } else {
         clean = escHtml(clean);
       }
@@ -13313,10 +14158,10 @@
     const summaryText = clean;
     let html = escHtml(clean);
     if (userInfo && userInfo.name) {
-      html = html.replace(escHtml(userInfo.name), makeUserHtml(userInfo.name, userInfo.uid));
+      html = html.replace(escHtml(userInfo.name), () => makeUserHtml(userInfo.name, userInfo.uid));
     }
     if (firstPost && firstPost.title && !firstPost.needsTitle) {
-      html = html.replace(escHtml(firstPost.title), makePostHtml(firstPost));
+      html = html.replace(escHtml(firstPost.title), () => makePostHtml(firstPost));
     }
     const actorUid = userInfo ? userInfo.uid : "";
     const actorName = (userInfo && userInfo.name) || "系统通知";
@@ -13673,17 +14518,19 @@
     }
 
     if (state.activeChannel === "pm") {
+      const grp = document.createElement("div");
+      grp.className = "nsc-mac-toolbar-group";
+      grp.style.width = "100%";
+
       const btnAllPm = document.createElement("button");
       btnAllPm.type = "button";
-      btnAllPm.className = "nsc-mini-btn";
-      btnAllPm.textContent = "全部标为已读";
+      btnAllPm.style.flex = "1";
+      btnAllPm.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
       btnAllPm.addEventListener("click", () => markAllPmRead());
 
-      const rightWrap = document.createElement("div");
-      rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
       const btnRef = document.createElement("button");
       btnRef.type = "button";
-      btnRef.className = "nsc-icon-refresh-btn" + (state.pmList.loading ? " is-spinning" : "");
+      btnRef.className = state.pmList.loading ? "is-spinning" : "";
       btnRef.title = "刷新会话";
       btnRef.setAttribute("aria-label", "刷新会话");
       btnRef.innerHTML = ICONS.refresh;
@@ -13691,18 +14538,17 @@
         fetchPmList();
         fetchUnreadCounts();
       });
+
       const linkOrig = document.createElement("a");
-      linkOrig.className = "nsc-mini-btn";
-      linkOrig.style.textDecoration = "none";
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
-      linkOrig.style.display = "inline-flex";
-      linkOrig.style.alignItems = "center";
-      linkOrig.innerHTML = `原版私信<span class="nsc-ext-ico">${ICONS.external}</span>`;
-      rightWrap.appendChild(btnRef);
-      rightWrap.appendChild(linkOrig);
-      bar.appendChild(btnAllPm);
-      bar.appendChild(rightWrap);
+      linkOrig.rel = "noopener noreferrer";
+      linkOrig.innerHTML = `<span class="nsc-mac-cmd">⌘</span><span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+
+      grp.appendChild(btnAllPm);
+      grp.appendChild(btnRef);
+      grp.appendChild(linkOrig);
+      bar.appendChild(grp);
       return;
     }
 
@@ -14059,6 +14905,71 @@
 
   const _autoClearedOlderNotifTs = {};
 
+  function buildTopicRulesPanel() {
+    if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
+    const rules = Array.isArray(state.rulePosts) ? state.rulePosts : [];
+    const panel = document.createElement("div");
+    panel.id = "nsc-topic-rules-panel";
+    panel.className = "nsc-topic-rules-panel";
+    panel.innerHTML = `
+      <div class="nsc-topic-rules-head">
+        <span style="display:inline-flex;align-items:center;gap:5px;">
+          <span style="display:inline-flex;width:13px;height:13px;color:var(--nsc-accent);">${ICONS.ruling}</span>
+          <span>精选版规 (${rules.length})</span>
+        </span>
+        <div class="nsc-mac-toolbar-group">
+          <button type="button" id="nsc-tr-scan" title="扫描管理层重要帖" style="padding:2px 7px;min-height:21px;font-size:10.5px;">扫描</button>
+          <button type="button" id="nsc-tr-manage" title="在工作台管理版规列表" style="padding:2px 7px;min-height:21px;font-size:10.5px;">管理</button>
+          <button type="button" id="nsc-tr-hide" title="收起版规列表" style="padding:2px 7px;min-height:21px;font-size:10.5px;">隐藏</button>
+        </div>
+      </div>
+      <div class="nsc-topic-rules-list" id="nsc-tr-list"></div>
+    `;
+    const listEl = panel.querySelector("#nsc-tr-list");
+    if (rules.length === 0) {
+      listEl.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:6px 4px;">暂未收纳版规帖，点击上方「扫描」或「管理」添加。</div>`;
+    } else {
+      rules.forEach((item) => {
+        const pid = String((item && item.postId) || "").trim();
+        const title = String((item && item.title) || `版规帖 #${pid}`).trim();
+        const tag = String((item && item.tag) || "版规").trim();
+        const meta = [item.author, item.category].filter(Boolean).join(" · ") || `#${pid}`;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "nsc-topic-rule-row";
+        row.title = title;
+        row.innerHTML = `
+          <span class="nsc-topic-rule-tag">${escHtml(tag)}</span>
+          <span class="nsc-topic-rule-title">${escHtml(title)}</span>
+          <span class="nsc-topic-rule-meta">${escHtml(meta)}</span>
+        `;
+        row.addEventListener("click", () => {
+          if (typeof openPostInChat === "function") openPostInChat(item);
+        });
+        listEl.appendChild(row);
+      });
+    }
+    const scanBtn = panel.querySelector("#nsc-tr-scan");
+    if (scanBtn) {
+      scanBtn.addEventListener("click", async () => {
+        if (typeof scanSmartRulePosts !== "function") return;
+        scanBtn.disabled = true;
+        scanBtn.textContent = "扫描中";
+        try { await scanSmartRulePosts({ fetchRemote: true }); } catch (_) {}
+        renderTopicList();
+      });
+    }
+    panel.querySelector("#nsc-tr-manage")?.addEventListener("click", () => {
+      if (typeof openWorkbenchBase === "function") openWorkbenchBase("rules");
+    });
+    panel.querySelector("#nsc-tr-hide")?.addEventListener("click", () => {
+      state.ruleBannerOpen = false;
+      if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
+      renderTopicList();
+    });
+    return panel;
+  }
+
   function renderTopicList() {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
@@ -14068,6 +14979,17 @@
     const restoreScroll = () => {
       if (prevScrollTop > 0) scrollEl.scrollTop = prevScrollTop;
     };
+
+    renderTopicListInner(scrollEl, subEl, restoreScroll);
+
+    if (state.ruleBannerOpen) {
+      const panel = buildTopicRulesPanel();
+      if (panel) scrollEl.insertBefore(panel, scrollEl.firstChild);
+    }
+    if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
+  }
+
+  function renderTopicListInner(scrollEl, subEl, restoreScroll) {
     const kw = state.searchKeyword;
 
     if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
@@ -14120,7 +15042,7 @@
             </div>
             <div class="nsc-topic-meta">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
-              <span>#${escHtml(String(it.floorId || 0))}楼${it.timeText ? " · " + escHtml(it.timeText) : ""}</span>
+              <span>#${escHtml(String(it.floorId || 0))}${it.timeText ? " · " + escHtml(it.timeText) : ""}</span>
             </div>
           </div>
         `;
@@ -14512,6 +15434,16 @@
     return new DOMParser().parseFromString(await resp.text(), "text/html");
   }
 
+  function getRoomTotalPages(room) {
+    if (!room || !Array.isArray(room.pages) || room.pages.length === 0) return 1;
+    let maxNum = room.pages.length;
+    for (const p of room.pages) {
+      const n = Number(p && p.num) || 0;
+      if (n > maxNum) maxNum = n;
+    }
+    return Math.max(1, maxNum);
+  }
+
   function mergePostPageComments(room, doc, pageNum, outAdded = null) {
     if (!room || !doc) return 0;
     const tempMetaMap = extractPostMetaFromTempScript(doc);
@@ -14557,23 +15489,25 @@
     const roots = buildThreadedComments(room.flatComments);
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
-    const pagerEl = msgsEl.querySelector(".nsc-chat-pager");
+    const pagerEl = msgsEl.querySelector(".nsc-chat-pager-wrap, .nsc-chat-pager");
     const insertBeforeEl = pagerEl || msgsEl.querySelector("#nsc-waterfall-status") || null;
 
     const existingDividers = new Set(
-      Array.from(msgsEl.querySelectorAll(".nsc-page-divider")).map((d) => d.textContent.trim())
+      Array.from(msgsEl.querySelectorAll(".nsc-page-divider")).map((d) => String(d.dataset.page || d.textContent.trim()))
     );
 
+    const totalPages = getRoomTotalPages(room);
     const updatedRoots = new Set();
     for (const obj of newObjs) {
       if (rootByFloor.has(String(obj.floorId))) {
-        if (room.pages.length > 1 && obj.pageNum) {
-          const divTxt = `第 ${obj.pageNum} 页`;
-          if (!existingDividers.has(divTxt)) {
-            existingDividers.add(divTxt);
+        if (totalPages > 1 && obj.pageNum) {
+          const pageKey = String(obj.pageNum);
+          if (!existingDividers.has(pageKey)) {
+            existingDividers.add(pageKey);
             const div = document.createElement("div");
             div.className = "nsc-page-divider";
-            div.textContent = divTxt;
+            div.dataset.page = pageKey;
+            div.textContent = `第 ${obj.pageNum} 页`;
             msgsEl.insertBefore(div, insertBeforeEl);
           }
         }
@@ -14590,7 +15524,6 @@
       }
     }
 
-    const totalPages = room.pages.length || 1;
     const subEl = document.getElementById("nsc-chat-subtitle");
     if (subEl) {
       subEl.innerHTML = `
@@ -14606,24 +15539,336 @@
     }
     applyMessageFilters();
     syncChatPagerUi(room);
+    syncPageRailUi(room);
     enrichVisibleMemberBadges();
     return added;
+  }
+
+  function hidePageRail() {
+    const stage = document.getElementById("nsc-chat-stage");
+    const rail = document.getElementById("nsc-page-rail");
+    if (stage) stage.classList.remove("has-page-rail");
+    if (rail) {
+      rail.style.display = "none";
+      rail.classList.remove("is-scrubbing");
+      delete rail.dataset.railSig;
+      rail.innerHTML = "";
+    }
+  }
+
+  function renderChatPagerInto(wrapEl, room) {
+    if (!wrapEl || !room) return;
+    const totalPages = getRoomTotalPages(room);
+    if (totalPages <= 1) {
+      wrapEl.innerHTML = "";
+      return;
+    }
+    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
+    const winItems = typeof computePagerWindow === "function"
+      ? computePagerWindow(curPage, totalPages)
+      : Array.from({ length: totalPages }, (_, i) => ({ type: "page", page: i + 1 }));
+
+    const pager = document.createElement("div");
+    pager.className = "nsc-chat-pager";
+    pager.setAttribute("role", "navigation");
+    pager.setAttribute("aria-label", "帖子分页");
+
+    const mkNavBtn = (label, target, cls, disabled, title) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `nsc-pager-btn ${cls}`;
+      btn.textContent = label;
+      btn.title = title;
+      btn.disabled = Boolean(disabled);
+      btn.addEventListener("click", () => navigateToRoomPage(room, target));
+      return btn;
+    };
+
+    pager.appendChild(mkNavBtn("首页", 1, "is-edge", curPage <= 1, "直达首页 (第 1 页)"));
+    pager.appendChild(mkNavBtn("‹", Math.max(1, curPage - 1), "is-step", curPage <= 1, "上一页"));
+
+    for (const it of winItems) {
+      if (it.type === "ellipsis") {
+        const sp = document.createElement("span");
+        sp.className = "nsc-pager-ellipsis";
+        sp.textContent = "···";
+        pager.appendChild(sp);
+        continue;
+      }
+      const pNum = it.page;
+      const pb = document.createElement("button");
+      pb.type = "button";
+      pb.dataset.page = String(pNum);
+      const isLoaded = state.loadedPages.has(pNum);
+      const isCurrent = pNum === curPage;
+      pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
+      pb.textContent = String(pNum);
+      pb.title = isCurrent ? `当前第 ${pNum} 页` : (isLoaded ? `定位到第 ${pNum} 页` : `加载第 ${pNum} 页`);
+      pb.addEventListener("click", () => navigateToRoomPage(room, pNum));
+      pager.appendChild(pb);
+    }
+
+    pager.appendChild(mkNavBtn("›", Math.min(totalPages, curPage + 1), "is-step", curPage >= totalPages, "下一页"));
+    pager.appendChild(mkNavBtn("尾页", totalPages, "is-edge", curPage >= totalPages, `直达尾页 (第 ${totalPages} 页)`));
+
+    wrapEl.innerHTML = "";
+    wrapEl.appendChild(pager);
   }
 
   function syncChatPagerUi(room) {
     if (!room) return;
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
-    const pager = msgsEl.querySelector(".nsc-chat-pager");
-    if (!pager) return;
-    const curPage = room.currentPageNum || parsePageNumFromUrl(room.url);
-    pager.querySelectorAll("button[data-page]").forEach((pb) => {
-      const pageNum = Number(pb.dataset.page);
-      if (!pageNum) return;
-      const isLoaded = state.loadedPages.has(pageNum);
-      const isCurrent = pageNum === curPage;
-      pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
+    const wrap = msgsEl.querySelector(".nsc-chat-pager-wrap");
+    if (!wrap) return;
+    renderChatPagerInto(wrap, room);
+  }
+
+  function syncPageRailUi(room) {
+    const stage = document.getElementById("nsc-chat-stage");
+    const rail = document.getElementById("nsc-page-rail");
+    if (!stage || !rail) return;
+    const totalPages = getRoomTotalPages(room);
+    if (!room || state.activePmPeer || totalPages <= 5) {
+      hidePageRail();
+      return;
+    }
+
+    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
+    stage.classList.add("has-page-rail");
+    rail.style.display = "flex";
+
+    const sig = `${room.pid}:${totalPages}`;
+    if (rail.dataset.railSig !== sig) {
+      rail.dataset.railSig = sig;
+      const anchors = typeof computeRailAnchors === "function"
+        ? computeRailAnchors(totalPages, 11)
+        : Array.from({ length: totalPages }, (_, i) => i + 1);
+
+      rail.innerHTML = `
+        <div class="nsc-page-rail-loupe" id="nsc-page-rail-loupe">
+          <span class="nsc-page-rail-loupe-num"></span>
+          <span class="nsc-page-rail-loupe-sub"></span>
+        </div>
+      `;
+      const loupe = rail.querySelector("#nsc-page-rail-loupe");
+      const loupeNum = loupe.querySelector(".nsc-page-rail-loupe-num");
+      const loupeSub = loupe.querySelector(".nsc-page-rail-loupe-sub");
+
+      const showLoupe = (pageNum, clientY = null) => {
+        const curRoom = state.currentRoom;
+        if (!curRoom || curRoom.pid !== room.pid) return;
+        const loaded = state.loadedPages.has(pageNum);
+        loupeNum.textContent = `${pageNum} / ${totalPages}`;
+        loupeSub.textContent = loaded ? "已加载" : "跳转";
+        if (clientY !== null) {
+          const rRect = rail.getBoundingClientRect();
+          const relY = Math.max(10, Math.min(rRect.height - 10, clientY - rRect.top));
+          loupe.style.top = `${Math.round(relY)}px`;
+        } else {
+          loupe.style.top = "50%";
+        }
+        loupe.classList.add("is-visible");
+      };
+      const hideLoupe = () => loupe.classList.remove("is-visible");
+
+      for (const pNum of anchors) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-rail-item";
+        btn.dataset.page = String(pNum);
+        btn.textContent = String(pNum);
+        btn.title = `第 ${pNum} 页`;
+        btn.addEventListener("mouseenter", (e) => {
+          if (rail.classList.contains("is-scrubbing")) return;
+          const bRect = btn.getBoundingClientRect();
+          showLoupe(pNum, bRect.top + bRect.height / 2);
+        });
+        btn.addEventListener("click", (e) => {
+          if (rail.dataset.justScrubbed === "1") {
+            delete rail.dataset.justScrubbed;
+            e.preventDefault();
+            return;
+          }
+          navigateToRoomPage(state.currentRoom || room, pNum);
+        });
+        rail.appendChild(btn);
+      }
+
+      rail.onmouseleave = () => {
+        if (!rail.classList.contains("is-scrubbing")) hideLoupe();
+      };
+
+      let scrubbing = false;
+      let startY = 0;
+      let moved = false;
+      let scrubPage = curPage;
+
+      const calcPageFromY = (clientY) => {
+        const rRect = rail.getBoundingClientRect();
+        const pad = 6;
+        const usable = Math.max(1, rRect.height - pad * 2);
+        const ratio = Math.max(0, Math.min(1, (clientY - rRect.top - pad) / usable));
+        return Math.min(totalPages, Math.max(1, Math.round(1 + ratio * (totalPages - 1))));
+      };
+
+      rail.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        scrubbing = true;
+        moved = false;
+        startY = e.clientY;
+        scrubPage = calcPageFromY(e.clientY);
+        try { rail.setPointerCapture(e.pointerId); } catch (_) {}
+      };
+      rail.onpointermove = (e) => {
+        if (!scrubbing) return;
+        if (Math.abs(e.clientY - startY) > 4) {
+          moved = true;
+          rail.classList.add("is-scrubbing");
+        }
+        if (moved) {
+          scrubPage = calcPageFromY(e.clientY);
+          showLoupe(scrubPage, e.clientY);
+        }
+      };
+      const finishScrub = () => {
+        if (!scrubbing) return;
+        scrubbing = false;
+        rail.classList.remove("is-scrubbing");
+        hideLoupe();
+        if (moved) {
+          rail.dataset.justScrubbed = "1";
+          setTimeout(() => { delete rail.dataset.justScrubbed; }, 60);
+          navigateToRoomPage(state.currentRoom || room, scrubPage);
+        }
+      };
+      rail.onpointerup = finishScrub;
+      rail.onpointercancel = finishScrub;
+    }
+
+    let nearestAnchor = curPage;
+    let bestDist = Infinity;
+    rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+      const p = Number(btn.dataset.page);
+      const d = Math.abs(p - curPage);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestAnchor = p;
+      }
     });
+    rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+      const p = Number(btn.dataset.page);
+      btn.classList.toggle("is-loaded", state.loadedPages.has(p));
+      btn.classList.toggle("is-current", p === nearestAnchor);
+    });
+  }
+
+  function syncActivePageFromScroll() {
+    const room = state.currentRoom;
+    if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
+    const totalPages = getRoomTotalPages(room);
+    if (totalPages <= 1) return;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!msgsEl) return;
+
+    const cTop = msgsEl.getBoundingClientRect().top + 56;
+    let activePage = room.currentPageNum || 1;
+    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]");
+    if (msgsEl.scrollTop <= 12) {
+      activePage = Math.min(...Array.from(state.loadedPages));
+    } else {
+      for (const el of nodes) {
+        const p = Number(el.dataset.page);
+        if (!p) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= cTop) {
+          activePage = p;
+        } else {
+          break;
+        }
+      }
+    }
+
+    if (activePage !== room.currentPageNum) {
+      room.currentPageNum = activePage;
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+    }
+  }
+
+  async function navigateToRoomPage(room, targetPage) {
+    if (!room || state.activePmPeer) return;
+    const totalPages = getRoomTotalPages(room);
+    const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!msgsEl) return;
+
+    const scrollToLoadedPage = (pageNum) => {
+      state._suppressWaterfallUntil = Date.now() + 900;
+      room.currentPageNum = pageNum;
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
+        msgsEl.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      const escP = CSS.escape(String(pageNum));
+      const div = msgsEl.querySelector(`.nsc-page-divider[data-page="${escP}"]`);
+      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"]`);
+      const anchor = div || firstMsg;
+      if (anchor) {
+        anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (firstMsg) {
+          firstMsg.classList.remove("nsc-flash");
+          void firstMsg.offsetWidth;
+          firstMsg.classList.add("nsc-flash");
+        }
+      }
+    };
+
+    if (state.loadedPages.has(target)) {
+      scrollToLoadedPage(target);
+      return;
+    }
+
+    const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
+    const pageObj = (room.pages || []).find((p) => p.num === target);
+    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
+    const reqSeq = state.chatViewSeq;
+
+    if (target === maxLoaded + 1 && maxLoaded > 0) {
+      const wfTip = document.getElementById("nsc-waterfall-status");
+      if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
+      try {
+        const doc = await fetchPostPageDoc(targetUrl);
+        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room) return;
+        appendRoomCommentsIncrementally(room, doc, target);
+        scrollToLoadedPage(target);
+        saveCurrentRoomToCache();
+      } catch (_) {
+        if (wfTip && reqSeq === state.chatViewSeq) wfTip.textContent = `加载第 ${target} 页失败`;
+      }
+      return;
+    }
+
+    const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
+    const navSeq = ++state.chatViewSeq;
+    msgsEl.classList.add("is-switching");
+    try {
+      const doc = await fetchPostPageDoc(targetUrl);
+      if (navSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid) return;
+      msgsEl.classList.remove("is-switching");
+      renderPostDocument(
+        doc,
+        targetUrl,
+        room.isNativePage,
+        { title: room.title, category: room.catName, author: state.opAuthor },
+        { bumpSeq: false, preservePages: preservedPages }
+      );
+      saveCurrentRoomToCache();
+    } catch (_) {
+      if (navSeq === state.chatViewSeq) msgsEl.classList.remove("is-switching");
+    }
   }
 
   const _postRoomCache = new Map();
@@ -14748,6 +15993,7 @@
     }
 
     if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
+    hidePageRail();
     if (msgsEl) {
       if (msgsEl.children.length > 0 && !msgsEl.querySelector(".nsc-empty-state")) {
         msgsEl.classList.add("is-switching");
@@ -14941,18 +16187,24 @@
   }
 
   function parsePagesFromDoc(doc, pid) {
-    const pages = [];
-    const seen = new Set();
+    const byNum = new Map();
     for (const a of doc.querySelectorAll(".post-top-pager a.pager-pos, .post-top-pager span.pager-pos")) {
       const label = a.textContent.trim();
       if (!/^\d+$/.test(label)) continue;
       const num = Number(label);
-      if (seen.has(num)) continue;
-      seen.add(num);
-      const href = a.getAttribute("href") || `/post-${pid}-${num}`;
-      pages.push({ num, label, href, cur: a.classList.contains("pager-cur") });
+      if (!byNum.has(num)) {
+        const href = a.getAttribute("href") || `/post-${pid}-${num}`;
+        byNum.set(num, { num, label, href, cur: a.classList.contains("pager-cur") });
+      }
     }
-    pages.sort((a, b) => a.num - b.num);
+    const maxNum = byNum.size > 0 ? Math.max(...byNum.keys()) : 0;
+    if (maxNum <= 1) {
+      return Array.from(byNum.values()).sort((a, b) => a.num - b.num);
+    }
+    const pages = [];
+    for (let n = 1; n <= maxNum; n++) {
+      pages.push(byNum.get(n) || { num: n, label: String(n), href: `/post-${pid}-${n}`, cur: false });
+    }
     return pages;
   }
 
@@ -14983,6 +16235,12 @@
     const catName = catEl ? catEl.textContent.trim() : (itemHint && itemHint.category) || "";
 
     const pages = parsePagesFromDoc(doc, pid);
+    if (Array.isArray(opts.preservePages)) {
+      for (const op of opts.preservePages) {
+        if (op && op.num && !pages.some((p) => p.num === op.num)) pages.push({ ...op, cur: op.num === pageNum });
+      }
+      pages.sort((a, b) => a.num - b.num);
+    }
     const tempMetaMap = extractPostMetaFromTempScript(doc);
 
     const opNode = doc.querySelector(".nsk-post .content-item");
@@ -15332,6 +16590,7 @@
 
   function applyFloorRefMeta(linkEl, num, floorColorMap) {
     if (!linkEl || !num) return;
+    linkEl.querySelectorAll(".nsc-floor-ref-dot").forEach((dot) => dot.remove());
     if (linkEl.querySelector("img, video, svg")) {
       return;
     }
@@ -15413,7 +16672,7 @@
         const link = document.createElement("a");
         link.href = `#${num}`;
         link.textContent = token;
-        link.title = `点击直达 ${num} 楼`;
+        link.title = `点击直达 #${num}`;
         applyFloorRefMeta(link, num, floorColorMap);
         link.dataset.nscFloorBound = "1";
         link.addEventListener("click", (e) => {
@@ -15480,7 +16739,7 @@
     titleEl.title = `点击复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
     const copyTipEl = document.getElementById("nsc-chat-copy-tip");
     if (copyTipEl) copyTipEl.classList.remove("is-show");
-    const totalPages = room.pages.length || 1;
+    const totalPages = getRoomTotalPages(room);
     subEl.innerHTML = `
       ${room.catName ? `<span>版块: ${escHtml(room.catName)}</span>` : ""}
       <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
@@ -15641,9 +16900,10 @@
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     let lastPageShown = room.opObj ? 1 : 0;
     for (const r of roots) {
-      if (r.pageNum && r.pageNum !== lastPageShown && room.pages.length > 1) {
+      if (r.pageNum && r.pageNum !== lastPageShown && totalPages > 1) {
         const div = document.createElement("div");
         div.className = "nsc-page-divider";
+        div.dataset.page = String(r.pageNum);
         div.textContent = `第 ${r.pageNum} 页`;
         msgsEl.appendChild(div);
         lastPageShown = r.pageNum;
@@ -15651,38 +16911,19 @@
       msgsEl.appendChild(createMessageNode(r, false, room.isNativePage));
     }
 
-    if (room.pages.length > 1) {
-      const pager = document.createElement("div");
-      pager.className = "nsc-chat-pager";
-      for (const p of room.pages) {
-        const pb = document.createElement("button");
-        pb.type = "button";
-        pb.dataset.page = String(p.num);
-        const isLoaded = state.loadedPages.has(p.num);
-        const isCurrent = p.num === (room.currentPageNum || parsePageNumFromUrl(room.url));
-        pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
-        pb.textContent = `第 ${p.label} 页`;
-        pb.addEventListener("click", () => {
-          openPostInChat({
-            postId: room.pid,
-            url: p.href,
-            title: room.title,
-            author: state.opAuthor,
-            category: room.catName,
-            replies: room.flatComments.length,
-          });
-        });
-        pager.appendChild(pb);
-      }
+    if (totalPages > 1) {
+      const pagerWrap = document.createElement("div");
+      pagerWrap.className = "nsc-chat-pager-wrap";
+      renderChatPagerInto(pagerWrap, room);
       const wfTip = document.createElement("div");
       wfTip.id = "nsc-waterfall-status";
       wfTip.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding-bottom:4px;";
       const maxLoaded = Math.max(...Array.from(state.loadedPages));
       wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层";
-      msgsEl.appendChild(pager);
+      msgsEl.appendChild(pagerWrap);
       msgsEl.appendChild(wfTip);
-      syncChatPagerUi(room);
     }
+    syncPageRailUi(room);
 
     applyMessageFilters();
     if (!preserveScroll) msgsEl.scrollTop = 0;
@@ -16341,7 +17582,8 @@
         <div class="nsc-newpost-modal" role="dialog" aria-label="编辑内容">
           <div class="nsc-newpost-head">
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
-            <div style="display:flex;align-items:center;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="nsc-mini-btn" id="nsc-edit-screen-btn" title="屏幕尺寸：默认（点击切换中屏）">${ICONS.fullscreen}<span>默认</span></button>
               <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
@@ -16359,7 +17601,7 @@
           <div class="nsc-newpost-foot">
             <span id="nsc-edit-status" style="font-size:11.5px;color:var(--nsc-muted);">由原贴 HTML 还原为 Markdown，保存前请核对格式</span>
             <div style="display:flex;gap:8px;">
-              <button type="button" class="nsc-pill-btn" id="nsc-edit-cancel">取消</button>
+              <button type="button" class="nsc-mac-btn" id="nsc-edit-cancel">取消</button>
               <button type="button" class="nsc-send-btn" id="nsc-edit-submit">保存修改</button>
             </div>
           </div>
@@ -16367,8 +17609,31 @@
       `;
       document.body.appendChild(bd);
 
-      const closeEdit = () => { bd.style.display = "none"; bd.classList.remove("is-open"); };
+      const closeEdit = () => {
+        const modal = bd.querySelector(".nsc-newpost-modal");
+        if (modal) delete modal.dataset.nscScreen;
+        const scrBtn = bd.querySelector("#nsc-edit-screen-btn");
+        if (scrBtn) {
+          scrBtn.classList.remove("is-active");
+          scrBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+          scrBtn.innerHTML = `${ICONS.fullscreen}<span>默认</span>`;
+        }
+        bd.style.display = "none";
+        bd.classList.remove("is-open");
+      };
       bd._nscCloseEdit = closeEdit;
+      bd.querySelector("#nsc-edit-screen-btn")?.addEventListener("click", () => {
+        const modal = bd.querySelector(".nsc-newpost-modal");
+        const scrBtn = bd.querySelector("#nsc-edit-screen-btn");
+        if (!modal || !scrBtn) return;
+        const cur = modal.dataset.nscScreen || "default";
+        const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
+        if (next === "default") delete modal.dataset.nscScreen;
+        else modal.dataset.nscScreen = next;
+        scrBtn.classList.toggle("is-active", next !== "default");
+        scrBtn.title = next === "wide" ? "屏幕尺寸：宽屏（点击恢复默认）" : next === "medium" ? "屏幕尺寸：中屏（点击切换宽屏）" : "屏幕尺寸：默认（点击切换中屏）";
+        scrBtn.innerHTML = next === "wide" ? `${ICONS.screenWide}<span>宽屏</span>` : next === "medium" ? `${ICONS.screenMedium}<span>中屏</span>` : `${ICONS.fullscreen}<span>默认</span>`;
+      });
       let _editDownOnBackdrop = false;
       let _editGuardTimer = 0;
       bd.addEventListener("mousedown", (e) => {
@@ -16500,7 +17765,7 @@
     }
 
     _editModalCtx = { obj, isTopic, pid };
-    bd.querySelector("#nsc-edit-head-title").textContent = isTopic ? `编辑主题 #${pid}` : `编辑 #${obj.floorId}楼 评论`;
+    bd.querySelector("#nsc-edit-head-title").textContent = isTopic ? `编辑主题 #${pid}` : `编辑 #${obj.floorId} 评论`;
     bd.querySelector("#nsc-edit-orig-link").href = isTopic ? `/post-${pid}-1` : `/post-${pid}-${obj.pageNum || 1}#${obj.floorId}`;
     const titleRow = bd.querySelector("#nsc-edit-title-row");
     const titleInp = bd.querySelector("#nsc-edit-title");
@@ -16570,7 +17835,7 @@
     const barBtn = node.querySelector(".nsc-hover-bar .nsc-hb-btn.is-pin");
     if (barBtn) {
       barBtn.classList.toggle("is-active", isPinned);
-      barBtn.title = isPinned ? `取消置顶 #${floorId}楼` : `置顶 #${floorId}楼`;
+      barBtn.title = isPinned ? `取消置顶 #${floorId}` : `置顶 #${floorId}`;
     }
   }
 
@@ -16668,7 +17933,7 @@
     const btnQuote = document.createElement("button");
     btnQuote.type = "button";
     btnQuote.className = "nsc-hb-btn";
-    btnQuote.title = `引用 #${obj.floorId}楼`;
+    btnQuote.title = `引用 #${obj.floorId}`;
     btnQuote.innerHTML = ICONS.quote;
     btnQuote.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -16678,7 +17943,7 @@
     const btnReply = document.createElement("button");
     btnReply.type = "button";
     btnReply.className = "nsc-hb-btn";
-    btnReply.title = `回复 #${obj.floorId}楼`;
+    btnReply.title = `回复 #${obj.floorId}`;
     btnReply.innerHTML = ICONS.reply;
     btnReply.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -16692,7 +17957,7 @@
       const btnPin = document.createElement("button");
       btnPin.type = "button";
       btnPin.className = "nsc-hb-btn is-pin" + (obj.pinned ? " is-active" : "");
-      btnPin.title = obj.pinned ? `取消置顶 #${obj.floorId}楼` : `置顶 #${obj.floorId}楼`;
+      btnPin.title = obj.pinned ? `取消置顶 #${obj.floorId}` : `置顶 #${obj.floorId}`;
       btnPin.innerHTML = ICONS.pin;
       btnPin.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -16708,7 +17973,7 @@
       const btnEdit = document.createElement("button");
       btnEdit.type = "button";
       btnEdit.className = "nsc-hb-btn";
-      btnEdit.title = isOpCard || obj.floorId === "0" ? "编辑主题" : `编辑 #${obj.floorId}楼`;
+      btnEdit.title = isOpCard || obj.floorId === "0" ? "编辑主题" : `编辑 #${obj.floorId}`;
       btnEdit.innerHTML = ICONS.edit;
       btnEdit.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -16733,6 +17998,7 @@
       (hasOpInThread ? " nsc-has-op" : "");
     wrap.id = `nsc-floor-${obj.floorId}`;
     wrap.dataset.floor = obj.floorId;
+    wrap.dataset.page = String(obj.pageNum || 1);
     if (obj.commentId) wrap.dataset.commentId = String(obj.commentId);
     wrap.dataset.author = obj.author;
     wrap.dataset.uid = obj.uid || "";
@@ -16760,7 +18026,7 @@
       <button type="button" class="nsc-msg-author"></button>
       ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${escHtml(String(objLvNum))}"` : ""}>${escHtml(obj.level)}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}楼</span>
+      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
       ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
     `;
@@ -16826,7 +18092,7 @@
               <button type="button" class="nsc-msg-author"></button>
               ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}楼</span>
+              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
               <span>${escHtml(ch.timeText || "")}</span>
             </div>
@@ -17945,7 +19211,7 @@
           <div class="nsc-hub-row-main">
             <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
             <div class="nsc-hub-row-sub">
-              <span>#${floor}楼</span>
+              <span>#${floor}</span>
               ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
@@ -18535,9 +19801,15 @@
           });
         });
       });
-      strip.addEventListener("mouseleave", () => {
-        if (!rulingState.pinned) closePopover();
-      });
+      if (strip.dataset.nscLeaveBound !== "1") {
+        strip.dataset.nscLeaveBound = "1";
+        strip.addEventListener("mouseleave", () => {
+          if (rulingState.pinned) return;
+          const curTip = strip.querySelector("#nsc-ruling-hover-tip");
+          if (curTip) curTip.classList.remove("is-open", "is-pinned");
+          strip.querySelectorAll(".nsc-ruling-tag").forEach((tBtn) => tBtn.classList.remove("is-active"));
+        });
+      }
 
       strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -19061,8 +20333,10 @@
     if (containerEl.querySelector(".nsc-guest-card")) return;
     const signInSrc = document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]');
     const regSrc = document.querySelector('#nsk-right-panel-container a[href*="register"], header a[href*="register"]');
-    const signInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
-    const regHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+    const rawSignInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
+    const rawRegHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+    const signInHref = (typeof safeUrl === "function" ? safeUrl(rawSignInHref, true) : rawSignInHref) || "/signIn.html";
+    const regHref = (typeof safeUrl === "function" ? safeUrl(rawRegHref, true) : rawRegHref) || "/register.html";
     containerEl.innerHTML = `
       <div class="nsc-guest-card">
         <div class="nsc-guest-head">
@@ -20499,7 +21773,7 @@
           <div class="nsc-hub-row-main">
             <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
             <div class="nsc-hub-row-sub">
-              <span>#${floor}楼</span>
+              <span>#${floor}</span>
               ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
@@ -20613,9 +21887,9 @@
               <div id="nsc-hub-usub" style="font-size:11px;color:var(--nsc-muted);"></div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版页面<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-hub-close" style="padding:3px 9px;">✕</button>
+          <div class="nsc-mac-toolbar-group">
+            <a id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer"><span class="nsc-mac-cmd">⌘</span><span>原版页面</span><span class="nsc-ext-ico">${ICONS.external}</span></a>
+            <button type="button" id="nsc-hub-close" title="关闭 (Esc)" style="padding:4px 10px;">✕</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-hub-tabs"></div>
@@ -20695,7 +21969,7 @@
       }
     }
     const uSubEl = modal.querySelector("#nsc-hub-usub");
-    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · macOS 工作台个人空间`;
+    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · ⌘ SeekChat 空间`;
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
     if (nativeLnk) nativeLnk.href = (customHubTab && customHubTab.nativeHref) || nativeHrefMap[state.hubTab] || "/notification";
@@ -20804,30 +22078,51 @@
         });
         ops.appendChild(filterSeg);
 
+        const actGrp = document.createElement("div");
+        actGrp.className = "nsc-mac-toolbar-group";
         const readAllBtn = document.createElement("button");
         readAllBtn.type = "button";
-        readAllBtn.className = "nsc-mini-btn";
-        readAllBtn.textContent = "全部标为已读";
+        readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
         readAllBtn.addEventListener("click", () => {
           const ids = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
           markSysNoticesRead(ids);
         });
-        ops.appendChild(readAllBtn);
+        const sysRefBtn = document.createElement("button");
+        sysRefBtn.type = "button";
+        sysRefBtn.className = state.sysNoticeList.loading ? "is-spinning" : "";
+        sysRefBtn.disabled = Boolean(state.sysNoticeList.loading);
+        sysRefBtn.title = "刷新系统通知";
+        sysRefBtn.setAttribute("aria-label", "刷新");
+        sysRefBtn.innerHTML = ICONS.refresh;
+        sysRefBtn.addEventListener("click", () => {
+          fetchUnreadCounts();
+          fetchSysNotices(false);
+        });
+        actGrp.appendChild(readAllBtn);
+        actGrp.appendChild(sysRefBtn);
+        ops.appendChild(actGrp);
       } else {
-        if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-          const readAllBtn = document.createElement("button");
-          readAllBtn.type = "button";
-          readAllBtn.className = "nsc-mini-btn";
-          readAllBtn.textContent = "全部标为已读";
-          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
-          ops.appendChild(readAllBtn);
-        }
         const isNotifLoading = state.hubNotifSub === "pm"
           ? Boolean(state.pmList.loading)
           : Boolean(state.notifData[state.hubNotifSub] && state.notifData[state.hubNotifSub].loading);
+        const actGrp = document.createElement("div");
+        actGrp.className = "nsc-mac-toolbar-group";
+        if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
+          const readAllBtn = document.createElement("button");
+          readAllBtn.type = "button";
+          readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
+          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
+          actGrp.appendChild(readAllBtn);
+        } else if (state.hubNotifSub === "pm") {
+          const readAllPmBtn = document.createElement("button");
+          readAllPmBtn.type = "button";
+          readAllPmBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
+          readAllPmBtn.addEventListener("click", () => markAllPmRead());
+          actGrp.appendChild(readAllPmBtn);
+        }
         const refBtn = document.createElement("button");
         refBtn.type = "button";
-        refBtn.className = "nsc-icon-refresh-btn" + (isNotifLoading ? " is-spinning" : "");
+        refBtn.className = isNotifLoading ? "is-spinning" : "";
         refBtn.disabled = isNotifLoading;
         refBtn.title = "刷新";
         refBtn.setAttribute("aria-label", "刷新");
@@ -20837,7 +22132,8 @@
           if (state.hubNotifSub === "pm") fetchPmList();
           else fetchNotifications(state.hubNotifSub);
         });
-        ops.appendChild(refBtn);
+        actGrp.appendChild(refBtn);
+        ops.appendChild(actGrp);
       }
       subbar.appendChild(seg);
       subbar.appendChild(ops);
@@ -20873,7 +22169,7 @@
               <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
               <div class="nsc-hub-row-sub">
                 <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
-                <span>#${escHtml(String(it.floorId || 0))}楼</span>
+                <span>#${escHtml(String(it.floorId || 0))}</span>
                 ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
               </div>
             </div>
@@ -20954,8 +22250,11 @@
           const actorHtml = it.actorUid
             ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
             : `<span class="nsc-sn-user" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
+          const safeFirstUrl = it.firstPost
+            ? ((typeof safeUrl === "function" ? safeUrl(it.firstPost.url, true) : it.firstPost.url) || "/")
+            : "/";
           const bottomHtml = it.firstPost
-            ? `<a class="nsc-sn-post" href="${escHtml(it.firstPost.url)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
+            ? `<a class="nsc-sn-post" href="${escHtml(safeFirstUrl)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
             : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
 
           const card = document.createElement("div");
@@ -21145,12 +22444,15 @@
     }
 
     if (state.hubTab === "credit") {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       const st = state.hubData.credit;
       const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
       const creditSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.credit) : null;
       const isAnalytics = Boolean(creditSubView && state.hubCreditView === "analytics");
       if (!analyticsEnabled && state.hubCreditView === "analytics") state.hubCreditView = "list";
 
+      const leftGroup = document.createElement("div");
+      leftGroup.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
       if (creditSubView) {
         const seg = document.createElement("div");
         seg.className = "nsc-ns-switch";
@@ -21168,8 +22470,15 @@
           });
           seg.appendChild(b);
         });
-        subbar.appendChild(seg);
+        leftGroup.appendChild(seg);
       }
+      if (!isAnalytics) {
+        const infoSpan = document.createElement("span");
+        infoSpan.style.cssText = "font-size:11.5px;color:var(--nsc-muted);";
+        infoSpan.textContent = `已加载 ${st.items.length} 条（第 ${st.page || 1} 页）`;
+        leftGroup.appendChild(infoSpan);
+      }
+      subbar.appendChild(leftGroup);
 
       if (isAnalytics) {
         try {
@@ -21180,11 +22489,56 @@
         return;
       }
 
-      const infoSpan = document.createElement("span");
-      infoSpan.style.cssText = "font-size:12px;color:var(--nsc-muted);";
-      infoSpan.textContent = `已加载 ${st.items.length} 条鸡腿明细（第 ${st.page || 1} 页）`;
-      subbar.appendChild(infoSpan);
+      const curCreditStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const curCreditLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
+        ? state.uiPresets.boardLayout
+        : "center";
+      const styleOpts = [
+        { id: "card", label: "卡片" },
+        { id: "minimal", label: "极简" },
+        { id: "glass", label: "玻璃" },
+        { id: "neon", label: "霓虹" },
+      ];
+      const layoutOpts = [
+        { id: "center", label: "居中" },
+        { id: "compact", label: "紧凑" },
+        { id: "grid", label: "双栏" },
+      ];
 
+      const rightOps = document.createElement("div");
+      rightOps.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      const styleSeg = document.createElement("div");
+      styleSeg.className = "nsc-ns-switch";
+      styleOpts.forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curCreditStyle === p.id ? " is-active" : "");
+        b.textContent = p.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.levelStyle = p.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        styleSeg.appendChild(b);
+      });
+      const layoutSeg = document.createElement("div");
+      layoutSeg.className = "nsc-ns-switch";
+      layoutOpts.forEach((l) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curCreditLayout === l.id ? " is-active" : "");
+        b.textContent = l.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.boardLayout = l.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        layoutSeg.appendChild(b);
+      });
       const refBtn = document.createElement("button");
       refBtn.type = "button";
       refBtn.className = "nsc-icon-refresh-btn" + (st.loading ? " is-spinning" : "");
@@ -21193,7 +22547,10 @@
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
       refBtn.addEventListener("click", () => loadHubCredit(true));
-      subbar.appendChild(refBtn);
+      rightOps.appendChild(styleSeg);
+      rightOps.appendChild(layoutSeg);
+      rightOps.appendChild(refBtn);
+      subbar.appendChild(rightOps);
 
       if (st.loading && st.items.length === 0) {
         body.innerHTML = `<div class="nsc-empty-state">正在读取鸡腿账簿...</div>`;
@@ -21214,37 +22571,118 @@
         else if (delta < 0) spend += Math.abs(delta);
       });
       const kpi = document.createElement("div");
-      kpi.className = "nsc-hub-kpi-grid";
+      kpi.className = "nsc-hub-kpi-strip";
+      kpi.style.cssText = "grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px;";
       kpi.innerHTML = `
-        <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">当前余额</div><div class="nsc-hub-kpi-val">${escHtml(latestBal)}</div></div>
-        <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">已载收入</div><div class="nsc-hub-kpi-val" style="color:#16a34a;">+${gain}</div></div>
-        <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">已载支出</div><div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${spend}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.leg}<span class="nsc-hub-kpi-chip-lbl">当前余额</span></div><div class="nsc-hub-kpi-chip-val">${escHtml(latestBal)}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.plus}<span class="nsc-hub-kpi-chip-lbl">已载收入</span></div><div class="nsc-hub-kpi-chip-val" style="color:#16a34a;">+${gain}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.minus}<span class="nsc-hub-kpi-chip-lbl">已载支出</span></div><div class="nsc-hub-kpi-chip-val" style="color:#ff3b30;">-${spend}</div></div>
       `;
       body.appendChild(kpi);
+
+      const classifyCreditEntry = (reason, delta) => {
+        const txt = String(reason || "").trim();
+        if (txt.includes("签到")) return { label: "签到收益", toneCls: "is-tone-checkin", tagCls: "is-checkin", peerName: "" };
+        if (txt.includes("回帖")) return { label: "回帖奖励", toneCls: "is-tone-reply", tagCls: "is-reply", peerName: "" };
+        if (txt.includes("发帖")) return { label: "发帖奖励", toneCls: "is-tone-post", tagCls: "is-post", peerName: "" };
+        if (txt.includes("投喂")) {
+          if (delta > 0) {
+            const m = txt.match(/^被(.+?)投喂(?:鸡腿)?$/);
+            return { label: "收到投喂", toneCls: "is-tone-feed-in", tagCls: "is-feed-in", peerName: m ? m[1].trim() : "" };
+          }
+          const m = txt.match(/投喂(?:给)?(.+?)(?:鸡腿)?$/);
+          return { label: "投喂他人", toneCls: "is-tone-feed-out", tagCls: "is-feed-out", peerName: m ? m[1].trim() : "" };
+        }
+        return { label: delta >= 0 ? "收入" : "支出", toneCls: delta >= 0 ? "is-tone-feed-in" : "is-tone-feed-out", tagCls: "is-neutral", peerName: "" };
+      };
+      const lookupCachedUid = (name) => {
+        if (!name || !state.userCache) return "";
+        const clean = String(name).trim();
+        const lower = clean.toLowerCase();
+        if (state.currentUser && String(state.currentUser).trim().toLowerCase() === lower && state.currentUserId) {
+          return String(state.currentUserId);
+        }
+        for (const [k, info] of Object.entries(state.userCache)) {
+          if (info && info.name && String(info.name).trim().toLowerCase() === lower) return String(info.uid || k);
+        }
+        return "";
+      };
+
+      const feedList = document.createElement("div");
+      feedList.className = `nsc-hub-feed-list is-layout-${curCreditLayout}`;
+      const pendingCreditNames = new Set();
 
       st.items.forEach((it) => {
         const delta = Number(Array.isArray(it) ? it[0] : (it.amount ?? it.change ?? it.delta ?? 0));
         const bal = Array.isArray(it) ? it[1] : (it.balance ?? "--");
         const reason = String(Array.isArray(it) ? it[2] : (it.reason ?? it.description ?? "明细")).trim();
         const tm = Array.isArray(it) ? it[3] : (it.created_at || "");
+        const meta = classifyCreditEntry(reason, delta);
+        const peerName = meta.peerName;
+        const resolvedUid = peerName ? lookupCachedUid(peerName) : (uid ? String(uid) : "");
+        const displayUser = peerName || state.currentUser || "Seeker";
+        if (peerName && !resolvedUid) pendingCreditNames.add(peerName);
+
+        const avHtml = resolvedUid
+          ? `<img class="nsc-hub-row-av" src="/avatar/${escHtml(resolvedUid)}.png" loading="lazy" decoding="async" alt="" />`
+          : `<span class="nsc-hub-row-av-fb">${escHtml((displayUser || "S").slice(0, 1).toUpperCase())}</span>`;
+
         const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.style.cursor = "default";
+        row.className = `nsc-hub-row has-tone ${meta.toneCls}`;
+        row.style.marginBottom = "0";
+        row.style.cursor = resolvedUid ? "pointer" : "default";
+        if (peerName) row.dataset.nscCreditPeer = peerName;
         row.innerHTML = `
+          ${avHtml}
           <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${escHtml(reason)}</div>
-            <div class="nsc-hub-row-sub"><span>余额 ${escHtml(String(bal))}</span>${tm ? `<span>${escHtml(formatChineseTime("", tm, ""))}</span>` : ""}</div>
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <span class="nsc-hub-tone-tag ${meta.tagCls}">${escHtml(meta.label)}</span>
+              <span class="nsc-hub-row-title">${escHtml(reason)}</span>
+            </div>
+            <div class="nsc-hub-row-sub">
+              <span>${escHtml(displayUser)}</span>
+              <span>余额 ${escHtml(String(bal))}</span>
+              ${tm ? `<span>${escHtml(formatChineseTime("", tm, ""))}</span>` : ""}
+            </div>
           </div>
           <span class="nsc-hub-delta ${delta >= 0 ? "pos" : "neg"}">${escHtml(delta >= 0 ? `+${delta}` : String(delta))}</span>
         `;
-        body.appendChild(row);
+        if (resolvedUid) {
+          row.addEventListener("click", () => openUserProfileModal({ uid: resolvedUid, name: displayUser }));
+        }
+        feedList.appendChild(row);
       });
+      body.appendChild(feedList);
+
+      if (pendingCreditNames.size > 0 && typeof resolveUidByUsername === "function") {
+        Array.from(pendingCreditNames).slice(0, 12).forEach((pName) => {
+          resolveUidByUsername(pName).then((rUid) => {
+            if (!rUid || !feedList.isConnected) return;
+            feedList.querySelectorAll(`[data-nsc-credit-peer]`).forEach((rowEl) => {
+              if (rowEl.dataset.nscCreditPeer !== pName) return;
+              const fb = rowEl.querySelector(".nsc-hub-row-av-fb");
+              if (fb) {
+                const img = document.createElement("img");
+                img.className = "nsc-hub-row-av";
+                img.src = `/avatar/${encodeURIComponent(rUid)}.png`;
+                img.loading = "lazy";
+                img.decoding = "async";
+                img.alt = pName;
+                fb.replaceWith(img);
+              }
+              rowEl.style.cursor = "pointer";
+              rowEl.onclick = () => openUserProfileModal({ uid: rUid, name: pName });
+            });
+          });
+        });
+      }
       appendWaterfallFooter(st, loadHubCredit, "账簿明细");
       restoreHubScroll();
       return;
     }
 
     if (state.hubTab === "stardust") {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       const st = state.hubData.stardust;
       const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
       const stardustSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.stardust) : null;
@@ -21289,6 +22727,53 @@
         return;
       }
 
+      const curSdStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const curSdLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
+        ? state.uiPresets.boardLayout
+        : "center";
+      const sdRightOps = document.createElement("div");
+      sdRightOps.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      const sdStyleSeg = document.createElement("div");
+      sdStyleSeg.className = "nsc-ns-switch";
+      [
+        { id: "card", label: "卡片" },
+        { id: "minimal", label: "极简" },
+        { id: "glass", label: "玻璃" },
+        { id: "neon", label: "霓虹" },
+      ].forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curSdStyle === p.id ? " is-active" : "");
+        b.textContent = p.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.levelStyle = p.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        sdStyleSeg.appendChild(b);
+      });
+      const sdLayoutSeg = document.createElement("div");
+      sdLayoutSeg.className = "nsc-ns-switch";
+      [
+        { id: "center", label: "居中" },
+        { id: "compact", label: "紧凑" },
+        { id: "grid", label: "双栏" },
+      ].forEach((l) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curSdLayout === l.id ? " is-active" : "");
+        b.textContent = l.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.boardLayout = l.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        sdLayoutSeg.appendChild(b);
+      });
       const refBtn = document.createElement("button");
       refBtn.type = "button";
       refBtn.className = "nsc-icon-refresh-btn" + (st.loading ? " is-spinning" : "");
@@ -21297,7 +22782,10 @@
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
       refBtn.addEventListener("click", () => loadHubStardust(true));
-      subbar.appendChild(refBtn);
+      sdRightOps.appendChild(sdStyleSeg);
+      sdRightOps.appendChild(sdLayoutSeg);
+      sdRightOps.appendChild(refBtn);
+      subbar.appendChild(sdRightOps);
 
       if (st.loading && st.items.length === 0) {
         body.innerHTML = `<div class="nsc-empty-state">正在读取星辰记录...</div>`;
@@ -21307,34 +22795,86 @@
         body.innerHTML = `<div class="nsc-empty-state">${st.error ? escHtml(st.error) : "暂无星辰明细"}</div>`;
         return;
       }
+
+      const feedList = document.createElement("div");
+      feedList.className = `nsc-hub-feed-list is-layout-${curSdLayout}`;
+      const unresolvedUids = new Set();
+
       st.items.forEach((it) => {
-        const amt = Number(it.amount || it.stardust || it.count || 1);
+        const amt = Math.abs(Number(it.amount || it.diff || it.stardust || it.count || 1));
         const isRecv = st.mode === "recv";
-        const peerId = String(isRecv ? (it.peer_id || "") : (it.member_id || ""));
-        const peerName = (isRecv ? it.peer_name : it.member_name) || (peerId ? `用户 #${peerId}` : "系统");
-        const typeLbl = it.type === "upvote" ? "点赞互动" : it.type === "transfer" ? "星辰转账" : (it.type || "星辰变动");
+        const peerId = String(isRecv ? (it.peer_id || "") : (it.member_id || "")).trim();
+        const rawType = String(it.type || "").toLowerCase();
+        const refId = parseInt(it.ref_id || it.refId || 0, 10);
+        const isUpvote = refId === 10 || rawType.includes("upvote") || rawType.includes("like") || Boolean(it.comment_id);
+        const cachedPeer = peerId && state.userCache ? state.userCache[peerId] : null;
+        const resolvedName = (isRecv ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
+        if (peerId && !resolvedName) unresolvedUids.add(peerId);
+
+        const displayName = resolvedName || (peerId ? `用户 #${peerId}` : "系统");
+        const typeMeta = isUpvote
+          ? (isRecv
+            ? { label: "收到点赞", toneCls: "is-tone-upvote-in", tagCls: "is-upvote-in" }
+            : { label: "送出点赞", toneCls: "is-tone-upvote-out", tagCls: "is-upvote-out" })
+          : (isRecv
+            ? { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" }
+            : { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" });
+
+        const avHtml = peerId
+          ? `<img class="nsc-hub-row-av" src="/avatar/${escHtml(peerId)}.png" loading="lazy" decoding="async" alt="" />`
+          : `<span class="nsc-hub-row-av-fb">★</span>`;
+        const memo = String(it.memo || it.description || it.reason || it.note || "").trim();
+
         const row = document.createElement("div");
-        row.className = "nsc-hub-row";
+        row.className = `nsc-hub-row has-tone ${typeMeta.toneCls}`;
+        row.style.marginBottom = "0";
         row.innerHTML = `
+          ${avHtml}
           <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${escHtml(typeLbl)} · ${escHtml(peerName)}</div>
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <span class="nsc-hub-tone-tag ${typeMeta.tagCls}">${escHtml(typeMeta.label)}</span>
+              <span class="nsc-hub-row-title" ${peerId ? `data-nsc-sd-list-uid="${escHtml(peerId)}"` : ""}>${escHtml(displayName)}</span>
+            </div>
             <div class="nsc-hub-row-sub">
+              ${peerId ? `<span>UID:${escHtml(peerId)}</span>` : ""}
               ${it.post_id ? `<span>帖子 #${escHtml(String(it.post_id))}</span>` : ""}
+              ${memo ? `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px;">${escHtml(memo)}</span>` : ""}
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
           </div>
           <span class="nsc-hub-delta ${isRecv ? "pos" : "neg"}">${isRecv ? `+${amt}` : `-${amt}`}</span>
         `;
+        const avEl = row.querySelector(".nsc-hub-row-av");
+        if (avEl && peerId) {
+          avEl.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const curName = (state.userCache[peerId] && state.userCache[peerId].name) || displayName;
+            openUserProfileModal({ uid: peerId, name: curName });
+          });
+        }
         row.addEventListener("click", () => {
           if (it.post_id) {
             closeHub();
             openPostInChat({ postId: String(it.post_id), url: `/post-${it.post_id}-1`, title: `帖子 #${it.post_id}` });
           } else if (peerId) {
-            openUserProfileModal({ uid: peerId, name: peerName });
+            const curName = (state.userCache[peerId] && state.userCache[peerId].name) || displayName;
+            openUserProfileModal({ uid: peerId, name: curName });
           }
         });
-        body.appendChild(row);
+        feedList.appendChild(row);
       });
+      body.appendChild(feedList);
+
+      if (unresolvedUids.size > 0) {
+        Array.from(unresolvedUids).slice(0, 15).forEach((pUid) => {
+          fetchUserProfile(pUid).then((info) => {
+            if (!info || !info.name || info.name === "Seeker" || !feedList.isConnected) return;
+            feedList.querySelectorAll(`[data-nsc-sd-list-uid="${CSS.escape(pUid)}"]`).forEach((el) => {
+              el.textContent = info.name;
+            });
+          });
+        });
+      }
       appendWaterfallFooter(st, loadHubStardust, "星辰记录");
       restoreHubScroll();
       return;
@@ -21667,25 +23207,45 @@
         { lbl: "粉丝数", val: info.fans || "--", icon: ICONS.carpool },
       ];
 
+      const buildSegmentedCellsHtml = (used, max) => {
+        const m = Number(max) || 0;
+        const u = Math.max(0, Number(used) || 0);
+        if (m <= 0) return "";
+        const cols = (m >= 2 && m <= 12) ? m : 20;
+        const ratio = Math.min(1, u / m);
+        const exactFilled = ratio * cols;
+        const fullCells = Math.floor(exactFilled + 1e-6);
+        const remPct = Math.round((exactFilled - fullCells) * 100);
+        const palette = ["#007aff", "#0ea5e9", "#06b6d4", "#10b981", "#22c55e"];
+        const cells = [];
+        for (let i = 0; i < cols; i++) {
+          const c1 = palette[Math.min(palette.length - 1, Math.floor((i / cols) * palette.length))];
+          const c2 = palette[Math.min(palette.length - 1, Math.floor(((i + 1) / cols) * palette.length))];
+          if (i < fullCells) {
+            cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
+          } else if (i === fullCells && remPct >= 8) {
+            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;"></span>`);
+          } else {
+            cells.push(`<span class="nsc-lv-cell"></span>`);
+          }
+        }
+        return `<div class="nsc-lv-cells" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
+      };
+
       const barsHtml = quotaBars.map((bar) => {
         const m = Number(bar.max) || 0;
         const u = Number(bar.used) || 0;
-        const pct = m > 0 ? Math.min(100, Math.max(0, Math.round((u / m) * 100))) : 0;
         const rightText = m > 0 ? `${u} / ${m}` : (bar.text || `${u}`);
         const hasSubLabels = Boolean(bar.leftLabel || bar.rightLabel);
         return `
-          <div class="nsc-hub-kpi" style="padding:10px 12px;">
-            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--nsc-text);">
+          <div class="nsc-lv-progress-item">
+            <div class="nsc-lv-progress-top">
               <span>${escHtml(bar.label)}</span>
               <span style="font-variant-numeric:tabular-nums;">${escHtml(rightText)}</span>
             </div>
-            ${m > 0 ? `
-              <div style="height:7px;border-radius:999px;background:var(--nsc-hover);overflow:hidden;margin-top:7px;">
-                <div style="height:100%;width:${pct}%;background:var(--nsc-accent);border-radius:999px;transition:width 0.2s ease;"></div>
-              </div>
-            ` : ""}
+            ${buildSegmentedCellsHtml(u, m)}
             ${hasSubLabels ? `
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--nsc-muted);margin-top:5px;">
+              <div class="nsc-lv-progress-sub">
                 <span>${escHtml(bar.leftLabel || "")}</span>
                 <span>${escHtml(bar.rightLabel || "")}</span>
               </div>
@@ -21695,6 +23255,7 @@
       }).join("");
 
       const curLvStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const curBarMode = (state.uiPresets && state.uiPresets.levelCustom && state.uiPresets.levelCustom.barStyle) || "solid";
       const lvPresets = [
         { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
@@ -21707,6 +23268,10 @@
           <div class="nsc-progress-head" style="flex-wrap:wrap;">
             <span style="font-size:13.5px;font-weight:700;color:var(--nsc-text);">账号等级与每日互动额度</span>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div class="nsc-ns-switch" id="nsc-progress-bar-switch" role="group" aria-label="格子配色">
+                <button type="button" class="nsc-ns-switch-item${curBarMode !== "gradient" ? " is-active" : ""}" data-lvbar="solid">纯色</button>
+                <button type="button" class="nsc-ns-switch-item${curBarMode === "gradient" ? " is-active" : ""}" data-lvbar="gradient">渐变</button>
+              </div>
               <div class="nsc-ns-switch" id="nsc-progress-style-switch" role="group" aria-label="等级卡片风格">
                 ${lvPresets.map((p) => `<button type="button" class="nsc-ns-switch-item${curLvStyle === p.id ? " is-active" : ""}" data-lvstyle="${p.id}">${p.label}</button>`).join("")}
               </div>
@@ -21721,9 +23286,22 @@
               </div>
             `).join("")}
           </div>
-          ${barsHtml ? `<div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}</div>` : ""}
+          ${barsHtml ? `<div class="nsc-lv-progress-list">${barsHtml}</div>` : ""}
         </div>
       `;
+      body.querySelectorAll("#nsc-progress-bar-switch [data-lvbar]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextBar = btn.dataset.lvbar === "gradient" ? "gradient" : "solid";
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          if (!state.uiPresets.levelCustom || typeof state.uiPresets.levelCustom !== "object") state.uiPresets.levelCustom = {};
+          state.uiPresets.levelCustom.barStyle = nextBar;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          body.querySelectorAll("#nsc-progress-bar-switch [data-lvbar]").forEach((b) => {
+            b.classList.toggle("is-active", b === btn);
+          });
+        });
+      });
       body.querySelectorAll("#nsc-progress-style-switch [data-lvstyle]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const nextStyle = btn.dataset.lvstyle || "card";
@@ -23450,7 +25028,7 @@
           const handle = getDisplayUserHandle(item.targetUid);
           const spaceUrl = `https://www.nodeseek.com/space/${encodeURIComponent(item.targetUid)}#/general`;
           uidCellHtml = `<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);text-decoration:none;font-family:ui-monospace,monospace;">UID: ${escHtml(item.targetUid)}</a>`;
-          detailParts.push(`<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" data-nsc-sd-uid="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;">${escHtml(handle)}</a>`);
+          detailParts.push(`<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" style="display:inline-flex;align-items:center;gap:5px;color:var(--nsc-accent);font-weight:600;text-decoration:none;"><img src="/avatar/${escHtml(item.targetUid)}.png" loading="lazy" decoding="async" style="width:20px;height:20px;border-radius:5px;object-fit:cover;background:var(--nsc-hover);" alt="" /><span data-nsc-sd-uid="${escHtml(item.targetUid)}">${escHtml(handle)}</span></a>`);
         }
         if (item.balance !== null && item.balance !== undefined) {
           detailParts.push(`<span class="nsc-badge-read">余额: ${escHtml(String(item.balance))}</span>`);
@@ -27132,6 +28710,16 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         codeBg: "#f1f5f9",
         codeText: "#1e293b",
       },
+      dusk: {
+        bg: "#efe6d6",
+        cardBg: "#faf4e8",
+        text: "#3a3025",
+        accent: "#b8621c",
+        selfBg: "#44689e",
+        selfText: "#ffffff",
+        codeBg: "#e9e4d9",
+        codeText: "#2d2926",
+      },
       dark: {
         bg: "#181a1f",
         cardBg: "#22252c",
@@ -27205,11 +28793,15 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       lc.topBar = lc.topBar !== false;
       lc.barStyle = lc.barStyle === "gradient" ? "gradient" : "solid";
       if (!["center", "compact", "grid"].includes(ui.boardLayout)) ui.boardLayout = "center";
+      if (!["text", "accent", "emerald", "amber", "indigo", "custom"].includes(ui.sysNoticeTitleColor)) {
+        ui.sysNoticeTitleColor = "text";
+      }
+      ui.sysNoticeTitleCustomColor = normalizeHexColor(ui.sysNoticeTitleCustomColor, "#007aff");
 
       if (!ui.customTheme || typeof ui.customTheme !== "object") ui.customTheme = {};
       const ct = ui.customTheme;
       ct.enabled = Boolean(ct.enabled);
-      ct.baseScheme = ct.baseScheme === "dark" ? "dark" : "light";
+      ct.baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
       const fb = CUSTOM_THEME_DEFAULTS[ct.baseScheme];
       ct.bg = normalizeHexColor(ct.bg, fb.bg);
       ct.cardBg = normalizeHexColor(ct.cardBg, fb.cardBg);
@@ -27328,11 +28920,12 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           saveOrbApp(true);
         });
       } else if (orbApp.mode === "url") {
-        const curUrl = String(orbApp.url || "").trim();
+        const rawUrl = String(orbApp.url || "").trim();
+        const curUrl = typeof isSafePaneSkinUrl === "function" && isSafePaneSkinUrl(rawUrl) ? rawUrl : "";
         orbCfgBody.innerHTML = `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span class="nsc-orb-preview-box">${curUrl ? `<img src="${escHtml(curUrl)}" alt="" />` : ICONS.sliders}</span>
-            <input type="text" class="nsc-search-input" id="nsc-orb-url-inp" autocomplete="off" data-lpignore="true" placeholder="粘贴图片 URL（https://...）或上传本地小图" value="${escHtml(curUrl)}" style="flex:1;min-width:160px;height:28px;" />
+            <input type="text" class="nsc-search-input" id="nsc-orb-url-inp" autocomplete="off" data-lpignore="true" placeholder="粘贴图片 URL（https://...）或上传本地小图" value="${escHtml(rawUrl)}" style="flex:1;min-width:160px;height:28px;" />
             <button type="button" class="nsc-mini-btn" id="nsc-orb-pick-file" style="height:28px;">本地图</button>
             <input type="file" accept="image/*" id="nsc-orb-file-inp" style="display:none;" />
             <button type="button" class="nsc-mac-btn primary" id="nsc-orb-url-apply" style="height:28px;">应用</button>
@@ -27402,7 +28995,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
           <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">基底明暗方案</span>
           <div class="nsc-ns-switch" id="nsc-ct-scheme-seg">
-            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme !== "dark" ? "is-active" : ""}" data-ct-scheme="light">浅色基底</button>
+            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "light" ? "is-active" : ""}" data-ct-scheme="light">浅色基底</button>
+            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "dusk" ? "is-active" : ""}" data-ct-scheme="dusk">黄昏基底</button>
             <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "dark" ? "is-active" : ""}" data-ct-scheme="dark">暗黑基底</button>
           </div>
         </div>
@@ -27477,8 +29071,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
 
       ctBox.querySelectorAll("[data-ct-scheme]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const nextScheme = btn.dataset.ctScheme === "dark" ? "dark" : "light";
-          const prevScheme = ct.baseScheme === "dark" ? "dark" : "light";
+          const nextScheme = btn.dataset.ctScheme === "dark" ? "dark" : btn.dataset.ctScheme === "dusk" ? "dusk" : "light";
+          const prevScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
           if (nextScheme === prevScheme) return;
           const prevDef = CUSTOM_THEME_DEFAULTS[prevScheme];
           const isPristine = COLOR_FIELDS.every((f) => normalizeHexColor(ct[f.key]) === normalizeHexColor(prevDef[f.key]));
@@ -27530,7 +29124,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
 
       ctBox.querySelector("#nsc-ct-reset").addEventListener("click", () => {
-        const scheme = ct.baseScheme === "dark" ? "dark" : "light";
+        const scheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
         Object.assign(ct, CUSTOM_THEME_DEFAULTS[scheme]);
         commitCustomTheme(true);
       });
@@ -27933,6 +29527,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             <button type="button" class="nsc-ns-switch-item ${ui.boardLayout === "grid" ? "is-active" : ""}" data-board-layout="grid">双栏卡片</button>
           </div>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--nsc-border);">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">系统通知帖子标题颜色</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div class="nsc-ns-switch" id="nsc-ui-sn-color-seg">
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "text" ? "is-active" : ""}" data-sn-color="text">跟随正文</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "accent" ? "is-active" : ""}" data-sn-color="accent">主题强调</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "emerald" ? "is-active" : ""}" data-sn-color="emerald">翡翠绿</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "amber" ? "is-active" : ""}" data-sn-color="amber">琥珀橙</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "indigo" ? "is-active" : ""}" data-sn-color="indigo">靛蓝</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "custom" ? "is-active" : ""}" data-sn-color="custom">自定义</button>
+            </div>
+            ${ui.sysNoticeTitleColor === "custom" ? `<input type="color" id="nsc-ui-sn-custom-picker" value="${escHtml(ui.sysNoticeTitleCustomColor || "#007aff")}" style="width:26px;height:24px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />` : ""}
+          </div>
+        </div>
       `;
 
       const commitUiPresets = (rerenderModal = true) => {
@@ -27990,6 +29598,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         ui.levelStyle = "card";
         ui.levelCustom = { ...DEFAULT_LEVEL_CUSTOM };
         ui.boardLayout = "center";
+        ui.sysNoticeTitleColor = "text";
+        ui.sysNoticeTitleCustomColor = "#007aff";
         commitUiPresets(true);
       });
 
@@ -28029,6 +29639,17 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           ui.boardLayout = btn.dataset.boardLayout || "center";
           commitUiPresets(true);
         });
+      });
+
+      presetBox.querySelectorAll("[data-sn-color]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.sysNoticeTitleColor = btn.dataset.snColor || "text";
+          commitUiPresets(true);
+        });
+      });
+      presetBox.querySelector("#nsc-ui-sn-custom-picker")?.addEventListener("input", (e) => {
+        ui.sysNoticeTitleCustomColor = normalizeHexColor(e.target.value, "#007aff");
+        commitUiPresets(false);
       });
 
       body.appendChild(presetBox);
@@ -28514,31 +30135,6 @@ sdk.registerUserAction({
         `;
         (document.head || document.documentElement).appendChild(st);
       }
-      if (typeof NodeImage === "object" && NodeImage && typeof NodeImage.bindPasteAndDrop === "function" && !NodeImage._nscWrappedFeature) {
-        NodeImage._nscWrappedFeature = true;
-        const origBind = NodeImage.bindPasteAndDrop.bind(NodeImage);
-        NodeImage.bindPasteAndDrop = function (containerEl, targetMode, statusSelector) {
-          if (!containerEl || containerEl.dataset.nscNiBound === "1") {
-            return origBind(containerEl, targetMode, statusSelector);
-          }
-          const origAdd = containerEl.addEventListener.bind(containerEl);
-          containerEl.addEventListener = function (type, listener, options) {
-            if (type === "paste" || type === "drop") {
-              const gated = function (ev) {
-                if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
-                return listener.call(this, ev);
-              };
-              return origAdd(type, gated, options);
-            }
-            return origAdd(type, listener, options);
-          };
-          try {
-            return origBind(containerEl, targetMode, statusSelector);
-          } finally {
-            containerEl.addEventListener = origAdd;
-          }
-        };
-      }
     }
     syncNodeImageFeatureState();
 
@@ -28921,27 +30517,54 @@ sdk.registerUserAction({
       }
     }
 
+    const CREDIT_UID_TTL_MS = 30 * 24 * 3600 * 1000;
     const _creditUidCache = new Map();
     const _creditUidInFlight = new Map();
+    let _creditUidStoreLoaded = false;
 
-    async function resolveCreditItemUid(item) {
+    function loadCreditUidPersistentCache() {
+      if (_creditUidStoreLoaded) return;
+      _creditUidStoreLoaded = true;
+      if (typeof loadJson !== "function" || typeof LS !== "object" || !LS.CREDIT_UID_CACHE) return;
+      const saved = loadJson(LS.CREDIT_UID_CACHE, {});
+      if (!saved || typeof saved !== "object") return;
+      const now = Date.now();
+      for (const [authorLower, rec] of Object.entries(saved)) {
+        if (!rec || !rec.uid || !/^\d+$/.test(String(rec.uid))) continue;
+        if (rec.ts && now - Number(rec.ts) > CREDIT_UID_TTL_MS) continue;
+        _creditUidCache.set(String(authorLower).toLowerCase(), String(rec.uid));
+      }
+    }
+
+    function saveCreditUidPersistentEntry(authorLower, uid) {
+      if (!authorLower || !uid || !/^\d+$/.test(String(uid))) return;
+      _creditUidCache.set(authorLower, String(uid));
+      if (typeof loadJson !== "function" || typeof saveJson !== "function" || typeof LS !== "object" || !LS.CREDIT_UID_CACHE) return;
+      const saved = loadJson(LS.CREDIT_UID_CACHE, {});
+      const next = saved && typeof saved === "object" ? { ...saved } : {};
+      next[authorLower] = { uid: String(uid), ts: Date.now() };
+      saveJson(LS.CREDIT_UID_CACHE, next);
+    }
+
+    async function resolveCreditItemUid(item, forceRefresh = false) {
+      loadCreditUidPersistentCache();
       if (!item || item.isOfficial) return "";
       if (item.uid) return String(item.uid);
       const author = String(item.author || "").trim();
       if (!author) return "";
       const lower = author.toLowerCase();
-      if (_creditUidCache.has(lower)) return _creditUidCache.get(lower);
+      if (!forceRefresh && _creditUidCache.has(lower)) return _creditUidCache.get(lower);
 
       if (state.currentUser && String(state.currentUser).trim().toLowerCase() === lower && state.currentUserId) {
         const selfUid = String(state.currentUserId);
-        _creditUidCache.set(lower, selfUid);
+        saveCreditUidPersistentEntry(lower, selfUid);
         return selfUid;
       }
-      if (state.userCache && typeof state.userCache === "object") {
+      if (!forceRefresh && state.userCache && typeof state.userCache === "object") {
         for (const [k, v] of Object.entries(state.userCache)) {
           if (v && v.name && String(v.name).trim().toLowerCase() === lower && /^\d+$/.test(String(v.uid || k))) {
             const hit = String(v.uid || k);
-            _creditUidCache.set(lower, hit);
+            saveCreditUidPersistentEntry(lower, hit);
             return hit;
           }
         }
@@ -28960,7 +30583,9 @@ sdk.registerUserAction({
         if (!uid) {
           uid = await resolveUidViaSpaceIframe(author);
         }
-        _creditUidCache.set(lower, uid || "");
+        if (uid && /^\d+$/.test(String(uid))) {
+          saveCreditUidPersistentEntry(lower, uid);
+        }
         return uid || "";
       })().finally(() => {
         _creditUidInFlight.delete(lower);
@@ -29085,17 +30710,28 @@ sdk.registerUserAction({
     ];
 
     function renderCreditsSection(body) {
-      CREDITS_GROUPS.forEach((grp) => {
+      loadCreditUidPersistentCache();
+      CREDITS_GROUPS.forEach((grp, gIdx) => {
         const box = document.createElement("div");
         box.className = "nsc-base-section";
         box.innerHTML = `
           <div class="nsc-base-title">
             <span>${escHtml(grp.title)}</span>
-            <span class="nsc-badge-read">${grp.items.length} 项</span>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="nsc-badge-read">${grp.items.length} 项</span>
+              ${gIdx > 0 ? `<button type="button" class="nsc-icon-refresh-btn" id="nsc-credits-refresh-av" title="重新解析并刷新社区开发者头像">${ICONS.refresh}</button>` : ""}
+            </div>
           </div>
           <div class="nsc-base-sub">${escHtml(grp.sub)}</div>
           <div class="nsc-base-order-list" id="nsc-credits-list"></div>
         `;
+        box.querySelector("#nsc-credits-refresh-av")?.addEventListener("click", () => {
+          _creditUidCache.clear();
+          if (typeof saveJson === "function" && typeof LS === "object" && LS.CREDIT_UID_CACHE) {
+            saveJson(LS.CREDIT_UID_CACHE, {});
+          }
+          renderBaseModalIfOpen();
+        });
         const listEl = box.querySelector("#nsc-credits-list");
         grp.items.forEach((c) => {
           const linksHtml = (c.links || [])
@@ -29108,12 +30744,14 @@ sdk.registerUserAction({
           if (!initUid && authorClean && !c.isOfficial) {
             if (state.currentUser && String(state.currentUser).trim().toLowerCase() === authorLower && state.currentUserId) {
               initUid = String(state.currentUserId);
+              saveCreditUidPersistentEntry(authorLower, initUid);
             } else if (_creditUidCache.has(authorLower)) {
               initUid = _creditUidCache.get(authorLower) || "";
             } else if (state.userCache && typeof state.userCache === "object") {
               for (const [k, v] of Object.entries(state.userCache)) {
                 if (v && v.name && String(v.name).trim().toLowerCase() === authorLower && /^\d+$/.test(String(v.uid || k))) {
                   initUid = String(v.uid || k);
+                  saveCreditUidPersistentEntry(authorLower, initUid);
                   break;
                 }
               }
@@ -29311,7 +30949,9 @@ sdk.registerUserAction({
         if (cleanUid) imgSrc = `/avatar/${cleanUid}.png`;
       } else if (app.mode === "url") {
         const raw = String(app.url || "").trim();
-        if (/^(?:https?:\/\/|data:image\/)/i.test(raw)) imgSrc = raw;
+        if (typeof isSafePaneSkinUrl === "function" ? isSafePaneSkinUrl(raw) : /^https?:\/\//i.test(raw)) {
+          imgSrc = raw;
+        }
       }
       if (imgSrc) {
         orb.classList.add("has-custom-avatar");

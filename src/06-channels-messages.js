@@ -238,14 +238,16 @@
           document.body.dataset.nscTheme = nextMode;
           if (typeof safeSetLs === "function") safeSetLs(LS.THEME, nextMode);
           else try { localStorage.setItem(LS.THEME, nextMode); } catch (_) {}
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           syncThemeButtons();
         }, 40);
       });
     }
 
-    if (state.themeMode && state.themeMode !== "auto") {
-      applyThemeMode(state.themeMode);
+    if ((state.themeMode && state.themeMode !== "auto") || (state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled)) {
+      applyThemeMode(state.themeMode || "auto");
     } else {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       syncThemeButtons();
     }
     if (typeof applyPaneSkinsToDom === "function") applyPaneSkinsToDom();
@@ -335,6 +337,22 @@
 
     const cleanupNativeEditor = (ed) => {
       if (!ed) return;
+      if (ed._nscTbObs && typeof ed._nscTbObs.disconnect === "function") {
+        try { ed._nscTbObs.disconnect(); } catch (_) {}
+        ed._nscTbObs = null;
+      }
+      if (ed._nscAppObs && typeof ed._nscAppObs.disconnect === "function") {
+        try { ed._nscAppObs.disconnect(); } catch (_) {}
+        ed._nscAppObs = null;
+      }
+      if (ed._nscDocPointerDown) {
+        document.removeEventListener("pointerdown", ed._nscDocPointerDown, true);
+        ed._nscDocPointerDown = null;
+      }
+      delete ed.dataset.nscTbObs;
+      delete ed.dataset.nscEnhanced;
+      ed.classList.remove("is-wide");
+      delete ed.dataset.nscScreen;
       ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
       const editorBody = ed.querySelector("#editor-body");
       const expr = ed.querySelector(".expression");
@@ -962,6 +980,7 @@
     state.currentPostUrl = null;
     state.opAuthor = "";
     state.members = [];
+    if (typeof hidePageRail === "function") hidePageRail();
   }
 
   function updateTopicListSelection(postId) {
@@ -1015,22 +1034,25 @@
       if (subEl) subEl.innerHTML = `<span>UID: ${escHtml(state.activePmPeer.uid)}</span><span>与 ${escHtml(state.activePmPeer.name)} 的站内对话</span>`;
       if (actionsEl) {
         actionsEl.innerHTML = "";
+        const grp = document.createElement("div");
+        grp.className = "nsc-chat-action-group";
         const refBtn = document.createElement("button");
         refBtn.type = "button";
         refBtn.className = "nsc-pill-btn";
-        refBtn.textContent = "刷新记录";
+        refBtn.innerHTML = `${ICONS.refresh}<span>刷新记录</span>`;
         refBtn.addEventListener("click", () => {
           if (state.activePmPeer) openPmConversation(state.activePmPeer);
         });
         const profBtn = document.createElement("button");
         profBtn.type = "button";
         profBtn.className = "nsc-pill-btn";
-        profBtn.textContent = "TA的名片";
+        profBtn.innerHTML = `${ICONS.opOnly}<span>TA的名片</span>`;
         profBtn.addEventListener("click", () => {
           if (state.activePmPeer) openUserProfileModal(state.activePmPeer);
         });
-        actionsEl.appendChild(refBtn);
-        actionsEl.appendChild(profBtn);
+        grp.appendChild(refBtn);
+        grp.appendChild(profBtn);
+        actionsEl.appendChild(grp);
       }
       if (msgsEl) {
         if (msgsEl.children.length > 0) msgsEl.classList.add("is-switching");
@@ -1315,7 +1337,7 @@
         .trim();
       const summaryText = clean;
       if (firstPost && firstPost.title && clean.includes(firstPost.title)) {
-        clean = escHtml(clean).replace(escHtml(firstPost.title), makePostHtml(firstPost));
+        clean = escHtml(clean).replace(escHtml(firstPost.title), () => makePostHtml(firstPost));
       } else {
         clean = escHtml(clean);
       }
@@ -1346,10 +1368,10 @@
     const summaryText = clean;
     let html = escHtml(clean);
     if (userInfo && userInfo.name) {
-      html = html.replace(escHtml(userInfo.name), makeUserHtml(userInfo.name, userInfo.uid));
+      html = html.replace(escHtml(userInfo.name), () => makeUserHtml(userInfo.name, userInfo.uid));
     }
     if (firstPost && firstPost.title && !firstPost.needsTitle) {
-      html = html.replace(escHtml(firstPost.title), makePostHtml(firstPost));
+      html = html.replace(escHtml(firstPost.title), () => makePostHtml(firstPost));
     }
     const actorUid = userInfo ? userInfo.uid : "";
     const actorName = (userInfo && userInfo.name) || "系统通知";
@@ -1706,17 +1728,19 @@
     }
 
     if (state.activeChannel === "pm") {
+      const grp = document.createElement("div");
+      grp.className = "nsc-mac-toolbar-group";
+      grp.style.width = "100%";
+
       const btnAllPm = document.createElement("button");
       btnAllPm.type = "button";
-      btnAllPm.className = "nsc-mini-btn";
-      btnAllPm.textContent = "全部标为已读";
+      btnAllPm.style.flex = "1";
+      btnAllPm.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
       btnAllPm.addEventListener("click", () => markAllPmRead());
 
-      const rightWrap = document.createElement("div");
-      rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
       const btnRef = document.createElement("button");
       btnRef.type = "button";
-      btnRef.className = "nsc-icon-refresh-btn" + (state.pmList.loading ? " is-spinning" : "");
+      btnRef.className = state.pmList.loading ? "is-spinning" : "";
       btnRef.title = "刷新会话";
       btnRef.setAttribute("aria-label", "刷新会话");
       btnRef.innerHTML = ICONS.refresh;
@@ -1724,18 +1748,17 @@
         fetchPmList();
         fetchUnreadCounts();
       });
+
       const linkOrig = document.createElement("a");
-      linkOrig.className = "nsc-mini-btn";
-      linkOrig.style.textDecoration = "none";
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
-      linkOrig.style.display = "inline-flex";
-      linkOrig.style.alignItems = "center";
-      linkOrig.innerHTML = `原版私信<span class="nsc-ext-ico">${ICONS.external}</span>`;
-      rightWrap.appendChild(btnRef);
-      rightWrap.appendChild(linkOrig);
-      bar.appendChild(btnAllPm);
-      bar.appendChild(rightWrap);
+      linkOrig.rel = "noopener noreferrer";
+      linkOrig.innerHTML = `<span class="nsc-mac-cmd">⌘</span><span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+
+      grp.appendChild(btnAllPm);
+      grp.appendChild(btnRef);
+      grp.appendChild(linkOrig);
+      bar.appendChild(grp);
       return;
     }
 
@@ -2092,6 +2115,71 @@
 
   const _autoClearedOlderNotifTs = {};
 
+  function buildTopicRulesPanel() {
+    if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
+    const rules = Array.isArray(state.rulePosts) ? state.rulePosts : [];
+    const panel = document.createElement("div");
+    panel.id = "nsc-topic-rules-panel";
+    panel.className = "nsc-topic-rules-panel";
+    panel.innerHTML = `
+      <div class="nsc-topic-rules-head">
+        <span style="display:inline-flex;align-items:center;gap:5px;">
+          <span style="display:inline-flex;width:13px;height:13px;color:var(--nsc-accent);">${ICONS.ruling}</span>
+          <span>精选版规 (${rules.length})</span>
+        </span>
+        <div class="nsc-mac-toolbar-group">
+          <button type="button" id="nsc-tr-scan" title="扫描管理层重要帖" style="padding:2px 7px;min-height:21px;font-size:10.5px;">扫描</button>
+          <button type="button" id="nsc-tr-manage" title="在工作台管理版规列表" style="padding:2px 7px;min-height:21px;font-size:10.5px;">管理</button>
+          <button type="button" id="nsc-tr-hide" title="收起版规列表" style="padding:2px 7px;min-height:21px;font-size:10.5px;">隐藏</button>
+        </div>
+      </div>
+      <div class="nsc-topic-rules-list" id="nsc-tr-list"></div>
+    `;
+    const listEl = panel.querySelector("#nsc-tr-list");
+    if (rules.length === 0) {
+      listEl.innerHTML = `<div style="font-size:11px;color:var(--nsc-muted);padding:6px 4px;">暂未收纳版规帖，点击上方「扫描」或「管理」添加。</div>`;
+    } else {
+      rules.forEach((item) => {
+        const pid = String((item && item.postId) || "").trim();
+        const title = String((item && item.title) || `版规帖 #${pid}`).trim();
+        const tag = String((item && item.tag) || "版规").trim();
+        const meta = [item.author, item.category].filter(Boolean).join(" · ") || `#${pid}`;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "nsc-topic-rule-row";
+        row.title = title;
+        row.innerHTML = `
+          <span class="nsc-topic-rule-tag">${escHtml(tag)}</span>
+          <span class="nsc-topic-rule-title">${escHtml(title)}</span>
+          <span class="nsc-topic-rule-meta">${escHtml(meta)}</span>
+        `;
+        row.addEventListener("click", () => {
+          if (typeof openPostInChat === "function") openPostInChat(item);
+        });
+        listEl.appendChild(row);
+      });
+    }
+    const scanBtn = panel.querySelector("#nsc-tr-scan");
+    if (scanBtn) {
+      scanBtn.addEventListener("click", async () => {
+        if (typeof scanSmartRulePosts !== "function") return;
+        scanBtn.disabled = true;
+        scanBtn.textContent = "扫描中";
+        try { await scanSmartRulePosts({ fetchRemote: true }); } catch (_) {}
+        renderTopicList();
+      });
+    }
+    panel.querySelector("#nsc-tr-manage")?.addEventListener("click", () => {
+      if (typeof openWorkbenchBase === "function") openWorkbenchBase("rules");
+    });
+    panel.querySelector("#nsc-tr-hide")?.addEventListener("click", () => {
+      state.ruleBannerOpen = false;
+      if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
+      renderTopicList();
+    });
+    return panel;
+  }
+
   function renderTopicList() {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
@@ -2101,6 +2189,17 @@
     const restoreScroll = () => {
       if (prevScrollTop > 0) scrollEl.scrollTop = prevScrollTop;
     };
+
+    renderTopicListInner(scrollEl, subEl, restoreScroll);
+
+    if (state.ruleBannerOpen) {
+      const panel = buildTopicRulesPanel();
+      if (panel) scrollEl.insertBefore(panel, scrollEl.firstChild);
+    }
+    if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
+  }
+
+  function renderTopicListInner(scrollEl, subEl, restoreScroll) {
     const kw = state.searchKeyword;
 
     if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
@@ -2153,7 +2252,7 @@
             </div>
             <div class="nsc-topic-meta">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
-              <span>#${escHtml(String(it.floorId || 0))}楼${it.timeText ? " · " + escHtml(it.timeText) : ""}</span>
+              <span>#${escHtml(String(it.floorId || 0))}${it.timeText ? " · " + escHtml(it.timeText) : ""}</span>
             </div>
           </div>
         `;

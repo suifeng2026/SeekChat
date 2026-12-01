@@ -469,6 +469,10 @@
 
   function syncThemeButtons() {
     const cur = getEffectiveThemeMode();
+    if (document.body && (!state.uiPresets || !state.uiPresets.customTheme || !state.uiPresets.customTheme.enabled)) {
+      document.body.dataset.nscTheme = cur;
+      document.body.classList.toggle("nsc-theme-dusk", cur === "dusk");
+    }
     document.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
       b.classList.toggle("is-active", b.dataset.theme === cur);
     });
@@ -485,11 +489,11 @@
     const customTheme = state.uiPresets && state.uiPresets.customTheme;
     const customActive = Boolean(customTheme && customTheme.enabled);
     const effId = customActive
-      ? (customTheme.baseScheme === "dark" ? "dark" : "light")
+      ? (customTheme.baseScheme === "dark" ? "dark" : customTheme.baseScheme === "dusk" ? "dusk" : "light")
       : (targetMode === "auto" ? (isDark ? "dark" : "light") : targetMode);
 
     document.body.dataset.nscTheme = effId;
-    document.body.classList.toggle("nsc-theme-dusk", !customActive && effId === "dusk");
+    document.body.classList.toggle("nsc-theme-dusk", effId === "dusk");
 
     const wantDark = customActive
       ? customTheme.baseScheme === "dark"
@@ -593,7 +597,7 @@
             <span id="nsc-channel-title">首页</span>
             <div style="display:inline-flex;align-items:center;gap:6px;">
               <span id="nsc-channel-sub" style="font-size:11px;color:var(--nsc-muted);font-weight:500;"></span>
-              <button type="button" class="nsc-newpost-btn" id="nsc-newpost-open-btn" title="发布新主题帖">+ 发帖</button>
+              <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="点击在帖子区上方展开精选版规">${ICONS.ruling}<span>版规</span></button>
             </div>
           </div>
           <div class="nsc-search-wrap">
@@ -617,8 +621,11 @@
             <div class="nsc-chat-actions" id="nsc-chat-actions"></div>
           </div>
         </div>
-        <div class="nsc-chat-messages" id="nsc-chat-messages">
-          <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
+        <div class="nsc-chat-stage" id="nsc-chat-stage">
+          <div class="nsc-chat-messages" id="nsc-chat-messages">
+            <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
+          </div>
+          <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
         <div class="nsc-composer-dock" id="nsc-composer-dock">
           <div id="nsc-composer-body"></div>
@@ -664,17 +671,17 @@
       const rightBtn = shell.querySelector("#nsc-pane-toggle-right");
       if (navBtn) {
         navBtn.classList.toggle("is-collapsed", navCol);
-        navBtn.textContent = navCol ? "›" : "‹";
+        navBtn.innerHTML = `${ICONS.sidebarNav}<span class="nsc-pane-toggle-arrow">${navCol ? "›" : "‹"}</span>`;
         navBtn.title = navCol ? "展开左侧导航" : "收缩左侧导航";
       }
       if (listBtn) {
         listBtn.classList.toggle("is-collapsed", listCol);
-        listBtn.textContent = listCol ? "›" : "‹";
+        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCol ? "›" : "‹"}</span>`;
         listBtn.title = listCol ? "展开帖子列表" : "收缩帖子列表";
       }
       if (rightBtn) {
         rightBtn.classList.toggle("is-collapsed", rightCol);
-        rightBtn.textContent = rightCol ? "‹" : "›";
+        rightBtn.innerHTML = `${ICONS.sidebarRight}<span class="nsc-pane-toggle-arrow">${rightCol ? "‹" : "›"}</span>`;
         rightBtn.title = rightCol ? "展开右侧信息区" : "收缩右侧信息区";
       }
       syncHeaderNativePostBtn();
@@ -979,7 +986,26 @@
         if (hubBd) hubBd.classList.remove("is-open");
         const baseBd = document.getElementById("nsc-base-backdrop");
         if (baseBd) baseBd.classList.remove("is-open");
-        document.querySelectorAll(".nsc-composer-box.is-fullscreen").forEach((el) => el.classList.remove("is-fullscreen"));
+        document.querySelectorAll(".nsc-composer-box.is-fullscreen, .nsc-composer-box[data-nsc-screen]").forEach((el) => {
+          el.classList.remove("is-fullscreen", "is-wide");
+          delete el.dataset.nscScreen;
+          const fsBtn = el.querySelector('[data-role="toggle-fs"]');
+          if (fsBtn) {
+            delete fsBtn.dataset.nscScreen;
+            fsBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+            fsBtn.innerHTML = ICONS.fullscreen;
+          }
+        });
+        document.querySelectorAll(".nsc-composer-dock .md-editor").forEach((ed) => {
+          ed.classList.remove("fullscreen", "is-wide");
+          delete ed.dataset.nscScreen;
+          const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
+          if (btn) {
+            delete btn.dataset.nscScreen;
+            btn.title = "屏幕尺寸：默认（点击切换中屏）";
+            btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+          }
+        });
         const spaceBd = document.getElementById("nsc-space-backdrop");
         if (spaceBd) spaceBd.classList.remove("is-open");
         const jumpBd = document.getElementById("nsc-jump-backdrop");
@@ -1139,7 +1165,7 @@
         <div class="nsc-newpost-foot">
           <span id="nsc-np-status" style="font-size:11.5px;color:var(--nsc-muted);">无刷新直发社区，支持完整 Markdown / 表情 / 图床</span>
           <div style="display:flex;gap:8px;">
-            <button type="button" class="nsc-pill-btn" id="nsc-np-cancel">取消</button>
+            <button type="button" class="nsc-mac-btn" id="nsc-np-cancel">取消</button>
             <button type="button" class="nsc-send-btn" id="nsc-np-submit">发布帖子</button>
           </div>
         </div>
@@ -1206,6 +1232,9 @@
         if (!npHost.contains(nat)) {
           const curCtx = getActiveComposerContextKey();
           if (curCtx) _composerDrafts.set(curCtx, getNativeEditorValue(nat));
+          _activeComposerCtxKey = "newpost";
+          nat.classList.remove("fullscreen", "is-wide");
+          delete nat.dataset.nscScreen;
           npHost.appendChild(nat);
           enhanceNativeEditor(nat);
         }
@@ -1237,8 +1266,18 @@
     };
     const closeNp = () => {
       if (!npBackdrop.classList.contains("is-open")) return;
+      const modal = npBackdrop.querySelector(".nsc-newpost-modal");
+      if (modal) delete modal.dataset.nscScreen;
       const nat = npHost.querySelector(".md-editor:not(.nsc-unified-editor)");
       if (nat) {
+        nat.classList.remove("fullscreen", "is-wide");
+        delete nat.dataset.nscScreen;
+        const sBtn = nat.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
+        if (sBtn) {
+          delete sBtn.dataset.nscScreen;
+          sBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+          sBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+        }
         _composerDrafts.set("newpost", getNativeEditorValue(nat));
         const composerBody = document.getElementById("nsc-composer-body");
         if (composerBody) composerBody.appendChild(nat);
@@ -1247,6 +1286,17 @@
           : (state.currentPostId || isPostPath(location.pathname)) ? "post" : "none";
         syncComposerMode(dockMode);
       } else {
+        const uBox = npHost.querySelector(".nsc-composer-box");
+        if (uBox) {
+          uBox.classList.remove("is-fullscreen", "is-wide");
+          delete uBox.dataset.nscScreen;
+          const fsBtn = uBox.querySelector('[data-role="toggle-fs"]');
+          if (fsBtn) {
+            delete fsBtn.dataset.nscScreen;
+            fsBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+            fsBtn.innerHTML = ICONS.fullscreen;
+          }
+        }
         const uTa = npHost.querySelector("#nsc-np-unified-ta");
         if (uTa) _composerDrafts.set("newpost", uTa.value);
       }
@@ -1344,20 +1394,42 @@
 
     npSubmit.addEventListener("click", submitNewPost);
 
-    shell.querySelector("#nsc-newpost-open-btn").addEventListener("click", () => {
+    const openNewPostModal = () => {
       const defCat = postableChannels.some((c) => c.id === state.activeChannel) ? state.activeChannel : "daily";
       npCat.value = defCat;
       syncNpRankOptions(0);
       npNativeLink.href = `/new-discussion?category=${encodeURIComponent(defCat)}`;
       npStatus.textContent = "无刷新直发社区，支持完整 Markdown / 表情 / 图床";
+      const modal = npBackdrop.querySelector(".nsc-newpost-modal");
+      if (modal) delete modal.dataset.nscScreen;
       npBackdrop.classList.add("is-open");
       mountNpEditor();
       setTimeout(() => npTitle.focus(), 40);
-    });
+    };
 
-    shell.querySelector("#nsc-qb-post").addEventListener("click", () => {
-      shell.querySelector("#nsc-newpost-open-btn").click();
-    });
+    const syncRulesToggleBtn = () => {
+      const rBtn = shell.querySelector("#nsc-rules-toggle-btn");
+      if (!rBtn) return;
+      const open = Boolean(state.ruleBannerOpen);
+      rBtn.classList.toggle("is-active", open);
+      rBtn.innerHTML = `${ICONS.ruling}<span>${open ? "隐藏" : "版规"}</span>`;
+      rBtn.title = open ? "点击隐藏版规列表" : "点击在帖子区上方展示精选版规";
+    };
+    state._syncRulesToggleBtn = syncRulesToggleBtn;
+    const rulesToggleBtn = shell.querySelector("#nsc-rules-toggle-btn");
+    if (rulesToggleBtn) {
+      rulesToggleBtn.addEventListener("click", () => {
+        state.ruleBannerOpen = !state.ruleBannerOpen;
+        if (state.ruleBannerOpen && typeof ensurePresetRulePostsInit === "function") {
+          ensurePresetRulePostsInit();
+        }
+        syncRulesToggleBtn();
+        if (typeof renderTopicList === "function") renderTopicList();
+      });
+      syncRulesToggleBtn();
+    }
+
+    shell.querySelector("#nsc-qb-post").addEventListener("click", openNewPostModal);
     const qbAgent = shell.querySelector("#nsc-qb-agent");
     if (qbAgent) {
       qbAgent.addEventListener("click", () => {
@@ -1482,6 +1554,7 @@
       chatScrollRaf = requestAnimationFrame(() => {
         chatScrollRaf = 0;
         if (state.activePmPeer || !state.currentRoom) return;
+        if (typeof syncActivePageFromScroll === "function") syncActivePageFromScroll();
         if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
         if (msgsEl.scrollTop < 120) {
           tryAutoLoadPrevPage();
@@ -1687,8 +1760,12 @@
       }
       dock.querySelectorAll(".nsc-cpin-btn").forEach((b) => {
         b.classList.toggle("is-pinned", pinned);
-        b.innerHTML = pinned ? ICONS.pinSolid : ICONS.pin;
-        b.title = pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）";
+        const nextPinState = String(pinned);
+        if (b.dataset.nscPinState !== nextPinState) {
+          b.dataset.nscPinState = nextPinState;
+          b.innerHTML = pinned ? ICONS.pinSolid : ICONS.pin;
+          b.title = pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）";
+        }
       });
       const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
       const cm = nat ? getNativeCodeMirror(nat) : null;
@@ -1705,7 +1782,7 @@
     wrap.innerHTML = `
       <button type="button" class="nsc-ch-btn nsc-ch-dec" title="减小高度">${ICONS.minus}</button>
       <button type="button" class="nsc-ch-btn nsc-ch-inc" title="增大高度">${ICONS.plus}</button>
-      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" title="${pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
+      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" data-nsc-pin-state="${pinned ? "true" : "false"}" title="${pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
     `;
     wrap.addEventListener("mousedown", (e) => e.preventDefault());
     const stepSize = (delta) => {
@@ -2016,7 +2093,7 @@
         </div>
         <div class="nsc-u-top-acts">
           <button type="button" class="nsc-mde-btn" data-role="toggle-tb" title="显示/隐藏工具栏">${ICONS.tools}</button>
-          <button type="button" class="nsc-mde-btn" data-role="toggle-fs" title="全屏编辑">${ICONS.fullscreen}</button>
+          <button type="button" class="nsc-mde-btn" data-role="toggle-fs" title="屏幕尺寸：默认（点击切换中屏）">${ICONS.fullscreen}</button>
         </div>
       </div>
       <div class="nsc-mde-toolbar">
@@ -2177,8 +2254,39 @@
         nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
       }
     });
-    box.querySelector('[data-role="toggle-fs"]').addEventListener("click", () => {
-      box.classList.toggle("is-fullscreen");
+    const fsBtn = box.querySelector('[data-role="toggle-fs"]');
+    const applyUnifiedScreenMode = (nextMode) => {
+      const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
+      const npModal = box.closest(".nsc-newpost-modal");
+      if (npModal) {
+        if (mode === "default") delete npModal.dataset.nscScreen;
+        else npModal.dataset.nscScreen = mode;
+        box.classList.remove("is-fullscreen", "is-wide");
+      } else {
+        box.classList.toggle("is-fullscreen", mode !== "default");
+        box.classList.toggle("is-wide", mode === "wide");
+      }
+      if (mode === "default") delete box.dataset.nscScreen;
+      else box.dataset.nscScreen = mode;
+      if (fsBtn) {
+        if (mode === "default") delete fsBtn.dataset.nscScreen;
+        else fsBtn.dataset.nscScreen = mode;
+        fsBtn.title = mode === "wide"
+          ? "屏幕尺寸：宽屏（点击恢复默认）"
+          : mode === "medium"
+            ? "屏幕尺寸：中屏（点击切换宽屏）"
+            : "屏幕尺寸：默认（点击切换中屏）";
+        fsBtn.innerHTML = mode === "wide"
+          ? `${ICONS.screenWide}<span class="nsc-screen-badge">宽</span>`
+          : mode === "medium"
+            ? `${ICONS.screenMedium}<span class="nsc-screen-badge">中</span>`
+            : ICONS.fullscreen;
+      }
+    };
+    fsBtn.addEventListener("click", () => {
+      const cur = box.dataset.nscScreen || (box.classList.contains("is-fullscreen") ? "medium" : "default");
+      const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
+      applyUnifiedScreenMode(next);
       ta.focus({ preventScroll: true });
     });
 
@@ -2326,7 +2434,7 @@
         return;
       }
       if (sendBtn.disabled) return;
-      box.classList.remove("is-fullscreen");
+      applyUnifiedScreenMode("default");
       setMode("write");
       submitUnifiedComposerContent(ta.value, {
         clearFn: () => {
@@ -2380,6 +2488,17 @@
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
     if (modeOrNative === "none") {
+      if (_activeComposerCtxKey && _activeComposerCtxKey !== "newpost") {
+        const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
+        const curUni = document.getElementById("nsc-unified-composer");
+        if (curNat && curNat.style.display !== "none") {
+          _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(curNat));
+        } else if (curUni && curUni.style.display !== "none") {
+          const uTa = curUni.querySelector("#nsc-unified-ta");
+          if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+        }
+      }
+      _activeComposerCtxKey = "";
       if (dock) dock.style.display = "none";
       return;
     }
@@ -2409,10 +2528,8 @@
       nativeEditor.style.display = "block";
       if (unified) unified.style.display = "none";
       syncNativeEditorContextUi(nativeEditor);
-      if (ctxChanged && nextCtxKey && _composerDrafts.has(nextCtxKey)) {
-        setNativeEditorValue(nativeEditor, _composerDrafts.get(nextCtxKey) || "");
-      } else if (ctxChanged && state.activePmPeer) {
-        setNativeEditorValue(nativeEditor, "");
+      if (ctxChanged) {
+        setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "");
       }
       requestAnimationFrame(() => {
         const cm = getNativeCodeMirror(nativeEditor);
@@ -2510,7 +2627,7 @@
   }
 
   function ensureNativeToolbarEnhanced(editor) {
-    if (!editor) return;
+    if (!editor || !document.body.classList.contains("nsc-app-active")) return;
     const header = editor.querySelector(".tab-select.window_header");
     const expr = editor.querySelector("#editor-body > .expression, .expression");
     if (header && expr && !header.contains(expr)) {
@@ -2529,8 +2646,62 @@
       }
       applyComposerPrefsToDom();
     }
+    if (header) {
+      const fsTopBtn = Array.from(header.querySelectorAll(".editor-top-button")).find((btn) =>
+        btn.dataset.nscScreenBound === "1" || /全屏|屏幕尺寸/.test(btn.getAttribute("title") || "") || btn.querySelector(".i-icon-full-screen-one, .i-icon-off-screen-one")
+      );
+      if (fsTopBtn && fsTopBtn.dataset.nscScreenBound !== "1") {
+        fsTopBtn.dataset.nscScreenBound = "1";
+        fsTopBtn.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:24px;height:22px;";
+        const renderScreenBtnUi = (mode) => {
+          if (mode === "default") delete fsTopBtn.dataset.nscScreen;
+          else fsTopBtn.dataset.nscScreen = mode;
+          fsTopBtn.title = mode === "wide"
+            ? "屏幕尺寸：宽屏（适合对照，点击恢复默认）"
+            : mode === "medium"
+              ? "屏幕尺寸：中屏（点击切换宽屏）"
+              : "屏幕尺寸：默认（点击切换中屏）";
+          fsTopBtn.innerHTML = mode === "wide"
+            ? `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.screenWide}<span class="nsc-screen-badge">宽</span></span>`
+            : mode === "medium"
+              ? `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.screenMedium}<span class="nsc-screen-badge">中</span></span>`
+              : `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.fullscreen}</span>`;
+        };
+        const initMode = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
+        renderScreenBtnUi(initMode);
+        fsTopBtn.addEventListener("click", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          const cur = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
+          const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
+          const npModal = editor.closest(".nsc-newpost-modal");
+          if (npModal) {
+            if (next === "default") delete npModal.dataset.nscScreen;
+            else npModal.dataset.nscScreen = next;
+            editor.classList.remove("fullscreen", "is-wide");
+          } else {
+            editor.classList.toggle("fullscreen", next !== "default");
+            editor.classList.toggle("is-wide", next === "wide");
+          }
+          if (next === "default") delete editor.dataset.nscScreen;
+          else editor.dataset.nscScreen = next;
+          renderScreenBtnUi(next);
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          requestAnimationFrame(() => {
+            const cm = getNativeCodeMirror(editor);
+            if (cm && typeof cm.refresh === "function") cm.refresh();
+          });
+        }, true);
+      }
+    }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
     if (mdeToolbar) {
+      mdeToolbar.classList.toggle("has-ext-ni", Boolean(mdeToolbar.querySelector("#nodeimage-toolbar-container, .nodeimage-toolbar-container")));
       if (!mdeToolbar.dataset.nscNoBlur) {
         mdeToolbar.dataset.nscNoBlur = "1";
         mdeToolbar.addEventListener("mousedown", (e) => {
@@ -2544,7 +2715,7 @@
 
       const isCodeToolbarBtn = (el) => {
         if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
-        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn") || el.classList.contains("callout-inserter-wrapper") || el.closest("#nodeimage-toolbar-container, .nodeimage-toolbar-container")) return false;
         const title = el.getAttribute("title") || "";
         if (/代码|code/i.test(title)) return true;
         const useEl = el.querySelector("svg use");
@@ -2562,8 +2733,12 @@
       mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
         if (item.dataset.nscCodeBound === "1" || !isCodeToolbarBtn(item)) return;
         item.dataset.nscCodeBound = "1";
-        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("mousedown", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+        }, true);
         item.addEventListener("click", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeEditorWriteTab(editor);
           const cm = getNativeCodeMirror(editor);
           if (!cm) return;
@@ -2589,7 +2764,7 @@
 
       const isTableToolbarBtn = (el) => {
         if (!el || !el.classList || !el.classList.contains("toolbar-item")) return false;
-        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn")) return false;
+        if (el.classList.contains("nsc-mde-extra-btn") || el.classList.contains("nsc-mde-ni-btn") || el.classList.contains("callout-inserter-wrapper") || el.closest("#nodeimage-toolbar-container, .nodeimage-toolbar-container")) return false;
         const title = el.getAttribute("title") || "";
         if (/表格|table/i.test(title)) return true;
         const useEl = el.querySelector("svg use");
@@ -2602,8 +2777,12 @@
       mdeToolbar.querySelectorAll(".toolbar-item").forEach((item) => {
         if (item.dataset.nscTableBound === "1" || !isTableToolbarBtn(item)) return;
         item.dataset.nscTableBound = "1";
-        item.addEventListener("mousedown", (e) => e.preventDefault(), true);
+        item.addEventListener("mousedown", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+        }, true);
         item.addEventListener("click", (e) => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeEditorWriteTab(editor);
           const cm = getNativeCodeMirror(editor);
           if (!cm) return;
@@ -2758,18 +2937,28 @@
         });
       });
       tbObs.observe(editor, { childList: true, subtree: true });
+      editor._nscTbObs = tbObs;
     }
 
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer) {
+      if (editor._nscAppObs && typeof editor._nscAppObs.disconnect === "function") {
+        try { editor._nscAppObs.disconnect(); } catch (_) {}
+      }
       const appObs = new MutationObserver(() => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
         if (expContainer.classList.contains("cur-sticker-group-app")) {
           positionAppPopover(editor);
         }
       });
       appObs.observe(expContainer, { attributes: true, attributeFilter: ["class"] });
+      editor._nscAppObs = appObs;
 
-      document.addEventListener("pointerdown", (e) => {
+      if (editor._nscDocPointerDown) {
+        document.removeEventListener("pointerdown", editor._nscDocPointerDown, true);
+      }
+      const onDocPointerDown = (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
         if (!editor.isConnected || editor.style.display === "none") return;
         const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
         const grp = m ? m[1] : "";
@@ -2786,7 +2975,9 @@
           editor.querySelector(`.expression .exp-item.sticker-group-${grp}`) ||
           editor.querySelector(".expression .exp-item.active");
         if (activeTab) activeTab.click();
-      }, true);
+      };
+      editor._nscDocPointerDown = onDocPointerDown;
+      document.addEventListener("pointerdown", onDocPointerDown, true);
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {

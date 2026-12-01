@@ -798,7 +798,7 @@
           <div class="nsc-hub-row-main">
             <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
             <div class="nsc-hub-row-sub">
-              <span>#${floor}楼</span>
+              <span>#${floor}</span>
               ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
@@ -1388,9 +1388,15 @@
           });
         });
       });
-      strip.addEventListener("mouseleave", () => {
-        if (!rulingState.pinned) closePopover();
-      });
+      if (strip.dataset.nscLeaveBound !== "1") {
+        strip.dataset.nscLeaveBound = "1";
+        strip.addEventListener("mouseleave", () => {
+          if (rulingState.pinned) return;
+          const curTip = strip.querySelector("#nsc-ruling-hover-tip");
+          if (curTip) curTip.classList.remove("is-open", "is-pinned");
+          strip.querySelectorAll(".nsc-ruling-tag").forEach((tBtn) => tBtn.classList.remove("is-active"));
+        });
+      }
 
       strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1914,8 +1920,10 @@
     if (containerEl.querySelector(".nsc-guest-card")) return;
     const signInSrc = document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]');
     const regSrc = document.querySelector('#nsk-right-panel-container a[href*="register"], header a[href*="register"]');
-    const signInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
-    const regHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+    const rawSignInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
+    const rawRegHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+    const signInHref = (typeof safeUrl === "function" ? safeUrl(rawSignInHref, true) : rawSignInHref) || "/signIn.html";
+    const regHref = (typeof safeUrl === "function" ? safeUrl(rawRegHref, true) : rawRegHref) || "/register.html";
     containerEl.innerHTML = `
       <div class="nsc-guest-card">
         <div class="nsc-guest-head">
@@ -3352,7 +3360,7 @@
           <div class="nsc-hub-row-main">
             <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
             <div class="nsc-hub-row-sub">
-              <span>#${floor}楼</span>
+              <span>#${floor}</span>
               ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
@@ -3466,9 +3474,9 @@
               <div id="nsc-hub-usub" style="font-size:11px;color:var(--nsc-muted);"></div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <a class="nsc-mini-btn" id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">原版页面<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-hub-close" style="padding:3px 9px;">✕</button>
+          <div class="nsc-mac-toolbar-group">
+            <a id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer"><span class="nsc-mac-cmd">⌘</span><span>原版页面</span><span class="nsc-ext-ico">${ICONS.external}</span></a>
+            <button type="button" id="nsc-hub-close" title="关闭 (Esc)" style="padding:4px 10px;">✕</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-hub-tabs"></div>
@@ -3548,7 +3556,7 @@
       }
     }
     const uSubEl = modal.querySelector("#nsc-hub-usub");
-    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · macOS 工作台个人空间`;
+    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · ⌘ SeekChat 空间`;
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
     if (nativeLnk) nativeLnk.href = (customHubTab && customHubTab.nativeHref) || nativeHrefMap[state.hubTab] || "/notification";
@@ -3657,30 +3665,51 @@
         });
         ops.appendChild(filterSeg);
 
+        const actGrp = document.createElement("div");
+        actGrp.className = "nsc-mac-toolbar-group";
         const readAllBtn = document.createElement("button");
         readAllBtn.type = "button";
-        readAllBtn.className = "nsc-mini-btn";
-        readAllBtn.textContent = "全部标为已读";
+        readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
         readAllBtn.addEventListener("click", () => {
           const ids = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
           markSysNoticesRead(ids);
         });
-        ops.appendChild(readAllBtn);
+        const sysRefBtn = document.createElement("button");
+        sysRefBtn.type = "button";
+        sysRefBtn.className = state.sysNoticeList.loading ? "is-spinning" : "";
+        sysRefBtn.disabled = Boolean(state.sysNoticeList.loading);
+        sysRefBtn.title = "刷新系统通知";
+        sysRefBtn.setAttribute("aria-label", "刷新");
+        sysRefBtn.innerHTML = ICONS.refresh;
+        sysRefBtn.addEventListener("click", () => {
+          fetchUnreadCounts();
+          fetchSysNotices(false);
+        });
+        actGrp.appendChild(readAllBtn);
+        actGrp.appendChild(sysRefBtn);
+        ops.appendChild(actGrp);
       } else {
-        if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-          const readAllBtn = document.createElement("button");
-          readAllBtn.type = "button";
-          readAllBtn.className = "nsc-mini-btn";
-          readAllBtn.textContent = "全部标为已读";
-          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
-          ops.appendChild(readAllBtn);
-        }
         const isNotifLoading = state.hubNotifSub === "pm"
           ? Boolean(state.pmList.loading)
           : Boolean(state.notifData[state.hubNotifSub] && state.notifData[state.hubNotifSub].loading);
+        const actGrp = document.createElement("div");
+        actGrp.className = "nsc-mac-toolbar-group";
+        if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
+          const readAllBtn = document.createElement("button");
+          readAllBtn.type = "button";
+          readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
+          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
+          actGrp.appendChild(readAllBtn);
+        } else if (state.hubNotifSub === "pm") {
+          const readAllPmBtn = document.createElement("button");
+          readAllPmBtn.type = "button";
+          readAllPmBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
+          readAllPmBtn.addEventListener("click", () => markAllPmRead());
+          actGrp.appendChild(readAllPmBtn);
+        }
         const refBtn = document.createElement("button");
         refBtn.type = "button";
-        refBtn.className = "nsc-icon-refresh-btn" + (isNotifLoading ? " is-spinning" : "");
+        refBtn.className = isNotifLoading ? "is-spinning" : "";
         refBtn.disabled = isNotifLoading;
         refBtn.title = "刷新";
         refBtn.setAttribute("aria-label", "刷新");
@@ -3690,7 +3719,8 @@
           if (state.hubNotifSub === "pm") fetchPmList();
           else fetchNotifications(state.hubNotifSub);
         });
-        ops.appendChild(refBtn);
+        actGrp.appendChild(refBtn);
+        ops.appendChild(actGrp);
       }
       subbar.appendChild(seg);
       subbar.appendChild(ops);
@@ -3726,7 +3756,7 @@
               <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
               <div class="nsc-hub-row-sub">
                 <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
-                <span>#${escHtml(String(it.floorId || 0))}楼</span>
+                <span>#${escHtml(String(it.floorId || 0))}</span>
                 ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
               </div>
             </div>
@@ -3807,8 +3837,11 @@
           const actorHtml = it.actorUid
             ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
             : `<span class="nsc-sn-user" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
+          const safeFirstUrl = it.firstPost
+            ? ((typeof safeUrl === "function" ? safeUrl(it.firstPost.url, true) : it.firstPost.url) || "/")
+            : "/";
           const bottomHtml = it.firstPost
-            ? `<a class="nsc-sn-post" href="${escHtml(it.firstPost.url)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
+            ? `<a class="nsc-sn-post" href="${escHtml(safeFirstUrl)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
             : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
 
           const card = document.createElement("div");
@@ -3998,12 +4031,15 @@
     }
 
     if (state.hubTab === "credit") {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       const st = state.hubData.credit;
       const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
       const creditSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.credit) : null;
       const isAnalytics = Boolean(creditSubView && state.hubCreditView === "analytics");
       if (!analyticsEnabled && state.hubCreditView === "analytics") state.hubCreditView = "list";
 
+      const leftGroup = document.createElement("div");
+      leftGroup.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
       if (creditSubView) {
         const seg = document.createElement("div");
         seg.className = "nsc-ns-switch";
@@ -4021,8 +4057,15 @@
           });
           seg.appendChild(b);
         });
-        subbar.appendChild(seg);
+        leftGroup.appendChild(seg);
       }
+      if (!isAnalytics) {
+        const infoSpan = document.createElement("span");
+        infoSpan.style.cssText = "font-size:11.5px;color:var(--nsc-muted);";
+        infoSpan.textContent = `已加载 ${st.items.length} 条（第 ${st.page || 1} 页）`;
+        leftGroup.appendChild(infoSpan);
+      }
+      subbar.appendChild(leftGroup);
 
       if (isAnalytics) {
         try {
@@ -4033,11 +4076,56 @@
         return;
       }
 
-      const infoSpan = document.createElement("span");
-      infoSpan.style.cssText = "font-size:12px;color:var(--nsc-muted);";
-      infoSpan.textContent = `已加载 ${st.items.length} 条鸡腿明细（第 ${st.page || 1} 页）`;
-      subbar.appendChild(infoSpan);
+      const curCreditStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const curCreditLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
+        ? state.uiPresets.boardLayout
+        : "center";
+      const styleOpts = [
+        { id: "card", label: "卡片" },
+        { id: "minimal", label: "极简" },
+        { id: "glass", label: "玻璃" },
+        { id: "neon", label: "霓虹" },
+      ];
+      const layoutOpts = [
+        { id: "center", label: "居中" },
+        { id: "compact", label: "紧凑" },
+        { id: "grid", label: "双栏" },
+      ];
 
+      const rightOps = document.createElement("div");
+      rightOps.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      const styleSeg = document.createElement("div");
+      styleSeg.className = "nsc-ns-switch";
+      styleOpts.forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curCreditStyle === p.id ? " is-active" : "");
+        b.textContent = p.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.levelStyle = p.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        styleSeg.appendChild(b);
+      });
+      const layoutSeg = document.createElement("div");
+      layoutSeg.className = "nsc-ns-switch";
+      layoutOpts.forEach((l) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curCreditLayout === l.id ? " is-active" : "");
+        b.textContent = l.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.boardLayout = l.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        layoutSeg.appendChild(b);
+      });
       const refBtn = document.createElement("button");
       refBtn.type = "button";
       refBtn.className = "nsc-icon-refresh-btn" + (st.loading ? " is-spinning" : "");
@@ -4046,7 +4134,10 @@
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
       refBtn.addEventListener("click", () => loadHubCredit(true));
-      subbar.appendChild(refBtn);
+      rightOps.appendChild(styleSeg);
+      rightOps.appendChild(layoutSeg);
+      rightOps.appendChild(refBtn);
+      subbar.appendChild(rightOps);
 
       if (st.loading && st.items.length === 0) {
         body.innerHTML = `<div class="nsc-empty-state">正在读取鸡腿账簿...</div>`;
@@ -4067,37 +4158,118 @@
         else if (delta < 0) spend += Math.abs(delta);
       });
       const kpi = document.createElement("div");
-      kpi.className = "nsc-hub-kpi-grid";
+      kpi.className = "nsc-hub-kpi-strip";
+      kpi.style.cssText = "grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px;";
       kpi.innerHTML = `
-        <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">当前余额</div><div class="nsc-hub-kpi-val">${escHtml(latestBal)}</div></div>
-        <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">已载收入</div><div class="nsc-hub-kpi-val" style="color:#16a34a;">+${gain}</div></div>
-        <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">已载支出</div><div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${spend}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.leg}<span class="nsc-hub-kpi-chip-lbl">当前余额</span></div><div class="nsc-hub-kpi-chip-val">${escHtml(latestBal)}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.plus}<span class="nsc-hub-kpi-chip-lbl">已载收入</span></div><div class="nsc-hub-kpi-chip-val" style="color:#16a34a;">+${gain}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.minus}<span class="nsc-hub-kpi-chip-lbl">已载支出</span></div><div class="nsc-hub-kpi-chip-val" style="color:#ff3b30;">-${spend}</div></div>
       `;
       body.appendChild(kpi);
+
+      const classifyCreditEntry = (reason, delta) => {
+        const txt = String(reason || "").trim();
+        if (txt.includes("签到")) return { label: "签到收益", toneCls: "is-tone-checkin", tagCls: "is-checkin", peerName: "" };
+        if (txt.includes("回帖")) return { label: "回帖奖励", toneCls: "is-tone-reply", tagCls: "is-reply", peerName: "" };
+        if (txt.includes("发帖")) return { label: "发帖奖励", toneCls: "is-tone-post", tagCls: "is-post", peerName: "" };
+        if (txt.includes("投喂")) {
+          if (delta > 0) {
+            const m = txt.match(/^被(.+?)投喂(?:鸡腿)?$/);
+            return { label: "收到投喂", toneCls: "is-tone-feed-in", tagCls: "is-feed-in", peerName: m ? m[1].trim() : "" };
+          }
+          const m = txt.match(/投喂(?:给)?(.+?)(?:鸡腿)?$/);
+          return { label: "投喂他人", toneCls: "is-tone-feed-out", tagCls: "is-feed-out", peerName: m ? m[1].trim() : "" };
+        }
+        return { label: delta >= 0 ? "收入" : "支出", toneCls: delta >= 0 ? "is-tone-feed-in" : "is-tone-feed-out", tagCls: "is-neutral", peerName: "" };
+      };
+      const lookupCachedUid = (name) => {
+        if (!name || !state.userCache) return "";
+        const clean = String(name).trim();
+        const lower = clean.toLowerCase();
+        if (state.currentUser && String(state.currentUser).trim().toLowerCase() === lower && state.currentUserId) {
+          return String(state.currentUserId);
+        }
+        for (const [k, info] of Object.entries(state.userCache)) {
+          if (info && info.name && String(info.name).trim().toLowerCase() === lower) return String(info.uid || k);
+        }
+        return "";
+      };
+
+      const feedList = document.createElement("div");
+      feedList.className = `nsc-hub-feed-list is-layout-${curCreditLayout}`;
+      const pendingCreditNames = new Set();
 
       st.items.forEach((it) => {
         const delta = Number(Array.isArray(it) ? it[0] : (it.amount ?? it.change ?? it.delta ?? 0));
         const bal = Array.isArray(it) ? it[1] : (it.balance ?? "--");
         const reason = String(Array.isArray(it) ? it[2] : (it.reason ?? it.description ?? "明细")).trim();
         const tm = Array.isArray(it) ? it[3] : (it.created_at || "");
+        const meta = classifyCreditEntry(reason, delta);
+        const peerName = meta.peerName;
+        const resolvedUid = peerName ? lookupCachedUid(peerName) : (uid ? String(uid) : "");
+        const displayUser = peerName || state.currentUser || "Seeker";
+        if (peerName && !resolvedUid) pendingCreditNames.add(peerName);
+
+        const avHtml = resolvedUid
+          ? `<img class="nsc-hub-row-av" src="/avatar/${escHtml(resolvedUid)}.png" loading="lazy" decoding="async" alt="" />`
+          : `<span class="nsc-hub-row-av-fb">${escHtml((displayUser || "S").slice(0, 1).toUpperCase())}</span>`;
+
         const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.style.cursor = "default";
+        row.className = `nsc-hub-row has-tone ${meta.toneCls}`;
+        row.style.marginBottom = "0";
+        row.style.cursor = resolvedUid ? "pointer" : "default";
+        if (peerName) row.dataset.nscCreditPeer = peerName;
         row.innerHTML = `
+          ${avHtml}
           <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${escHtml(reason)}</div>
-            <div class="nsc-hub-row-sub"><span>余额 ${escHtml(String(bal))}</span>${tm ? `<span>${escHtml(formatChineseTime("", tm, ""))}</span>` : ""}</div>
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <span class="nsc-hub-tone-tag ${meta.tagCls}">${escHtml(meta.label)}</span>
+              <span class="nsc-hub-row-title">${escHtml(reason)}</span>
+            </div>
+            <div class="nsc-hub-row-sub">
+              <span>${escHtml(displayUser)}</span>
+              <span>余额 ${escHtml(String(bal))}</span>
+              ${tm ? `<span>${escHtml(formatChineseTime("", tm, ""))}</span>` : ""}
+            </div>
           </div>
           <span class="nsc-hub-delta ${delta >= 0 ? "pos" : "neg"}">${escHtml(delta >= 0 ? `+${delta}` : String(delta))}</span>
         `;
-        body.appendChild(row);
+        if (resolvedUid) {
+          row.addEventListener("click", () => openUserProfileModal({ uid: resolvedUid, name: displayUser }));
+        }
+        feedList.appendChild(row);
       });
+      body.appendChild(feedList);
+
+      if (pendingCreditNames.size > 0 && typeof resolveUidByUsername === "function") {
+        Array.from(pendingCreditNames).slice(0, 12).forEach((pName) => {
+          resolveUidByUsername(pName).then((rUid) => {
+            if (!rUid || !feedList.isConnected) return;
+            feedList.querySelectorAll(`[data-nsc-credit-peer]`).forEach((rowEl) => {
+              if (rowEl.dataset.nscCreditPeer !== pName) return;
+              const fb = rowEl.querySelector(".nsc-hub-row-av-fb");
+              if (fb) {
+                const img = document.createElement("img");
+                img.className = "nsc-hub-row-av";
+                img.src = `/avatar/${encodeURIComponent(rUid)}.png`;
+                img.loading = "lazy";
+                img.decoding = "async";
+                img.alt = pName;
+                fb.replaceWith(img);
+              }
+              rowEl.style.cursor = "pointer";
+              rowEl.onclick = () => openUserProfileModal({ uid: rUid, name: pName });
+            });
+          });
+        });
+      }
       appendWaterfallFooter(st, loadHubCredit, "账簿明细");
       restoreHubScroll();
       return;
     }
 
     if (state.hubTab === "stardust") {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
       const st = state.hubData.stardust;
       const analyticsEnabled = typeof isPluginEnabled !== "function" || isPluginEnabled("plugins/core-hub-analytics.js");
       const stardustSubView = analyticsEnabled ? (state.registry.hubSubViews && state.registry.hubSubViews.stardust) : null;
@@ -4142,6 +4314,53 @@
         return;
       }
 
+      const curSdStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const curSdLayout = ["center", "compact", "grid"].includes(state.uiPresets && state.uiPresets.boardLayout)
+        ? state.uiPresets.boardLayout
+        : "center";
+      const sdRightOps = document.createElement("div");
+      sdRightOps.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      const sdStyleSeg = document.createElement("div");
+      sdStyleSeg.className = "nsc-ns-switch";
+      [
+        { id: "card", label: "卡片" },
+        { id: "minimal", label: "极简" },
+        { id: "glass", label: "玻璃" },
+        { id: "neon", label: "霓虹" },
+      ].forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curSdStyle === p.id ? " is-active" : "");
+        b.textContent = p.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.levelStyle = p.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        sdStyleSeg.appendChild(b);
+      });
+      const sdLayoutSeg = document.createElement("div");
+      sdLayoutSeg.className = "nsc-ns-switch";
+      [
+        { id: "center", label: "居中" },
+        { id: "compact", label: "紧凑" },
+        { id: "grid", label: "双栏" },
+      ].forEach((l) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + (curSdLayout === l.id ? " is-active" : "");
+        b.textContent = l.label;
+        b.addEventListener("click", () => {
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          state.uiPresets.boardLayout = l.id;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          renderUserHub();
+        });
+        sdLayoutSeg.appendChild(b);
+      });
       const refBtn = document.createElement("button");
       refBtn.type = "button";
       refBtn.className = "nsc-icon-refresh-btn" + (st.loading ? " is-spinning" : "");
@@ -4150,7 +4369,10 @@
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
       refBtn.addEventListener("click", () => loadHubStardust(true));
-      subbar.appendChild(refBtn);
+      sdRightOps.appendChild(sdStyleSeg);
+      sdRightOps.appendChild(sdLayoutSeg);
+      sdRightOps.appendChild(refBtn);
+      subbar.appendChild(sdRightOps);
 
       if (st.loading && st.items.length === 0) {
         body.innerHTML = `<div class="nsc-empty-state">正在读取星辰记录...</div>`;
@@ -4160,34 +4382,86 @@
         body.innerHTML = `<div class="nsc-empty-state">${st.error ? escHtml(st.error) : "暂无星辰明细"}</div>`;
         return;
       }
+
+      const feedList = document.createElement("div");
+      feedList.className = `nsc-hub-feed-list is-layout-${curSdLayout}`;
+      const unresolvedUids = new Set();
+
       st.items.forEach((it) => {
-        const amt = Number(it.amount || it.stardust || it.count || 1);
+        const amt = Math.abs(Number(it.amount || it.diff || it.stardust || it.count || 1));
         const isRecv = st.mode === "recv";
-        const peerId = String(isRecv ? (it.peer_id || "") : (it.member_id || ""));
-        const peerName = (isRecv ? it.peer_name : it.member_name) || (peerId ? `用户 #${peerId}` : "系统");
-        const typeLbl = it.type === "upvote" ? "点赞互动" : it.type === "transfer" ? "星辰转账" : (it.type || "星辰变动");
+        const peerId = String(isRecv ? (it.peer_id || "") : (it.member_id || "")).trim();
+        const rawType = String(it.type || "").toLowerCase();
+        const refId = parseInt(it.ref_id || it.refId || 0, 10);
+        const isUpvote = refId === 10 || rawType.includes("upvote") || rawType.includes("like") || Boolean(it.comment_id);
+        const cachedPeer = peerId && state.userCache ? state.userCache[peerId] : null;
+        const resolvedName = (isRecv ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
+        if (peerId && !resolvedName) unresolvedUids.add(peerId);
+
+        const displayName = resolvedName || (peerId ? `用户 #${peerId}` : "系统");
+        const typeMeta = isUpvote
+          ? (isRecv
+            ? { label: "收到点赞", toneCls: "is-tone-upvote-in", tagCls: "is-upvote-in" }
+            : { label: "送出点赞", toneCls: "is-tone-upvote-out", tagCls: "is-upvote-out" })
+          : (isRecv
+            ? { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" }
+            : { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" });
+
+        const avHtml = peerId
+          ? `<img class="nsc-hub-row-av" src="/avatar/${escHtml(peerId)}.png" loading="lazy" decoding="async" alt="" />`
+          : `<span class="nsc-hub-row-av-fb">★</span>`;
+        const memo = String(it.memo || it.description || it.reason || it.note || "").trim();
+
         const row = document.createElement("div");
-        row.className = "nsc-hub-row";
+        row.className = `nsc-hub-row has-tone ${typeMeta.toneCls}`;
+        row.style.marginBottom = "0";
         row.innerHTML = `
+          ${avHtml}
           <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${escHtml(typeLbl)} · ${escHtml(peerName)}</div>
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <span class="nsc-hub-tone-tag ${typeMeta.tagCls}">${escHtml(typeMeta.label)}</span>
+              <span class="nsc-hub-row-title" ${peerId ? `data-nsc-sd-list-uid="${escHtml(peerId)}"` : ""}>${escHtml(displayName)}</span>
+            </div>
             <div class="nsc-hub-row-sub">
+              ${peerId ? `<span>UID:${escHtml(peerId)}</span>` : ""}
               ${it.post_id ? `<span>帖子 #${escHtml(String(it.post_id))}</span>` : ""}
+              ${memo ? `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px;">${escHtml(memo)}</span>` : ""}
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
           </div>
           <span class="nsc-hub-delta ${isRecv ? "pos" : "neg"}">${isRecv ? `+${amt}` : `-${amt}`}</span>
         `;
+        const avEl = row.querySelector(".nsc-hub-row-av");
+        if (avEl && peerId) {
+          avEl.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const curName = (state.userCache[peerId] && state.userCache[peerId].name) || displayName;
+            openUserProfileModal({ uid: peerId, name: curName });
+          });
+        }
         row.addEventListener("click", () => {
           if (it.post_id) {
             closeHub();
             openPostInChat({ postId: String(it.post_id), url: `/post-${it.post_id}-1`, title: `帖子 #${it.post_id}` });
           } else if (peerId) {
-            openUserProfileModal({ uid: peerId, name: peerName });
+            const curName = (state.userCache[peerId] && state.userCache[peerId].name) || displayName;
+            openUserProfileModal({ uid: peerId, name: curName });
           }
         });
-        body.appendChild(row);
+        feedList.appendChild(row);
       });
+      body.appendChild(feedList);
+
+      if (unresolvedUids.size > 0) {
+        Array.from(unresolvedUids).slice(0, 15).forEach((pUid) => {
+          fetchUserProfile(pUid).then((info) => {
+            if (!info || !info.name || info.name === "Seeker" || !feedList.isConnected) return;
+            feedList.querySelectorAll(`[data-nsc-sd-list-uid="${CSS.escape(pUid)}"]`).forEach((el) => {
+              el.textContent = info.name;
+            });
+          });
+        });
+      }
       appendWaterfallFooter(st, loadHubStardust, "星辰记录");
       restoreHubScroll();
       return;
@@ -4520,25 +4794,45 @@
         { lbl: "粉丝数", val: info.fans || "--", icon: ICONS.carpool },
       ];
 
+      const buildSegmentedCellsHtml = (used, max) => {
+        const m = Number(max) || 0;
+        const u = Math.max(0, Number(used) || 0);
+        if (m <= 0) return "";
+        const cols = (m >= 2 && m <= 12) ? m : 20;
+        const ratio = Math.min(1, u / m);
+        const exactFilled = ratio * cols;
+        const fullCells = Math.floor(exactFilled + 1e-6);
+        const remPct = Math.round((exactFilled - fullCells) * 100);
+        const palette = ["#007aff", "#0ea5e9", "#06b6d4", "#10b981", "#22c55e"];
+        const cells = [];
+        for (let i = 0; i < cols; i++) {
+          const c1 = palette[Math.min(palette.length - 1, Math.floor((i / cols) * palette.length))];
+          const c2 = palette[Math.min(palette.length - 1, Math.floor(((i + 1) / cols) * palette.length))];
+          if (i < fullCells) {
+            cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
+          } else if (i === fullCells && remPct >= 8) {
+            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;"></span>`);
+          } else {
+            cells.push(`<span class="nsc-lv-cell"></span>`);
+          }
+        }
+        return `<div class="nsc-lv-cells" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
+      };
+
       const barsHtml = quotaBars.map((bar) => {
         const m = Number(bar.max) || 0;
         const u = Number(bar.used) || 0;
-        const pct = m > 0 ? Math.min(100, Math.max(0, Math.round((u / m) * 100))) : 0;
         const rightText = m > 0 ? `${u} / ${m}` : (bar.text || `${u}`);
         const hasSubLabels = Boolean(bar.leftLabel || bar.rightLabel);
         return `
-          <div class="nsc-hub-kpi" style="padding:10px 12px;">
-            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--nsc-text);">
+          <div class="nsc-lv-progress-item">
+            <div class="nsc-lv-progress-top">
               <span>${escHtml(bar.label)}</span>
               <span style="font-variant-numeric:tabular-nums;">${escHtml(rightText)}</span>
             </div>
-            ${m > 0 ? `
-              <div style="height:7px;border-radius:999px;background:var(--nsc-hover);overflow:hidden;margin-top:7px;">
-                <div style="height:100%;width:${pct}%;background:var(--nsc-accent);border-radius:999px;transition:width 0.2s ease;"></div>
-              </div>
-            ` : ""}
+            ${buildSegmentedCellsHtml(u, m)}
             ${hasSubLabels ? `
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--nsc-muted);margin-top:5px;">
+              <div class="nsc-lv-progress-sub">
                 <span>${escHtml(bar.leftLabel || "")}</span>
                 <span>${escHtml(bar.rightLabel || "")}</span>
               </div>
@@ -4548,6 +4842,7 @@
       }).join("");
 
       const curLvStyle = (state.uiPresets && state.uiPresets.levelStyle) || "card";
+      const curBarMode = (state.uiPresets && state.uiPresets.levelCustom && state.uiPresets.levelCustom.barStyle) || "solid";
       const lvPresets = [
         { id: "card", label: "卡片" },
         { id: "minimal", label: "极简" },
@@ -4560,6 +4855,10 @@
           <div class="nsc-progress-head" style="flex-wrap:wrap;">
             <span style="font-size:13.5px;font-weight:700;color:var(--nsc-text);">账号等级与每日互动额度</span>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div class="nsc-ns-switch" id="nsc-progress-bar-switch" role="group" aria-label="格子配色">
+                <button type="button" class="nsc-ns-switch-item${curBarMode !== "gradient" ? " is-active" : ""}" data-lvbar="solid">纯色</button>
+                <button type="button" class="nsc-ns-switch-item${curBarMode === "gradient" ? " is-active" : ""}" data-lvbar="gradient">渐变</button>
+              </div>
               <div class="nsc-ns-switch" id="nsc-progress-style-switch" role="group" aria-label="等级卡片风格">
                 ${lvPresets.map((p) => `<button type="button" class="nsc-ns-switch-item${curLvStyle === p.id ? " is-active" : ""}" data-lvstyle="${p.id}">${p.label}</button>`).join("")}
               </div>
@@ -4574,9 +4873,22 @@
               </div>
             `).join("")}
           </div>
-          ${barsHtml ? `<div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}</div>` : ""}
+          ${barsHtml ? `<div class="nsc-lv-progress-list">${barsHtml}</div>` : ""}
         </div>
       `;
+      body.querySelectorAll("#nsc-progress-bar-switch [data-lvbar]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextBar = btn.dataset.lvbar === "gradient" ? "gradient" : "solid";
+          if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
+          if (!state.uiPresets.levelCustom || typeof state.uiPresets.levelCustom !== "object") state.uiPresets.levelCustom = {};
+          state.uiPresets.levelCustom.barStyle = nextBar;
+          saveJson(LS.UI_PRESETS, state.uiPresets);
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          body.querySelectorAll("#nsc-progress-bar-switch [data-lvbar]").forEach((b) => {
+            b.classList.toggle("is-active", b === btn);
+          });
+        });
+      });
       body.querySelectorAll("#nsc-progress-style-switch [data-lvstyle]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const nextStyle = btn.dataset.lvstyle || "card";

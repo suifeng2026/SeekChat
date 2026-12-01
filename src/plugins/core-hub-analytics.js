@@ -1578,7 +1578,7 @@
           const handle = getDisplayUserHandle(item.targetUid);
           const spaceUrl = `https://www.nodeseek.com/space/${encodeURIComponent(item.targetUid)}#/general`;
           uidCellHtml = `<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);text-decoration:none;font-family:ui-monospace,monospace;">UID: ${escHtml(item.targetUid)}</a>`;
-          detailParts.push(`<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" data-nsc-sd-uid="${escHtml(item.targetUid)}" style="color:var(--nsc-accent);font-weight:600;text-decoration:none;">${escHtml(handle)}</a>`);
+          detailParts.push(`<a href="${escHtml(spaceUrl)}" target="_blank" rel="noopener noreferrer" data-sd-profile="${escHtml(item.targetUid)}" style="display:inline-flex;align-items:center;gap:5px;color:var(--nsc-accent);font-weight:600;text-decoration:none;"><img src="/avatar/${escHtml(item.targetUid)}.png" loading="lazy" decoding="async" style="width:20px;height:20px;border-radius:5px;object-fit:cover;background:var(--nsc-hover);" alt="" /><span data-nsc-sd-uid="${escHtml(item.targetUid)}">${escHtml(handle)}</span></a>`);
         }
         if (item.balance !== null && item.balance !== undefined) {
           detailParts.push(`<span class="nsc-badge-read">余额: ${escHtml(String(item.balance))}</span>`);

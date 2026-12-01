@@ -349,7 +349,11 @@
       niFileInput.style.display = "none";
       document.body.appendChild(niFileInput);
 
-      const closeNi = () => niBackdrop.classList.remove("is-open");
+      const closeNi = () => {
+        niBackdrop.classList.remove("is-open");
+        const inp = niBackdrop.querySelector("#nsc-ni-key-input");
+        if (inp) inp.value = "";
+      };
       if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(niBackdrop, closeNi);
       else niBackdrop.addEventListener("click", (e) => { if (e.target === niBackdrop) closeNi(); });
       niBackdrop.querySelector("#nsc-ni-close").addEventListener("click", closeNi);
@@ -400,7 +404,8 @@
       };
 
       toggleSettingsBtn.addEventListener("click", () => {
-        settingsPanel.classList.toggle("is-open");
+        const nextOpen = settingsPanel.classList.toggle("is-open");
+        if (nextOpen) refreshAuthUi(true);
       });
 
       const getImgUrls = (im) => {

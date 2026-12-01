@@ -191,6 +191,16 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         codeBg: "#f1f5f9",
         codeText: "#1e293b",
       },
+      dusk: {
+        bg: "#efe6d6",
+        cardBg: "#faf4e8",
+        text: "#3a3025",
+        accent: "#b8621c",
+        selfBg: "#44689e",
+        selfText: "#ffffff",
+        codeBg: "#e9e4d9",
+        codeText: "#2d2926",
+      },
       dark: {
         bg: "#181a1f",
         cardBg: "#22252c",
@@ -264,11 +274,15 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       lc.topBar = lc.topBar !== false;
       lc.barStyle = lc.barStyle === "gradient" ? "gradient" : "solid";
       if (!["center", "compact", "grid"].includes(ui.boardLayout)) ui.boardLayout = "center";
+      if (!["text", "accent", "emerald", "amber", "indigo", "custom"].includes(ui.sysNoticeTitleColor)) {
+        ui.sysNoticeTitleColor = "text";
+      }
+      ui.sysNoticeTitleCustomColor = normalizeHexColor(ui.sysNoticeTitleCustomColor, "#007aff");
 
       if (!ui.customTheme || typeof ui.customTheme !== "object") ui.customTheme = {};
       const ct = ui.customTheme;
       ct.enabled = Boolean(ct.enabled);
-      ct.baseScheme = ct.baseScheme === "dark" ? "dark" : "light";
+      ct.baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
       const fb = CUSTOM_THEME_DEFAULTS[ct.baseScheme];
       ct.bg = normalizeHexColor(ct.bg, fb.bg);
       ct.cardBg = normalizeHexColor(ct.cardBg, fb.cardBg);
@@ -387,11 +401,12 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           saveOrbApp(true);
         });
       } else if (orbApp.mode === "url") {
-        const curUrl = String(orbApp.url || "").trim();
+        const rawUrl = String(orbApp.url || "").trim();
+        const curUrl = typeof isSafePaneSkinUrl === "function" && isSafePaneSkinUrl(rawUrl) ? rawUrl : "";
         orbCfgBody.innerHTML = `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span class="nsc-orb-preview-box">${curUrl ? `<img src="${escHtml(curUrl)}" alt="" />` : ICONS.sliders}</span>
-            <input type="text" class="nsc-search-input" id="nsc-orb-url-inp" autocomplete="off" data-lpignore="true" placeholder="粘贴图片 URL（https://...）或上传本地小图" value="${escHtml(curUrl)}" style="flex:1;min-width:160px;height:28px;" />
+            <input type="text" class="nsc-search-input" id="nsc-orb-url-inp" autocomplete="off" data-lpignore="true" placeholder="粘贴图片 URL（https://...）或上传本地小图" value="${escHtml(rawUrl)}" style="flex:1;min-width:160px;height:28px;" />
             <button type="button" class="nsc-mini-btn" id="nsc-orb-pick-file" style="height:28px;">本地图</button>
             <input type="file" accept="image/*" id="nsc-orb-file-inp" style="display:none;" />
             <button type="button" class="nsc-mac-btn primary" id="nsc-orb-url-apply" style="height:28px;">应用</button>
@@ -461,7 +476,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
           <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">基底明暗方案</span>
           <div class="nsc-ns-switch" id="nsc-ct-scheme-seg">
-            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme !== "dark" ? "is-active" : ""}" data-ct-scheme="light">浅色基底</button>
+            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "light" ? "is-active" : ""}" data-ct-scheme="light">浅色基底</button>
+            <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "dusk" ? "is-active" : ""}" data-ct-scheme="dusk">黄昏基底</button>
             <button type="button" class="nsc-ns-switch-item ${ct.baseScheme === "dark" ? "is-active" : ""}" data-ct-scheme="dark">暗黑基底</button>
           </div>
         </div>
@@ -536,8 +552,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
 
       ctBox.querySelectorAll("[data-ct-scheme]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const nextScheme = btn.dataset.ctScheme === "dark" ? "dark" : "light";
-          const prevScheme = ct.baseScheme === "dark" ? "dark" : "light";
+          const nextScheme = btn.dataset.ctScheme === "dark" ? "dark" : btn.dataset.ctScheme === "dusk" ? "dusk" : "light";
+          const prevScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
           if (nextScheme === prevScheme) return;
           const prevDef = CUSTOM_THEME_DEFAULTS[prevScheme];
           const isPristine = COLOR_FIELDS.every((f) => normalizeHexColor(ct[f.key]) === normalizeHexColor(prevDef[f.key]));
@@ -589,7 +605,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       });
 
       ctBox.querySelector("#nsc-ct-reset").addEventListener("click", () => {
-        const scheme = ct.baseScheme === "dark" ? "dark" : "light";
+        const scheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
         Object.assign(ct, CUSTOM_THEME_DEFAULTS[scheme]);
         commitCustomTheme(true);
       });
@@ -992,6 +1008,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             <button type="button" class="nsc-ns-switch-item ${ui.boardLayout === "grid" ? "is-active" : ""}" data-board-layout="grid">双栏卡片</button>
           </div>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--nsc-border);">
+          <span style="font-size:12px;font-weight:600;color:var(--nsc-text);">系统通知帖子标题颜色</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div class="nsc-ns-switch" id="nsc-ui-sn-color-seg">
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "text" ? "is-active" : ""}" data-sn-color="text">跟随正文</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "accent" ? "is-active" : ""}" data-sn-color="accent">主题强调</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "emerald" ? "is-active" : ""}" data-sn-color="emerald">翡翠绿</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "amber" ? "is-active" : ""}" data-sn-color="amber">琥珀橙</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "indigo" ? "is-active" : ""}" data-sn-color="indigo">靛蓝</button>
+              <button type="button" class="nsc-ns-switch-item ${ui.sysNoticeTitleColor === "custom" ? "is-active" : ""}" data-sn-color="custom">自定义</button>
+            </div>
+            ${ui.sysNoticeTitleColor === "custom" ? `<input type="color" id="nsc-ui-sn-custom-picker" value="${escHtml(ui.sysNoticeTitleCustomColor || "#007aff")}" style="width:26px;height:24px;padding:0;border:1px solid var(--nsc-border);border-radius:5px;background:transparent;cursor:pointer;" />` : ""}
+          </div>
+        </div>
       `;
 
       const commitUiPresets = (rerenderModal = true) => {
@@ -1049,6 +1079,8 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         ui.levelStyle = "card";
         ui.levelCustom = { ...DEFAULT_LEVEL_CUSTOM };
         ui.boardLayout = "center";
+        ui.sysNoticeTitleColor = "text";
+        ui.sysNoticeTitleCustomColor = "#007aff";
         commitUiPresets(true);
       });
 
@@ -1088,6 +1120,17 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           ui.boardLayout = btn.dataset.boardLayout || "center";
           commitUiPresets(true);
         });
+      });
+
+      presetBox.querySelectorAll("[data-sn-color]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.sysNoticeTitleColor = btn.dataset.snColor || "text";
+          commitUiPresets(true);
+        });
+      });
+      presetBox.querySelector("#nsc-ui-sn-custom-picker")?.addEventListener("input", (e) => {
+        ui.sysNoticeTitleCustomColor = normalizeHexColor(e.target.value, "#007aff");
+        commitUiPresets(false);
       });
 
       body.appendChild(presetBox);
@@ -1573,31 +1616,6 @@ sdk.registerUserAction({
         `;
         (document.head || document.documentElement).appendChild(st);
       }
-      if (typeof NodeImage === "object" && NodeImage && typeof NodeImage.bindPasteAndDrop === "function" && !NodeImage._nscWrappedFeature) {
-        NodeImage._nscWrappedFeature = true;
-        const origBind = NodeImage.bindPasteAndDrop.bind(NodeImage);
-        NodeImage.bindPasteAndDrop = function (containerEl, targetMode, statusSelector) {
-          if (!containerEl || containerEl.dataset.nscNiBound === "1") {
-            return origBind(containerEl, targetMode, statusSelector);
-          }
-          const origAdd = containerEl.addEventListener.bind(containerEl);
-          containerEl.addEventListener = function (type, listener, options) {
-            if (type === "paste" || type === "drop") {
-              const gated = function (ev) {
-                if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
-                return listener.call(this, ev);
-              };
-              return origAdd(type, gated, options);
-            }
-            return origAdd(type, listener, options);
-          };
-          try {
-            return origBind(containerEl, targetMode, statusSelector);
-          } finally {
-            containerEl.addEventListener = origAdd;
-          }
-        };
-      }
     }
     syncNodeImageFeatureState();
 
@@ -1980,27 +1998,54 @@ sdk.registerUserAction({
       }
     }
 
+    const CREDIT_UID_TTL_MS = 30 * 24 * 3600 * 1000;
     const _creditUidCache = new Map();
     const _creditUidInFlight = new Map();
+    let _creditUidStoreLoaded = false;
 
-    async function resolveCreditItemUid(item) {
+    function loadCreditUidPersistentCache() {
+      if (_creditUidStoreLoaded) return;
+      _creditUidStoreLoaded = true;
+      if (typeof loadJson !== "function" || typeof LS !== "object" || !LS.CREDIT_UID_CACHE) return;
+      const saved = loadJson(LS.CREDIT_UID_CACHE, {});
+      if (!saved || typeof saved !== "object") return;
+      const now = Date.now();
+      for (const [authorLower, rec] of Object.entries(saved)) {
+        if (!rec || !rec.uid || !/^\d+$/.test(String(rec.uid))) continue;
+        if (rec.ts && now - Number(rec.ts) > CREDIT_UID_TTL_MS) continue;
+        _creditUidCache.set(String(authorLower).toLowerCase(), String(rec.uid));
+      }
+    }
+
+    function saveCreditUidPersistentEntry(authorLower, uid) {
+      if (!authorLower || !uid || !/^\d+$/.test(String(uid))) return;
+      _creditUidCache.set(authorLower, String(uid));
+      if (typeof loadJson !== "function" || typeof saveJson !== "function" || typeof LS !== "object" || !LS.CREDIT_UID_CACHE) return;
+      const saved = loadJson(LS.CREDIT_UID_CACHE, {});
+      const next = saved && typeof saved === "object" ? { ...saved } : {};
+      next[authorLower] = { uid: String(uid), ts: Date.now() };
+      saveJson(LS.CREDIT_UID_CACHE, next);
+    }
+
+    async function resolveCreditItemUid(item, forceRefresh = false) {
+      loadCreditUidPersistentCache();
       if (!item || item.isOfficial) return "";
       if (item.uid) return String(item.uid);
       const author = String(item.author || "").trim();
       if (!author) return "";
       const lower = author.toLowerCase();
-      if (_creditUidCache.has(lower)) return _creditUidCache.get(lower);
+      if (!forceRefresh && _creditUidCache.has(lower)) return _creditUidCache.get(lower);
 
       if (state.currentUser && String(state.currentUser).trim().toLowerCase() === lower && state.currentUserId) {
         const selfUid = String(state.currentUserId);
-        _creditUidCache.set(lower, selfUid);
+        saveCreditUidPersistentEntry(lower, selfUid);
         return selfUid;
       }
-      if (state.userCache && typeof state.userCache === "object") {
+      if (!forceRefresh && state.userCache && typeof state.userCache === "object") {
         for (const [k, v] of Object.entries(state.userCache)) {
           if (v && v.name && String(v.name).trim().toLowerCase() === lower && /^\d+$/.test(String(v.uid || k))) {
             const hit = String(v.uid || k);
-            _creditUidCache.set(lower, hit);
+            saveCreditUidPersistentEntry(lower, hit);
             return hit;
           }
         }
@@ -2019,7 +2064,9 @@ sdk.registerUserAction({
         if (!uid) {
           uid = await resolveUidViaSpaceIframe(author);
         }
-        _creditUidCache.set(lower, uid || "");
+        if (uid && /^\d+$/.test(String(uid))) {
+          saveCreditUidPersistentEntry(lower, uid);
+        }
         return uid || "";
       })().finally(() => {
         _creditUidInFlight.delete(lower);
@@ -2144,17 +2191,28 @@ sdk.registerUserAction({
     ];
 
     function renderCreditsSection(body) {
-      CREDITS_GROUPS.forEach((grp) => {
+      loadCreditUidPersistentCache();
+      CREDITS_GROUPS.forEach((grp, gIdx) => {
         const box = document.createElement("div");
         box.className = "nsc-base-section";
         box.innerHTML = `
           <div class="nsc-base-title">
             <span>${escHtml(grp.title)}</span>
-            <span class="nsc-badge-read">${grp.items.length} 项</span>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="nsc-badge-read">${grp.items.length} 项</span>
+              ${gIdx > 0 ? `<button type="button" class="nsc-icon-refresh-btn" id="nsc-credits-refresh-av" title="重新解析并刷新社区开发者头像">${ICONS.refresh}</button>` : ""}
+            </div>
           </div>
           <div class="nsc-base-sub">${escHtml(grp.sub)}</div>
           <div class="nsc-base-order-list" id="nsc-credits-list"></div>
         `;
+        box.querySelector("#nsc-credits-refresh-av")?.addEventListener("click", () => {
+          _creditUidCache.clear();
+          if (typeof saveJson === "function" && typeof LS === "object" && LS.CREDIT_UID_CACHE) {
+            saveJson(LS.CREDIT_UID_CACHE, {});
+          }
+          renderBaseModalIfOpen();
+        });
         const listEl = box.querySelector("#nsc-credits-list");
         grp.items.forEach((c) => {
           const linksHtml = (c.links || [])
@@ -2167,12 +2225,14 @@ sdk.registerUserAction({
           if (!initUid && authorClean && !c.isOfficial) {
             if (state.currentUser && String(state.currentUser).trim().toLowerCase() === authorLower && state.currentUserId) {
               initUid = String(state.currentUserId);
+              saveCreditUidPersistentEntry(authorLower, initUid);
             } else if (_creditUidCache.has(authorLower)) {
               initUid = _creditUidCache.get(authorLower) || "";
             } else if (state.userCache && typeof state.userCache === "object") {
               for (const [k, v] of Object.entries(state.userCache)) {
                 if (v && v.name && String(v.name).trim().toLowerCase() === authorLower && /^\d+$/.test(String(v.uid || k))) {
                   initUid = String(v.uid || k);
+                  saveCreditUidPersistentEntry(authorLower, initUid);
                   break;
                 }
               }
@@ -2370,7 +2430,9 @@ sdk.registerUserAction({
         if (cleanUid) imgSrc = `/avatar/${cleanUid}.png`;
       } else if (app.mode === "url") {
         const raw = String(app.url || "").trim();
-        if (/^(?:https?:\/\/|data:image\/)/i.test(raw)) imgSrc = raw;
+        if (typeof isSafePaneSkinUrl === "function" ? isSafePaneSkinUrl(raw) : /^https?:\/\//i.test(raw)) {
+          imgSrc = raw;
+        }
       }
       if (imgSrc) {
         orb.classList.add("has-custom-avatar");

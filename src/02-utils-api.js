@@ -1650,7 +1650,7 @@
 
   function sanitizePluginCss(cssText) {
     return String(cssText || "")
-      .replace(/@import\b[^;]*(?:;|$)/gi, "/* blocked @import */")
+      .replace(/@import\b[^;]*(?:;|$)/gi, "/* blocked-import */")
       .replace(/expression\s*\(/gi, "/* blocked */(")
       .replace(/behavior\s*:/gi, "/* blocked */:")
       .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
@@ -2370,6 +2370,30 @@
       body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
       body.dataset.nscKpiBar = lc.barStyle || "solid";
       body.dataset.nscBoardLayout = ui.boardLayout || "center";
+      body.dataset.nscSnColor = ui.sysNoticeTitleColor || "text";
+    }
+
+    const snColorMode = ui.sysNoticeTitleColor || "text";
+    const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+    const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
+      ? String(ui.sysNoticeTitleCustomColor).trim()
+      : "#007aff";
+    const snColorMap = {
+      text: "var(--nsc-text)",
+      accent: "var(--nsc-accent)",
+      emerald: "#059669",
+      amber: "#d97706",
+      indigo: "#5856d6",
+      custom: safeSnHex,
+    };
+    if (snColorMode === "emerald" && body && body.classList.contains("dark-layout")) {
+      root.style.setProperty("--nsc-sn-post-color", "#34d399");
+    } else if (snColorMode === "amber" && body && body.classList.contains("dark-layout")) {
+      root.style.setProperty("--nsc-sn-post-color", "#fbbf24");
+    } else if (snColorMode === "indigo" && body && body.classList.contains("dark-layout")) {
+      root.style.setProperty("--nsc-sn-post-color", "#9c9aff");
+    } else {
+      root.style.setProperty("--nsc-sn-post-color", snColorMap[snColorMode] || "var(--nsc-text)");
     }
 
     const ct = ui.customTheme || {};
@@ -2382,21 +2406,26 @@
     let ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
-      const safeColor = (v, fb) => (/^#[0-9a-fA-F]{3,8}$|^rgba?\([^)]+\)$/.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const isDarkBase = ct.baseScheme === "dark";
-      const bg = safeColor(ct.bg, isDarkBase ? "#181a1f" : "#f5f5f7");
-      const cardBg = safeColor(ct.cardBg, isDarkBase ? "#22252c" : "#ffffff");
+      const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
+      const schemeDefaults = {
+        light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
+        dusk: { bg: "#efe6d6", cardBg: "#faf4e8", text: "#3a3025", accent: "#b8621c", codeBg: "#e9e4d9", codeText: "#2d2926" },
+        dark: { bg: "#181a1f", cardBg: "#22252c", text: "#e5e7eb", accent: "#0a84ff", codeBg: "rgba(15,23,42,0.72)", codeText: "#e2e8f0" },
+      }[baseScheme];
+      const bg = safeColor(ct.bg, schemeDefaults.bg);
+      const cardBg = safeColor(ct.cardBg, schemeDefaults.cardBg);
       const navBg = safeColor(ct.navBg, bg);
       const listBg = safeColor(ct.listBg, cardBg);
       const chatBg = safeColor(ct.chatBg, bg);
       const rightBg = safeColor(ct.rightBg, cardBg);
       const otherBubble = safeColor(ct.otherBg, cardBg);
-      const text = safeColor(ct.text, isDarkBase ? "#e5e7eb" : "#1d1d1f");
-      const accent = safeColor(ct.accent, "#007aff");
+      const text = safeColor(ct.text, schemeDefaults.text);
+      const accent = safeColor(ct.accent, schemeDefaults.accent);
       const selfBg = safeColor(ct.selfBg, accent);
       const selfText = safeColor(ct.selfText, "#ffffff");
-      const codeBg = safeColor(ct.codeBg, isDarkBase ? "rgba(15,23,42,0.72)" : "#f1f5f9");
-      const codeText = safeColor(ct.codeText, isDarkBase ? "#e2e8f0" : "#1e293b");
+      const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
+      const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       if (!ctStyle && document.head) {
         ctStyle = document.createElement("style");
         ctStyle.id = "nsc-custom-theme-style";
@@ -2454,8 +2483,21 @@
         techHint: "检测到 ns-pro / nodeseek-pro 特征节点",
       });
     }
+    const maxIsenNodes = Array.from(document.querySelectorAll(
+      '.callout-inserter-wrapper, [title*="Max-iSen"], [id*="max-isen"], [class*="max-isen"], script[src*="max-isen"], style[id*="max-isen"]'
+    )).filter((el) => !el.closest("#nsc-app-shell, #nsc-ni-backdrop, #nsc-newpost-backdrop, #nsc-base-backdrop, #nsc-hub-backdrop"));
+    if (maxIsenNodes.length > 0) {
+      items.push({
+        id: "max-isen",
+        name: "Nodeseek Max-iSen",
+        kind: "油猴脚本",
+        status: "已兼容",
+        detail: "已隔离工具栏 Callout 按钮布局与下拉菜单层级，防止工具栏换行溢出",
+        techHint: `检测到 ${maxIsenNodes.length} 个 Max-iSen 特征节点`,
+      });
+    }
     const niConflictNodes = Array.from(document.querySelectorAll(
-      '[id*="max-isen"], [class*="max-isen"], [id*="nodeimage"]:not([id^="nsc-"]), [class*="nodeimage"]:not([class*="nsc-"]), [data-nodeimage], script[src*="nodeimage"], script[src*="max-isen"], style[id*="nodeimage"], style[id*="max-isen"]'
+      '[id*="nodeimage"]:not([id^="nsc-"]), [class*="nodeimage"]:not([class*="nsc-"]), [data-nodeimage], script[src*="nodeimage"], style[id*="nodeimage"]'
     )).filter((el) => !el.closest("#nsc-app-shell, #nsc-ni-backdrop, #nsc-newpost-backdrop, #nsc-base-backdrop, #nsc-hub-backdrop"));
     const hasNiConflictBtn = Array.from(document.querySelectorAll(
       '.mde-toolbar button, .mde-toolbar .toolbar-item, .editor-toolbar button, #nsk-frame button, #nsk-frame a'
@@ -2464,7 +2506,7 @@
       const cls = typeof el.className === "string" ? el.className : "";
       if (cls.includes("nsc-") || (el.id && el.id.startsWith("nsc-"))) return false;
       const sig = `${el.id || ""} ${cls} ${el.getAttribute("title") || ""} ${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`.toLowerCase();
-      return sig.includes("nodeimage") || sig.includes("max-isen");
+      return sig.includes("nodeimage");
     });
     if (niConflictNodes.length > 0 || hasNiConflictBtn) {
       const builtInNiOn = typeof isPluginEnabled === "function" ? isPluginEnabled("feature:nodeimage") : true;
@@ -2472,13 +2514,13 @@
         id: "external-nodeimage",
         name: "外部 NodeImage 图床脚本",
         kind: "油猴脚本",
-        status: builtInNiOn ? "可能冲突" : "已让位",
+        status: builtInNiOn ? "已对齐/建议二选一" : "已让位",
         detail: builtInNiOn
-          ? "检测到第三方图床脚本/按钮（如 max-isen / NodeImage），建议在「插件开关」按需关闭内置 NodeImage 粘贴传图以避免重复上传。"
+          ? "已对工具栏「图床已就绪」控件进行单行对齐保护；如无需重复上传，可在「插件开关」关闭内置 NodeImage 图床。"
           : "已关闭内置 NodeImage 粘贴/拖拽传图，完全让位给外部图床脚本处理。",
         techHint: niConflictNodes.length > 0
-          ? `检测到 ${niConflictNodes.length} 个外部 nodeimage / max-isen 特征节点`
-          : "检测到外部编辑器工具栏 nodeimage / max-isen 按钮",
+          ? `检测到 ${niConflictNodes.length} 个外部 nodeimage 特征节点`
+          : "检测到外部编辑器工具栏 nodeimage 按钮",
       });
     }
     const userCss = Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="/userstyle/"]'));
@@ -3152,5 +3194,46 @@
 
     _rulingInFlight.set(cacheKey, reqPromise);
     return reqPromise;
+  }
+
+  function computePagerWindow(currentPage, totalPages) {
+    const total = Math.max(1, Math.floor(Number(totalPages) || 1));
+    const cur = Math.min(total, Math.max(1, Math.floor(Number(currentPage) || 1)));
+    const items = [];
+    if (total <= 7) {
+      for (let i = 1; i <= total; i++) items.push({ type: "page", page: i });
+      return items;
+    }
+    let start = Math.max(2, cur - 1);
+    let end = Math.min(total - 1, cur + 1);
+    if (cur <= 3) {
+      start = 2;
+      end = Math.min(total - 1, 5);
+    } else if (cur >= total - 2) {
+      start = Math.max(2, total - 4);
+      end = total - 1;
+    }
+    items.push({ type: "page", page: 1 });
+    if (start > 2) items.push({ type: "ellipsis", key: "left" });
+    for (let i = start; i <= end; i++) items.push({ type: "page", page: i });
+    if (end < total - 1) items.push({ type: "ellipsis", key: "right" });
+    items.push({ type: "page", page: total });
+    return items;
+  }
+
+  function computeRailAnchors(totalPages, maxSlots = 11) {
+    const total = Math.max(1, Math.floor(Number(totalPages) || 1));
+    if (total <= 5) return [];
+    const cap = Math.max(5, Math.floor(Number(maxSlots) || 11));
+    if (total <= cap) {
+      return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    const out = [1];
+    for (let i = 1; i < cap - 1; i++) {
+      const p = Math.round(1 + (i * (total - 1)) / (cap - 1));
+      if (p > out[out.length - 1] && p < total) out.push(p);
+    }
+    if (out[out.length - 1] !== total) out.push(total);
+    return out;
   }
 

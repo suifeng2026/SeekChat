@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.28.3`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.0`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -233,7 +233,7 @@ node build.mjs --local
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.28.3`）
+### 6.1 已完成能力清单（基线：`v7.29.0`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -263,6 +263,10 @@ node build.mjs --local
 
 ---
 
+- [x] **零依赖纯函数回归测试套件（`node:test`）与阅读区分页索引升级（`v7.29.0`）**
+  - 新增 `tests/core.test.mjs` 与 `npm test` 脚本（零外部依赖 `node:test`），覆盖阅读区分页窗口 `computePagerWindow`、侧边索引锚点 `computeRailAnchors` 及 `escHtml`/`safeUrl`/`isSafePaneSkinUrl`/`sanitizePluginCss` 安全消毒回归；
+  - 升级阅读区底部 macOS 分段页码栏（`首页 | ‹ | 纯数字页码 | › | 尾页`），以及总页数 `> 5` 时动态显现的右侧 macOS 毛玻璃页码快速索引条（支持点击、按住上下滑动速览与滚动视口当前页实时联动）。
+
 ### 6.2 待开发路线图（Backlog）
 
 - [ ] **卡网聚合 API 接入（`卡网` 标签页扩展）**
@@ -281,9 +285,8 @@ node build.mjs --local
   - **实现方式（待补充）**：
     - 转账路径：`<待补充：拉起 /stardust/payment 弹窗或直连转账接口>`
 
-- [ ] **纯函数回归测试套件（`node:test`）**
-  - **目标范围**：基于 Node.js 内置 `node:test` 为核心纯函数补充零依赖回归测试（覆盖 `nsapp://` 解析、系统通知格式化、楼中楼建树、管理记录时间换算、统计聚合与版本比较）。
-  - **实现方式（待补充）**：`<待纯函数导出 seam 收敛后同步接入>`
+- [x] **纯函数回归测试套件（`node:test`）基础落地（`tests/core.test.mjs`）**
+  - **已实现**：通过 `node:test` + `node:vm` 沙箱直接对 `src/02-utils-api.js` 运行回归测试（`npm test`），已覆盖分页窗口、索引锚点与安全净化函数；后续可继续扩展覆盖 `06`/`07`/`08` 内格式化与建树逻辑。
 
 <!--
 新增待办模板（复制后填入 6.2 节）：
