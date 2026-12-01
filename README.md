@@ -35,6 +35,7 @@
 - **macOS 四栏协同**：左侧版块与消息导航、中间双序列表瀑布流、主阅读区与编辑器、右侧生态面板自由伸缩，双收缩左侧栏支持联动原版视图。
 - **三态外观与自由定制**：内置浅色（Light）、黄昏护眼（Dusk）与分层暗黑（Dark），支持四分区独立背景图/透明度/模糊度调节，以及带 WCAG 对比度安全保护的自定义配色编辑器。
 - **桌面个性化悬浮球**：支持按住拖拽记忆位置，并可切换默认图标、任意 UID 头像或自定义图片。
+- **独立十栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件管理` / `流水管线` / `环境兼容` / `社区鸣谢`，全面收口高级配置与扩展开关。
 
 ### 2. 群聊级沉浸阅读与智能编辑器
 - **智能楼中楼与楼层#同色追踪**：双向瀑布流无反弹加载，同主题楼层引用（`#N` / `N#`）与所在楼层标签自动分配 8 色语义色板，悬停即联动高亮上下文对话链。
@@ -94,6 +95,25 @@ node build.mjs
 # 本地二开防覆盖构建（移除远程更新源并隔离命名空间）
 node build.mjs --local
 ```
+
+---
+
+## 社区生态与大佬鸣谢
+
+### NodeSeek 官方与生态基建
+- **NodeImage 官方图床**：提供论坛专用图床与 API 鉴权，支撑工作台粘贴/拖拽直传（[nodeimage.com](https://www.nodeimage.com/)）
+- **Seek.li 论坛邮箱**：提供规范专业的 OpenAPI 文档与多别名邮件接口（[seek.li](https://seek.li/)）
+- **NodeSeek 中介系统（nTrade）**：提供完善的中介 API 接口体系与授权规范（[agent.nodeseek.org](https://agent.nodeseek.org/)）
+- **社区补货监控生态（StockPing）**：源自社区分享的免费补货监控 API 与自建监控参考（[推广版块](https://www.nodeseek.com/categories/promotion)）
+
+### 社区大佬与灵感致谢
+- **sss1231**：[萌系封边 CSS 与 Pro/X 冲突排查注释](https://www.nodeseek.com/post-873573-1) · [Pro 脚本 Bug 与管理处罚记录时区适配建议](https://www.nodeseek.com/post-954830-1)
+- **小号**：[NodeSeek 热榜插件](https://www.nodeseek.com/post-556551-1)
+- **slugger & 昶-**：[NS 用户管理记录查询油猴脚本](https://www.nodeseek.com/post-632572-1) · [api.xxboxx.de](https://api.xxboxx.de/) · [nodeseek-rulings 网页查询](https://nodeseek-rulings.898252.xyz/)
+- **ICMP不可达喵**：[NodeSeek Pro 全能增强脚本](https://www.nodeseek.com/post-625378-1)（[个人主页](https://www.nodeseek.com/space/28302)）
+- **ceocok**：[主题 / 评论 / 收藏全量增量检索方案](https://www.nodeseek.com/post-1088483-1)
+- **花火**：[「花火」悬浮表情包面板灵感](https://www.nodeseek.com/post-472759-1)
+- **80hou**：鸡腿百页统计 · 星辰账本分析 · [原版论坛萌系半透明封边 CSS](https://www.nodeseek.com/post-884174-1)
 
 ---
 

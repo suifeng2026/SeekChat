@@ -1,16 +1,16 @@
-  // 工作台配置中心插件：外观主题 / 悬浮球个性化 / 分区皮肤 / 栏位布局 / 版规精选 / 排版交互 / 原版样式 / 插件 / 流水线 / 兼容 / 鸣谢
+  // 工作台配置中心插件：外观主题 / 分区皮肤 / 栏位布局 / 精选版规 / 排版交互 / 原版样式 / 插件管理 / 流水管线 / 环境兼容 / 社区鸣谢
   (function initWorkbenchBasePlugin() {
     const SECTIONS = [
       { id: "theme", label: "外观主题", desc: "切换浅色、黄昏护眼、暗黑、自定义配色与悬浮球个性化图标", icon: () => ICONS.palette },
       { id: "skin", label: "分区皮肤", desc: "为工作台四个分区独立设置背景图、透明度与模糊度", icon: () => ICONS.photo },
       { id: "layout", label: "栏位布局", desc: "自定义左侧导航及右侧热榜/好友/粉丝/黑名单排序与显隐", icon: () => ICONS.layers },
-      { id: "rules", label: "版规与精选", desc: "官方预置版规、智能收纳管理层帖子与常用规则一键直达", icon: () => ICONS.ruling },
-      { id: "chat", label: "排版与交互", desc: "调节样式预设、行高、图片上限、外链跳转、名片记录与自定义表情", icon: () => ICONS.sliders },
+      { id: "rules", label: "精选版规", desc: "官方预置版规、智能收纳管理层帖子与常用规则一键直达", icon: () => ICONS.ruling },
+      { id: "chat", label: "排版交互", desc: "调节样式预设、行高、图片上限、外链跳转、名片记录与自定义表情", icon: () => ICONS.sliders },
       { id: "ext", label: "原版样式", desc: "管理原版论坛「自定义 style」CSS 预设与一键引导", icon: () => ICONS.edit },
       { id: "plugins", label: "插件管理", desc: "查看已挂载的主题包与功能插件，支持按需启用或停用", icon: () => ICONS.puzzle },
-      { id: "pipeline", label: "正文流水线", desc: "按执行权重开关正文增强处理能力，新打开帖子立即生效", icon: () => ICONS.bolt },
+      { id: "pipeline", label: "流水管线", desc: "按执行权重开关正文增强处理能力，新打开帖子立即生效", icon: () => ICONS.bolt },
       { id: "compat", label: "环境兼容", desc: "自动识别共存油猴脚本与浏览器扩展，自动启用万金油隔离保护", icon: () => ICONS.shieldCheck },
-      { id: "credits", label: "鸣谢", desc: "致谢为社区与本项目提供灵感、插件及接口支持的优秀开发者", icon: () => ICONS.heart },
+      { id: "credits", label: "社区鸣谢", desc: "致谢 NodeSeek 官方生态与为本项目提供插件、接口及灵感的各位大佬", icon: () => ICONS.heart },
     ];
 
     const DEFAULT_STYLE_PRESETS = [
@@ -1569,54 +1569,145 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       body.appendChild(compatBox);
     }
 
-    const CREDITS_LIST = [
+    const CREDITS_GROUPS = [
       {
-        name: "参考借鉴插件与作者鸣谢区（预留席位）",
-        author: "待补充作者列表",
-        desc: "后续将在此统一展示 SeekChat 在设计、功能、接口或思路上参考借鉴的优秀社区插件作者与开源仓库链接。",
-        url: "",
-        tag: "预留",
+        title: "NodeSeek 官方与社区生态基建",
+        sub: "优先致谢 NodeSeek 官方生态与社区基础设施提供的专业图床、邮箱、中介担保与库存接口能力。",
+        items: [
+          {
+            name: "NodeSeek 官方图床（NodeImage）",
+            author: "NodeSeek",
+            tag: "官方图床",
+            desc: "提供稳定高速的论坛专用图床与 API 鉴权，支撑工作台 Ctrl+V 粘贴/拖拽秒传与图库管理。",
+            links: [{ label: "图床主页", url: "https://www.nodeimage.com/" }],
+          },
+          {
+            name: "Seek.li 论坛邮箱 & OpenAPI",
+            author: "NodeSeek",
+            tag: "专业接口",
+            desc: "提供规范清晰的 OpenAPI 文档与多别名邮件接口，支撑右栏收件箱与验证码自动提取。",
+            links: [{ label: "Seek.li", url: "https://seek.li/" }],
+          },
+          {
+            name: "NodeSeek 官方中介交易系统（nTrade）",
+            author: "NodeSeek",
+            tag: "中介系统",
+            desc: "提供完善的中介 API 接口体系与授权规范，支撑站内在线中介筛选、私聊拉群与信用查验。",
+            links: [{ label: "中介系统", url: "https://agent.nodeseek.org/" }],
+          },
+          {
+            name: "NodeSeek 免费补货监控生态（StockPing）",
+            author: "推广版块 / StockPing",
+            tag: "库存监控",
+            desc: "源自 NodeSeek 社区分享的免费补货监控 API 与自建监控方案，支撑右栏实时 SSE 补货推流。",
+            links: [{ label: "推广版块", url: "https://www.nodeseek.com/categories/promotion" }],
+          },
+        ],
       },
       {
-        name: "NodeImage 官方图床 / StockPing / Seek.li / NodeSeek 中介",
-        author: "NodeSeek 社区生态",
-        desc: "感谢社区生态服务为站内图床直传、VPS 补货追踪、OpenAPI 临时邮箱与官方担保交易提供稳定支持。",
-        url: "https://www.nodeseek.com",
-        tag: "生态支持",
+        title: "NodeSeek 社区大佬与插件灵感致谢",
+        sub: "感谢以下社区开发者分享的开源脚本、兼容性排错建议、接口服务与交互灵感。",
+        items: [
+          {
+            name: "原版扩展 CSS 冲突修复与管理记录时区适配建议",
+            author: "sss1231",
+            tag: "兼容排错",
+            desc: "指出萌系半透明封边 CSS 与 Pro/X 脚本冲突的关键注释，并提出 Pro 脚本 Bug 与管理处罚记录 UTC+8 时区适配建议。",
+            links: [
+              { label: "封边排错", url: "https://www.nodeseek.com/post-873573-1" },
+              { label: "时区建议", url: "https://www.nodeseek.com/post-954830-1" },
+            ],
+          },
+          {
+            name: "NodeSeek 热榜插件",
+            author: "小号",
+            tag: "热榜数据",
+            desc: "提供实时 / 日榜 / 周榜热帖接口与榜单思路，启发 SeekChat 右栏热榜模块实现。",
+            links: [{ label: "热榜原帖", url: "https://www.nodeseek.com/post-556551-1" }],
+          },
+          {
+            name: "NS 用户管理记录查询 & 网页版记录源",
+            author: "slugger · 昶-",
+            tag: "管理记录",
+            desc: "slugger 提供管理记录脚本与 api.xxboxx.de 数据源，昶- 分享 nodeseek-rulings 网页查询服务，共同构成名片双源容灾查询。",
+            links: [
+              { label: "脚本原帖", url: "https://www.nodeseek.com/post-632572-1" },
+              { label: "xxboxx", url: "https://api.xxboxx.de/" },
+              { label: "rulings", url: "https://nodeseek-rulings.898252.xyz/" },
+            ],
+          },
+          {
+            name: "NodeSeek Pro 全能增强脚本",
+            author: "ICMP不可达喵",
+            tag: "全能脚本",
+            desc: "NodeSeek 生态标杆级全能增强脚本，为本项目的诸多功能设计与脚本共存兼容测试提供了宝贵参照。",
+            links: [
+              { label: "脚本原帖", url: "https://www.nodeseek.com/post-625378-1" },
+              { label: "作者空间", url: "https://www.nodeseek.com/space/28302" },
+            ],
+          },
+          {
+            name: "主题 / 评论 / 收藏 全量增量检索方案",
+            author: "ceocok",
+            tag: "历史检索",
+            desc: "开创高效翻页检索与黑历史定位思路，启发 SeekChat 个人空间与个人中心的 IndexedDB 全量索引与增量同步。",
+            links: [{ label: "思路原帖", url: "https://www.nodeseek.com/post-1088483-1" }],
+          },
+          {
+            name: "「花火」悬浮表情包面板",
+            author: "花火",
+            tag: "表情灵感",
+            desc: "精致实用的悬浮表情面板，启发本工作台编辑区表情分组交互，并实现跨脚本协同插入兼容。",
+            links: [{ label: "花火原帖", url: "https://www.nodeseek.com/post-472759-1" }],
+          },
+          {
+            name: "鸡腿百页统计 · 星辰账本分析 · 萌系封边样式",
+            author: "80hou",
+            tag: "核心插件",
+            desc: "内置百页鸡腿收支聚合、全量星辰双向流水分析及原版论坛萌系半透明封边 CSS 预设。",
+            links: [{ label: "封边原帖", url: "https://www.nodeseek.com/post-884174-1" }],
+          },
+        ],
       },
     ];
 
     function renderCreditsSection(body) {
-      const box = document.createElement("div");
-      box.className = "nsc-base-section";
-      box.innerHTML = `
-        <div class="nsc-base-title">
-          <span>鸣谢 · 优秀插件作者与灵感来源</span>
-          <span class="nsc-badge-read">Open Source & Community</span>
-        </div>
-        <div class="nsc-base-sub">尊重每一位开源创作者与社区开发者的劳动成果；以下为参考借鉴的插件作者及项目链接展示区（当前已预留席位，可持续补充完善）。</div>
-        <div class="nsc-base-order-list" id="nsc-credits-list"></div>
-      `;
-      const listEl = box.querySelector("#nsc-credits-list");
-      CREDITS_LIST.forEach((c) => {
-        const row = document.createElement("div");
-        row.className = "nsc-compat-row";
-        row.innerHTML = `
-          <div class="nsc-compat-left">
-            <div class="nsc-compat-title">
-              <span>${escHtml(c.name)}</span>
-              <span class="nsc-compat-tag">${escHtml(c.tag || "致谢")}</span>
-              ${c.author ? `<span class="nsc-badge-read">${escHtml(c.author)}</span>` : ""}
-            </div>
-            <div class="nsc-compat-desc">${escHtml(c.desc)}</div>
+      CREDITS_GROUPS.forEach((grp) => {
+        const box = document.createElement("div");
+        box.className = "nsc-base-section";
+        box.innerHTML = `
+          <div class="nsc-base-title">
+            <span>${escHtml(grp.title)}</span>
+            <span class="nsc-badge-read">${grp.items.length} 项</span>
           </div>
-          ${c.url
-            ? `<a class="nsc-mini-btn" href="${escHtml(c.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问<span class="nsc-ext-ico">${ICONS.external}</span></a>`
-            : `<span class="nsc-badge-read">预留中</span>`}
+          <div class="nsc-base-sub">${escHtml(grp.sub)}</div>
+          <div class="nsc-base-order-list" id="nsc-credits-list"></div>
         `;
-        listEl.appendChild(row);
+        const listEl = box.querySelector("#nsc-credits-list");
+        grp.items.forEach((c) => {
+          const linksHtml = (c.links || [])
+            .map((lk) => `<a class="nsc-mini-btn" href="${escHtml(lk.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">${escHtml(lk.label)}<span class="nsc-ext-ico">${ICONS.external}</span></a>`)
+            .join("");
+          const row = document.createElement("div");
+          row.className = "nsc-compat-row";
+          row.style.alignItems = "flex-start";
+          row.innerHTML = `
+            <div class="nsc-compat-left">
+              <div class="nsc-compat-title" style="flex-wrap:wrap;">
+                <span>${escHtml(c.name)}</span>
+                ${c.tag ? `<span class="nsc-compat-tag">${escHtml(c.tag)}</span>` : ""}
+                ${c.author ? `<span class="nsc-badge-read">${escHtml(c.author)}</span>` : ""}
+              </div>
+              <div class="nsc-compat-desc">${escHtml(c.desc)}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto;max-width:210px;">
+              ${linksHtml}
+            </div>
+          `;
+          listEl.appendChild(row);
+        });
+        body.appendChild(box);
       });
-      body.appendChild(box);
     }
 
     function renderBaseModal() {
