@@ -1017,6 +1017,10 @@
         if (spaceBd) spaceBd.classList.remove("is-open");
         const jumpBd = document.getElementById("nsc-jump-backdrop");
         if (jumpBd) jumpBd.classList.remove("is-open");
+        const appSdBd = document.getElementById("nsc-app-sd-backdrop");
+        if (appSdBd) appSdBd.classList.remove("is-open");
+        const appVoteBd = document.getElementById("nsc-app-vote-backdrop");
+        if (appVoteBd) appVoteBd.classList.remove("is-open");
         if (niBackdrop) niBackdrop.classList.remove("is-open");
       } else if (lightbox.classList.contains("is-open")) {
         if (e.key === "ArrowLeft") stepLightbox(-1);
@@ -2027,6 +2031,157 @@
     return html;
   }
 
+  let _stardustInsertCb = null;
+  function openStardustCreatorModal(onInsert) {
+    _stardustInsertCb = typeof onInsert === "function" ? onInsert : null;
+    let bd = document.getElementById("nsc-app-sd-backdrop");
+    if (!bd) {
+      bd = document.createElement("div");
+      bd.id = "nsc-app-sd-backdrop";
+      bd.className = "nsc-app-modal-backdrop";
+      bd.innerHTML = `
+        <div class="nsc-app-modal" role="dialog" aria-label="生成星辰收款码">
+          <div class="nsc-jump-head">
+            <span class="nsc-jump-title">星辰收款卡片</span>
+            <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)">✕</button>
+          </div>
+          <div class="nsc-app-modal-body">
+            <div class="nsc-app-field">
+              <label for="nsc-app-sd-diff">收款星辰数（1 - 1000）</label>
+              <input type="number" id="nsc-app-sd-diff" min="1" max="1000" value="1" />
+            </div>
+            <div class="nsc-app-field">
+              <label for="nsc-app-sd-desc">收款说明（可选）</label>
+              <input type="text" id="nsc-app-sd-desc" placeholder="Pay with Stardust" />
+            </div>
+            <label class="nsc-jump-skip-label">
+              <input type="checkbox" id="nsc-app-sd-once" />
+              <span>仅限一人领取一次（一次性）</span>
+            </label>
+            <div id="nsc-app-sd-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
+          </div>
+          <div class="nsc-jump-foot" style="justify-content:flex-end;">
+            <button type="button" class="nsc-mac-btn" id="nsc-app-sd-cancel">取消</button>
+            <button type="button" class="nsc-mac-btn primary" id="nsc-app-sd-submit">插入收款码</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(bd);
+      const closeSd = () => bd.classList.remove("is-open");
+      if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(bd, closeSd);
+      else bd.addEventListener("click", (e) => { if (e.target === bd) closeSd(); });
+      bd.querySelector("#nsc-app-sd-close").addEventListener("click", closeSd);
+      bd.querySelector("#nsc-app-sd-cancel").addEventListener("click", closeSd);
+      bd.querySelector("#nsc-app-sd-submit").addEventListener("click", () => {
+        detectCurrentUser();
+        const uid = state.currentUserId;
+        const errEl = bd.querySelector("#nsc-app-sd-err");
+        if (!uid) {
+          if (errEl) {
+            errEl.textContent = "请先登录后再生成星辰收款码";
+            errEl.style.display = "block";
+          }
+          return;
+        }
+        const diff = Math.min(1000, Math.max(1, parseInt(bd.querySelector("#nsc-app-sd-diff").value, 10) || 1));
+        const desc = bd.querySelector("#nsc-app-sd-desc").value.trim() || "Pay with Stardust";
+        const onetime = Boolean(bd.querySelector("#nsc-app-sd-once").checked);
+        const refId = Math.floor(10000000 + Math.random() * 89999999);
+        const url = `nsapp://stardust-receive?member_id=${uid}&ref_id=${refId}&description=${encodeURIComponent(desc)}&diff=${diff}&onetime=${onetime}`;
+        closeSd();
+        if (_stardustInsertCb) _stardustInsertCb(url);
+      });
+    }
+    const errEl = bd.querySelector("#nsc-app-sd-err");
+    if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
+    bd.classList.add("is-open");
+    setTimeout(() => bd.querySelector("#nsc-app-sd-diff")?.focus(), 30);
+  }
+
+  let _voteModalCtx = { onInsert: null, postId: "", isNewPost: false };
+  function openVoteHelperModal({ onInsert = null, postId = "", isNewPost = false } = {}) {
+    _voteModalCtx = { onInsert, postId: String(postId || ""), isNewPost: Boolean(isNewPost) };
+    let bd = document.getElementById("nsc-app-vote-backdrop");
+    if (!bd) {
+      bd = document.createElement("div");
+      bd.id = "nsc-app-vote-backdrop";
+      bd.className = "nsc-app-modal-backdrop";
+      bd.innerHTML = `
+        <div class="nsc-app-modal" role="dialog" aria-label="插入或发起投票">
+          <div class="nsc-jump-head">
+            <span class="nsc-jump-title">投票卡片</span>
+            <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)">✕</button>
+          </div>
+          <div class="nsc-app-modal-body">
+            <div class="nsc-jump-hint" id="nsc-app-vote-hint">输入已创建的投票 ID 或 <code>nsapp://vote?id=...</code> 链接即可直接插入当前编辑器；若需新建投票，请点击下方按钮打开官方发帖/原帖投票向导创建后复制链接填入。</div>
+            <div class="nsc-app-field">
+              <label for="nsc-app-vote-input">投票 ID 或投票协议链接</label>
+              <input type="text" id="nsc-app-vote-input" placeholder="例如 2909 或 nsapp://vote?id=2909" />
+            </div>
+            <div id="nsc-app-vote-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
+          </div>
+          <div class="nsc-jump-foot">
+            <button type="button" class="nsc-mac-btn" id="nsc-app-vote-open-orig">前往原版创建新投票</button>
+            <div style="display:inline-flex;align-items:center;gap:8px;">
+              <button type="button" class="nsc-mac-btn" id="nsc-app-vote-cancel">取消</button>
+              <button type="button" class="nsc-mac-btn primary" id="nsc-app-vote-submit">插入投票</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(bd);
+      const closeVote = () => bd.classList.remove("is-open");
+      if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(bd, closeVote);
+      else bd.addEventListener("click", (e) => { if (e.target === bd) closeVote(); });
+      bd.querySelector("#nsc-app-vote-close").addEventListener("click", closeVote);
+      bd.querySelector("#nsc-app-vote-cancel").addEventListener("click", closeVote);
+      bd.querySelector("#nsc-app-vote-open-orig").addEventListener("click", () => {
+        const ctx = _voteModalCtx;
+        let targetUrl = "/new-discussion";
+        if (ctx.isNewPost) {
+          const lnk = document.getElementById("nsc-np-native-link");
+          if (lnk && lnk.getAttribute("href")) targetUrl = lnk.getAttribute("href");
+        } else if (ctx.postId) {
+          targetUrl = `/post-${encodeURIComponent(ctx.postId)}-1`;
+        }
+        closeVote();
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+      });
+      const doInsertVote = () => {
+        const raw = (bd.querySelector("#nsc-app-vote-input").value || "").trim();
+        const errEl = bd.querySelector("#nsc-app-vote-err");
+        const m = raw.match(/^(?:nsapp:\/\/vote\?id=)?(\d+)$/i) || raw.match(/nsapp:\/\/vote\?id=(\d+)/i);
+        if (!m) {
+          if (errEl) {
+            errEl.textContent = "请输入有效的数字投票 ID 或 nsapp://vote?id=... 链接";
+            errEl.style.display = "block";
+          }
+          return;
+        }
+        const voteUrl = `nsapp://vote?id=${m[1]}`;
+        closeVote();
+        if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
+      };
+      bd.querySelector("#nsc-app-vote-submit").addEventListener("click", doInsertVote);
+      bd.querySelector("#nsc-app-vote-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          doInsertVote();
+        }
+      });
+    }
+    const inp = bd.querySelector("#nsc-app-vote-input");
+    const errEl = bd.querySelector("#nsc-app-vote-err");
+    const openBtn = bd.querySelector("#nsc-app-vote-open-orig");
+    if (inp) inp.value = "";
+    if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
+    if (openBtn) {
+      openBtn.textContent = _voteModalCtx.isNewPost || !_voteModalCtx.postId ? "打开原版发帖创建" : "打开原帖创建投票";
+    }
+    bd.classList.add("is-open");
+    setTimeout(() => inp?.focus(), 30);
+  }
+
   function buildUnifiedComposer(opts = {}) {
     const prefix = opts.prefix || "nsc";
     const box = document.createElement("div");
@@ -2326,7 +2481,11 @@
 
     box.querySelector('[data-role="app-stardust"]').addEventListener("click", (e) => {
       e.stopPropagation();
-      sdForm.classList.toggle("is-open");
+      const willOpen = !sdForm.classList.contains("is-open");
+      sdForm.classList.toggle("is-open", willOpen);
+      if (willOpen) {
+        setTimeout(() => box.querySelector('[data-role="sd-diff"]')?.focus(), 20);
+      }
     });
     box.querySelector('[data-role="sd-cancel"]').addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2345,6 +2504,7 @@
       const onetime = box.querySelector('[data-role="sd-once"]').checked;
       const refId = Math.floor(10000000 + Math.random() * 89999999);
       const url = `nsapp://stardust-receive?member_id=${uid}&ref_id=${refId}&description=${encodeURIComponent(desc)}&diff=${diff}&onetime=${onetime}`;
+      setMode("write");
       pushSnap(ta.value);
       const s = ta.selectionStart || 0;
       const end = ta.selectionEnd || 0;
@@ -2357,20 +2517,20 @@
     box.querySelector('[data-role="app-vote"]').addEventListener("click", (e) => {
       e.stopPropagation();
       closePopovers();
-      if (prefix === "nsc-np") {
-        const lnk = document.getElementById("nsc-np-native-link");
-        if (statusEl) {
-          statusEl.innerHTML = `点击右上角 <a href="${escHtml((lnk && lnk.href) || "/new-discussion")}" style="color:var(--nsc-accent);font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a> 可在发帖页发起官方投票`;
-        }
-        return;
-      }
-      if (state.activePmPeer) {
-        if (statusEl) statusEl.textContent = "私信暂不支持创建帖子投票，请在帖子页使用投票卡片";
-        return;
-      }
-      if (state.currentPostId && statusEl) {
-        statusEl.innerHTML = `在当前标签直接打开 <a href="/post-${escHtml(state.currentPostId)}-1" style="color:var(--nsc-accent);font-weight:600;">原帖页</a> 可使用官方投票向导`;
-      }
+      openVoteHelperModal({
+        postId: state.currentPostId || "",
+        isNewPost: prefix === "nsc-np",
+        onInsert: (voteUrl) => {
+          setMode("write");
+          pushSnap(ta.value);
+          const s = ta.selectionStart || 0;
+          const end = ta.selectionEnd || 0;
+          const prefixStr = s > 0 && !ta.value.slice(0, s).endsWith("\n") ? "\n" : "";
+          ta.setRangeText(`${prefixStr}${voteUrl}\n`, s, end, "end");
+          ta.dispatchEvent(new Event("input", { bubbles: true }));
+          ta.focus({ preventScroll: true });
+        },
+      });
     });
 
     const onDocPointerDown = (e) => {
@@ -2938,7 +3098,8 @@
         if (t && t.closest && (
           t.closest(".expression") ||
           t.closest(".exp-container") ||
-          t.closest(".vote-panel, .stardust-panel")
+          t.closest(".vote-panel, .stardust-panel") ||
+          t.closest(".msc-confirm, .msc-dialog, .msc-content, .msc-overlay, .el-dialog, [role='dialog'], .nsc-app-modal-backdrop")
         )) {
           return;
         }
@@ -2949,6 +3110,61 @@
       };
       editor._nscDocPointerDown = onDocPointerDown;
       document.addEventListener("pointerdown", onDocPointerDown, true);
+
+      const onNativeAppItemClick = (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (!expContainer.classList.contains("cur-sticker-group-app")) return;
+        const item = e.target && e.target.closest ? e.target.closest(".exp-container > *") : null;
+        if (!item) return;
+        const useEl = item.querySelector("use");
+        const useHref = useEl ? (useEl.getAttribute("href") || useEl.getAttribute("xlink:href") || "") : "";
+        const hint = `${item.textContent || ""} ${item.getAttribute("title") || ""} ${item.getAttribute("aria-label") || ""} ${item.className || ""} ${useHref}`.toLowerCase();
+        let isStardust = /星辰|收款|stardust|pay|tornado|galaxy/.test(hint);
+        let isVote = /投票|vote|poll/.test(hint);
+        if (!isStardust && !isVote) {
+          const idx = Array.from(expContainer.children).indexOf(item);
+          if (idx === 0) isVote = true;
+          else if (idx === 1) isStardust = true;
+        }
+        if (!isStardust && !isVote) return;
+        const hasVisibleNativeDialog = () => {
+          const cands = document.querySelectorAll('.msc-confirm, .msc-dialog, .msc-overlay, .el-dialog, [role="dialog"], [class*="vote"][style*="fixed"], [class*="stardust"][style*="fixed"]');
+          for (const el of cands) {
+            if (el.id && el.id.startsWith("nsc-")) continue;
+            if (el.closest(".nsc-app-modal-backdrop, .nsc-vote-card, .nsc-sd-card, #nsc-chat-messages")) continue;
+            const st = getComputedStyle(el);
+            if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width > 20 && r.height > 20) return true;
+          }
+          return false;
+        };
+        setTimeout(() => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          if (hasVisibleNativeDialog()) return;
+          const insertIntoNative = (url) => {
+            ensureNativeEditorWriteTab(editor);
+            const cm = getNativeCodeMirror(editor);
+            if (cm) {
+              insertSnippetIntoNativeCm(cm, `\n${url}\n`);
+            } else {
+              const ta = editor.querySelector("textarea");
+              if (ta) insertSnippetIntoTextarea(ta, `\n${url}\n`);
+            }
+          };
+          if (isStardust) {
+            openStardustCreatorModal(insertIntoNative);
+          } else if (isVote) {
+            openVoteHelperModal({
+              postId: state.currentPostId || "",
+              isNewPost: Boolean(editor.closest("#nsc-newpost-backdrop")),
+              onInsert: insertIntoNative,
+            });
+          }
+        }, 110);
+      };
+      expContainer.addEventListener("click", onNativeAppItemClick);
+      cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick));
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {

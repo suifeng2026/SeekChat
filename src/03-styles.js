@@ -192,8 +192,15 @@
       body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
       body.nsc-app-active header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
       body.nsc-app-active footer,
-      body.nsc-app-active #fast-nav-button-group,
-      body.nsc-app-active #nsk-frame { display: none !important; }
+      body.nsc-app-active #fast-nav-button-group { display: none !important; }
+      body.nsc-app-active #nsk-frame:not(:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"])) { display: none !important; }
+      body.nsc-app-active #nsk-frame:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"]) {
+        position: fixed !important; inset: 0 !important; width: 0 !important; height: 0 !important;
+        overflow: visible !important; z-index: 9800 !important;
+      }
+      body.nsc-app-active #nsk-frame:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"]) > :not(.msc-overlay):not(.msc-confirm):not(.msc-dialog):not(.el-dialog):not([role="dialog"]):not([class*="stardust"][style*="fixed"]):not([class*="vote"][style*="fixed"]):not(:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"])) {
+        display: none !important;
+      }
 
       body:not(.nsc-app-active) #user-setting-panel {
         font-family: var(--mac-font);
@@ -3519,19 +3526,56 @@
       }
       .nsc-switch.is-on .nsc-switch-knob { transform: translateX(15px); }
 
-      /* 原生弹框（如 Stardust 转账 / mscDialog）macOS 视觉兼容与层级抬升 */
-      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-dialog, .el-dialog, [class*="transfer"], [class*="stardust"][style*="fixed"]) {
+      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升 */
+      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]) {
         overflow: visible !important;
         backdrop-filter: none !important;
       }
       body.nsc-app-active .msc-overlay,
+      body.nsc-app-active .msc-confirm,
+      body.nsc-app-active .msc-dialog,
       body.nsc-app-active .el-overlay,
+      body.nsc-app-active .el-dialog__wrapper,
       body.nsc-app-active [class*="stardust"][style*="fixed"],
-      body.nsc-app-active [class*="modal"][style*="fixed"] {
+      body.nsc-app-active [class*="vote"][style*="fixed"],
+      body.nsc-app-active [class*="modal"][style*="fixed"],
+      body.nsc-app-active [class*="dialog"][style*="fixed"] {
         z-index: 9800 !important;
+      }
+      .nsc-app-modal-backdrop {
+        position: fixed; inset: 0; z-index: 9850;
+        background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(5px);
+        display: none; align-items: center; justify-content: center; padding: 16px;
+      }
+      .nsc-app-modal-backdrop.is-open { display: flex; }
+      .nsc-app-modal {
+        width: min(440px, 92vw);
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        border: 1px solid var(--nsc-border); border-radius: 14px;
+        box-shadow: 0 22px 56px rgba(0, 0, 0, 0.28); overflow: hidden;
+        font-family: var(--mac-font);
+      }
+      .nsc-app-modal-body {
+        padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+        font-size: 12.5px; color: var(--nsc-text);
+      }
+      .nsc-app-field {
+        display: flex; flex-direction: column; gap: 4px;
+      }
+      .nsc-app-field label {
+        font-size: 11.5px; font-weight: 600; color: var(--nsc-muted);
+      }
+      .nsc-app-field input[type="text"],
+      .nsc-app-field input[type="number"] {
+        width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px;
+        border-radius: 8px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
+      }
+      .nsc-app-field input:focus {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
       }
       body.nsc-app-active .msc-dialog {
         font-family: var(--mac-font) !important;
