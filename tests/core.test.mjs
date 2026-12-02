@@ -24,6 +24,8 @@ function loadUtilsContext() {
     Error,
     TextDecoder,
     TextEncoder,
+    atob,
+    btoa,
     setTimeout,
     clearTimeout,
     localStorage: {
@@ -324,4 +326,24 @@ test("hydrateSecureStorage migrates legacy localStorage keys to GM_setValue and 
   assert.equal(lsData.has("nsc_v7_seek_mail_key"), false);
   assert.equal(lsData.has("nsc_nodeimage_api_key"), false);
   assert.equal(lsData.has("nsc_v7_user_plugins"), false);
+});
+
+test("extractPostMetaFromTempScript extracts rawMarkdown for OP and comments", () => {
+  const payload = {
+    postData: {
+      markdown: "# 主题标题\n\n> [!TIP]\n> 原文保留",
+      comments: [
+        { floorIndex: 0, commentId: 10, upvoteCount: 2, likeCount: 3, dislikeCount: 0 },
+        { floorIndex: 1, commentId: 11, upvoteCount: 1, likeCount: 0, dislikeCount: 0, markdown: "**加粗** 与 `代码`" },
+      ],
+    },
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
+  const fakeDoc = {
+    getElementById: (id) => (id === "temp-script" ? { textContent: b64 } : null),
+  };
+  const metaMap = ctx.extractPostMetaFromTempScript(fakeDoc);
+  assert.equal(metaMap.get("0").rawMarkdown, "# 主题标题\n\n> [!TIP]\n> 原文保留");
+  assert.equal(metaMap.get("1").rawMarkdown, "**加粗** 与 `代码`");
+  assert.equal(metaMap.get("0").legs, 3);
 });

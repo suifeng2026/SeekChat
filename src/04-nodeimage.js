@@ -438,7 +438,7 @@
         const visible = _niImages.slice(0, _niDisplayCount);
         const galleryUrls = visible.map((im) => getImgUrls(im).directUrl);
 
-        for (const im of visible) {
+        const buildNiCard = (im) => {
           const idKey = String(im.image_id || "");
           const { directUrl, apiThumb, md, htmlTag, bbTag } = getImgUrls(im);
           const fmtMap = { url: directUrl, html: htmlTag, md, bb: bbTag };
@@ -578,7 +578,11 @@
             });
           });
 
-          grid.appendChild(card);
+          return card;
+        };
+
+        for (const im of visible) {
+          grid.appendChild(buildNiCard(im));
         }
 
         if (_niImages.length > _niDisplayCount) {

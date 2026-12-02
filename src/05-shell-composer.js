@@ -625,6 +625,7 @@
           <div class="nsc-chat-messages" id="nsc-chat-messages">
             <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
           </div>
+          <div class="nsc-chat-pager-bar" id="nsc-chat-pager-bar" role="navigation" aria-label="帖子底部分页" style="display:none;"></div>
           <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
         <div class="nsc-composer-dock" id="nsc-composer-dock">
@@ -2858,6 +2859,12 @@
         });
         insertItem(imgLinkBtn);
 
+        const engageDockComposer = () => {
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+        };
         for (const snip of EDITOR_EXTRA_SNIPPETS) {
           const b = document.createElement("span");
           b.className = "toolbar-item nsc-mde-extra-btn";
@@ -2868,10 +2875,7 @@
           b.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (editor.closest("#nsc-composer-dock")) {
-              _composerEngaged = true;
-              syncComposerCompactState(true);
-            }
+            engageDockComposer();
             ensureNativeEditorWriteTab(editor);
             const cm = getNativeCodeMirror(editor);
             if (cm) insertSnippetIntoNativeCm(cm, snip.tpl);
@@ -3138,7 +3142,14 @@
       const cleanedList = scopeUrls
         .map((u) => (typeof safeUrl === "function" ? safeUrl(u, true) : String(u || "")))
         .filter(Boolean);
-      _lbGallery = Array.from(new Set(cleanedList.length > 0 ? cleanedList : [cleanSrc]));
+      const uniqueScope = Array.from(new Set(cleanedList));
+      if (uniqueScope.length === 0) {
+        _lbGallery = [cleanSrc];
+      } else if (!uniqueScope.includes(cleanSrc)) {
+        _lbGallery = [cleanSrc, ...uniqueScope];
+      } else {
+        _lbGallery = uniqueScope;
+      }
     } else {
       const imgs = Array.from(document.querySelectorAll("#nsc-chat-messages img.nsc-zoomable-img"))
         .map((el) => el.currentSrc || el.getAttribute("src") || "")
@@ -3214,7 +3225,8 @@
 
   function processBubbleImages(containerEl) {
     if (!containerEl) return;
-    const gridImgs = [];
+    const isolatedScopeSelector =
+      'blockquote, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
     for (const img of containerEl.querySelectorAll("img")) {
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
@@ -3254,23 +3266,39 @@
           img.addEventListener("load", markFullTabImg, { once: true });
         }
       }
-      if (!img.closest('blockquote, pre, code, table, .nsc-table-wrap, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]')) {
-        gridImgs.push(img);
-      }
     }
 
-    const scopeUrls = gridImgs.map((el) => el.currentSrc || el.getAttribute("src") || "").filter(Boolean);
+    const collectUrls = (els) =>
+      Array.from(els || [])
+        .map((el) => el.currentSrc || el.getAttribute("src") || "")
+        .filter(Boolean);
+
     const openImgInLightbox = (img) => {
-      const src = img.getAttribute("src") || "";
+      const clickedUrl = img.currentSrc || img.getAttribute("src") || "";
       const tabBox = img.closest(".nsk-magic-tabs");
       if (tabBox) {
-        const tabUrls = Array.from(tabBox.querySelectorAll("img.nsc-zoomable-img"))
-          .map((el) => el.currentSrc || el.getAttribute("src") || "")
-          .filter(Boolean);
-        openLightbox(img.currentSrc || src, tabUrls.length >= 2 ? tabUrls : null);
+        const tabUrls = collectUrls(tabBox.querySelectorAll("img.nsc-zoomable-img"));
+        openLightbox(clickedUrl, tabUrls.length >= 2 ? tabUrls : null);
         return;
       }
-      openLightbox(img.currentSrc || src, scopeUrls.length >= 2 ? scopeUrls : null);
+      const bqBox = img.closest("blockquote");
+      if (bqBox) {
+        const bqUrls = collectUrls(bqBox.querySelectorAll("img.nsc-zoomable-img"));
+        openLightbox(clickedUrl, bqUrls.length >= 2 ? bqUrls : null);
+        return;
+      }
+      const detailsBox = img.closest("details");
+      if (detailsBox) {
+        const detUrls = collectUrls(detailsBox.querySelectorAll("img.nsc-zoomable-img"));
+        openLightbox(clickedUrl, detUrls.length >= 2 ? detUrls : null);
+        return;
+      }
+      // 正文画廊包含表格内图片，仅隔离引用/代码块/折叠块/标签页内部图片
+      const bodyImgs = Array.from(containerEl.querySelectorAll("img.nsc-zoomable-img")).filter(
+        (el) => !el.closest(isolatedScopeSelector)
+      );
+      const scopeUrls = collectUrls(bodyImgs);
+      openLightbox(clickedUrl, scopeUrls.length >= 2 ? scopeUrls : null);
     };
 
     for (const img of containerEl.querySelectorAll("img.nsc-zoomable-img")) {
@@ -3467,7 +3495,7 @@
       frag.appendChild(sp);
     };
 
-    const re = /\x1b\[([0-9;]*)m/g;
+    const re = new RegExp(`${String.fromCharCode(27)}\\[([0-9;]*)m`, "g");
     let lastIdx = 0;
     let m;
     while ((m = re.exec(rawText)) !== null) {
@@ -3515,6 +3543,8 @@
     return { frag, plainText: plainOut };
   }
 
+  const _ANSI_SGR_TEST_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`);
+
   function enhanceAnsiBlocks(containerEl) {
     if (!containerEl) return;
     for (const pre of containerEl.querySelectorAll("pre")) {
@@ -3524,7 +3554,7 @@
       const hasMarker =
         (codeEl && codeEl.classList.contains("language-ansi")) ||
         Boolean(target.querySelector("[data-ansicode]")) ||
-        /\x1b\[[0-9;]*m/.test(target.textContent || "");
+        _ANSI_SGR_TEST_RE.test(target.textContent || "");
       if (!hasMarker) continue;
       pre.dataset.nscAnsiInit = "1";
 
@@ -3534,7 +3564,7 @@
         sp.replaceWith(document.createTextNode(Number.isFinite(ch) ? String.fromCharCode(ch) : ""));
       }
       const rawText = clone.textContent || "";
-      if (!/\x1b\[[0-9;]*m/.test(rawText)) continue;
+      if (!_ANSI_SGR_TEST_RE.test(rawText)) continue;
 
       const { frag, plainText } = renderAnsiToFragment(rawText);
       pre.dataset.nscPlainText = plainText;
@@ -3595,7 +3625,7 @@
         el.style.width = "";
         el.style.height = "";
         const rawAttrSrc = el.getAttribute("src");
-        let rawSrc = (rawAttrSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+        let rawSrc = (rawAttrSrc || "").replace(_CTRL_CHARS_RE, "").trim();
         if (rawSrc.startsWith("//")) rawSrc = `https:${rawSrc}`;
         const safeVideoSrc = typeof safeUrl === "function" ? safeUrl(rawSrc, false) : "";
         const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function"

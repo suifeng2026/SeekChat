@@ -128,8 +128,13 @@
   }
   hydrateSecureStorage();
 
+  const _CTRL_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+  const _SVG_CTRL_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+  const _CTRL_CHARS_RE = new RegExp(`[${_CTRL_RANGE}]+`, "g");
+  const _SVG_CTRL_CHARS_RE = new RegExp(`[${_SVG_CTRL_RANGE}]+`, "g");
+
   function safeUrl(raw, allowRelative = false) {
-    const s = String(raw || "").replace(/[\u0000-\u001F\u007F]/g, "").trim();
+    const s = String(raw || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!s) return "";
     if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
     if (allowRelative && s.startsWith("/") && !s.startsWith("//")) {
@@ -445,11 +450,21 @@
   function extractPostMetaFromTempScript(doc) {
     const map = new Map();
     const cfg = parseTempScriptConfig(doc);
-    const comments = cfg && cfg.postData && Array.isArray(cfg.postData.comments) ? cfg.postData.comments : [];
+    const pd = cfg && cfg.postData;
+    const comments = pd && Array.isArray(pd.comments) ? pd.comments : [];
+    const pickRawMd = (obj) => {
+      if (!obj || typeof obj !== "object") return "";
+      for (const k of ["markdown", "rawMarkdown", "raw", "source", "md"]) {
+        if (typeof obj[k] === "string" && obj[k].trim()) return obj[k];
+      }
+      return "";
+    };
+    const opRawMd = pickRawMd(pd);
     for (const c of comments) {
       const floorNum = c.floorIndex !== undefined && c.floorIndex !== null ? Number(c.floorIndex) : NaN;
       const floorKey = Number.isFinite(floorNum) ? String(floorNum) : "";
       if (!floorKey) continue;
+      const cRawMd = pickRawMd(c) || (floorKey === "0" ? opRawMd : "");
       map.set(floorKey, {
         commentId: String(c.commentId || c.id || ""),
         likes: Number(c.upvoteCount) || 0,
@@ -459,6 +474,20 @@
         upvoted: Boolean(c.upvoted),
         liked: Boolean(c.liked),
         disliked: Boolean(c.disliked),
+        rawMarkdown: cRawMd,
+      });
+    }
+    if (opRawMd && !map.has("0")) {
+      map.set("0", {
+        commentId: "",
+        likes: 0,
+        legs: 0,
+        dislikes: 0,
+        pinned: false,
+        upvoted: false,
+        liked: false,
+        disliked: false,
+        rawMarkdown: opRawMd,
       });
     }
     return map;
@@ -624,33 +653,20 @@
     }
   }
 
-  function getSeekViewerIdentity() {
-    detectCurrentUser();
-    if (state.currentUser || state.currentUserId) {
-      return {
-        username: state.currentUser || "",
-        uid: state.currentUserId ? String(state.currentUserId) : "",
-      };
-    }
-    const exact = document.querySelector('.menu a.Username[href*="/space/"]');
-    if (exact) {
-      const username = (exact.textContent || "").trim();
-      const m = (exact.getAttribute("href") || "").match(/\/space\/(\d+)/);
-      const v = { username, uid: m ? m[1] : "" };
-      if (v.username || v.uid) {
-        state.seekViewerCache = v;
-        scheduleSaveJson(LS.SEEK_VIEWER_CACHE, v);
-        return v;
-      }
-    }
-    const cached = state.seekViewerCache || loadJson(LS.SEEK_VIEWER_CACHE, {});
-    if (cached && (cached.username || cached.uid)) {
-      return { username: String(cached.username || ""), uid: String(cached.uid || "") };
-    }
-    return { username: "", uid: "" };
-  }
-
   const _uidResolveInFlight = new Map();
+
+  function findCachedUidByName(name) {
+    if (!name || !state.userCache) return "";
+    const target = String(name).trim();
+    const lower = target.toLowerCase();
+    let ciMatch = "";
+    for (const [uid, info] of Object.entries(state.userCache)) {
+      if (!info || !info.name) continue;
+      if (info.name === target) return String(uid);
+      if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+    }
+    return ciMatch;
+  }
 
   async function resolveUidByUsername(username) {
     const clean = String(username || "").trim();
@@ -1183,12 +1199,6 @@
     return addedItems;
   }
 
-  function isRulePost(postId) {
-    const pid = String(postId || "").trim();
-    if (!pid) return false;
-    return Array.isArray(state.rulePosts) && state.rulePosts.some((r) => String(r.postId) === pid);
-  }
-
   function toggleRulePost(meta) {
     const pid = String((meta && meta.postId) || "").trim();
     if (!pid) return false;
@@ -1670,7 +1680,7 @@
   ];
 
   function resolveSafeVideoIframeUrl(rawSrc) {
-    let cleaned = String(rawSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    let cleaned = String(rawSrc || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!cleaned) return "";
     if (cleaned.startsWith("//")) cleaned = `https:${cleaned}`;
     const safe = safeUrl(cleaned, false);
@@ -1703,7 +1713,7 @@
   };
 
   function isSafeSvgAttrVal(val) {
-    const v = String(val || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    const v = String(val || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!v || v.length > 2048) return false;
     if (/(?:url\s*\(|javascript\s*:|vbscript\s*:|data\s*:|expression\s*\(|[<>])/i.test(v)) return false;
     return true;
@@ -1711,7 +1721,7 @@
 
   function sanitizeNavIconHtml(rawIcon) {
     if (typeof rawIcon !== "string") return "";
-    const s = rawIcon.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, "").trim();
+    const s = rawIcon.replace(_SVG_CTRL_CHARS_RE, "").trim();
     if (!s || s.length > 16384 || !s.startsWith("<")) return "";
 
     if (typeof DOMParser === "function") {
@@ -1864,8 +1874,6 @@
     }
     upsertRegistryItem(state.registry.themes, {
       baseScheme: manifest.baseScheme === "dark" ? "dark" : "light",
-      tokens: sanitizeThemeTokens(manifest.tokens),
-      extraCss: sanitizePluginCss(manifest.extraCss || ""),
       order: 50,
       ...manifest,
       id: themeId,
@@ -2104,8 +2112,7 @@
           "sessionStorage",
           `"use strict";\n${code}`
         );
-        const ret = fn.call(
-          undefined,
+        const ret = fn(
           frozenSdk,
           frozenIcons,
           undefined,

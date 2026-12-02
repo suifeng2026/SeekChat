@@ -186,8 +186,9 @@
       #nsc-mode-switch-btn:hover { filter: brightness(1.06); }
       body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
 
-      body.nsc-app-active { overflow: hidden !important; height: 100vh !important; font-family: var(--mac-font); }
-      body.nsc-app-active header { position: relative; z-index: 600; height: 40px !important; backdrop-filter: blur(18px); }
+      html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
+      body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
+      body.nsc-app-active header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
       body.nsc-app-active footer,
       body.nsc-app-active #fast-nav-button-group,
       body.nsc-app-active #nsk-frame { display: none !important; }
@@ -226,7 +227,7 @@
       #nsc-app-shell {
         display: none; box-sizing: border-box; width: min(1600px, 98.5vw); height: calc(100vh - 48px);
         margin: 4px auto; border-radius: 16px;
-        box-shadow: var(--nsc-shadow); overflow: hidden; color: var(--nsc-text);
+        box-shadow: var(--nsc-shadow); overflow: hidden; overflow: clip; color: var(--nsc-text);
         font-family: var(--mac-font);
       }
       body.nsc-app-active #nsc-app-shell { display: flex; }
@@ -240,13 +241,13 @@
         background: var(--nsc-bg-nav); backdrop-filter: blur(28px) saturate(180%);
         border-right: 1px solid var(--nsc-border);
         display: flex; flex-direction: column;
-        padding: 8px 7px 6px; gap: 2px; overflow: hidden;
+        padding: 8px 7px 6px; gap: 2px; overflow: hidden; overflow: clip;
         position: relative; isolation: isolate;
       }
       .nsc-pane-list,
       .nsc-pane-chat,
       .nsc-pane-right {
-        position: relative; isolation: isolate; overflow: hidden;
+        position: relative; isolation: isolate; overflow: hidden; overflow: clip;
       }
       .nsc-pane-nav::before,
       .nsc-pane-list::before,
@@ -669,13 +670,13 @@
         width: min(94%, 820px);
       }
       .nsc-chat-header {
-        flex: 0 0 auto;
-        padding: 8px 16px; border-bottom: 1px solid var(--nsc-border); background: var(--nsc-bg-right);
+        flex: 0 0 auto; position: relative; z-index: 2; box-sizing: border-box;
+        padding: 9px 16px; border-bottom: 1px solid var(--nsc-border); background: var(--nsc-bg-right);
         display: flex; flex-direction: column; gap: 5px;
       }
       .nsc-chat-title-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
       .nsc-chat-title {
-        display: block; flex: 1 1 auto; min-width: 0;
+        display: block; flex: 1 1 auto; min-width: 0; margin: 0;
         font-size: 14.5px; font-weight: 700; line-height: 1.44; padding: 1px 0;
         color: var(--nsc-text); overflow-wrap: anywhere; word-break: break-word;
         transition: color 0.14s ease;
@@ -1629,7 +1630,7 @@
 
       .nsc-chat-stage {
         position: relative; flex: 1; min-height: 0;
-        display: flex; flex-direction: column; overflow: hidden;
+        display: flex; flex-direction: column; overflow: hidden; overflow: clip;
       }
       .nsc-chat-stage.has-page-rail .nsc-chat-messages {
         padding-right: 48px;
@@ -1637,19 +1638,42 @@
       #nsc-app-shell.is-right-collapsed .nsc-chat-stage.has-page-rail .nsc-chat-messages {
         padding-right: 58px;
       }
+      .nsc-chat-stage.has-bottom-pager .nsc-chat-messages {
+        padding-bottom: 54px;
+      }
 
-      /* macOS 底部数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页） */
-      .nsc-chat-pager-wrap {
+      /* macOS 底部固定悬浮数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页；单页自动隐藏） */
+      .nsc-chat-pager-bar {
+        position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+        z-index: 42; max-width: calc(100% - 32px);
         display: flex; align-items: center; justify-content: center;
-        padding: 8px 0 4px;
+        pointer-events: none;
+      }
+      .nsc-chat-stage.has-page-rail .nsc-chat-pager-bar {
+        left: calc(50% - 18px);
+        max-width: calc(100% - 88px);
       }
       .nsc-chat-pager {
-        display: inline-flex; align-items: stretch; flex-wrap: wrap;
-        border-radius: 8px; overflow: hidden;
+        pointer-events: auto;
+        display: inline-flex; align-items: stretch; flex-wrap: nowrap;
+        border-radius: 9px; overflow: hidden;
         border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.045);
+        background: rgba(255, 255, 255, 0.82);
+        backdrop-filter: blur(18px) saturate(180%);
+        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
         font-variant-numeric: tabular-nums;
+        max-width: 100%; overflow-x: auto; scrollbar-width: none;
+      }
+      .nsc-chat-pager::-webkit-scrollbar { display: none; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-chat-pager {
+        background: rgba(250, 244, 232, 0.88);
+        border-color: rgba(115, 86, 52, 0.20);
+        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
+      }
+      body.nsc-app-active.dark-layout .nsc-chat-pager {
+        background: rgba(42, 45, 53, 0.84);
+        border-color: rgba(255, 255, 255, 0.14);
+        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       }
       .nsc-chat-pager .nsc-pager-btn,
       .nsc-chat-pager .nsc-pager-ellipsis {

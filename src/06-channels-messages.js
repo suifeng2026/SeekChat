@@ -431,6 +431,11 @@
     document.documentElement.classList.remove("nsc-prehide");
 
     if (canShowApp) {
+      try {
+        window.scrollTo(0, 0);
+        if (document.documentElement) document.documentElement.scrollTop = 0;
+        if (document.body) document.body.scrollTop = 0;
+      } catch (_) {}
       const firstInit = !state.shellBuilt;
       buildShellIfNeeded();
       detectCurrentUser();
@@ -505,6 +510,8 @@
     }
     if (state.activeChannel !== channelId) {
       state.readFilterMode = "all";
+      state.boardUnreadTopChannel = "";
+      state._unreadBtnRefreshing = "";
       for (const [cid, data] of Object.entries(state.channelData || {})) {
         if (cid !== channelId && data && data._abortCtrl) {
           try { data._abortCtrl.abort(); } catch (_) {}
@@ -687,7 +694,11 @@
       store.error = err.message;
     } finally {
       store.loading = false;
-      if (state.activeChannel === kind) renderTopicList();
+      if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+      if (state.activeChannel === kind) {
+        renderListToolbar();
+        renderTopicList();
+      }
       if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     }
   }
@@ -1003,6 +1014,7 @@
     state.currentPostUrl = null;
     state.opAuthor = "";
     state.members = [];
+    if (typeof hideChatPager === "function") hideChatPager();
     if (typeof hidePageRail === "function") hidePageRail();
   }
 
@@ -1721,21 +1733,30 @@
       sw.setAttribute("role", "group");
       sw.setAttribute("aria-label", "通知排序与筛选");
 
-      const btnSort = document.createElement("button");
-      btnSort.type = "button";
-      btnSort.className = "nsc-ns-switch-item" + (state.notifSortUnreadFirst ? " is-active" : "");
-      btnSort.title = "点击切换：未读置顶 / 纯时间排序";
-      btnSort.textContent = "排序";
-      btnSort.addEventListener("click", () => {
-        state.notifSortUnreadFirst = !state.notifSortUnreadFirst;
+      const btnLatest = document.createElement("button");
+      btnLatest.type = "button";
+      const isLatestRefreshing = Boolean(
+        state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
+      );
+      btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
+      btnLatest.title = "刷新通知并将未读与最新消息排在最前";
+      btnLatest.textContent = "最新";
+      btnLatest.addEventListener("click", () => {
+        state.notifFilterReadOnly = false;
+        state.notifSortUnreadFirst = true;
+        state._latestBtnRefreshing = kind;
         renderListToolbar();
-        renderTopicList();
+        fetchUnreadCounts();
+        Promise.resolve(fetchNotifications(kind)).finally(() => {
+          if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+          if (state.activeChannel === kind) renderListToolbar();
+        });
       });
 
       const btnRead = document.createElement("button");
       btnRead.type = "button";
       btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
-      btnRead.title = "仅看已读 / 显示全部";
+      btnRead.title = "仅看已读通知（再次点击返回）";
       btnRead.textContent = "已读";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
@@ -1743,7 +1764,7 @@
         renderTopicList();
       });
 
-      sw.appendChild(btnSort);
+      sw.appendChild(btnLatest);
       sw.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(sw);
@@ -1854,6 +1875,8 @@
         if (typeof safeSetLs === "function") safeSetLs(LS.SORT, nextMode);
         else try { localStorage.setItem(LS.SORT, nextMode); } catch (_) {}
         state.readFilterMode = "all";
+        state.boardUnreadTopChannel = "";
+        state._unreadBtnRefreshing = "";
         renderListToolbar();
         fetchChannelData(state.activeChannel, 1, true, false);
       });
@@ -1865,21 +1888,25 @@
     rightBtns.setAttribute("role", "group");
     rightBtns.setAttribute("aria-label", "阅读状态筛选");
 
+    const curChId = state.activeChannel;
+    const isUnreadRefreshing = Boolean(
+      state._unreadBtnRefreshing === curChId && state.channelData[curChId] && state.channelData[curChId].loading
+    );
     const btnUnread = document.createElement("button");
     btnUnread.type = "button";
-    btnUnread.className = "nsc-ns-switch-item" + (state.readFilterMode === "unread" ? " is-active" : "");
-    btnUnread.title = "刷新当前版块并将未读/有新回复帖子排在最前（再次点击取消）";
+    btnUnread.className = "nsc-ns-switch-item" + (isUnreadRefreshing ? " is-active" : "");
+    btnUnread.title = "刷新当前版块并将未读/有新回复帖子排在最前";
     btnUnread.textContent = "未读";
     btnUnread.addEventListener("click", () => {
-      if (state.readFilterMode === "unread") {
-        state.readFilterMode = "all";
-        renderListToolbar();
-        renderTopicList();
-        return;
-      }
-      state.readFilterMode = "unread";
+      const targetCh = state.activeChannel;
+      state.readFilterMode = "all";
+      state.boardUnreadTopChannel = targetCh;
+      state._unreadBtnRefreshing = targetCh;
       renderListToolbar();
-      fetchChannelData(state.activeChannel, 1, true, false);
+      Promise.resolve(fetchChannelData(targetCh, 1, true, false)).finally(() => {
+        if (state._unreadBtnRefreshing === targetCh) state._unreadBtnRefreshing = "";
+        if (state.activeChannel === targetCh) renderListToolbar();
+      });
     });
 
     const btnReadHistory = document.createElement("button");
@@ -1889,6 +1916,7 @@
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
       state.readFilterMode = state.readFilterMode === "read" ? "all" : "read";
+      if (state.readFilterMode === "read") state.boardUnreadTopChannel = "";
       renderListToolbar();
       renderTopicList();
     });
@@ -2045,8 +2073,10 @@
       if (cur._abortCtrl === ctrl) cur._abortCtrl = null;
       if (fetchSeq === cur._fetchSeq) {
         cur.loading = false;
+        if (state._unreadBtnRefreshing === channelId) state._unreadBtnRefreshing = "";
         renderLeftNav();
         if (state.activeChannel === channelId) {
+          renderListToolbar();
           renderTopicList();
           if (topicScroll && page > 1) topicScroll.scrollTop = prevTop;
         }
@@ -2564,7 +2594,7 @@
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
-    if (state.readFilterMode === "unread" && !isHistoryChannel) {
+    if ((state.readFilterMode === "unread" || state.boardUnreadTopChannel === state.activeChannel) && !isHistoryChannel && !isBoardReadView) {
       items.sort((a, b) => {
         const ra = getReadStatus(a.postId, a.replies).status === "read" ? 1 : 0;
         const rb = getReadStatus(b.postId, b.replies).status === "read" ? 1 : 0;

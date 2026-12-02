@@ -1942,7 +1942,8 @@
   }
 
   function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
-    const raw = String(rawUrl || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    const ctrlRe = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]+`, "g");
+    const raw = String(rawUrl || "").replace(ctrlRe, "").trim();
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
     if (raw.startsWith("//") || raw.startsWith("/\\")) return "";

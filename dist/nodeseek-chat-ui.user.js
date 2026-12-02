@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.7
+// @version      7.29.8
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -335,6 +335,9 @@
     removedFans: new Set(),
     searchKeyword: "",
     readFilterMode: "all",
+    boardUnreadTopChannel: "",
+    _unreadBtnRefreshing: "",
+    _latestBtnRefreshing: "",
     lastBrowseChannel: "home",
     currentPostId: null,
     currentPostUrl: null,
@@ -463,7 +466,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.7",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.8",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -617,8 +620,13 @@
   }
   hydrateSecureStorage();
 
+  const _CTRL_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+  const _SVG_CTRL_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+  const _CTRL_CHARS_RE = new RegExp(`[${_CTRL_RANGE}]+`, "g");
+  const _SVG_CTRL_CHARS_RE = new RegExp(`[${_SVG_CTRL_RANGE}]+`, "g");
+
   function safeUrl(raw, allowRelative = false) {
-    const s = String(raw || "").replace(/[\u0000-\u001F\u007F]/g, "").trim();
+    const s = String(raw || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!s) return "";
     if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
     if (allowRelative && s.startsWith("/") && !s.startsWith("//")) {
@@ -934,11 +942,21 @@
   function extractPostMetaFromTempScript(doc) {
     const map = new Map();
     const cfg = parseTempScriptConfig(doc);
-    const comments = cfg && cfg.postData && Array.isArray(cfg.postData.comments) ? cfg.postData.comments : [];
+    const pd = cfg && cfg.postData;
+    const comments = pd && Array.isArray(pd.comments) ? pd.comments : [];
+    const pickRawMd = (obj) => {
+      if (!obj || typeof obj !== "object") return "";
+      for (const k of ["markdown", "rawMarkdown", "raw", "source", "md"]) {
+        if (typeof obj[k] === "string" && obj[k].trim()) return obj[k];
+      }
+      return "";
+    };
+    const opRawMd = pickRawMd(pd);
     for (const c of comments) {
       const floorNum = c.floorIndex !== undefined && c.floorIndex !== null ? Number(c.floorIndex) : NaN;
       const floorKey = Number.isFinite(floorNum) ? String(floorNum) : "";
       if (!floorKey) continue;
+      const cRawMd = pickRawMd(c) || (floorKey === "0" ? opRawMd : "");
       map.set(floorKey, {
         commentId: String(c.commentId || c.id || ""),
         likes: Number(c.upvoteCount) || 0,
@@ -948,6 +966,20 @@
         upvoted: Boolean(c.upvoted),
         liked: Boolean(c.liked),
         disliked: Boolean(c.disliked),
+        rawMarkdown: cRawMd,
+      });
+    }
+    if (opRawMd && !map.has("0")) {
+      map.set("0", {
+        commentId: "",
+        likes: 0,
+        legs: 0,
+        dislikes: 0,
+        pinned: false,
+        upvoted: false,
+        liked: false,
+        disliked: false,
+        rawMarkdown: opRawMd,
       });
     }
     return map;
@@ -1113,33 +1145,20 @@
     }
   }
 
-  function getSeekViewerIdentity() {
-    detectCurrentUser();
-    if (state.currentUser || state.currentUserId) {
-      return {
-        username: state.currentUser || "",
-        uid: state.currentUserId ? String(state.currentUserId) : "",
-      };
-    }
-    const exact = document.querySelector('.menu a.Username[href*="/space/"]');
-    if (exact) {
-      const username = (exact.textContent || "").trim();
-      const m = (exact.getAttribute("href") || "").match(/\/space\/(\d+)/);
-      const v = { username, uid: m ? m[1] : "" };
-      if (v.username || v.uid) {
-        state.seekViewerCache = v;
-        scheduleSaveJson(LS.SEEK_VIEWER_CACHE, v);
-        return v;
-      }
-    }
-    const cached = state.seekViewerCache || loadJson(LS.SEEK_VIEWER_CACHE, {});
-    if (cached && (cached.username || cached.uid)) {
-      return { username: String(cached.username || ""), uid: String(cached.uid || "") };
-    }
-    return { username: "", uid: "" };
-  }
-
   const _uidResolveInFlight = new Map();
+
+  function findCachedUidByName(name) {
+    if (!name || !state.userCache) return "";
+    const target = String(name).trim();
+    const lower = target.toLowerCase();
+    let ciMatch = "";
+    for (const [uid, info] of Object.entries(state.userCache)) {
+      if (!info || !info.name) continue;
+      if (info.name === target) return String(uid);
+      if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+    }
+    return ciMatch;
+  }
 
   async function resolveUidByUsername(username) {
     const clean = String(username || "").trim();
@@ -1672,12 +1691,6 @@
     return addedItems;
   }
 
-  function isRulePost(postId) {
-    const pid = String(postId || "").trim();
-    if (!pid) return false;
-    return Array.isArray(state.rulePosts) && state.rulePosts.some((r) => String(r.postId) === pid);
-  }
-
   function toggleRulePost(meta) {
     const pid = String((meta && meta.postId) || "").trim();
     if (!pid) return false;
@@ -2159,7 +2172,7 @@
   ];
 
   function resolveSafeVideoIframeUrl(rawSrc) {
-    let cleaned = String(rawSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    let cleaned = String(rawSrc || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!cleaned) return "";
     if (cleaned.startsWith("//")) cleaned = `https:${cleaned}`;
     const safe = safeUrl(cleaned, false);
@@ -2192,7 +2205,7 @@
   };
 
   function isSafeSvgAttrVal(val) {
-    const v = String(val || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    const v = String(val || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!v || v.length > 2048) return false;
     if (/(?:url\s*\(|javascript\s*:|vbscript\s*:|data\s*:|expression\s*\(|[<>])/i.test(v)) return false;
     return true;
@@ -2200,7 +2213,7 @@
 
   function sanitizeNavIconHtml(rawIcon) {
     if (typeof rawIcon !== "string") return "";
-    const s = rawIcon.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, "").trim();
+    const s = rawIcon.replace(_SVG_CTRL_CHARS_RE, "").trim();
     if (!s || s.length > 16384 || !s.startsWith("<")) return "";
 
     if (typeof DOMParser === "function") {
@@ -2353,8 +2366,6 @@
     }
     upsertRegistryItem(state.registry.themes, {
       baseScheme: manifest.baseScheme === "dark" ? "dark" : "light",
-      tokens: sanitizeThemeTokens(manifest.tokens),
-      extraCss: sanitizePluginCss(manifest.extraCss || ""),
       order: 50,
       ...manifest,
       id: themeId,
@@ -2593,8 +2604,7 @@
           "sessionStorage",
           `"use strict";\n${code}`
         );
-        const ret = fn.call(
-          undefined,
+        const ret = fn(
           frozenSdk,
           frozenIcons,
           undefined,
@@ -4172,8 +4182,9 @@
       #nsc-mode-switch-btn:hover { filter: brightness(1.06); }
       body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
 
-      body.nsc-app-active { overflow: hidden !important; height: 100vh !important; font-family: var(--mac-font); }
-      body.nsc-app-active header { position: relative; z-index: 600; height: 40px !important; backdrop-filter: blur(18px); }
+      html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
+      body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
+      body.nsc-app-active header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
       body.nsc-app-active footer,
       body.nsc-app-active #fast-nav-button-group,
       body.nsc-app-active #nsk-frame { display: none !important; }
@@ -4212,7 +4223,7 @@
       #nsc-app-shell {
         display: none; box-sizing: border-box; width: min(1600px, 98.5vw); height: calc(100vh - 48px);
         margin: 4px auto; border-radius: 16px;
-        box-shadow: var(--nsc-shadow); overflow: hidden; color: var(--nsc-text);
+        box-shadow: var(--nsc-shadow); overflow: hidden; overflow: clip; color: var(--nsc-text);
         font-family: var(--mac-font);
       }
       body.nsc-app-active #nsc-app-shell { display: flex; }
@@ -4226,13 +4237,13 @@
         background: var(--nsc-bg-nav); backdrop-filter: blur(28px) saturate(180%);
         border-right: 1px solid var(--nsc-border);
         display: flex; flex-direction: column;
-        padding: 8px 7px 6px; gap: 2px; overflow: hidden;
+        padding: 8px 7px 6px; gap: 2px; overflow: hidden; overflow: clip;
         position: relative; isolation: isolate;
       }
       .nsc-pane-list,
       .nsc-pane-chat,
       .nsc-pane-right {
-        position: relative; isolation: isolate; overflow: hidden;
+        position: relative; isolation: isolate; overflow: hidden; overflow: clip;
       }
       .nsc-pane-nav::before,
       .nsc-pane-list::before,
@@ -4655,13 +4666,13 @@
         width: min(94%, 820px);
       }
       .nsc-chat-header {
-        flex: 0 0 auto;
-        padding: 8px 16px; border-bottom: 1px solid var(--nsc-border); background: var(--nsc-bg-right);
+        flex: 0 0 auto; position: relative; z-index: 2; box-sizing: border-box;
+        padding: 9px 16px; border-bottom: 1px solid var(--nsc-border); background: var(--nsc-bg-right);
         display: flex; flex-direction: column; gap: 5px;
       }
       .nsc-chat-title-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
       .nsc-chat-title {
-        display: block; flex: 1 1 auto; min-width: 0;
+        display: block; flex: 1 1 auto; min-width: 0; margin: 0;
         font-size: 14.5px; font-weight: 700; line-height: 1.44; padding: 1px 0;
         color: var(--nsc-text); overflow-wrap: anywhere; word-break: break-word;
         transition: color 0.14s ease;
@@ -5615,7 +5626,7 @@
 
       .nsc-chat-stage {
         position: relative; flex: 1; min-height: 0;
-        display: flex; flex-direction: column; overflow: hidden;
+        display: flex; flex-direction: column; overflow: hidden; overflow: clip;
       }
       .nsc-chat-stage.has-page-rail .nsc-chat-messages {
         padding-right: 48px;
@@ -5623,19 +5634,42 @@
       #nsc-app-shell.is-right-collapsed .nsc-chat-stage.has-page-rail .nsc-chat-messages {
         padding-right: 58px;
       }
+      .nsc-chat-stage.has-bottom-pager .nsc-chat-messages {
+        padding-bottom: 54px;
+      }
 
-      /* macOS 底部数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页） */
-      .nsc-chat-pager-wrap {
+      /* macOS 底部固定悬浮数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页；单页自动隐藏） */
+      .nsc-chat-pager-bar {
+        position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+        z-index: 42; max-width: calc(100% - 32px);
         display: flex; align-items: center; justify-content: center;
-        padding: 8px 0 4px;
+        pointer-events: none;
+      }
+      .nsc-chat-stage.has-page-rail .nsc-chat-pager-bar {
+        left: calc(50% - 18px);
+        max-width: calc(100% - 88px);
       }
       .nsc-chat-pager {
-        display: inline-flex; align-items: stretch; flex-wrap: wrap;
-        border-radius: 8px; overflow: hidden;
+        pointer-events: auto;
+        display: inline-flex; align-items: stretch; flex-wrap: nowrap;
+        border-radius: 9px; overflow: hidden;
         border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.045);
+        background: rgba(255, 255, 255, 0.82);
+        backdrop-filter: blur(18px) saturate(180%);
+        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
         font-variant-numeric: tabular-nums;
+        max-width: 100%; overflow-x: auto; scrollbar-width: none;
+      }
+      .nsc-chat-pager::-webkit-scrollbar { display: none; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-chat-pager {
+        background: rgba(250, 244, 232, 0.88);
+        border-color: rgba(115, 86, 52, 0.20);
+        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
+      }
+      body.nsc-app-active.dark-layout .nsc-chat-pager {
+        background: rgba(42, 45, 53, 0.84);
+        border-color: rgba(255, 255, 255, 0.14);
+        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       }
       .nsc-chat-pager .nsc-pager-btn,
       .nsc-chat-pager .nsc-pager-ellipsis {
@@ -8569,7 +8603,7 @@
         const visible = _niImages.slice(0, _niDisplayCount);
         const galleryUrls = visible.map((im) => getImgUrls(im).directUrl);
 
-        for (const im of visible) {
+        const buildNiCard = (im) => {
           const idKey = String(im.image_id || "");
           const { directUrl, apiThumb, md, htmlTag, bbTag } = getImgUrls(im);
           const fmtMap = { url: directUrl, html: htmlTag, md, bb: bbTag };
@@ -8709,7 +8743,11 @@
             });
           });
 
-          grid.appendChild(card);
+          return card;
+        };
+
+        for (const im of visible) {
+          grid.appendChild(buildNiCard(im));
         }
 
         if (_niImages.length > _niDisplayCount) {
@@ -9535,6 +9573,7 @@
           <div class="nsc-chat-messages" id="nsc-chat-messages">
             <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
           </div>
+          <div class="nsc-chat-pager-bar" id="nsc-chat-pager-bar" role="navigation" aria-label="帖子底部分页" style="display:none;"></div>
           <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
         <div class="nsc-composer-dock" id="nsc-composer-dock">
@@ -11768,6 +11807,12 @@
         });
         insertItem(imgLinkBtn);
 
+        const engageDockComposer = () => {
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+        };
         for (const snip of EDITOR_EXTRA_SNIPPETS) {
           const b = document.createElement("span");
           b.className = "toolbar-item nsc-mde-extra-btn";
@@ -11778,10 +11823,7 @@
           b.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (editor.closest("#nsc-composer-dock")) {
-              _composerEngaged = true;
-              syncComposerCompactState(true);
-            }
+            engageDockComposer();
             ensureNativeEditorWriteTab(editor);
             const cm = getNativeCodeMirror(editor);
             if (cm) insertSnippetIntoNativeCm(cm, snip.tpl);
@@ -12048,7 +12090,14 @@
       const cleanedList = scopeUrls
         .map((u) => (typeof safeUrl === "function" ? safeUrl(u, true) : String(u || "")))
         .filter(Boolean);
-      _lbGallery = Array.from(new Set(cleanedList.length > 0 ? cleanedList : [cleanSrc]));
+      const uniqueScope = Array.from(new Set(cleanedList));
+      if (uniqueScope.length === 0) {
+        _lbGallery = [cleanSrc];
+      } else if (!uniqueScope.includes(cleanSrc)) {
+        _lbGallery = [cleanSrc, ...uniqueScope];
+      } else {
+        _lbGallery = uniqueScope;
+      }
     } else {
       const imgs = Array.from(document.querySelectorAll("#nsc-chat-messages img.nsc-zoomable-img"))
         .map((el) => el.currentSrc || el.getAttribute("src") || "")
@@ -12124,7 +12173,8 @@
 
   function processBubbleImages(containerEl) {
     if (!containerEl) return;
-    const gridImgs = [];
+    const isolatedScopeSelector =
+      'blockquote, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
     for (const img of containerEl.querySelectorAll("img")) {
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
@@ -12164,23 +12214,39 @@
           img.addEventListener("load", markFullTabImg, { once: true });
         }
       }
-      if (!img.closest('blockquote, pre, code, table, .nsc-table-wrap, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]')) {
-        gridImgs.push(img);
-      }
     }
 
-    const scopeUrls = gridImgs.map((el) => el.currentSrc || el.getAttribute("src") || "").filter(Boolean);
+    const collectUrls = (els) =>
+      Array.from(els || [])
+        .map((el) => el.currentSrc || el.getAttribute("src") || "")
+        .filter(Boolean);
+
     const openImgInLightbox = (img) => {
-      const src = img.getAttribute("src") || "";
+      const clickedUrl = img.currentSrc || img.getAttribute("src") || "";
       const tabBox = img.closest(".nsk-magic-tabs");
       if (tabBox) {
-        const tabUrls = Array.from(tabBox.querySelectorAll("img.nsc-zoomable-img"))
-          .map((el) => el.currentSrc || el.getAttribute("src") || "")
-          .filter(Boolean);
-        openLightbox(img.currentSrc || src, tabUrls.length >= 2 ? tabUrls : null);
+        const tabUrls = collectUrls(tabBox.querySelectorAll("img.nsc-zoomable-img"));
+        openLightbox(clickedUrl, tabUrls.length >= 2 ? tabUrls : null);
         return;
       }
-      openLightbox(img.currentSrc || src, scopeUrls.length >= 2 ? scopeUrls : null);
+      const bqBox = img.closest("blockquote");
+      if (bqBox) {
+        const bqUrls = collectUrls(bqBox.querySelectorAll("img.nsc-zoomable-img"));
+        openLightbox(clickedUrl, bqUrls.length >= 2 ? bqUrls : null);
+        return;
+      }
+      const detailsBox = img.closest("details");
+      if (detailsBox) {
+        const detUrls = collectUrls(detailsBox.querySelectorAll("img.nsc-zoomable-img"));
+        openLightbox(clickedUrl, detUrls.length >= 2 ? detUrls : null);
+        return;
+      }
+      // 正文画廊包含表格内图片，仅隔离引用/代码块/折叠块/标签页内部图片
+      const bodyImgs = Array.from(containerEl.querySelectorAll("img.nsc-zoomable-img")).filter(
+        (el) => !el.closest(isolatedScopeSelector)
+      );
+      const scopeUrls = collectUrls(bodyImgs);
+      openLightbox(clickedUrl, scopeUrls.length >= 2 ? scopeUrls : null);
     };
 
     for (const img of containerEl.querySelectorAll("img.nsc-zoomable-img")) {
@@ -12377,7 +12443,7 @@
       frag.appendChild(sp);
     };
 
-    const re = /\x1b\[([0-9;]*)m/g;
+    const re = new RegExp(`${String.fromCharCode(27)}\\[([0-9;]*)m`, "g");
     let lastIdx = 0;
     let m;
     while ((m = re.exec(rawText)) !== null) {
@@ -12425,6 +12491,8 @@
     return { frag, plainText: plainOut };
   }
 
+  const _ANSI_SGR_TEST_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`);
+
   function enhanceAnsiBlocks(containerEl) {
     if (!containerEl) return;
     for (const pre of containerEl.querySelectorAll("pre")) {
@@ -12434,7 +12502,7 @@
       const hasMarker =
         (codeEl && codeEl.classList.contains("language-ansi")) ||
         Boolean(target.querySelector("[data-ansicode]")) ||
-        /\x1b\[[0-9;]*m/.test(target.textContent || "");
+        _ANSI_SGR_TEST_RE.test(target.textContent || "");
       if (!hasMarker) continue;
       pre.dataset.nscAnsiInit = "1";
 
@@ -12444,7 +12512,7 @@
         sp.replaceWith(document.createTextNode(Number.isFinite(ch) ? String.fromCharCode(ch) : ""));
       }
       const rawText = clone.textContent || "";
-      if (!/\x1b\[[0-9;]*m/.test(rawText)) continue;
+      if (!_ANSI_SGR_TEST_RE.test(rawText)) continue;
 
       const { frag, plainText } = renderAnsiToFragment(rawText);
       pre.dataset.nscPlainText = plainText;
@@ -12505,7 +12573,7 @@
         el.style.width = "";
         el.style.height = "";
         const rawAttrSrc = el.getAttribute("src");
-        let rawSrc = (rawAttrSrc || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+        let rawSrc = (rawAttrSrc || "").replace(_CTRL_CHARS_RE, "").trim();
         if (rawSrc.startsWith("//")) rawSrc = `https:${rawSrc}`;
         const safeVideoSrc = typeof safeUrl === "function" ? safeUrl(rawSrc, false) : "";
         const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function"
@@ -13639,6 +13707,11 @@
     document.documentElement.classList.remove("nsc-prehide");
 
     if (canShowApp) {
+      try {
+        window.scrollTo(0, 0);
+        if (document.documentElement) document.documentElement.scrollTop = 0;
+        if (document.body) document.body.scrollTop = 0;
+      } catch (_) {}
       const firstInit = !state.shellBuilt;
       buildShellIfNeeded();
       detectCurrentUser();
@@ -13713,6 +13786,8 @@
     }
     if (state.activeChannel !== channelId) {
       state.readFilterMode = "all";
+      state.boardUnreadTopChannel = "";
+      state._unreadBtnRefreshing = "";
       for (const [cid, data] of Object.entries(state.channelData || {})) {
         if (cid !== channelId && data && data._abortCtrl) {
           try { data._abortCtrl.abort(); } catch (_) {}
@@ -13895,7 +13970,11 @@
       store.error = err.message;
     } finally {
       store.loading = false;
-      if (state.activeChannel === kind) renderTopicList();
+      if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+      if (state.activeChannel === kind) {
+        renderListToolbar();
+        renderTopicList();
+      }
       if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     }
   }
@@ -14211,6 +14290,7 @@
     state.currentPostUrl = null;
     state.opAuthor = "";
     state.members = [];
+    if (typeof hideChatPager === "function") hideChatPager();
     if (typeof hidePageRail === "function") hidePageRail();
   }
 
@@ -14929,21 +15009,30 @@
       sw.setAttribute("role", "group");
       sw.setAttribute("aria-label", "通知排序与筛选");
 
-      const btnSort = document.createElement("button");
-      btnSort.type = "button";
-      btnSort.className = "nsc-ns-switch-item" + (state.notifSortUnreadFirst ? " is-active" : "");
-      btnSort.title = "点击切换：未读置顶 / 纯时间排序";
-      btnSort.textContent = "排序";
-      btnSort.addEventListener("click", () => {
-        state.notifSortUnreadFirst = !state.notifSortUnreadFirst;
+      const btnLatest = document.createElement("button");
+      btnLatest.type = "button";
+      const isLatestRefreshing = Boolean(
+        state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
+      );
+      btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
+      btnLatest.title = "刷新通知并将未读与最新消息排在最前";
+      btnLatest.textContent = "最新";
+      btnLatest.addEventListener("click", () => {
+        state.notifFilterReadOnly = false;
+        state.notifSortUnreadFirst = true;
+        state._latestBtnRefreshing = kind;
         renderListToolbar();
-        renderTopicList();
+        fetchUnreadCounts();
+        Promise.resolve(fetchNotifications(kind)).finally(() => {
+          if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+          if (state.activeChannel === kind) renderListToolbar();
+        });
       });
 
       const btnRead = document.createElement("button");
       btnRead.type = "button";
       btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
-      btnRead.title = "仅看已读 / 显示全部";
+      btnRead.title = "仅看已读通知（再次点击返回）";
       btnRead.textContent = "已读";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
@@ -14951,7 +15040,7 @@
         renderTopicList();
       });
 
-      sw.appendChild(btnSort);
+      sw.appendChild(btnLatest);
       sw.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(sw);
@@ -15062,6 +15151,8 @@
         if (typeof safeSetLs === "function") safeSetLs(LS.SORT, nextMode);
         else try { localStorage.setItem(LS.SORT, nextMode); } catch (_) {}
         state.readFilterMode = "all";
+        state.boardUnreadTopChannel = "";
+        state._unreadBtnRefreshing = "";
         renderListToolbar();
         fetchChannelData(state.activeChannel, 1, true, false);
       });
@@ -15073,21 +15164,25 @@
     rightBtns.setAttribute("role", "group");
     rightBtns.setAttribute("aria-label", "阅读状态筛选");
 
+    const curChId = state.activeChannel;
+    const isUnreadRefreshing = Boolean(
+      state._unreadBtnRefreshing === curChId && state.channelData[curChId] && state.channelData[curChId].loading
+    );
     const btnUnread = document.createElement("button");
     btnUnread.type = "button";
-    btnUnread.className = "nsc-ns-switch-item" + (state.readFilterMode === "unread" ? " is-active" : "");
-    btnUnread.title = "刷新当前版块并将未读/有新回复帖子排在最前（再次点击取消）";
+    btnUnread.className = "nsc-ns-switch-item" + (isUnreadRefreshing ? " is-active" : "");
+    btnUnread.title = "刷新当前版块并将未读/有新回复帖子排在最前";
     btnUnread.textContent = "未读";
     btnUnread.addEventListener("click", () => {
-      if (state.readFilterMode === "unread") {
-        state.readFilterMode = "all";
-        renderListToolbar();
-        renderTopicList();
-        return;
-      }
-      state.readFilterMode = "unread";
+      const targetCh = state.activeChannel;
+      state.readFilterMode = "all";
+      state.boardUnreadTopChannel = targetCh;
+      state._unreadBtnRefreshing = targetCh;
       renderListToolbar();
-      fetchChannelData(state.activeChannel, 1, true, false);
+      Promise.resolve(fetchChannelData(targetCh, 1, true, false)).finally(() => {
+        if (state._unreadBtnRefreshing === targetCh) state._unreadBtnRefreshing = "";
+        if (state.activeChannel === targetCh) renderListToolbar();
+      });
     });
 
     const btnReadHistory = document.createElement("button");
@@ -15097,6 +15192,7 @@
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
       state.readFilterMode = state.readFilterMode === "read" ? "all" : "read";
+      if (state.readFilterMode === "read") state.boardUnreadTopChannel = "";
       renderListToolbar();
       renderTopicList();
     });
@@ -15253,8 +15349,10 @@
       if (cur._abortCtrl === ctrl) cur._abortCtrl = null;
       if (fetchSeq === cur._fetchSeq) {
         cur.loading = false;
+        if (state._unreadBtnRefreshing === channelId) state._unreadBtnRefreshing = "";
         renderLeftNav();
         if (state.activeChannel === channelId) {
+          renderListToolbar();
           renderTopicList();
           if (topicScroll && page > 1) topicScroll.scrollTop = prevTop;
         }
@@ -15772,7 +15870,7 @@
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
-    if (state.readFilterMode === "unread" && !isHistoryChannel) {
+    if ((state.readFilterMode === "unread" || state.boardUnreadTopChannel === state.activeChannel) && !isHistoryChannel && !isBoardReadView) {
       items.sort((a, b) => {
         const ra = getReadStatus(a.postId, a.replies).status === "read" ? 1 : 0;
         const rb = getReadStatus(b.postId, b.replies).status === "read" ? 1 : 0;
@@ -15930,8 +16028,7 @@
     const roots = buildThreadedComments(room.flatComments);
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
-    const pagerEl = msgsEl.querySelector(".nsc-chat-pager-wrap, .nsc-chat-pager");
-    const insertBeforeEl = pagerEl || msgsEl.querySelector("#nsc-waterfall-status") || null;
+    const insertBeforeEl = msgsEl.querySelector("#nsc-waterfall-status") || null;
 
     const existingDividers = new Set(
       Array.from(msgsEl.querySelectorAll(".nsc-page-divider")).map((d) => String(d.dataset.page || d.textContent.trim()))
@@ -15983,6 +16080,16 @@
     syncPageRailUi(room);
     enrichVisibleMemberBadges();
     return added;
+  }
+
+  function hideChatPager() {
+    const stage = document.getElementById("nsc-chat-stage");
+    const bar = document.getElementById("nsc-chat-pager-bar");
+    if (stage) stage.classList.remove("has-bottom-pager");
+    if (bar) {
+      bar.style.display = "none";
+      bar.innerHTML = "";
+    }
   }
 
   function hidePageRail() {
@@ -16057,12 +16164,17 @@
   }
 
   function syncChatPagerUi(room) {
-    if (!room) return;
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!msgsEl) return;
-    const wrap = msgsEl.querySelector(".nsc-chat-pager-wrap");
-    if (!wrap) return;
-    renderChatPagerInto(wrap, room);
+    const stage = document.getElementById("nsc-chat-stage");
+    const bar = document.getElementById("nsc-chat-pager-bar");
+    if (!stage || !bar) return;
+    const totalPages = getRoomTotalPages(room);
+    if (!room || state.activePmPeer || totalPages <= 1) {
+      hideChatPager();
+      return;
+    }
+    stage.classList.add("has-bottom-pager");
+    bar.style.display = "flex";
+    renderChatPagerInto(bar, room);
   }
 
   function syncPageRailUi(room) {
@@ -16270,7 +16382,10 @@
       const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"], .nsc-thread-item[data-page="${escP}"]`);
       const anchor = div || firstMsg;
       if (anchor) {
-        anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+        const mRect = msgsEl.getBoundingClientRect();
+        const aRect = anchor.getBoundingClientRect();
+        const nextTop = Math.max(0, msgsEl.scrollTop + (aRect.top - mRect.top) - 10);
+        msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
         if (firstMsg) {
           firstMsg.classList.remove("nsc-flash");
           void firstMsg.offsetWidth;
@@ -16370,7 +16485,8 @@
     if (!room || !targetFloorId) return;
     let curId = String(targetFloorId);
     for (let hop = 0; hop < 3; hop++) {
-      const curObj = room.flatComments.find((c) => String(c.floorId) === curId);
+      const targetId = curId;
+      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId);
       if (!curObj || !curObj.replyToFloor || curObj.replyToFloor === "0") break;
       const parentId = String(curObj.replyToFloor);
       const parentLoaded = room.flatComments.some((c) => String(c.floorId) === parentId);
@@ -16479,6 +16595,7 @@
     }
 
     if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
+    hideChatPager();
     hidePageRail();
     if (msgsEl) {
       if (msgsEl.children.length > 0 && !msgsEl.querySelector(".nsc-empty-state")) {
@@ -16642,6 +16759,8 @@
       }
     }
 
+    const rawMarkdown = (tempMeta && typeof tempMeta.rawMarkdown === "string" && tempMeta.rawMarkdown) || "";
+
     return {
       floorId,
       commentId,
@@ -16654,6 +16773,7 @@
       timeText,
       timeTitle,
       bodyHtml,
+      rawMarkdown,
       signatureHtml,
       likes,
       legs,
@@ -17213,6 +17333,10 @@
 
   function renderChatRoom(room, preserveScroll = false) {
     if (!room || state.activePmPeer) return;
+    const paneChat = document.querySelector(".nsc-pane-chat");
+    if (paneChat && paneChat.scrollTop) paneChat.scrollTop = 0;
+    const appShell = document.getElementById("nsc-app-shell");
+    if (appShell && appShell.scrollTop) appShell.scrollTop = 0;
     _nativeFloorMap = room.isNativePage ? buildNativeFloorIndex() : null;
     const titleEl = document.getElementById("nsc-chat-title");
     const subEl = document.getElementById("nsc-chat-subtitle");
@@ -17398,17 +17522,14 @@
     }
 
     if (totalPages > 1) {
-      const pagerWrap = document.createElement("div");
-      pagerWrap.className = "nsc-chat-pager-wrap";
-      renderChatPagerInto(pagerWrap, room);
       const wfTip = document.createElement("div");
       wfTip.id = "nsc-waterfall-status";
-      wfTip.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding-bottom:4px;";
+      wfTip.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:6px 0 4px;";
       const maxLoaded = Math.max(...Array.from(state.loadedPages));
       wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层";
-      msgsEl.appendChild(pagerWrap);
       msgsEl.appendChild(wfTip);
     }
+    syncChatPagerUi(room);
     syncPageRailUi(room);
 
     applyMessageFilters();
@@ -17427,6 +17548,10 @@
       _badgeQueuedSet.clear();
       return;
     }
+    const onBadgeDone = () => {
+      _badgeActive = Math.max(0, _badgeActive - 1);
+      setTimeout(() => pumpBadgeQueue(room, seq), 120);
+    };
     while (_badgeActive < 2 && _badgeQueue.length > 0) {
       const uid = _badgeQueue.shift();
       _badgeQueuedSet.delete(uid);
@@ -17438,12 +17563,9 @@
       _badgeActive++;
       fetchUserProfile(uid, "").then((info) => {
         if (!state.activePmPeer && state.currentRoom === room && seq === state.chatViewSeq && info) {
-          syncUserBadgeToChatDom(uid, info);
+          syncUserBadgeToChatDom(info.uid || uid, info);
         }
-      }).catch(() => {}).finally(() => {
-        _badgeActive = Math.max(0, _badgeActive - 1);
-        setTimeout(() => pumpBadgeQueue(room, seq), 120);
-      });
+      }).catch(() => {}).finally(onBadgeDone);
     }
   }
 
@@ -17549,12 +17671,16 @@
     "MAP", "AREA", "TITLE", "HEAD", "HTML", "BODY",
   ]);
 
+  const _CTRL_RANGE_POST = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+  const _HTML_URL_COMPACT_RE = new RegExp(`[${_CTRL_RANGE_POST}\\s]+`, "g");
+  const _HTML_URL_CTRL_RE = new RegExp(`[${_CTRL_RANGE_POST}]+`, "g");
+
   function _sanitizeHtmlUrl(raw, { allowMailto = false, allowNsapp = false, allowHash = false, allowProtocolRelative = false } = {}) {
     const rawStr = String(raw || "").trim();
     if (!rawStr) return "";
-    let compact = rawStr.replace(/[\u0000-\u001f\u007f\s]+/g, "");
+    let compact = rawStr.replace(_HTML_URL_COMPACT_RE, "");
     if (!compact) return "";
-    let cleanVal = rawStr.replace(/[\u0000-\u001f\u007f]+/g, "");
+    let cleanVal = rawStr.replace(_HTML_URL_CTRL_RE, "");
     if (allowHash && compact.startsWith("#")) {
       return cleanVal;
     }
@@ -17727,6 +17853,14 @@
           } else if ((nm === "colspan" || nm === "rowspan") && (tag === "TH" || tag === "TD")) {
             if (/^\d+$/.test(val.trim())) node.setAttribute(nm, val.trim());
             else node.removeAttribute(attr.name);
+          } else if (nm === "align" && (tag === "TH" || tag === "TD")) {
+            const al = val.trim().toLowerCase();
+            if (al === "left" || al === "center" || al === "right") node.setAttribute("align", al);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "style" && (tag === "TH" || tag === "TD")) {
+            const am = val.match(/\btext-align\s*:\s*(left|center|right)\b/i);
+            if (am) node.setAttribute("style", `text-align:${am[1].toLowerCase()}`);
+            else node.removeAttribute(attr.name);
           } else if (nm === "loading" && tag === "IMG") {
             const lv = val.trim().toLowerCase();
             if (lv === "lazy" || lv === "eager") node.setAttribute("loading", lv);
@@ -17862,7 +17996,13 @@
         e.stopPropagation();
         if (isOpCard) {
           const firstReply = document.querySelector("#nsc-chat-messages .nsc-msg:not(.is-op-card)");
-          if (firstReply) firstReply.scrollIntoView({ behavior: "smooth", block: "start" });
+          const msgsEl = document.getElementById("nsc-chat-messages");
+          if (firstReply && msgsEl) {
+            const mRect = msgsEl.getBoundingClientRect();
+            const rRect = firstReply.getBoundingClientRect();
+            const nextTop = Math.max(0, msgsEl.scrollTop + (rRect.top - mRect.top) - 10);
+            msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
+          }
           return;
         }
         const msgWrap = reactionsEl.closest(".nsc-msg");
@@ -17891,13 +18031,19 @@
             el.tagName.toLowerCase()
           )
       );
+    const getAlertType = (el) => {
+      if (!el || !el.classList) return "";
+      const cls = el.className || "";
+      const m = cls.match(/\bmarkdown-alert-(note|tip|important|warning|caution)\b/i);
+      return m ? m[1].toUpperCase() : "";
+    };
     const walk = (node) => {
       if (!node) return "";
       if (node.nodeType === 3) {
         let val = (node.nodeValue || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\r\n?/g, "\n");
         const parentTag = node.parentElement ? node.parentElement.tagName.toLowerCase() : "";
         if (
-          /^(ul|ol|table|thead|tbody|tfoot|tr|blockquote)$/.test(parentTag) &&
+          /^(ul|ol|table|thead|tbody|tfoot|tr|blockquote|details)$/.test(parentTag) &&
           !/[^\s]/.test(val)
         ) {
           return "";
@@ -17917,6 +18063,13 @@
       const tag = node.tagName.toLowerCase();
       if (tag === "br") return "\n";
       if (tag === "hr") return "\n---\n\n";
+      if (tag === "input") {
+        const tp = (node.getAttribute("type") || "").toLowerCase();
+        if (tp === "checkbox") {
+          return node.hasAttribute("checked") ? "[x] " : "[ ] ";
+        }
+        return "";
+      }
       if (tag === "img") {
         const src = (node.getAttribute("src") || "").trim();
         if (!src) return "";
@@ -17925,9 +18078,22 @@
         const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
         return `![${alt}](${src})`;
       }
+      if (tag === "iframe") {
+        const src = (node.getAttribute("src") || "").trim();
+        return src ? `\n<iframe src="${src}" allowfullscreen></iframe>\n\n` : "";
+      }
+      if (tag === "video") {
+        const src = (node.getAttribute("src") || (node.querySelector("source") && node.querySelector("source").getAttribute("src")) || "").trim();
+        return src ? `\n<video src="${src}" controls></video>\n\n` : "";
+      }
       if (tag === "pre") {
         const preClone = node.cloneNode(true);
         preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
+        preClone.querySelectorAll("[data-ansicode]").forEach((sp) => {
+          const ch = Number(sp.getAttribute("data-ansicode"));
+          sp.replaceWith(document.createTextNode(Number.isFinite(ch) ? String.fromCharCode(ch) : ""));
+        });
+        preClone.querySelectorAll("br").forEach((br) => br.replaceWith(document.createTextNode("\n")));
         const codeEl = preClone.querySelector("code");
         const cls = `${(codeEl && codeEl.className) || ""} ${preClone.className || ""}`;
         const langMatch = cls.match(/(?:^|\s)language-([a-z0-9_+-]+)/i);
@@ -17968,6 +18134,7 @@
         }
         const inner = Array.from(node.childNodes).map(walk).join("");
         const txt = inner.trim() || href;
+        if (/^nsapp:\/\//i.test(href) && txt === href) return href;
         if (/^\/member\?t=/i.test(href) && txt.startsWith("@")) return txt;
         if (!href || href.startsWith("#")) return txt;
         return `[${txt}](${href})`;
@@ -17975,11 +18142,20 @@
       if (tag === "table") {
         const rowEls = Array.from(node.querySelectorAll("tr"));
         if (rowEls.length === 0) return "";
+        const getCellAlign = (cell) => {
+          const al = (cell.getAttribute("align") || "").toLowerCase();
+          if (al === "left" || al === "center" || al === "right") return al;
+          const st = cell.getAttribute("style") || "";
+          const m = st.match(/text-align\s*:\s*(left|center|right)/i);
+          return m ? m[1].toLowerCase() : "";
+        };
+        let headerAligns = [];
         const rows = rowEls
-          .map((tr) => {
+          .map((tr, rIdx) => {
             const cells = Array.from(tr.children || []).filter((c) => c.tagName && /^(th|td)$/i.test(c.tagName));
+            if (rIdx === 0) headerAligns = cells.map(getCellAlign);
             return cells.map((cell) =>
-              Array.from(cell.childNodes).map(walk).join("").replace(/\s*\n+\s*/g, " ").trim().replace(/\|/g, "\\|")
+              Array.from(cell.childNodes).map(walk).join("").replace(/\s*\n+\s*/g, "<br>").replace(/^(?:<br>)+|(?:<br>)+$/g, "").trim().replace(/\|/g, "\\|")
             );
           })
           .filter((r) => r.length > 0);
@@ -17990,9 +18166,54 @@
           while (copy.length < colCount) copy.push("");
           return `| ${copy.join(" | ")} |`;
         };
-        const outRows = [padRow(rows[0]), `| ${Array(colCount).fill("---").join(" | ")} |`];
+        const sepRow = Array.from({ length: colCount }, (_, i) => {
+          const al = headerAligns[i] || "";
+          if (al === "center") return ":---:";
+          if (al === "right") return "---:";
+          if (al === "left") return ":---";
+          return "---";
+        });
+        const outRows = [padRow(rows[0]), `| ${sepRow.join(" | ")} |`];
         for (let i = 1; i < rows.length; i++) outRows.push(padRow(rows[i]));
         return `\n${outRows.join("\n")}\n\n`;
+      }
+      if (tag === "div" && node.classList && node.classList.contains("nsk-magic-tabs")) {
+        const titles = Array.from(node.querySelectorAll(":scope > .nsk-magic-tab-title"));
+        const bodies = Array.from(node.querySelectorAll(":scope > .nsk-magic-tab-body"));
+        if (titles.length > 0 && bodies.length > 0) {
+          const blocks = [];
+          const count = Math.max(titles.length, bodies.length);
+          for (let i = 0; i < count; i++) {
+            const tTxt = titles[i] ? (titles[i].textContent || "").replace(/[\r\n]+/g, " ").trim() : `Tab ${i + 1}`;
+            const bMd = bodies[i] ? Array.from(bodies[i].childNodes).map(walk).join("").trim() : "";
+            blocks.push(`=== ${tTxt}\n${bMd}`);
+          }
+          return `\n:::tabs\n${blocks.join("\n")}\n:::\n\n`;
+        }
+      }
+      if (tag === "details") {
+        const sumEl = Array.from(node.children || []).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
+        const sumTxt = sumEl ? Array.from(sumEl.childNodes).map(walk).join("").trim() : "点击展开";
+        const bodyMd = Array.from(node.childNodes)
+          .filter((c) => c !== sumEl)
+          .map(walk)
+          .join("")
+          .trim();
+        const openAttr = node.hasAttribute("open") ? " open" : "";
+        return `\n<details${openAttr}>\n<summary>${sumTxt}</summary>\n\n${bodyMd}\n\n</details>\n\n`;
+      }
+      if (tag === "summary") {
+        return Array.from(node.childNodes).map(walk).join("").trim();
+      }
+      if (tag === "div" && getAlertType(node)) {
+        const aType = getAlertType(node);
+        const bodyMd = Array.from(node.childNodes)
+          .filter((c) => !(c.nodeType === 1 && c.classList && c.classList.contains("markdown-alert-title")))
+          .map(walk)
+          .join("")
+          .trim();
+        const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
+        return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
       }
       const inner = Array.from(node.childNodes).map(walk).join("");
       if (tag === "strong" || tag === "b") {
@@ -18007,11 +18228,32 @@
         const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
         return m && m[2] ? `${m[1]}~~${m[2]}~~${m[3]}` : inner;
       }
+      if (tag === "u" || tag === "kbd" || tag === "sub" || tag === "sup" || tag === "mark") {
+        return inner ? `<${tag}>${inner}</${tag}>` : "";
+      }
       if (/^h([1-6])$/.test(tag)) {
         const txt = inner.trim();
         return txt ? `\n${"#".repeat(Number(RegExp.$1))} ${txt}\n\n` : "";
       }
       if (tag === "blockquote") {
+        let aType = getAlertType(node);
+        let bodySrcNode = node;
+        if (!aType) {
+          const directAlert = Array.from(node.children || []).find((c) => getAlertType(c));
+          if (directAlert) {
+            aType = getAlertType(directAlert);
+            bodySrcNode = directAlert;
+          }
+        }
+        if (aType) {
+          const bodyMd = Array.from(bodySrcNode.childNodes)
+            .filter((c) => !(c.nodeType === 1 && c.classList && c.classList.contains("markdown-alert-title")))
+            .map(walk)
+            .join("")
+            .trim();
+          const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
+          return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
+        }
         const trimmed = inner.trim();
         if (!trimmed) return "";
         const lines = trimmed.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n");
@@ -18030,7 +18272,9 @@
         if (!cleaned.trim()) return "";
         const liLines = cleaned.split("\n");
         const first = liLines[0].trim();
-        const rest = liLines.slice(1).map((l) => (l ? `  ${l}` : "")).join("\n");
+        const restLines = liLines.slice(1);
+        while (restLines.length > 0 && !restLines[restLines.length - 1].trim()) restLines.pop();
+        const rest = restLines.map((l) => (l.trim() ? `  ${l}` : "")).join("\n");
         return rest ? `${prefix}${first}\n${rest}\n` : `${prefix}${first}\n`;
       }
       if (tag === "ul" || tag === "ol") {
@@ -18228,6 +18472,7 @@
               const opEl = pDoc.querySelector(".nsk-post .content-item");
               if (opEl) {
                 const updatedOp = extractCommentObject(opEl, true, 1, tempMetaMap);
+                if (!updatedOp.rawMarkdown) updatedOp.rawMarkdown = newContent;
                 state.currentRoom.opObj = updatedOp;
               }
             } else {
@@ -18236,6 +18481,7 @@
                 (curObj.commentId ? pDoc.querySelector(`ul.comments li.content-item[data-comment-id="${CSS.escape(String(curObj.commentId))}"]`) : null);
               if (updatedEl) {
                 const updatedObj = extractCommentObject(updatedEl, false, targetPage, tempMetaMap);
+                if (!updatedObj.rawMarkdown) updatedObj.rawMarkdown = newContent;
                 const idx = state.currentRoom.flatComments.findIndex((c) => c.floorId === curObj.floorId);
                 if (idx >= 0) {
                   updatedObj.isOp = state.currentRoom.flatComments[idx].isOp;
@@ -18299,8 +18545,11 @@
         edRankEl.value = String(opts.some((opt) => opt.value === curRank) ? curRank : 0);
       }
     }
-    bd.querySelector("#nsc-edit-content").value = htmlToMarkdown(obj.bodyHtml || "");
-    bd.querySelector("#nsc-edit-status").textContent = "由原贴 HTML 还原为 Markdown，保存前请核对格式";
+    const hasRawMd = typeof obj.rawMarkdown === "string" && obj.rawMarkdown.trim().length > 0;
+    bd.querySelector("#nsc-edit-content").value = hasRawMd ? obj.rawMarkdown : htmlToMarkdown(obj.bodyHtml || "");
+    bd.querySelector("#nsc-edit-status").textContent = hasRawMd
+      ? "已读取原贴 Markdown，保存前请核对格式"
+      : "由原贴 HTML 还原为 Markdown，保存前请核对格式";
     NodeImage.syncDots();
     bd.style.display = "flex";
     bd.classList.add("is-open");
@@ -18793,7 +19042,7 @@
     return `> @${obj.author} #${obj.floorId}\n${quotedLines}\n\n`;
   }
 
-  async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl, hoverBar) {
+  async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl) {
     const syncBarCnt = () => {
       if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
     };
@@ -20858,7 +21107,8 @@
   }
 
   function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
-    const raw = String(rawUrl || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    const ctrlRe = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]+`, "g");
+    const raw = String(rawUrl || "").replace(ctrlRe, "").trim();
     if (!raw) return "";
     if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
     if (raw.startsWith("//") || raw.startsWith("/\\")) return "";
