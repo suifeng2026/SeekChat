@@ -5754,6 +5754,7 @@
         padding: 4px 6px 5px;
         flex: 0 0 auto;
         position: relative;
+        z-index: 50;
         overflow-anchor: none;
       }
       .nsc-composer-box,
@@ -6110,24 +6111,24 @@
         background: var(--nsc-accent-soft) !important;
       }
       /* 阅读区回复框五档高度（xs/sm/md/lg/xl，-/+ 步进）与自动紧凑态 */
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
         height: 56px !important; min-height: 56px !important; max-height: 56px !important;
       }
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
         height: 84px !important; min-height: 84px !important; max-height: 84px !important;
       }
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
         height: 188px !important; min-height: 188px !important; max-height: 188px !important;
       }
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
         height: 256px !important; min-height: 256px !important; max-height: 256px !important;
       }
       #nsc-composer-dock.is-compact .mde-toolbar,
@@ -6136,8 +6137,8 @@
       #nsc-composer-dock.is-compact .nsc-composer-footer {
         display: none !important;
       }
-      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen) .CodeMirror,
-      #nsc-composer-dock.is-compact .nsc-fallback-textarea {
+      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
+      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea {
         height: 36px !important; min-height: 36px !important; max-height: 36px !important;
       }
       .nsc-composer-ctrl-wrap {
@@ -6194,11 +6195,15 @@
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
       .nsc-u-preview table { width: 100%; border-collapse: collapse; font-size: 12px; }
       .nsc-u-preview th, .nsc-u-preview td { border: 1px solid var(--nsc-border); padding: 4px 7px; }
-      body.nsc-app-active #nsc-app-shell:has(.fullscreen, .is-fullscreen),
-      body.nsc-app-active .nsc-pane-chat:has(.fullscreen, .is-fullscreen),
-      body.nsc-app-active .nsc-composer-dock:has(.fullscreen, .is-fullscreen) {
-        backdrop-filter: none !important;
+      body.nsc-app-active #nsc-app-shell:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="medium"], .nsc-composer-dock [data-nsc-screen="wide"]) {
         overflow: visible !important;
+      }
+      body.nsc-app-active .nsc-pane-chat:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="medium"], .nsc-composer-dock [data-nsc-screen="wide"]),
+      body.nsc-app-active .nsc-composer-dock:has(.fullscreen, .is-fullscreen, [data-nsc-screen="medium"], [data-nsc-screen="wide"]) {
+        backdrop-filter: none !important;
+        isolation: auto !important;
+        overflow: visible !important;
+        z-index: 9500 !important;
       }
       .nsc-composer-dock .nsc-composer-box.is-fullscreen,
       .nsc-composer-dock .md-editor.fullscreen,
