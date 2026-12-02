@@ -37,31 +37,28 @@
     },
   ];
 
+  function screenSegButtonsHtml() {
+    return [
+      `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸" aria-label="默认尺寸">${ICONS.screenDefault}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏（原地增高）" aria-label="切换中屏">${ICONS.screenMedium}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（原地宽屏展开，适合对照）" aria-label="切换宽屏">${ICONS.screenWide}</button>`,
+    ].join("");
+  }
+
   function createScreenSegSwitch({ id = "", compact = false, onSelect } = {}) {
     const seg = document.createElement("div");
     if (id) seg.id = id;
     seg.className = "nsc-ns-switch nsc-screen-seg" + (compact ? " is-compact" : "");
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "编辑器屏宽");
-    const opts = [
-      { id: "default", label: "默认", title: "恢复默认屏宽" },
-      { id: "medium", label: "中", title: "切换为中屏模式" },
-      { id: "wide", label: "宽", title: "切换为宽屏模式（适合对照）" },
-    ];
-    for (const opt of opts) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "nsc-ns-switch-item" + (opt.id === "default" ? " is-active" : "");
-      b.dataset.screen = opt.id;
-      b.title = opt.title;
-      b.textContent = opt.label;
+    seg.innerHTML = screenSegButtonsHtml();
+    seg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
       b.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (typeof onSelect === "function") onSelect(opt.id);
+        if (typeof onSelect === "function") onSelect(b.dataset.screen);
       });
-      seg.appendChild(b);
-    }
+    });
     seg.syncMode = (mode) => {
       const m = mode === "medium" || mode === "wide" ? mode : "default";
       seg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
@@ -69,6 +66,39 @@
       });
     };
     return seg;
+  }
+
+  function positionDockWideEditor(el, active) {
+    if (!el) return;
+    if (!active) {
+      el.style.removeProperty("--nsc-wide-left");
+      el.style.removeProperty("--nsc-wide-bottom");
+      el.style.removeProperty("--nsc-wide-tx");
+      el.style.removeProperty("--nsc-wide-w");
+      return;
+    }
+    const dock = el.closest("#nsc-composer-dock") || document.getElementById("nsc-composer-dock");
+    if (!dock) return;
+    const dockRect = dock.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const targetW = Math.min(1320, Math.round(vw * 0.94));
+    const centerX = dockRect.width > 0 ? dockRect.left + dockRect.width / 2 : vw / 2;
+    const leftPx = Math.max(12, Math.min(Math.round(centerX - targetW / 2), vw - targetW - 12));
+    const bottomPx = dockRect.height > 0 ? Math.max(8, Math.round(vh - dockRect.bottom + 5)) : 10;
+    el.style.setProperty("--nsc-wide-left", `${leftPx}px`);
+    el.style.setProperty("--nsc-wide-bottom", `${bottomPx}px`);
+    el.style.setProperty("--nsc-wide-tx", "none");
+    el.style.setProperty("--nsc-wide-w", `${targetW}px`);
+    if (!window._nscWideResizeBound) {
+      window._nscWideResizeBound = true;
+      window.addEventListener("resize", () => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        document.querySelectorAll('#nsc-composer-dock [data-nsc-screen="wide"]').forEach((node) => {
+          positionDockWideEditor(node, true);
+        });
+      }, { passive: true });
+    }
   }
 
   function insertSnippetIntoTextarea(ta, rawTpl) {
@@ -995,6 +1025,7 @@
           } else {
             el.classList.remove("is-fullscreen", "is-wide");
             delete el.dataset.nscScreen;
+            positionDockWideEditor(el, false);
             el.querySelectorAll(".nsc-screen-seg").forEach((s) => {
               if (typeof s.syncMode === "function") s.syncMode("default");
             });
@@ -1003,6 +1034,7 @@
         document.querySelectorAll(".nsc-composer-dock .md-editor").forEach((ed) => {
           ed.classList.remove("fullscreen", "is-wide");
           delete ed.dataset.nscScreen;
+          positionDockWideEditor(ed, false);
           ed.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
             if (typeof s.syncMode === "function") s.syncMode("default");
           });
@@ -1159,11 +1191,7 @@
         <div class="nsc-newpost-head">
           <span style="font-size:14.5px;font-weight:700;">发表新主题</span>
           <div style="display:flex;align-items:center;gap:8px;">
-            <div class="nsc-ns-switch nsc-screen-seg" id="nsc-np-screen-seg" role="group" aria-label="编辑器屏宽">
-              <button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">默认</button>
-              <button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">中</button>
-              <button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（适合对照）">宽</button>
-            </div>
+            <div class="nsc-ns-switch nsc-screen-seg" id="nsc-np-screen-seg" role="group" aria-label="编辑器屏宽">${screenSegButtonsHtml()}</div>
             <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" id="nsc-np-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
           </div>
@@ -1251,6 +1279,7 @@
           _activeComposerCtxKey = "newpost";
           nat.classList.remove("fullscreen", "is-wide");
           delete nat.dataset.nscScreen;
+          positionDockWideEditor(nat, false);
           npHost.appendChild(nat);
           enhanceNativeEditor(nat);
         }
@@ -1802,7 +1831,7 @@
 
     if (nat && nat.style.display !== "none") {
       hasText = Boolean(getNativeEditorValue(nat).trim());
-      if (nat.classList.contains("fullscreen")) isNonWrite = true;
+      if (nat.classList.contains("fullscreen") || nat.dataset.nscScreen) isNonWrite = true;
       const exp = nat.querySelector(".exp-container");
       if (exp && !exp.classList.contains("cur-sticker-group-null") && exp.children.length > 0) {
         isNonWrite = true;
@@ -1818,7 +1847,7 @@
     } else if (unified && unified.style.display !== "none") {
       const uTa = unified.querySelector("#nsc-unified-ta");
       hasText = Boolean(uTa && uTa.value.trim());
-      if (unified.classList.contains("is-fullscreen")) isNonWrite = true;
+      if (unified.classList.contains("is-fullscreen") || unified.dataset.nscScreen) isNonWrite = true;
       const uBody = unified.querySelector(".nsc-u-body");
       if (uBody && (uBody.classList.contains("is-preview-only") || uBody.classList.contains("is-split"))) {
         isNonWrite = true;
@@ -2587,14 +2616,20 @@
         if (mode === "default") delete npModal.dataset.nscScreen;
         else npModal.dataset.nscScreen = mode;
         box.classList.remove("is-fullscreen", "is-wide");
+        positionDockWideEditor(box, false);
       } else {
-        box.classList.toggle("is-fullscreen", mode !== "default");
+        box.classList.toggle("is-fullscreen", mode === "wide");
         box.classList.toggle("is-wide", mode === "wide");
+        positionDockWideEditor(box, mode === "wide");
       }
       if (mode === "default") delete box.dataset.nscScreen;
       else box.dataset.nscScreen = mode;
       if (screenSeg && typeof screenSeg.syncMode === "function") {
         screenSeg.syncMode(mode);
+      }
+      if (box.closest("#nsc-composer-dock")) {
+        _composerEngaged = _composerEngaged || mode !== "default";
+        syncComposerCompactState(mode !== "default");
       }
     };
     const topActsHost = box.querySelector(".nsc-u-top-acts");
@@ -2990,16 +3025,18 @@
                 if (mode === "default") delete npModal.dataset.nscScreen;
                 else npModal.dataset.nscScreen = mode;
                 editor.classList.remove("fullscreen", "is-wide");
+                positionDockWideEditor(editor, false);
               } else {
-                editor.classList.toggle("fullscreen", mode !== "default");
+                editor.classList.toggle("fullscreen", mode === "wide");
                 editor.classList.toggle("is-wide", mode === "wide");
+                positionDockWideEditor(editor, mode === "wide");
               }
               if (mode === "default") delete editor.dataset.nscScreen;
               else editor.dataset.nscScreen = mode;
               mdeScreenSeg.syncMode(mode);
               if (editor.closest("#nsc-composer-dock")) {
                 _composerEngaged = true;
-                syncComposerCompactState(true);
+                syncComposerCompactState(mode !== "default");
               }
               requestAnimationFrame(() => {
                 const cm = getNativeCodeMirror(editor);

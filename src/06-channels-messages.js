@@ -366,6 +366,7 @@
       delete ed.dataset.nscEnhanced;
       ed.classList.remove("fullscreen", "is-wide");
       delete ed.dataset.nscScreen;
+      if (typeof positionDockWideEditor === "function") positionDockWideEditor(ed, false);
       ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
         delete fsBtn.dataset.nscScreenBound;
         delete fsBtn.dataset.nscScreen;

@@ -2384,11 +2384,7 @@
           <div class="nsc-newpost-head">
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
             <div style="display:flex;align-items:center;gap:8px;">
-              <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">
-                <button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">默认</button>
-                <button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">中</button>
-                <button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（适合对照）">宽</button>
-              </div>
+              <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">${typeof screenSegButtonsHtml === "function" ? screenSegButtonsHtml() : `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">${ICONS.screenDefault}</button><button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">${ICONS.screenMedium}</button><button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏">${ICONS.screenWide}</button>`}</div>
               <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>

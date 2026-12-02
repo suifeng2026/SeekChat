@@ -2115,24 +2115,24 @@
         background: var(--nsc-accent-soft) !important;
       }
       /* 阅读区回复框五档高度（xs/sm/md/lg/xl，-/+ 步进）与自动紧凑态 */
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview {
         height: 56px !important; min-height: 56px !important; max-height: 56px !important;
       }
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview {
         height: 84px !important; min-height: 84px !important; max-height: 84px !important;
       }
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview {
         height: 188px !important; min-height: 188px !important; max-height: 188px !important;
       }
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-u-preview {
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview {
         height: 256px !important; min-height: 256px !important; max-height: 256px !important;
       }
       #nsc-composer-dock.is-compact .mde-toolbar,
@@ -2141,8 +2141,8 @@
       #nsc-composer-dock.is-compact .nsc-composer-footer {
         display: none !important;
       }
-      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen):not(.is-fullscreen) .CodeMirror,
-      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen):not(.is-fullscreen) .nsc-fallback-textarea {
+      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
+      #nsc-composer-dock.is-compact .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea {
         height: 36px !important; min-height: 36px !important; max-height: 36px !important;
       }
       .nsc-composer-ctrl-wrap {
@@ -2199,34 +2199,44 @@
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
       .nsc-u-preview table { width: 100%; border-collapse: collapse; font-size: 12px; }
       .nsc-u-preview th, .nsc-u-preview td { border: 1px solid var(--nsc-border); padding: 4px 7px; }
-      body.nsc-app-active #nsc-app-shell:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="medium"], .nsc-composer-dock [data-nsc-screen="wide"]) {
+      body.nsc-app-active #nsc-app-shell:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="wide"]) {
         overflow: visible !important;
       }
-      body.nsc-app-active .nsc-pane-chat:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="medium"], .nsc-composer-dock [data-nsc-screen="wide"]),
-      body.nsc-app-active .nsc-composer-dock:has(.fullscreen, .is-fullscreen, [data-nsc-screen="medium"], [data-nsc-screen="wide"]) {
+      body.nsc-app-active .nsc-pane-chat:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="wide"]),
+      body.nsc-app-active .nsc-composer-dock:has(.fullscreen, .is-fullscreen, [data-nsc-screen="wide"]) {
         backdrop-filter: none !important;
         isolation: auto !important;
         overflow: visible !important;
         z-index: 9500 !important;
       }
+      /* 阅读区底栏「中」屏：保持在原阅读栏原地增高（不飞跃居中） */
+      .nsc-composer-dock .nsc-composer-box[data-nsc-screen="medium"]:not(.is-fullscreen),
+      .nsc-composer-dock .md-editor[data-nsc-screen="medium"]:not(.fullscreen) {
+        position: relative !important;
+        width: 100% !important;
+        height: min(48vh, 460px) !important;
+        display: flex !important; flex-direction: column !important;
+        transition: height 0.16s ease;
+      }
+      /* 阅读区底栏「宽」屏：以原底栏位置为基准原地向上向两侧展开 */
       .nsc-composer-dock .nsc-composer-box.is-fullscreen,
       .nsc-composer-dock .md-editor.fullscreen,
-      .nsc-composer-dock .md-editor[data-nsc-screen="medium"],
+      .nsc-composer-dock .nsc-composer-box[data-nsc-screen="wide"],
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] {
-        position: fixed !important; top: 50px !important; left: 50% !important; right: auto !important; bottom: auto !important;
-        transform: translateX(-50%) !important;
-        width: min(920px, 90vw) !important; height: min(78vh, 680px) !important;
+        position: fixed !important; top: auto !important;
+        bottom: var(--nsc-wide-bottom, 10px) !important;
+        left: var(--nsc-wide-left, 50%) !important; right: auto !important;
+        transform: var(--nsc-wide-tx, translateX(-50%)) !important;
+        width: var(--nsc-wide-w, min(1320px, 94vw)) !important;
+        height: min(74vh, 680px) !important;
         z-index: 9500 !important; border-radius: 14px !important;
         display: flex !important; flex-direction: column !important;
-        box-shadow: var(--nsc-shadow) !important;
-        transition: width 0.18s ease, height 0.18s ease;
+        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.28) !important;
+        transition: width 0.18s ease, height 0.18s ease, left 0.18s ease;
       }
       .nsc-composer-dock .nsc-composer-box.is-fullscreen.is-wide,
-      .nsc-composer-dock .nsc-composer-box[data-nsc-screen="wide"],
-      .nsc-composer-dock .md-editor[data-nsc-screen="wide"],
       .nsc-composer-dock .md-editor.fullscreen.is-wide {
-        top: 46px !important;
-        width: min(1440px, 96vw) !important; height: min(88vh, 840px) !important;
+        height: min(78vh, 720px) !important;
       }
       .nsc-composer-dock .md-editor.fullscreen #editor-body,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] #editor-body,
@@ -2291,17 +2301,25 @@
         flex: 0 0 auto !important; margin-top: auto !important;
       }
       .nsc-composer-box.is-fullscreen .nsc-u-body,
+      .nsc-composer-box[data-nsc-screen="medium"] .nsc-u-body,
+      .nsc-composer-box[data-nsc-screen="wide"] .nsc-u-body,
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-u-body,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-u-body {
         flex: 1; min-height: 0; display: flex; flex-direction: column;
       }
       .nsc-composer-box.is-fullscreen .nsc-u-body.is-split,
+      .nsc-composer-box[data-nsc-screen="medium"] .nsc-u-body.is-split,
+      .nsc-composer-box[data-nsc-screen="wide"] .nsc-u-body.is-split,
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-u-body.is-split,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-u-body.is-split {
         display: grid; grid-template-columns: 1fr 1fr;
       }
       .nsc-composer-box.is-fullscreen .nsc-fallback-textarea,
       .nsc-composer-box.is-fullscreen .nsc-u-preview,
+      .nsc-composer-box[data-nsc-screen="medium"] .nsc-fallback-textarea,
+      .nsc-composer-box[data-nsc-screen="medium"] .nsc-u-preview,
+      .nsc-composer-box[data-nsc-screen="wide"] .nsc-fallback-textarea,
+      .nsc-composer-box[data-nsc-screen="wide"] .nsc-u-preview,
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-fallback-textarea,
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-u-preview,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-fallback-textarea,
@@ -2854,8 +2872,18 @@
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-editor {
         flex: 1 !important; min-height: 0 !important; display: flex !important; flex-direction: column !important;
       }
+      .nsc-screen-seg .nsc-ns-switch-item {
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 3px 7px; line-height: 1;
+      }
+      .nsc-screen-seg .nsc-ns-switch-item svg {
+        width: 13px; height: 13px; display: block;
+      }
       .nsc-screen-seg.is-compact .nsc-ns-switch-item {
-        padding: 1.5px 6px; font-size: 10.5px; line-height: 1.3;
+        padding: 2px 5.5px;
+      }
+      .nsc-screen-seg.is-compact .nsc-ns-switch-item svg {
+        width: 12px; height: 12px;
       }
       .nsc-newpost-modal .nsc-np-editor-host .nsc-screen-seg,
       .nsc-newpost-modal #nsc-edit-editor-host .nsc-screen-seg,
