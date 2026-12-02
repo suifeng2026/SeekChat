@@ -617,7 +617,10 @@
             <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
           </div>
           <div class="nsc-chat-meta-bar">
-            <div class="nsc-chat-subtitle" id="nsc-chat-subtitle">点击左侧帖子主题开始阅读</div>
+            <div class="nsc-chat-sub-group">
+              <div class="nsc-chat-subtitle" id="nsc-chat-subtitle">点击左侧帖子主题开始阅读</div>
+              <div class="nsc-header-pager-host" id="nsc-header-pager-host" role="navigation" aria-label="帖子分页" style="display:none;"></div>
+            </div>
             <div class="nsc-chat-actions" id="nsc-chat-actions"></div>
           </div>
         </div>
@@ -625,7 +628,6 @@
           <div class="nsc-chat-messages" id="nsc-chat-messages">
             <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
           </div>
-          <div class="nsc-chat-pager-bar" id="nsc-chat-pager-bar" role="navigation" aria-label="帖子底部分页" style="display:none;"></div>
           <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
         <div class="nsc-composer-dock" id="nsc-composer-dock">

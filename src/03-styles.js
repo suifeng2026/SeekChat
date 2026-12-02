@@ -691,7 +691,10 @@
       body.dark-layout .nsc-chat-copy-tip { color: #4ade80; }
       .nsc-chat-copy-tip.is-show { display: inline-flex; align-items: center; }
       .nsc-chat-meta-bar {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; min-width: 0;
+      }
+      .nsc-chat-sub-group {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0;
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
@@ -1638,55 +1641,33 @@
       #nsc-app-shell.is-right-collapsed .nsc-chat-stage.has-page-rail .nsc-chat-messages {
         padding-right: 58px;
       }
-      .nsc-chat-stage.has-bottom-pager .nsc-chat-messages {
-        padding-bottom: 54px;
-      }
 
-      /* macOS 底部固定悬浮数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页；单页自动隐藏） */
-      .nsc-chat-pager-bar {
-        position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
-        z-index: 42; max-width: calc(100% - 32px);
-        display: flex; align-items: center; justify-content: center;
-        pointer-events: none;
-      }
-      .nsc-chat-stage.has-page-rail .nsc-chat-pager-bar {
-        left: calc(50% - 18px);
-        max-width: calc(100% - 88px);
+      /* macOS 阅读区顶部紧凑数字分页控件（‹ 1 2 ··· 4 5 6 ··· 尾页 ›；单页自动隐藏） */
+      .nsc-header-pager-host {
+        display: inline-flex; align-items: center; max-width: 100%; flex: 0 0 auto;
       }
       .nsc-chat-pager {
-        pointer-events: auto;
         display: inline-flex; align-items: stretch; flex-wrap: nowrap;
-        border-radius: 9px; overflow: hidden;
+        height: 23px; box-sizing: border-box;
+        border-radius: 6px; overflow: hidden;
         border: 1px solid var(--nsc-border);
-        background: rgba(255, 255, 255, 0.82);
-        backdrop-filter: blur(18px) saturate(180%);
-        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        background: var(--nsc-bg-card);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
         font-variant-numeric: tabular-nums;
         max-width: 100%; overflow-x: auto; scrollbar-width: none;
       }
       .nsc-chat-pager::-webkit-scrollbar { display: none; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-chat-pager {
-        background: rgba(250, 244, 232, 0.88);
-        border-color: rgba(115, 86, 52, 0.20);
-        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
-      }
-      body.nsc-app-active.dark-layout .nsc-chat-pager {
-        background: rgba(42, 45, 53, 0.84);
-        border-color: rgba(255, 255, 255, 0.14);
-        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      }
       .nsc-chat-pager .nsc-pager-btn,
       .nsc-chat-pager .nsc-pager-ellipsis {
-        height: 27px; min-width: 28px; padding: 0 8px; border: none; border-radius: 0; margin: 0;
+        height: 21px; min-width: 21px; padding: 0 5.5px; border: none; border-radius: 0; margin: 0;
         background: transparent; color: var(--nsc-muted);
-        font-size: 11.5px; font-weight: 600;
-        display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+        font-size: 11px; font-weight: 600;
+        display: inline-flex; align-items: center; justify-content: center;
         white-space: nowrap; transition: background 0.12s ease, color 0.12s ease;
       }
       .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
-      .nsc-chat-pager .nsc-pager-btn.is-edge { padding: 0 10px; color: var(--nsc-text); font-weight: 600; }
-      .nsc-chat-pager .nsc-pager-btn.is-step { padding: 0 7px; font-size: 13px; }
-      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; padding: 0 6px; opacity: 0.65; }
+      .nsc-chat-pager .nsc-pager-btn.is-step { padding: 0 5px; font-size: 12px; }
+      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 16px; padding: 0 3px; opacity: 0.65; }
       .nsc-chat-pager > * + * {
         border-left: 1px solid var(--nsc-border) !important;
       }
@@ -1701,8 +1682,8 @@
         color: var(--nsc-accent);
       }
       .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current)::after {
-        content: ""; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
-        width: 4px; height: 2px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.72;
+        content: ""; position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
+        width: 5px; height: 1.5px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.78;
       }
       body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
         color: #7cc0ff;

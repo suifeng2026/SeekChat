@@ -4687,7 +4687,10 @@
       body.dark-layout .nsc-chat-copy-tip { color: #4ade80; }
       .nsc-chat-copy-tip.is-show { display: inline-flex; align-items: center; }
       .nsc-chat-meta-bar {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; min-width: 0;
+      }
+      .nsc-chat-sub-group {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0;
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
@@ -5634,55 +5637,33 @@
       #nsc-app-shell.is-right-collapsed .nsc-chat-stage.has-page-rail .nsc-chat-messages {
         padding-right: 58px;
       }
-      .nsc-chat-stage.has-bottom-pager .nsc-chat-messages {
-        padding-bottom: 54px;
-      }
 
-      /* macOS 底部固定悬浮数字分页控件（首页 / 上一页 / 纯数字页码 / 下一页 / 尾页；单页自动隐藏） */
-      .nsc-chat-pager-bar {
-        position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
-        z-index: 42; max-width: calc(100% - 32px);
-        display: flex; align-items: center; justify-content: center;
-        pointer-events: none;
-      }
-      .nsc-chat-stage.has-page-rail .nsc-chat-pager-bar {
-        left: calc(50% - 18px);
-        max-width: calc(100% - 88px);
+      /* macOS 阅读区顶部紧凑数字分页控件（‹ 1 2 ··· 4 5 6 ··· 尾页 ›；单页自动隐藏） */
+      .nsc-header-pager-host {
+        display: inline-flex; align-items: center; max-width: 100%; flex: 0 0 auto;
       }
       .nsc-chat-pager {
-        pointer-events: auto;
         display: inline-flex; align-items: stretch; flex-wrap: nowrap;
-        border-radius: 9px; overflow: hidden;
+        height: 23px; box-sizing: border-box;
+        border-radius: 6px; overflow: hidden;
         border: 1px solid var(--nsc-border);
-        background: rgba(255, 255, 255, 0.82);
-        backdrop-filter: blur(18px) saturate(180%);
-        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        background: var(--nsc-bg-card);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
         font-variant-numeric: tabular-nums;
         max-width: 100%; overflow-x: auto; scrollbar-width: none;
       }
       .nsc-chat-pager::-webkit-scrollbar { display: none; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-chat-pager {
-        background: rgba(250, 244, 232, 0.88);
-        border-color: rgba(115, 86, 52, 0.20);
-        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
-      }
-      body.nsc-app-active.dark-layout .nsc-chat-pager {
-        background: rgba(42, 45, 53, 0.84);
-        border-color: rgba(255, 255, 255, 0.14);
-        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      }
       .nsc-chat-pager .nsc-pager-btn,
       .nsc-chat-pager .nsc-pager-ellipsis {
-        height: 27px; min-width: 28px; padding: 0 8px; border: none; border-radius: 0; margin: 0;
+        height: 21px; min-width: 21px; padding: 0 5.5px; border: none; border-radius: 0; margin: 0;
         background: transparent; color: var(--nsc-muted);
-        font-size: 11.5px; font-weight: 600;
-        display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+        font-size: 11px; font-weight: 600;
+        display: inline-flex; align-items: center; justify-content: center;
         white-space: nowrap; transition: background 0.12s ease, color 0.12s ease;
       }
       .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
-      .nsc-chat-pager .nsc-pager-btn.is-edge { padding: 0 10px; color: var(--nsc-text); font-weight: 600; }
-      .nsc-chat-pager .nsc-pager-btn.is-step { padding: 0 7px; font-size: 13px; }
-      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; padding: 0 6px; opacity: 0.65; }
+      .nsc-chat-pager .nsc-pager-btn.is-step { padding: 0 5px; font-size: 12px; }
+      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 16px; padding: 0 3px; opacity: 0.65; }
       .nsc-chat-pager > * + * {
         border-left: 1px solid var(--nsc-border) !important;
       }
@@ -5697,8 +5678,8 @@
         color: var(--nsc-accent);
       }
       .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current)::after {
-        content: ""; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
-        width: 4px; height: 2px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.72;
+        content: ""; position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
+        width: 5px; height: 1.5px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.78;
       }
       body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
         color: #7cc0ff;
@@ -9565,7 +9546,10 @@
             <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
           </div>
           <div class="nsc-chat-meta-bar">
-            <div class="nsc-chat-subtitle" id="nsc-chat-subtitle">点击左侧帖子主题开始阅读</div>
+            <div class="nsc-chat-sub-group">
+              <div class="nsc-chat-subtitle" id="nsc-chat-subtitle">点击左侧帖子主题开始阅读</div>
+              <div class="nsc-header-pager-host" id="nsc-header-pager-host" role="navigation" aria-label="帖子分页" style="display:none;"></div>
+            </div>
             <div class="nsc-chat-actions" id="nsc-chat-actions"></div>
           </div>
         </div>
@@ -9573,7 +9557,6 @@
           <div class="nsc-chat-messages" id="nsc-chat-messages">
             <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
           </div>
-          <div class="nsc-chat-pager-bar" id="nsc-chat-pager-bar" role="navigation" aria-label="帖子底部分页" style="display:none;"></div>
           <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
         <div class="nsc-composer-dock" id="nsc-composer-dock">
@@ -16062,14 +16045,7 @@
       }
     }
 
-    const subEl = document.getElementById("nsc-chat-subtitle");
-    if (subEl) {
-      subEl.innerHTML = `
-        ${room.catName ? `<span>版块: ${escHtml(room.catName)}</span>` : ""}
-        <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
-        <span>已加载 ${room.flatComments.length} 条回复 (${state.loadedPages.size}/${totalPages} 页)</span>
-      `;
-    }
+    syncChatSubtitleStats(room);
     const wfTip = document.getElementById("nsc-waterfall-status");
     if (wfTip) {
       const maxLoaded = Math.max(...Array.from(state.loadedPages));
@@ -16082,13 +16058,22 @@
     return added;
   }
 
+  function syncChatSubtitleStats(room) {
+    const subEl = document.getElementById("nsc-chat-subtitle");
+    if (!subEl || !room) return;
+    const totalPages = getRoomTotalPages(room);
+    subEl.innerHTML = `
+      ${room.catName ? `<span>版块: ${escHtml(room.catName)}</span>` : ""}
+      <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
+      <span>已加载 ${room.flatComments.length} 条回复${totalPages <= 1 ? " (1/1 页)" : ""}</span>
+    `;
+  }
+
   function hideChatPager() {
-    const stage = document.getElementById("nsc-chat-stage");
-    const bar = document.getElementById("nsc-chat-pager-bar");
-    if (stage) stage.classList.remove("has-bottom-pager");
-    if (bar) {
-      bar.style.display = "none";
-      bar.innerHTML = "";
+    const host = document.getElementById("nsc-header-pager-host");
+    if (host) {
+      host.style.display = "none";
+      host.innerHTML = "";
     }
   }
 
@@ -16132,14 +16117,13 @@
       return btn;
     };
 
-    pager.appendChild(mkNavBtn("首页", 1, "is-edge", curPage <= 1, "直达首页 (第 1 页)"));
     pager.appendChild(mkNavBtn("‹", Math.max(1, curPage - 1), "is-step", curPage <= 1, "上一页"));
 
     for (const it of winItems) {
       if (it.type === "ellipsis") {
         const sp = document.createElement("span");
         sp.className = "nsc-pager-ellipsis";
-        sp.textContent = "···";
+        sp.textContent = "··";
         pager.appendChild(sp);
         continue;
       }
@@ -16151,30 +16135,30 @@
       const isCurrent = pNum === curPage;
       pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
       pb.textContent = String(pNum);
-      pb.title = isCurrent ? `当前第 ${pNum} 页` : (isLoaded ? `定位到第 ${pNum} 页` : `加载第 ${pNum} 页`);
+      const edgeHint = pNum === 1 ? "首页 · " : (pNum === totalPages ? "尾页 · " : "");
+      pb.title = isCurrent
+        ? `${edgeHint}当前第 ${pNum} 页`
+        : (isLoaded ? `${edgeHint}定位到第 ${pNum} 页` : `${edgeHint}加载第 ${pNum} 页`);
       pb.addEventListener("click", () => navigateToRoomPage(room, pNum));
       pager.appendChild(pb);
     }
 
     pager.appendChild(mkNavBtn("›", Math.min(totalPages, curPage + 1), "is-step", curPage >= totalPages, "下一页"));
-    pager.appendChild(mkNavBtn("尾页", totalPages, "is-edge", curPage >= totalPages, `直达尾页 (第 ${totalPages} 页)`));
 
     wrapEl.innerHTML = "";
     wrapEl.appendChild(pager);
   }
 
   function syncChatPagerUi(room) {
-    const stage = document.getElementById("nsc-chat-stage");
-    const bar = document.getElementById("nsc-chat-pager-bar");
-    if (!stage || !bar) return;
+    const host = document.getElementById("nsc-header-pager-host");
+    if (!host) return;
     const totalPages = getRoomTotalPages(room);
     if (!room || state.activePmPeer || totalPages <= 1) {
       hideChatPager();
       return;
     }
-    stage.classList.add("has-bottom-pager");
-    bar.style.display = "flex";
-    renderChatPagerInto(bar, room);
+    host.style.display = "inline-flex";
+    renderChatPagerInto(host, room);
   }
 
   function syncPageRailUi(room) {
@@ -17339,7 +17323,6 @@
     if (appShell && appShell.scrollTop) appShell.scrollTop = 0;
     _nativeFloorMap = room.isNativePage ? buildNativeFloorIndex() : null;
     const titleEl = document.getElementById("nsc-chat-title");
-    const subEl = document.getElementById("nsc-chat-subtitle");
     const actionsEl = document.getElementById("nsc-chat-actions");
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!titleEl || !msgsEl) return;
@@ -17350,11 +17333,7 @@
     const copyTipEl = document.getElementById("nsc-chat-copy-tip");
     if (copyTipEl) copyTipEl.classList.remove("is-show");
     const totalPages = getRoomTotalPages(room);
-    subEl.innerHTML = `
-      ${room.catName ? `<span>版块: ${escHtml(room.catName)}</span>` : ""}
-      <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
-      <span>已加载 ${room.flatComments.length} 条回复 (${state.loadedPages.size}/${totalPages} 页)</span>
-    `;
+    syncChatSubtitleStats(room);
 
     actionsEl.innerHTML = "";
 
