@@ -195,7 +195,12 @@
 
     pager.appendChild(mkNavBtn("›", Math.min(totalPages, curPage + 1), "is-step", curPage >= totalPages, "下一页"));
 
+    const lbl = document.createElement("span");
+    lbl.className = "nsc-header-pager-lbl";
+    lbl.textContent = "页:";
+
     wrapEl.innerHTML = "";
+    wrapEl.appendChild(lbl);
     wrapEl.appendChild(pager);
   }
 

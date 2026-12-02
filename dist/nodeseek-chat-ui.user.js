@@ -5638,14 +5638,16 @@
         padding-right: 58px;
       }
 
-      /* macOS 阅读区顶部极简数字分页控件（‹ 1 2 3 4 5 ... 9 ›；单页自动隐藏） */
+      /* macOS 阅读区顶部去胶囊纯数字分页控件（页: ‹ [1] 2 3 4 5 ... 9 ›；单页自动隐藏） */
       .nsc-header-pager-host {
-        display: inline-flex; align-items: center; max-width: 100%; flex: 0 0 auto;
+        display: inline-flex; align-items: center; gap: 3px; max-width: 100%; flex: 0 0 auto;
+      }
+      .nsc-header-pager-lbl {
+        font-size: 11px; color: var(--nsc-muted); white-space: nowrap;
       }
       .nsc-chat-pager {
-        display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 1px;
-        height: 22px; box-sizing: border-box; padding: 0 2px;
-        border-radius: 6px;
+        display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 2px;
+        height: 22px; box-sizing: border-box; padding: 0;
         background: transparent;
         font-variant-numeric: tabular-nums;
         max-width: 100%; overflow-x: auto; scrollbar-width: none;
@@ -5653,37 +5655,39 @@
       .nsc-chat-pager::-webkit-scrollbar { display: none; }
       .nsc-chat-pager .nsc-pager-btn,
       .nsc-chat-pager .nsc-pager-ellipsis {
-        height: 20px; min-width: 19px; padding: 0 4.5px; border: none; border-radius: 5px; margin: 0;
+        height: 20px; min-width: 18px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px; margin: 0;
         background: transparent; color: var(--nsc-muted);
-        font-size: 11px; font-weight: 600;
+        font-size: 11px; font-weight: 500;
         display: inline-flex; align-items: center; justify-content: center;
-        white-space: nowrap; transition: background 0.12s ease, color 0.12s ease;
+        white-space: nowrap; transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
       }
       .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
-      .nsc-chat-pager .nsc-pager-btn.is-step { min-width: 16px; padding: 0 3px; font-size: 12px; }
-      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 13px; padding: 0 1.5px; font-size: 10.5px; letter-spacing: -0.5px; opacity: 0.65; }
+      .nsc-chat-pager .nsc-pager-btn.is-step { min-width: 15px; padding: 0 2px; font-size: 12px; }
+      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 12px; padding: 0 1px; font-size: 10.5px; letter-spacing: -0.5px; opacity: 0.7; }
       .nsc-chat-pager .nsc-pager-btn:hover:not(:disabled) {
-        background: var(--nsc-hover); color: var(--nsc-accent);
+        background: transparent; color: var(--nsc-accent);
       }
       .nsc-chat-pager .nsc-pager-btn:disabled {
         opacity: 0.32; cursor: default;
       }
       .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
-        background: var(--nsc-accent-soft);
-        color: var(--nsc-accent);
+        background: transparent;
+        color: var(--nsc-text);
+        font-weight: 600;
       }
       .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current)::after {
         content: ""; position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
-        width: 5px; height: 1.5px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.78;
-      }
-      body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
-        color: #7cc0ff;
+        width: 6px; height: 1.5px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.78;
       }
       .nsc-chat-pager .nsc-pager-btn.is-current,
       body.nsc-app-active .nsc-chat-pager .nsc-pager-btn.is-current {
-        background: var(--nsc-accent) !important;
-        color: #ffffff !important; font-weight: 700;
-        box-shadow: 0 1px 3px rgba(0, 122, 255, 0.28);
+        background: var(--nsc-bg-card) !important;
+        border-color: var(--nsc-border) !important;
+        color: var(--nsc-text) !important; font-weight: 700;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      }
+      body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-current {
+        border-color: rgba(255, 255, 255, 0.20) !important;
       }
 
       /* macOS 右侧悬浮磨砂页码索引条（>5 页自动出现，支持点击与按住滑动速览） */
@@ -16141,7 +16145,12 @@
 
     pager.appendChild(mkNavBtn("›", Math.min(totalPages, curPage + 1), "is-step", curPage >= totalPages, "下一页"));
 
+    const lbl = document.createElement("span");
+    lbl.className = "nsc-header-pager-lbl";
+    lbl.textContent = "页:";
+
     wrapEl.innerHTML = "";
+    wrapEl.appendChild(lbl);
     wrapEl.appendChild(pager);
   }
 
