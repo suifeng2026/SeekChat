@@ -11498,11 +11498,17 @@
 
     box.querySelector('[data-role="app-stardust"]').addEventListener("click", (e) => {
       e.stopPropagation();
-      const willOpen = !sdForm.classList.contains("is-open");
-      sdForm.classList.toggle("is-open", willOpen);
-      if (willOpen) {
-        setTimeout(() => box.querySelector('[data-role="sd-diff"]')?.focus(), 20);
-      }
+      closePopovers();
+      openStardustCreatorModal((sdUrl) => {
+        setMode("write");
+        pushSnap(ta.value);
+        const s = ta.selectionStart || 0;
+        const end = ta.selectionEnd || 0;
+        const prefixStr = s > 0 && !ta.value.slice(0, s).endsWith("\n") ? "\n" : "";
+        ta.setRangeText(`${prefixStr}${sdUrl}\n`, s, end, "end");
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        ta.focus({ preventScroll: true });
+      });
     });
     box.querySelector('[data-role="sd-cancel"]').addEventListener("click", (e) => {
       e.stopPropagation();
@@ -12131,15 +12137,19 @@
       const onNativeAppItemClick = (e) => {
         if (!document.body.classList.contains("nsc-app-active")) return;
         if (!expContainer.classList.contains("cur-sticker-group-app")) return;
-        const item = e.target && e.target.closest ? e.target.closest(".exp-container > *") : null;
-        if (!item) return;
-        const useEl = item.querySelector("use");
+        const rawTarget = e.target;
+        if (!rawTarget || !expContainer.contains(rawTarget) || rawTarget === expContainer) return;
+        const item = (rawTarget.closest && rawTarget.closest("button, a, .exp-item, [role='button'], [title]")) || rawTarget;
+        if (!item || !expContainer.contains(item) || item === expContainer) return;
+        const useEl = item.querySelector ? item.querySelector("use") : null;
         const useHref = useEl ? (useEl.getAttribute("href") || useEl.getAttribute("xlink:href") || "") : "";
-        const hint = `${item.textContent || ""} ${item.getAttribute("title") || ""} ${item.getAttribute("aria-label") || ""} ${item.className || ""} ${useHref}`.toLowerCase();
+        const hint = `${item.textContent || ""} ${item.getAttribute ? (item.getAttribute("title") || "") : ""} ${item.getAttribute ? (item.getAttribute("aria-label") || "") : ""} ${item.className || ""} ${useHref}`.toLowerCase();
         let isStardust = /星辰|收款|stardust|pay|tornado|galaxy/.test(hint);
         let isVote = /投票|vote|poll/.test(hint);
         if (!isStardust && !isVote) {
-          const idx = Array.from(expContainer.children).indexOf(item);
+          const candidates = Array.from(expContainer.querySelectorAll("button, a, .exp-item, [role='button']"));
+          const list = candidates.length > 0 ? candidates : Array.from(expContainer.children);
+          const idx = list.indexOf(item);
           if (idx === 0) isVote = true;
           else if (idx === 1) isStardust = true;
         }
@@ -12152,7 +12162,7 @@
             const st = getComputedStyle(el);
             if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
             const r = el.getBoundingClientRect();
-            if (r.width > 20 && r.height > 20) return true;
+            if (r.width > 40 && r.height > 40) return true;
           }
           return false;
         };
@@ -12180,8 +12190,8 @@
           }
         }, 110);
       };
-      expContainer.addEventListener("click", onNativeAppItemClick);
-      cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick));
+      expContainer.addEventListener("click", onNativeAppItemClick, true);
+      cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick, true));
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
