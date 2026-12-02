@@ -4075,9 +4075,11 @@
         background: rgba(255, 255, 255, 0.10); color: #e5e7eb; padding: 1px 5px; border-radius: 5px; font-size: 0.9em;
       }
       .nsc-composer-dock .CodeMirror-cursor,
-      #nsc-np-editor-host .CodeMirror-cursor { border-left-color: var(--nsc-text) !important; }
+      #nsc-np-editor-host .CodeMirror-cursor,
+      #nsc-edit-editor-host .CodeMirror-cursor { border-left-color: var(--nsc-text) !important; }
       .nsc-composer-dock .CodeMirror-selected,
-      #nsc-np-editor-host .CodeMirror-selected { background: var(--nsc-active-item, rgba(0, 122, 255, 0.24)) !important; }
+      #nsc-np-editor-host .CodeMirror-selected,
+      #nsc-edit-editor-host .CodeMirror-selected { background: var(--nsc-active-item, rgba(0, 122, 255, 0.24)) !important; }
       body.nsc-app-active.dark-layout .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
       body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content {
         background: var(--nsc-bubble-self);
@@ -5749,7 +5751,8 @@
       }
       .nsc-composer-box,
       .nsc-composer-dock .md-editor,
-      #nsc-np-editor-host .md-editor {
+      #nsc-np-editor-host .md-editor,
+      #nsc-edit-editor-host .md-editor {
         border: 1px solid var(--nsc-border) !important;
         border-radius: 10px !important;
         background: var(--nsc-bg-card) !important;
@@ -5764,23 +5767,29 @@
       }
       .nsc-composer-box:focus-within,
       .nsc-composer-dock .md-editor:focus-within,
-      #nsc-np-editor-host .md-editor:focus-within {
+      #nsc-np-editor-host .md-editor:focus-within,
+      #nsc-edit-editor-host .md-editor:focus-within {
         border-color: var(--nsc-accent) !important;
         box-shadow: 0 0 0 2.5px var(--nsc-accent-soft) !important;
       }
       .nsc-composer-dock #editor-body,
-      #nsc-np-editor-host #editor-body { background: transparent !important; position: static !important; margin: 0 !important; padding: 0 !important; }
+      #nsc-np-editor-host #editor-body,
+      #nsc-edit-editor-host #editor-body { background: transparent !important; position: static !important; margin: 0 !important; padding: 0 !important; }
       .nsc-composer-dock #cm-editor-wrapper,
       .nsc-composer-dock .content-area,
       .nsc-composer-dock .split-view-container,
       #nsc-np-editor-host #cm-editor-wrapper,
       #nsc-np-editor-host .content-area,
-      #nsc-np-editor-host .split-view-container {
+      #nsc-np-editor-host .split-view-container,
+      #nsc-edit-editor-host #cm-editor-wrapper,
+      #nsc-edit-editor-host .content-area,
+      #nsc-edit-editor-host .split-view-container {
         min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 0 !important;
       }
 
       .nsc-composer-dock .tab-select.window_header,
-      #nsc-np-editor-host .tab-select.window_header {
+      #nsc-np-editor-host .tab-select.window_header,
+      #nsc-edit-editor-host .tab-select.window_header {
         display: flex !important; align-items: center !important; flex-wrap: nowrap !important; gap: 3px !important;
         width: 100% !important; box-sizing: border-box !important;
         padding: 2px 8px !important; height: auto !important; min-height: 25px !important;
@@ -5789,14 +5798,17 @@
         border-radius: 10px 10px 0 0 !important;
       }
       .nsc-composer-dock .tab-select.window_header .editor-top-button,
-      #nsc-np-editor-host .tab-select.window_header .editor-top-button {
+      #nsc-np-editor-host .tab-select.window_header .editor-top-button,
+      #nsc-edit-editor-host .tab-select.window_header .editor-top-button {
         padding: 2px 5px !important; margin: 0 1px !important; flex: 0 0 auto !important;
         border-radius: 5px !important;
       }
       .nsc-composer-dock .tab-select.window_header::-webkit-scrollbar,
       .nsc-composer-dock .mde-toolbar::-webkit-scrollbar,
       #nsc-np-editor-host .tab-select.window_header::-webkit-scrollbar,
-      #nsc-np-editor-host .mde-toolbar::-webkit-scrollbar { display: none !important; }
+      #nsc-np-editor-host .mde-toolbar::-webkit-scrollbar,
+      #nsc-edit-editor-host .tab-select.window_header::-webkit-scrollbar,
+      #nsc-edit-editor-host .mde-toolbar::-webkit-scrollbar { display: none !important; }
       .nsc-composer-dock .tab-select.window_header .tab-option,
       #nsc-np-editor-host .tab-select.window_header .tab-option { padding: 2px 7px !important; font-size: 11.5px !important; cursor: pointer; white-space: nowrap !important; flex: 0 0 auto !important; }
       .nsc-composer-dock .tab-select.window_header > div[style*="margin-left: auto"],
@@ -5895,7 +5907,8 @@
       }
       .nsc-mde-toolbar.is-toolbar-hidden,
       .nsc-composer-dock .mde-toolbar.is-toolbar-hidden,
-      #nsc-np-editor-host .mde-toolbar.is-toolbar-hidden {
+      #nsc-np-editor-host .mde-toolbar.is-toolbar-hidden,
+      #nsc-edit-editor-host .mde-toolbar.is-toolbar-hidden {
         display: none !important;
       }
       body.nsc-app-active.nsc-theme-dusk .nsc-mde-toolbar,
@@ -5970,18 +5983,23 @@
         font-size: 13px !important; line-height: 1.5 !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
-      #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror {
+      #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror,
+      #nsc-edit-editor-host .md-editor:not(.fullscreen) .CodeMirror {
         height: 220px !important; min-height: 200px !important; max-height: 44vh !important;
         font-size: 13.5px !important; line-height: 1.55 !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
       .nsc-composer-dock .CodeMirror-lines,
-      #nsc-np-editor-host .CodeMirror-lines { padding: 4px 0 !important; }
-      #nsc-np-editor-host .nsc-fallback-textarea {
+      #nsc-np-editor-host .CodeMirror-lines,
+      #nsc-edit-editor-host .CodeMirror-lines { padding: 4px 0 !important; }
+      #nsc-np-editor-host .nsc-fallback-textarea,
+      #nsc-edit-editor-host .nsc-fallback-textarea {
         height: 220px; min-height: 200px; max-height: 44vh; resize: vertical; padding: 10px 12px; font-size: 13.5px; line-height: 1.55;
       }
-      #nsc-np-editor-host .nsc-u-preview { height: 220px; min-height: 200px; max-height: 44vh; }
-      #nsc-np-editor-host .md-editor .topic-select .submit.btn { display: none !important; }
+      #nsc-np-editor-host .nsc-u-preview,
+      #nsc-edit-editor-host .nsc-u-preview { height: 220px; min-height: 200px; max-height: 44vh; }
+      #nsc-np-editor-host .md-editor .topic-select .submit.btn,
+      #nsc-edit-editor-host .md-editor .topic-select .submit.btn { display: none !important; }
       .nsc-fallback-textarea {
         width: 100%; box-sizing: border-box; height: 132px; min-height: 132px; max-height: 132px;
         border: none; outline: none; resize: none;
@@ -5992,11 +6010,14 @@
       .nsc-composer-dock .exp-container.cur-sticker-group-null,
       .nsc-composer-dock .exp-container:empty,
       #nsc-np-editor-host .exp-container.cur-sticker-group-null,
-      #nsc-np-editor-host .exp-container:empty {
+      #nsc-np-editor-host .exp-container:empty,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-null,
+      #nsc-edit-editor-host .exp-container:empty {
         display: none !important;
       }
       .nsc-composer-dock .exp-container,
-      #nsc-np-editor-host .exp-container {
+      #nsc-np-editor-host .exp-container,
+      #nsc-edit-editor-host .exp-container {
         position: absolute !important; bottom: calc(100% + 4px) !important; left: 6px !important; right: 6px !important;
         z-index: 260 !important; box-sizing: border-box !important;
         display: grid !important; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)) !important;
@@ -6010,11 +6031,14 @@
         backdrop-filter: blur(20px) !important; animation: none !important; transition: none !important;
       }
       #nsc-np-editor-host .exp-container,
-      #nsc-np-editor-host .nsc-u-app-pop {
+      #nsc-np-editor-host .nsc-u-app-pop,
+      #nsc-edit-editor-host .exp-container,
+      #nsc-edit-editor-host .nsc-u-app-pop {
         top: 32px !important; bottom: auto !important;
       }
       .nsc-composer-dock .exp-container.cur-sticker-group-app,
-      #nsc-np-editor-host .exp-container.cur-sticker-group-app {
+      #nsc-np-editor-host .exp-container.cur-sticker-group-app,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-app {
         left: var(--nsc-app-pop-left, auto) !important;
         right: var(--nsc-app-pop-right, 12px) !important;
         width: fit-content !important; min-width: 0 !important; max-width: calc(100% - 12px) !important;
@@ -6024,18 +6048,22 @@
         gap: 6px !important; padding: 5px 8px !important; border-radius: 12px !important;
       }
       .nsc-composer-dock .exp-container.cur-sticker-group-app > *,
-      #nsc-np-editor-host .exp-container.cur-sticker-group-app > * {
+      #nsc-np-editor-host .exp-container.cur-sticker-group-app > *,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-app > * {
         margin: 0 !important; flex: 0 0 auto !important;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) img,
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) video,
       #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) img,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) video {
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) video,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) img,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) video {
         width: 48px !important; height: 48px !important; max-width: 48px !important; max-height: 48px !important;
         object-fit: contain !important; display: block !important;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > * {
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) > * {
         width: 54px !important; height: 54px !important; box-sizing: border-box !important;
         padding: 3px !important; margin: 0 !important; border-radius: 8px !important; cursor: pointer !important;
         scroll-snap-align: start !important;
@@ -6262,14 +6290,16 @@
       .nsc-fb-exp-item img { width: 48px; height: 48px; object-fit: contain; display: block; }
       .nsc-composer-footer,
       .nsc-composer-dock .topic-select,
-      #nsc-np-editor-host .topic-select {
+      #nsc-np-editor-host .topic-select,
+      #nsc-edit-editor-host .topic-select {
         display: flex !important; align-items: center !important; justify-content: space-between !important;
         padding: 3px 8px !important; min-height: 26px !important; border-top: 1px solid var(--nsc-border) !important;
         background: var(--nsc-hover) !important; border-radius: 0 0 10px 10px !important;
       }
       .nsc-send-btn,
       .nsc-composer-dock .topic-select .submit.btn,
-      #nsc-np-editor-host .topic-select .submit.btn {
+      #nsc-np-editor-host .topic-select .submit.btn,
+      #nsc-edit-editor-host .topic-select .submit.btn {
         height: 23px !important; padding: 0 12px !important; font-size: 11.5px !important; font-weight: 600 !important;
         border-radius: 7px !important; background: var(--nsc-accent) !important; color: #fff !important;
         border: none !important; cursor: pointer;
@@ -6750,13 +6780,25 @@
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-body {
         flex: 1; min-height: 0;
       }
-      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-np-editor-host,
-      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-np-editor-host,
-      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-np-editor-host > .md-editor,
-      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-edit-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-edit-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-edit-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-edit-editor-host > .md-editor,
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-editor,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-editor {
         flex: 1; min-height: 0; display: flex; flex-direction: column;
+      }
+      .nsc-screen-seg.is-compact .nsc-ns-switch-item {
+        padding: 1.5px 6px; font-size: 10.5px; line-height: 1.3;
+      }
+      .nsc-newpost-modal .nsc-np-editor-host .nsc-screen-seg,
+      .nsc-newpost-modal #nsc-edit-editor-host .nsc-screen-seg,
+      .nsc-newpost-modal .nsc-np-editor-host .editor-top-button[data-nsc-screen-bound="1"] {
+        display: none !important;
       }
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-ta,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-ta {
@@ -8300,7 +8342,7 @@
         return;
       }
       if (targetMode === "edit") {
-        const ta = document.getElementById("nsc-edit-content");
+        const ta = document.getElementById("nsc-edit-unified-ta") || document.getElementById("nsc-edit-content");
         if (ta) smartWrapTa(ta);
         return;
       }
@@ -8343,12 +8385,14 @@
       const resolveMode = () => {
         const npBd = document.getElementById("nsc-newpost-backdrop");
         if (npBd && npBd.classList.contains("is-open") && containerEl.closest("#nsc-newpost-backdrop")) return "newpost";
+        const edBd = document.getElementById("nsc-edit-backdrop");
+        if (edBd && edBd.classList.contains("is-open") && containerEl.closest("#nsc-edit-backdrop")) return "edit";
         if (targetMode === "chat" && state.activePmPeer) return "pm";
         return targetMode;
       };
       const getStatusEl = (effMode) => {
         if (effMode === "newpost") return document.getElementById("nsc-np-status") || document.getElementById("nsc-np-unified-status");
-        if (effMode === "edit") return document.getElementById("nsc-edit-status");
+        if (effMode === "edit") return document.getElementById("nsc-edit-status") || document.getElementById("nsc-edit-unified-status");
         return (
           document.querySelector("#nsc-composer-body .nsc-ni-status") ||
           document.getElementById("nsc-unified-status") ||
@@ -8966,6 +9010,40 @@
     },
   ];
 
+  function createScreenSegSwitch({ id = "", compact = false, onSelect } = {}) {
+    const seg = document.createElement("div");
+    if (id) seg.id = id;
+    seg.className = "nsc-ns-switch nsc-screen-seg" + (compact ? " is-compact" : "");
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "编辑器屏宽");
+    const opts = [
+      { id: "default", label: "默认", title: "恢复默认屏宽" },
+      { id: "medium", label: "中", title: "切换为中屏模式" },
+      { id: "wide", label: "宽", title: "切换为宽屏模式（适合对照）" },
+    ];
+    for (const opt of opts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "nsc-ns-switch-item" + (opt.id === "default" ? " is-active" : "");
+      b.dataset.screen = opt.id;
+      b.title = opt.title;
+      b.textContent = opt.label;
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof onSelect === "function") onSelect(opt.id);
+      });
+      seg.appendChild(b);
+    }
+    seg.syncMode = (mode) => {
+      const m = mode === "medium" || mode === "wide" ? mode : "default";
+      seg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.screen === m);
+      });
+    };
+    return seg;
+  }
+
   function insertSnippetIntoTextarea(ta, rawTpl) {
     if (!ta) return;
     const s = ta.selectionStart || 0;
@@ -9063,40 +9141,6 @@
     const inputField = typeof cm.getInputField === "function" ? cm.getInputField() : null;
     if (inputField && typeof inputField.focus === "function") inputField.focus({ preventScroll: true });
     else if (typeof cm.focus === "function") cm.focus();
-  }
-
-  function buildMarkdownToolbarHtml({ id = "", expBtnId = "", niTarget = "", includeList = true } = {}) {
-    const extraBtns = EDITOR_EXTRA_SNIPPETS.map(
-      (it) => `<button type="button" class="nsc-mde-btn" data-snip="${escHtml(it.id)}" data-tpl="${escHtml(it.tpl)}" title="${escHtml(it.title)}">${it.icon()}</button>`
-    ).join("");
-    return `
-      <div class="nsc-mde-toolbar"${id ? ` id="${id}"` : ""}>
-        <button type="button" class="nsc-mde-btn" data-wrap="**" title="加粗">${ICONS.bold}</button>
-        <button type="button" class="nsc-mde-btn" data-wrap="*" title="斜体">${ICONS.italic}</button>
-        <button type="button" class="nsc-mde-btn" data-wrap="~~" title="删除线">${ICONS.strike}</button>
-        <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-prefix="## " title="标题">${ICONS.heading}</button>
-        ${includeList ? `<button type="button" class="nsc-mde-btn" data-prefix="- " title="无序列表">${ICONS.listUl}</button>` : ""}
-        <button type="button" class="nsc-mde-btn" data-prefix="1. " title="有序列表">${ICONS.listOl}</button>
-        <button type="button" class="nsc-mde-btn" data-prefix="> " title="引用">${ICONS.quote}</button>
-        <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
-        <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
-        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
-        <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
-        <button type="button" class="nsc-mde-btn" data-tpl="---" title="分割线">${ICONS.hr}</button>
-        <span class="nsc-mde-sep"></span>
-        ${extraBtns}
-        ${expBtnId ? `<button type="button" class="nsc-mde-btn" id="${expBtnId}" title="插入贴图表情">${ICONS.smile}</button>` : ""}
-        <span class="nsc-mde-sep"></span>
-        <button type="button" class="nsc-mde-btn" data-role="undo" title="撤销">${ICONS.undo}</button>
-        <button type="button" class="nsc-mde-btn" data-role="redo" title="重做">${ICONS.redo}</button>
-        <button type="button" class="nsc-mde-btn" data-role="clear" title="清空内容">${ICONS.eraser}</button>
-        ${niTarget ? `<button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-ni-btn="${niTarget}" title="NodeImage 图床上传与管理" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>` : ""}
-      </div>
-    `;
   }
 
   function bindMarkdownToolbar(toolbarEl, textareaEl) {
@@ -9919,18 +9963,22 @@
         const baseBd = document.getElementById("nsc-base-backdrop");
         if (baseBd) baseBd.classList.remove("is-open");
         document.querySelectorAll(".nsc-composer-box.is-fullscreen, .nsc-composer-box[data-nsc-screen]").forEach((el) => {
-          el.classList.remove("is-fullscreen", "is-wide");
-          delete el.dataset.nscScreen;
-          const fsBtn = el.querySelector('[data-role="toggle-fs"]');
-          if (fsBtn) {
-            delete fsBtn.dataset.nscScreen;
-            fsBtn.title = "屏幕尺寸：默认（点击切换中屏）";
-            fsBtn.innerHTML = ICONS.fullscreen;
+          if (typeof el._applyScreenMode === "function") {
+            el._applyScreenMode("default");
+          } else {
+            el.classList.remove("is-fullscreen", "is-wide");
+            delete el.dataset.nscScreen;
+            el.querySelectorAll(".nsc-screen-seg").forEach((s) => {
+              if (typeof s.syncMode === "function") s.syncMode("default");
+            });
           }
         });
         document.querySelectorAll(".nsc-composer-dock .md-editor").forEach((ed) => {
           ed.classList.remove("fullscreen", "is-wide");
           delete ed.dataset.nscScreen;
+          ed.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
+            if (typeof s.syncMode === "function") s.syncMode("default");
+          });
           const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
           if (btn) {
             delete btn.dataset.nscScreen;
@@ -10079,7 +10127,12 @@
       <div class="nsc-newpost-modal" role="dialog" aria-label="发表新主题">
         <div class="nsc-newpost-head">
           <span style="font-size:14.5px;font-weight:700;">发表新主题</span>
-          <div style="display:flex;align-items:center;gap:10px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="nsc-ns-switch nsc-screen-seg" id="nsc-np-screen-seg" role="group" aria-label="编辑器屏宽">
+              <button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">默认</button>
+              <button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">中</button>
+              <button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（适合对照）">宽</button>
+            </div>
             <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a>
             <button type="button" id="nsc-np-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
           </div>
@@ -10183,7 +10236,9 @@
       if (!npUni) {
         npUni = buildUnifiedComposer({
           prefix: "nsc-np",
+          niTarget: "newpost",
           hideFooterSubmit: true,
+          hideScreenBtn: true,
           placeholder: "支持完整 Markdown 语法、Ctrl+V 粘贴图片 · Ctrl+Enter 发布...",
           onCtrlEnter: () => submitNewPost(),
         });
@@ -10196,10 +10251,45 @@
         uTa.dispatchEvent(new Event("input", { bubbles: true }));
       }
     };
+    const npScreenSeg = npBackdrop.querySelector("#nsc-np-screen-seg");
+    const applyNpScreenMode = (nextMode) => {
+      const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
+      const modal = npBackdrop.querySelector(".nsc-newpost-modal");
+      if (modal) {
+        if (mode === "default") delete modal.dataset.nscScreen;
+        else modal.dataset.nscScreen = mode;
+      }
+      if (npScreenSeg) {
+        npScreenSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.screen === mode);
+        });
+      }
+      const nat = npHost.querySelector(".md-editor:not(.nsc-unified-editor)");
+      if (nat) {
+        nat.classList.remove("fullscreen", "is-wide");
+        if (mode === "default") delete nat.dataset.nscScreen;
+        else nat.dataset.nscScreen = mode;
+        nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
+          if (typeof s.syncMode === "function") s.syncMode(mode);
+        });
+        requestAnimationFrame(() => {
+          const cm = getNativeCodeMirror(nat);
+          if (cm && typeof cm.refresh === "function") cm.refresh();
+        });
+      }
+      const uBox = npHost.querySelector(".nsc-composer-box");
+      if (uBox && typeof uBox._applyScreenMode === "function") {
+        uBox._applyScreenMode(mode);
+      }
+    };
+    if (npScreenSeg) {
+      npScreenSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+        b.addEventListener("click", () => applyNpScreenMode(b.dataset.screen));
+      });
+    }
     const closeNp = () => {
       if (!npBackdrop.classList.contains("is-open")) return;
-      const modal = npBackdrop.querySelector(".nsc-newpost-modal");
-      if (modal) delete modal.dataset.nscScreen;
+      applyNpScreenMode("default");
       const nat = npHost.querySelector(".md-editor:not(.nsc-unified-editor)");
       if (nat) {
         nat.classList.remove("fullscreen", "is-wide");
@@ -10218,17 +10308,6 @@
           : (state.currentPostId || isPostPath(location.pathname)) ? "post" : "none";
         syncComposerMode(dockMode);
       } else {
-        const uBox = npHost.querySelector(".nsc-composer-box");
-        if (uBox) {
-          uBox.classList.remove("is-fullscreen", "is-wide");
-          delete uBox.dataset.nscScreen;
-          const fsBtn = uBox.querySelector('[data-role="toggle-fs"]');
-          if (fsBtn) {
-            delete fsBtn.dataset.nscScreen;
-            fsBtn.title = "屏幕尺寸：默认（点击切换中屏）";
-            fsBtn.innerHTML = ICONS.fullscreen;
-          }
-        }
         const uTa = npHost.querySelector("#nsc-np-unified-ta");
         if (uTa) _composerDrafts.set("newpost", uTa.value);
       }
@@ -10336,6 +10415,7 @@
       if (modal) delete modal.dataset.nscScreen;
       npBackdrop.classList.add("is-open");
       mountNpEditor();
+      applyNpScreenMode("default");
       setTimeout(() => npTitle.focus(), 40);
     };
 
@@ -10553,90 +10633,6 @@
     }
 
     renderLeftNav();
-  }
-
-
-  function attachStickerPicker(btnEl, textareaEl, hostEl) {
-    if (!btnEl || !textareaEl || !hostEl) return;
-    const pop = document.createElement("div");
-    pop.className = "nsc-fb-exp-pop";
-    pop.innerHTML = `<div class="nsc-fb-exp-tabs"></div><div class="nsc-fb-exp-grid"></div>`;
-    const tabsEl = pop.querySelector(".nsc-fb-exp-tabs");
-    const grid = pop.querySelector(".nsc-fb-exp-grid");
-    let activeId = "";
-
-    const renderStickers = (gid) => {
-      const groups = getEffectiveStickerGroups();
-      const grp = groups.find((g) => g.id === gid) || groups[0];
-      if (!grp) return;
-      activeId = grp.id;
-      tabsEl.innerHTML = groups
-        .map((g) => `<button type="button" class="nsc-fb-exp-tab ${g.id === activeId ? "is-active" : ""}" data-sg="${escHtml(g.id)}">${escHtml(g.label)}</button>`)
-        .join("");
-      tabsEl.querySelectorAll(".nsc-fb-exp-tab").forEach((t) => {
-        t.addEventListener("click", (e) => {
-          e.stopPropagation();
-          renderStickers(t.dataset.sg);
-        });
-      });
-      grid.innerHTML = "";
-      if (Array.isArray(grp.items)) {
-        for (const it of grp.items) {
-          if (!it || !it.url) continue;
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "nsc-fb-exp-item";
-          b.title = it.name || it.url;
-          b.innerHTML = `<img src="${escHtml(it.url)}" loading="lazy" alt="" />`;
-          b.addEventListener("click", () => {
-            const md = `![${it.name || "sticker"}](${it.url})`;
-            const s = textareaEl.selectionStart || 0;
-            const e = textareaEl.selectionEnd || 0;
-            textareaEl.setRangeText(md, s, e, "end");
-            textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
-            pop.classList.remove("is-open");
-            textareaEl.focus({ preventScroll: true });
-          });
-          grid.appendChild(b);
-        }
-        return;
-      }
-      for (const file of grp.files || []) {
-        const codeNum = file.replace(/\.[^.]+$/, "");
-        const shortcode = `:${grp.id}${codeNum}:`;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "nsc-fb-exp-item";
-        b.title = shortcode;
-        b.innerHTML = `<img src="/static/image/sticker/${grp.id}/${file}" loading="lazy" alt="${shortcode}" />`;
-        b.addEventListener("click", () => {
-          const s = textareaEl.selectionStart || 0;
-          const e = textareaEl.selectionEnd || 0;
-          textareaEl.setRangeText(shortcode, s, e, "end");
-          textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
-          pop.classList.remove("is-open");
-          textareaEl.focus({ preventScroll: true });
-        });
-        grid.appendChild(b);
-      }
-    };
-    btnEl.addEventListener("click", (e) => {
-      e.stopPropagation();
-      renderStickers(activeId);
-      pop.classList.toggle("is-open");
-    });
-    const onDocPointerDown = (e) => {
-      if (!pop.isConnected) {
-        document.removeEventListener("pointerdown", onDocPointerDown, true);
-        return;
-      }
-      if (!pop.classList.contains("is-open")) return;
-      if (!pop.contains(e.target) && e.target !== btnEl && !btnEl.contains(e.target)) {
-        pop.classList.remove("is-open");
-      }
-    };
-    document.addEventListener("pointerdown", onDocPointerDown, true);
-    hostEl.appendChild(pop);
   }
 
   let _activeComposerCtxKey = "";
@@ -11025,7 +11021,6 @@
         </div>
         <div class="nsc-u-top-acts">
           <button type="button" class="nsc-mde-btn" data-role="toggle-tb" title="显示/隐藏工具栏">${ICONS.tools}</button>
-          <button type="button" class="nsc-mde-btn" data-role="toggle-fs" title="屏幕尺寸：默认（点击切换中屏）">${ICONS.fullscreen}</button>
         </div>
       </div>
       <div class="nsc-mde-toolbar">
@@ -11181,12 +11176,12 @@
       tbHiddenByUser = nextHidden;
       toolbarEl.classList.toggle("is-toolbar-hidden", nextHidden);
       toolbarEl.style.display = "";
-      const nativeTb = box.closest(".md-editor, #nsc-composer-body, #nsc-np-editor-host")?.querySelector(".mde-toolbar");
+      const nativeTb = box.closest(".md-editor, #nsc-composer-body, #nsc-np-editor-host, #nsc-edit-editor-host")?.querySelector(".mde-toolbar");
       if (nativeTb && nativeTb !== toolbarEl) {
         nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
       }
     });
-    const fsBtn = box.querySelector('[data-role="toggle-fs"]');
+    let screenSeg = null;
     const applyUnifiedScreenMode = (nextMode) => {
       const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
       const npModal = box.closest(".nsc-newpost-modal");
@@ -11200,27 +11195,37 @@
       }
       if (mode === "default") delete box.dataset.nscScreen;
       else box.dataset.nscScreen = mode;
-      if (fsBtn) {
-        if (mode === "default") delete fsBtn.dataset.nscScreen;
-        else fsBtn.dataset.nscScreen = mode;
-        fsBtn.title = mode === "wide"
-          ? "屏幕尺寸：宽屏（点击恢复默认）"
-          : mode === "medium"
-            ? "屏幕尺寸：中屏（点击切换宽屏）"
-            : "屏幕尺寸：默认（点击切换中屏）";
-        fsBtn.innerHTML = mode === "wide"
-          ? `${ICONS.screenWide}<span class="nsc-screen-badge">宽</span>`
-          : mode === "medium"
-            ? `${ICONS.screenMedium}<span class="nsc-screen-badge">中</span>`
-            : ICONS.fullscreen;
+      if (screenSeg && typeof screenSeg.syncMode === "function") {
+        screenSeg.syncMode(mode);
       }
     };
-    fsBtn.addEventListener("click", () => {
-      const cur = box.dataset.nscScreen || (box.classList.contains("is-fullscreen") ? "medium" : "default");
-      const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
-      applyUnifiedScreenMode(next);
-      ta.focus({ preventScroll: true });
-    });
+    const topActsHost = box.querySelector(".nsc-u-top-acts");
+    if (topActsHost && !opts.hideScreenBtn) {
+      screenSeg = createScreenSegSwitch({
+        compact: true,
+        onSelect: (mode) => {
+          applyUnifiedScreenMode(mode);
+          ta.focus({ preventScroll: true });
+        },
+      });
+      topActsHost.appendChild(screenSeg);
+    }
+    box._getValue = () => ta.value;
+    box._setValue = (val, resetHistory = false) => {
+      const nextVal = String(val || "");
+      ta.value = nextVal;
+      if (resetHistory) {
+        undoStack.length = 0;
+        undoStack.push(nextVal);
+        redoStack.length = 0;
+        lastSnap = nextVal;
+      }
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      syncPreview();
+    };
+    box._setMode = setMode;
+    box._focus = () => ta.focus({ preventScroll: true });
+    box._applyScreenMode = applyUnifiedScreenMode;
 
     toolbarEl.dataset.nscCustomHistory = "1";
     bindMarkdownToolbar(toolbarEl, ta);
@@ -11356,7 +11361,8 @@
     document.addEventListener("pointerdown", onDocPointerDown, true);
 
     box.querySelector('[data-role="ni-btn"]').addEventListener("click", () => {
-      openNodeImageModal(prefix === "nsc-np" ? "newpost" : (state.activePmPeer ? "pm" : "chat"));
+      const target = opts.niTarget || (prefix === "nsc-np" ? "newpost" : (state.activePmPeer ? "pm" : "chat"));
+      openNodeImageModal(target);
     });
     NodeImage.syncDots();
 
@@ -11495,7 +11501,7 @@
 
   function positionAppPopover(editor) {
     if (!editor) return;
-    const dock = editor.closest("#nsc-np-editor-host, #nsc-composer-dock") || document.getElementById("nsc-composer-dock") || editor;
+    const dock = editor.closest("#nsc-np-editor-host, #nsc-edit-editor-host, #nsc-composer-dock") || document.getElementById("nsc-composer-dock") || editor;
     const pop = editor.querySelector(".exp-container.cur-sticker-group-app");
     const appBtn = editor.querySelector(".expression .sticker-group-app");
     if (!pop || !appBtn || !dock) return;
@@ -11584,51 +11590,40 @@
       );
       if (fsTopBtn && fsTopBtn.dataset.nscScreenBound !== "1") {
         fsTopBtn.dataset.nscScreenBound = "1";
-        fsTopBtn.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:24px;height:22px;";
-        const renderScreenBtnUi = (mode) => {
-          if (mode === "default") delete fsTopBtn.dataset.nscScreen;
-          else fsTopBtn.dataset.nscScreen = mode;
-          fsTopBtn.title = mode === "wide"
-            ? "屏幕尺寸：宽屏（适合对照，点击恢复默认）"
-            : mode === "medium"
-              ? "屏幕尺寸：中屏（点击切换宽屏）"
-              : "屏幕尺寸：默认（点击切换中屏）";
-          fsTopBtn.innerHTML = mode === "wide"
-            ? `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.screenWide}<span class="nsc-screen-badge">宽</span></span>`
-            : mode === "medium"
-              ? `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.screenMedium}<span class="nsc-screen-badge">中</span></span>`
-              : `<span class="i-icon" style="display:inline-flex;align-items:center;">${ICONS.fullscreen}</span>`;
-        };
-        const initMode = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
-        renderScreenBtnUi(initMode);
-        fsTopBtn.addEventListener("click", (e) => {
-          if (!document.body.classList.contains("nsc-app-active")) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-          const cur = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
-          const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
-          const npModal = editor.closest(".nsc-newpost-modal");
-          if (npModal) {
-            if (next === "default") delete npModal.dataset.nscScreen;
-            else npModal.dataset.nscScreen = next;
-            editor.classList.remove("fullscreen", "is-wide");
-          } else {
-            editor.classList.toggle("fullscreen", next !== "default");
-            editor.classList.toggle("is-wide", next === "wide");
-          }
-          if (next === "default") delete editor.dataset.nscScreen;
-          else editor.dataset.nscScreen = next;
-          renderScreenBtnUi(next);
-          if (editor.closest("#nsc-composer-dock")) {
-            _composerEngaged = true;
-            syncComposerCompactState(true);
-          }
-          requestAnimationFrame(() => {
-            const cm = getNativeCodeMirror(editor);
-            if (cm && typeof cm.refresh === "function") cm.refresh();
+        fsTopBtn.style.display = "none";
+        let mdeScreenSeg = header.querySelector(".nsc-mde-screen-seg");
+        if (!mdeScreenSeg) {
+          mdeScreenSeg = createScreenSegSwitch({
+            compact: true,
+            onSelect: (nextMode) => {
+              const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
+              const npModal = editor.closest(".nsc-newpost-modal");
+              if (npModal) {
+                if (mode === "default") delete npModal.dataset.nscScreen;
+                else npModal.dataset.nscScreen = mode;
+                editor.classList.remove("fullscreen", "is-wide");
+              } else {
+                editor.classList.toggle("fullscreen", mode !== "default");
+                editor.classList.toggle("is-wide", mode === "wide");
+              }
+              if (mode === "default") delete editor.dataset.nscScreen;
+              else editor.dataset.nscScreen = mode;
+              mdeScreenSeg.syncMode(mode);
+              if (editor.closest("#nsc-composer-dock")) {
+                _composerEngaged = true;
+                syncComposerCompactState(true);
+              }
+              requestAnimationFrame(() => {
+                const cm = getNativeCodeMirror(editor);
+                if (cm && typeof cm.refresh === "function") cm.refresh();
+              });
+            },
           });
-        }, true);
+          mdeScreenSeg.classList.add("nsc-mde-screen-seg");
+          fsTopBtn.parentNode.insertBefore(mdeScreenSeg, fsTopBtn);
+        }
+        const initMode = editor.dataset.nscScreen || (editor.classList.contains("fullscreen") ? "medium" : "default");
+        mdeScreenSeg.syncMode(initMode);
       }
     }
     const mdeToolbar = editor.querySelector(".mde-toolbar");
@@ -13635,7 +13630,7 @@
           fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
         }
       });
-      ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
+      ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
       const editorBody = ed.querySelector("#editor-body");
       const expr = ed.querySelector(".expression");
       if (editorBody && expr && !editorBody.contains(expr)) {
@@ -18334,7 +18329,11 @@
           <div class="nsc-newpost-head">
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
             <div style="display:flex;align-items:center;gap:8px;">
-              <button type="button" class="nsc-mini-btn" id="nsc-edit-screen-btn" title="屏幕尺寸：默认（点击切换中屏）">${ICONS.fullscreen}<span>默认</span></button>
+              <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">
+                <button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">默认</button>
+                <button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">中</button>
+                <button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（适合对照）">宽</button>
+              </div>
               <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
@@ -18344,10 +18343,7 @@
               <select class="nsc-newpost-rank" id="nsc-edit-rank" title="设置阅读权限"></select>
               <input type="text" class="nsc-newpost-title" id="nsc-edit-title" name="nsc_edit_title" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="请输入帖子标题..." />
             </div>
-            <div class="nsc-newpost-editor" style="position:relative;">
-              ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit", includeList: true })}
-              <textarea class="nsc-newpost-ta" id="nsc-edit-content" placeholder="支持 Markdown 语法，Ctrl+V 可直接粘贴传图，Ctrl+Enter 保存..."></textarea>
-            </div>
+            <div class="nsc-np-editor-host" id="nsc-edit-editor-host"></div>
           </div>
           <div class="nsc-newpost-foot">
             <span id="nsc-edit-status" style="font-size:11.5px;color:var(--nsc-muted);">由原贴 HTML 还原为 Markdown，保存前请核对格式</span>
@@ -18360,31 +18356,85 @@
       `;
       document.body.appendChild(bd);
 
-      const closeEdit = () => {
-        const modal = bd.querySelector(".nsc-newpost-modal");
-        if (modal) delete modal.dataset.nscScreen;
-        const scrBtn = bd.querySelector("#nsc-edit-screen-btn");
-        if (scrBtn) {
-          scrBtn.classList.remove("is-active");
-          scrBtn.title = "屏幕尺寸：默认（点击切换中屏）";
-          scrBtn.innerHTML = `${ICONS.fullscreen}<span>默认</span>`;
+      const editScreenSeg = bd.querySelector("#nsc-edit-screen-seg");
+      const editHost = bd.querySelector("#nsc-edit-editor-host");
+      const edTitle = bd.querySelector("#nsc-edit-title");
+      const edRank = bd.querySelector("#nsc-edit-rank");
+      const edStatus = bd.querySelector("#nsc-edit-status");
+      const edSubmit = bd.querySelector("#nsc-edit-submit");
+
+      let doSaveEdit = async () => {};
+      const edComposer = typeof buildUnifiedComposer === "function"
+        ? buildUnifiedComposer({
+            prefix: "nsc-edit",
+            niTarget: "edit",
+            hideFooterSubmit: true,
+            hideScreenBtn: true,
+            placeholder: "支持完整 Markdown、预览/对照、表情与 Ctrl+V 贴图，Ctrl+Enter 保存...",
+            onCtrlEnter: () => doSaveEdit(),
+          })
+        : null;
+      if (edComposer && editHost) {
+        editHost.appendChild(edComposer);
+      } else if (editHost) {
+        editHost.innerHTML = `<div class="nsc-newpost-editor"><textarea class="nsc-newpost-ta" id="nsc-edit-content" placeholder="支持 Markdown 语法，Ctrl+V 可直接粘贴传图，Ctrl+Enter 保存..."></textarea></div>`;
+      }
+      const getEditContentVal = () => {
+        if (edComposer && typeof edComposer._getValue === "function") return edComposer._getValue();
+        const ta = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content");
+        return ta ? ta.value : "";
+      };
+      const setEditContentVal = (val) => {
+        if (edComposer && typeof edComposer._setValue === "function") {
+          edComposer._setValue(val, true);
+          return;
         }
+        const ta = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content");
+        if (ta) ta.value = String(val || "");
+      };
+      const focusEditContent = () => {
+        if (edComposer && typeof edComposer._focus === "function") {
+          edComposer._focus();
+          return;
+        }
+        const ta = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content");
+        if (ta) ta.focus();
+      };
+      bd._nscSetEditContent = setEditContentVal;
+      bd._nscResetEditComposer = () => {
+        if (edComposer && typeof edComposer._setMode === "function") edComposer._setMode("write");
+      };
+      bd._nscFocusEditContent = focusEditContent;
+
+      const applyEditScreenMode = (nextMode) => {
+        const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
+        const modal = bd.querySelector(".nsc-newpost-modal");
+        if (modal) {
+          if (mode === "default") delete modal.dataset.nscScreen;
+          else modal.dataset.nscScreen = mode;
+        }
+        if (editScreenSeg) {
+          editScreenSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+            b.classList.toggle("is-active", b.dataset.screen === mode);
+          });
+        }
+        if (edComposer && typeof edComposer._applyScreenMode === "function") {
+          edComposer._applyScreenMode(mode);
+        }
+      };
+      bd._nscApplyEditScreenMode = applyEditScreenMode;
+
+      const closeEdit = () => {
+        applyEditScreenMode("default");
         bd.style.display = "none";
         bd.classList.remove("is-open");
       };
       bd._nscCloseEdit = closeEdit;
-      bd.querySelector("#nsc-edit-screen-btn")?.addEventListener("click", () => {
-        const modal = bd.querySelector(".nsc-newpost-modal");
-        const scrBtn = bd.querySelector("#nsc-edit-screen-btn");
-        if (!modal || !scrBtn) return;
-        const cur = modal.dataset.nscScreen || "default";
-        const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
-        if (next === "default") delete modal.dataset.nscScreen;
-        else modal.dataset.nscScreen = next;
-        scrBtn.classList.toggle("is-active", next !== "default");
-        scrBtn.title = next === "wide" ? "屏幕尺寸：宽屏（点击恢复默认）" : next === "medium" ? "屏幕尺寸：中屏（点击切换宽屏）" : "屏幕尺寸：默认（点击切换中屏）";
-        scrBtn.innerHTML = next === "wide" ? `${ICONS.screenWide}<span>宽屏</span>` : next === "medium" ? `${ICONS.screenMedium}<span>中屏</span>` : `${ICONS.fullscreen}<span>默认</span>`;
-      });
+      if (editScreenSeg) {
+        editScreenSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.addEventListener("click", () => applyEditScreenMode(b.dataset.screen));
+        });
+      }
       let _editDownOnBackdrop = false;
       let _editGuardTimer = 0;
       bd.addEventListener("mousedown", (e) => {
@@ -18412,28 +18462,20 @@
       bd.querySelector("#nsc-edit-close").addEventListener("click", closeEdit);
       bd.querySelector("#nsc-edit-cancel").addEventListener("click", closeEdit);
 
-      const edContent = bd.querySelector("#nsc-edit-content");
-      const edTitle = bd.querySelector("#nsc-edit-title");
-      const edRank = bd.querySelector("#nsc-edit-rank");
-      const edStatus = bd.querySelector("#nsc-edit-status");
-      const edSubmit = bd.querySelector("#nsc-edit-submit");
-
-      bindMarkdownToolbar(bd.querySelector("#nsc-edit-toolbar"), edContent);
-
-      attachStickerPicker(bd.querySelector("#nsc-edit-exp-btn"), edContent, bd.querySelector(".nsc-newpost-editor"));
       initNodeImageUi(bd);
-      NodeImage.bindPasteAndDrop(edContent, "edit", "#nsc-edit-status");
+      const editPasteHost = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content") || editHost;
+      if (editPasteHost) NodeImage.bindPasteAndDrop(editPasteHost, "edit", "#nsc-edit-status");
 
-      const doSaveEdit = async () => {
+      doSaveEdit = async () => {
         if (!_editModalCtx) return;
         const { obj: curObj, isTopic: curIsTopic, pid: curPid } = _editModalCtx;
         const newContent = typeof sanitizeMarkdownBeforeSubmit === "function"
-          ? sanitizeMarkdownBeforeSubmit(edContent.value)
-          : edContent.value.trim();
+          ? sanitizeMarkdownBeforeSubmit(getEditContentVal())
+          : getEditContentVal().trim();
         const newTitle = edTitle.value.trim();
         if (!newContent) {
           edStatus.textContent = "正文内容不能为空";
-          edContent.focus();
+          focusEditContent();
           return;
         }
         if (curIsTopic && !newTitle) {
@@ -18509,15 +18551,20 @@
       };
 
       edSubmit.addEventListener("click", doSaveEdit);
-      edContent.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          doSaveEdit();
-        }
-      });
+      const fallbackTa = bd.querySelector("#nsc-edit-content");
+      if (fallbackTa) {
+        fallbackTa.addEventListener("keydown", (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            e.preventDefault();
+            doSaveEdit();
+          }
+        });
+      }
     }
 
     _editModalCtx = { obj, isTopic, pid };
+    if (typeof bd._nscApplyEditScreenMode === "function") bd._nscApplyEditScreenMode("default");
+    if (typeof bd._nscResetEditComposer === "function") bd._nscResetEditComposer();
     bd.querySelector("#nsc-edit-head-title").textContent = isTopic ? `编辑主题 #${pid}` : `编辑 #${obj.floorId} 评论`;
     bd.querySelector("#nsc-edit-orig-link").href = isTopic ? `/post-${pid}-1` : `/post-${pid}-${obj.pageNum || 1}#${obj.floorId}`;
     const titleRow = bd.querySelector("#nsc-edit-title-row");
@@ -18551,14 +18598,18 @@
       }
     }
     const hasRawMd = typeof obj.rawMarkdown === "string" && obj.rawMarkdown.trim().length > 0;
-    bd.querySelector("#nsc-edit-content").value = hasRawMd ? obj.rawMarkdown : htmlToMarkdown(obj.bodyHtml || "");
+    const initEditMd = hasRawMd ? obj.rawMarkdown : htmlToMarkdown(obj.bodyHtml || "");
+    if (typeof bd._nscSetEditContent === "function") bd._nscSetEditContent(initEditMd);
     bd.querySelector("#nsc-edit-status").textContent = hasRawMd
       ? "已读取原贴 Markdown，保存前请核对格式"
       : "由原贴 HTML 还原为 Markdown，保存前请核对格式";
     NodeImage.syncDots();
     bd.style.display = "flex";
     bd.classList.add("is-open");
-    setTimeout(() => bd.querySelector(isTopic ? "#nsc-edit-title" : "#nsc-edit-content").focus(), 40);
+    setTimeout(() => {
+      if (isTopic) titleInp.focus();
+      else if (typeof bd._nscFocusEditContent === "function") bd._nscFocusEditContent();
+    }, 40);
   }
 
   function findNativePinMenuItem(nativeLi) {

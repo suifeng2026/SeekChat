@@ -376,7 +376,7 @@
           fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
         }
       });
-      ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
+      ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
       const editorBody = ed.querySelector("#editor-body");
       const expr = ed.querySelector(".expression");
       if (editorBody && expr && !editorBody.contains(expr)) {

@@ -2384,7 +2384,11 @@
           <div class="nsc-newpost-head">
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
             <div style="display:flex;align-items:center;gap:8px;">
-              <button type="button" class="nsc-mini-btn" id="nsc-edit-screen-btn" title="屏幕尺寸：默认（点击切换中屏）">${ICONS.fullscreen}<span>默认</span></button>
+              <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">
+                <button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">默认</button>
+                <button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">中</button>
+                <button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（适合对照）">宽</button>
+              </div>
               <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
@@ -2394,10 +2398,7 @@
               <select class="nsc-newpost-rank" id="nsc-edit-rank" title="设置阅读权限"></select>
               <input type="text" class="nsc-newpost-title" id="nsc-edit-title" name="nsc_edit_title" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="请输入帖子标题..." />
             </div>
-            <div class="nsc-newpost-editor" style="position:relative;">
-              ${buildMarkdownToolbarHtml({ id: "nsc-edit-toolbar", expBtnId: "nsc-edit-exp-btn", niTarget: "edit", includeList: true })}
-              <textarea class="nsc-newpost-ta" id="nsc-edit-content" placeholder="支持 Markdown 语法，Ctrl+V 可直接粘贴传图，Ctrl+Enter 保存..."></textarea>
-            </div>
+            <div class="nsc-np-editor-host" id="nsc-edit-editor-host"></div>
           </div>
           <div class="nsc-newpost-foot">
             <span id="nsc-edit-status" style="font-size:11.5px;color:var(--nsc-muted);">由原贴 HTML 还原为 Markdown，保存前请核对格式</span>
@@ -2410,31 +2411,85 @@
       `;
       document.body.appendChild(bd);
 
-      const closeEdit = () => {
-        const modal = bd.querySelector(".nsc-newpost-modal");
-        if (modal) delete modal.dataset.nscScreen;
-        const scrBtn = bd.querySelector("#nsc-edit-screen-btn");
-        if (scrBtn) {
-          scrBtn.classList.remove("is-active");
-          scrBtn.title = "屏幕尺寸：默认（点击切换中屏）";
-          scrBtn.innerHTML = `${ICONS.fullscreen}<span>默认</span>`;
+      const editScreenSeg = bd.querySelector("#nsc-edit-screen-seg");
+      const editHost = bd.querySelector("#nsc-edit-editor-host");
+      const edTitle = bd.querySelector("#nsc-edit-title");
+      const edRank = bd.querySelector("#nsc-edit-rank");
+      const edStatus = bd.querySelector("#nsc-edit-status");
+      const edSubmit = bd.querySelector("#nsc-edit-submit");
+
+      let doSaveEdit = async () => {};
+      const edComposer = typeof buildUnifiedComposer === "function"
+        ? buildUnifiedComposer({
+            prefix: "nsc-edit",
+            niTarget: "edit",
+            hideFooterSubmit: true,
+            hideScreenBtn: true,
+            placeholder: "支持完整 Markdown、预览/对照、表情与 Ctrl+V 贴图，Ctrl+Enter 保存...",
+            onCtrlEnter: () => doSaveEdit(),
+          })
+        : null;
+      if (edComposer && editHost) {
+        editHost.appendChild(edComposer);
+      } else if (editHost) {
+        editHost.innerHTML = `<div class="nsc-newpost-editor"><textarea class="nsc-newpost-ta" id="nsc-edit-content" placeholder="支持 Markdown 语法，Ctrl+V 可直接粘贴传图，Ctrl+Enter 保存..."></textarea></div>`;
+      }
+      const getEditContentVal = () => {
+        if (edComposer && typeof edComposer._getValue === "function") return edComposer._getValue();
+        const ta = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content");
+        return ta ? ta.value : "";
+      };
+      const setEditContentVal = (val) => {
+        if (edComposer && typeof edComposer._setValue === "function") {
+          edComposer._setValue(val, true);
+          return;
         }
+        const ta = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content");
+        if (ta) ta.value = String(val || "");
+      };
+      const focusEditContent = () => {
+        if (edComposer && typeof edComposer._focus === "function") {
+          edComposer._focus();
+          return;
+        }
+        const ta = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content");
+        if (ta) ta.focus();
+      };
+      bd._nscSetEditContent = setEditContentVal;
+      bd._nscResetEditComposer = () => {
+        if (edComposer && typeof edComposer._setMode === "function") edComposer._setMode("write");
+      };
+      bd._nscFocusEditContent = focusEditContent;
+
+      const applyEditScreenMode = (nextMode) => {
+        const mode = nextMode === "medium" || nextMode === "wide" ? nextMode : "default";
+        const modal = bd.querySelector(".nsc-newpost-modal");
+        if (modal) {
+          if (mode === "default") delete modal.dataset.nscScreen;
+          else modal.dataset.nscScreen = mode;
+        }
+        if (editScreenSeg) {
+          editScreenSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+            b.classList.toggle("is-active", b.dataset.screen === mode);
+          });
+        }
+        if (edComposer && typeof edComposer._applyScreenMode === "function") {
+          edComposer._applyScreenMode(mode);
+        }
+      };
+      bd._nscApplyEditScreenMode = applyEditScreenMode;
+
+      const closeEdit = () => {
+        applyEditScreenMode("default");
         bd.style.display = "none";
         bd.classList.remove("is-open");
       };
       bd._nscCloseEdit = closeEdit;
-      bd.querySelector("#nsc-edit-screen-btn")?.addEventListener("click", () => {
-        const modal = bd.querySelector(".nsc-newpost-modal");
-        const scrBtn = bd.querySelector("#nsc-edit-screen-btn");
-        if (!modal || !scrBtn) return;
-        const cur = modal.dataset.nscScreen || "default";
-        const next = cur === "default" ? "medium" : cur === "medium" ? "wide" : "default";
-        if (next === "default") delete modal.dataset.nscScreen;
-        else modal.dataset.nscScreen = next;
-        scrBtn.classList.toggle("is-active", next !== "default");
-        scrBtn.title = next === "wide" ? "屏幕尺寸：宽屏（点击恢复默认）" : next === "medium" ? "屏幕尺寸：中屏（点击切换宽屏）" : "屏幕尺寸：默认（点击切换中屏）";
-        scrBtn.innerHTML = next === "wide" ? `${ICONS.screenWide}<span>宽屏</span>` : next === "medium" ? `${ICONS.screenMedium}<span>中屏</span>` : `${ICONS.fullscreen}<span>默认</span>`;
-      });
+      if (editScreenSeg) {
+        editScreenSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.addEventListener("click", () => applyEditScreenMode(b.dataset.screen));
+        });
+      }
       let _editDownOnBackdrop = false;
       let _editGuardTimer = 0;
       bd.addEventListener("mousedown", (e) => {
@@ -2462,28 +2517,20 @@
       bd.querySelector("#nsc-edit-close").addEventListener("click", closeEdit);
       bd.querySelector("#nsc-edit-cancel").addEventListener("click", closeEdit);
 
-      const edContent = bd.querySelector("#nsc-edit-content");
-      const edTitle = bd.querySelector("#nsc-edit-title");
-      const edRank = bd.querySelector("#nsc-edit-rank");
-      const edStatus = bd.querySelector("#nsc-edit-status");
-      const edSubmit = bd.querySelector("#nsc-edit-submit");
-
-      bindMarkdownToolbar(bd.querySelector("#nsc-edit-toolbar"), edContent);
-
-      attachStickerPicker(bd.querySelector("#nsc-edit-exp-btn"), edContent, bd.querySelector(".nsc-newpost-editor"));
       initNodeImageUi(bd);
-      NodeImage.bindPasteAndDrop(edContent, "edit", "#nsc-edit-status");
+      const editPasteHost = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content") || editHost;
+      if (editPasteHost) NodeImage.bindPasteAndDrop(editPasteHost, "edit", "#nsc-edit-status");
 
-      const doSaveEdit = async () => {
+      doSaveEdit = async () => {
         if (!_editModalCtx) return;
         const { obj: curObj, isTopic: curIsTopic, pid: curPid } = _editModalCtx;
         const newContent = typeof sanitizeMarkdownBeforeSubmit === "function"
-          ? sanitizeMarkdownBeforeSubmit(edContent.value)
-          : edContent.value.trim();
+          ? sanitizeMarkdownBeforeSubmit(getEditContentVal())
+          : getEditContentVal().trim();
         const newTitle = edTitle.value.trim();
         if (!newContent) {
           edStatus.textContent = "正文内容不能为空";
-          edContent.focus();
+          focusEditContent();
           return;
         }
         if (curIsTopic && !newTitle) {
@@ -2559,15 +2606,20 @@
       };
 
       edSubmit.addEventListener("click", doSaveEdit);
-      edContent.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          doSaveEdit();
-        }
-      });
+      const fallbackTa = bd.querySelector("#nsc-edit-content");
+      if (fallbackTa) {
+        fallbackTa.addEventListener("keydown", (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            e.preventDefault();
+            doSaveEdit();
+          }
+        });
+      }
     }
 
     _editModalCtx = { obj, isTopic, pid };
+    if (typeof bd._nscApplyEditScreenMode === "function") bd._nscApplyEditScreenMode("default");
+    if (typeof bd._nscResetEditComposer === "function") bd._nscResetEditComposer();
     bd.querySelector("#nsc-edit-head-title").textContent = isTopic ? `编辑主题 #${pid}` : `编辑 #${obj.floorId} 评论`;
     bd.querySelector("#nsc-edit-orig-link").href = isTopic ? `/post-${pid}-1` : `/post-${pid}-${obj.pageNum || 1}#${obj.floorId}`;
     const titleRow = bd.querySelector("#nsc-edit-title-row");
@@ -2601,14 +2653,18 @@
       }
     }
     const hasRawMd = typeof obj.rawMarkdown === "string" && obj.rawMarkdown.trim().length > 0;
-    bd.querySelector("#nsc-edit-content").value = hasRawMd ? obj.rawMarkdown : htmlToMarkdown(obj.bodyHtml || "");
+    const initEditMd = hasRawMd ? obj.rawMarkdown : htmlToMarkdown(obj.bodyHtml || "");
+    if (typeof bd._nscSetEditContent === "function") bd._nscSetEditContent(initEditMd);
     bd.querySelector("#nsc-edit-status").textContent = hasRawMd
       ? "已读取原贴 Markdown，保存前请核对格式"
       : "由原贴 HTML 还原为 Markdown，保存前请核对格式";
     NodeImage.syncDots();
     bd.style.display = "flex";
     bd.classList.add("is-open");
-    setTimeout(() => bd.querySelector(isTopic ? "#nsc-edit-title" : "#nsc-edit-content").focus(), 40);
+    setTimeout(() => {
+      if (isTopic) titleInp.focus();
+      else if (typeof bd._nscFocusEditContent === "function") bd._nscFocusEditContent();
+    }, 40);
   }
 
   function findNativePinMenuItem(nativeLi) {

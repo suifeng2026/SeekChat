@@ -267,7 +267,7 @@ node build.mjs --local
   - 新增 `tests/core.test.mjs`、`tests/tampermonkey-lint.test.mjs` 与 `npm test` / `npm run lint` 脚本（零外部依赖 `node:test`），覆盖分页窗口、侧边索引锚点、`escHtml`/`safeUrl`/`isSafePaneSkinUrl`/`sanitizePluginCss`/`resolveSafeVideoIframeUrl`、词法/DOM 白名单 `sanitizeNavIconHtml`（含无空格事件与 SVG 子标签绕过回归）、`sanitizeExternalHttpUrl` 伪相对路径防御、`hydrateSecureStorage` 凭据迁移、`extractPostMetaFromTempScript` 原文 Markdown 提取、自定义配色 Token 派生，以及 Tampermonkey 语法解析/元数据同步/`no-useless-call`/`no-control-regex`/`no-loop-func`/`no-dupe-keys` 零告警防线；
   - 升级阅读区顶部信息栏内置紧凑数字分页控件（`‹ 1 2 ·· 尾页 ›`，单页自动隐藏、零遮挡正文），以及总页数 `> 5` 时动态显现的右侧 macOS 极简页码索引条（支持点击与垂直滑动直达，含并发锁与在途 `AbortController` 中止）；
   - 全仓落地 macOS 分段控件去胶囊、编辑器三态屏宽（默认/中屏/宽屏）、`Nodeseek Max-iSen` 工具栏兼容、工作台「分区微调」与 5 维对比度实时预览、书签分组与置顶悬停栏、鸡腿/星辰极简双栏默认、`sanitizePostHtml` 内置 fail-closed `iframe` 沙箱白名单、`cleanupNativeEditor` 完整事件/全屏复位与 `.nsc-bubble:where(...)` 特异性精准防倒挂；
-  - `v7.29.8` 修复阅读区表格内图片点击错位与图片数统计遗漏、消除 `overflow: hidden` + `scrollIntoView` 导致的阅读区标题偶发上移半行裁切、将版块「未读」及 `@我`/`回复我`「最新 | 已读」改造为点击即刷新排序并自动回退状态（告别二次点击）、优先读取 `#temp-script` 原文 Markdown 并升级 `htmlToMarkdown` 完整保留 `[!TIP]`/`<details>`/`:::tabs`/任务列表/ANSI/对齐表格等语法。
+  - `v7.29.8` 修复阅读区表格内图片点击错位与图片数统计遗漏、消除 `overflow: hidden` + `scrollIntoView` 导致的阅读区标题偶发上移半行裁切、支持 `.post-top-pager` `..N` 末页链接与 `postPageCount` 识别、将版块「未读」及 `@我`/`回复我`「最新 | 已读」改造为点击即刷新排序并自动回退状态（告别二次点击）、优先读取 `#temp-script` 原文 Markdown 并升级 `htmlToMarkdown` 完整保留 `[!TIP]`/`<details>`/`:::tabs`/任务列表/ANSI/对齐表格等语法，并将编辑主题/评论弹窗统一接入 `buildUnifiedComposer`（完整 `内容 | 预览 | 对照` + 表情/App 栏）与全站编辑器「默认 | 中 | 宽」三联分段联动控制。
 
 ### 6.2 待开发路线图（Backlog）
 

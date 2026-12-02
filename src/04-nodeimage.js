@@ -154,7 +154,7 @@
         return;
       }
       if (targetMode === "edit") {
-        const ta = document.getElementById("nsc-edit-content");
+        const ta = document.getElementById("nsc-edit-unified-ta") || document.getElementById("nsc-edit-content");
         if (ta) smartWrapTa(ta);
         return;
       }
@@ -197,12 +197,14 @@
       const resolveMode = () => {
         const npBd = document.getElementById("nsc-newpost-backdrop");
         if (npBd && npBd.classList.contains("is-open") && containerEl.closest("#nsc-newpost-backdrop")) return "newpost";
+        const edBd = document.getElementById("nsc-edit-backdrop");
+        if (edBd && edBd.classList.contains("is-open") && containerEl.closest("#nsc-edit-backdrop")) return "edit";
         if (targetMode === "chat" && state.activePmPeer) return "pm";
         return targetMode;
       };
       const getStatusEl = (effMode) => {
         if (effMode === "newpost") return document.getElementById("nsc-np-status") || document.getElementById("nsc-np-unified-status");
-        if (effMode === "edit") return document.getElementById("nsc-edit-status");
+        if (effMode === "edit") return document.getElementById("nsc-edit-status") || document.getElementById("nsc-edit-unified-status");
         return (
           document.querySelector("#nsc-composer-body .nsc-ni-status") ||
           document.getElementById("nsc-unified-status") ||

@@ -79,9 +79,11 @@
         background: rgba(255, 255, 255, 0.10); color: #e5e7eb; padding: 1px 5px; border-radius: 5px; font-size: 0.9em;
       }
       .nsc-composer-dock .CodeMirror-cursor,
-      #nsc-np-editor-host .CodeMirror-cursor { border-left-color: var(--nsc-text) !important; }
+      #nsc-np-editor-host .CodeMirror-cursor,
+      #nsc-edit-editor-host .CodeMirror-cursor { border-left-color: var(--nsc-text) !important; }
       .nsc-composer-dock .CodeMirror-selected,
-      #nsc-np-editor-host .CodeMirror-selected { background: var(--nsc-active-item, rgba(0, 122, 255, 0.24)) !important; }
+      #nsc-np-editor-host .CodeMirror-selected,
+      #nsc-edit-editor-host .CodeMirror-selected { background: var(--nsc-active-item, rgba(0, 122, 255, 0.24)) !important; }
       body.nsc-app-active.dark-layout .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
       body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content {
         background: var(--nsc-bubble-self);
@@ -1753,7 +1755,8 @@
       }
       .nsc-composer-box,
       .nsc-composer-dock .md-editor,
-      #nsc-np-editor-host .md-editor {
+      #nsc-np-editor-host .md-editor,
+      #nsc-edit-editor-host .md-editor {
         border: 1px solid var(--nsc-border) !important;
         border-radius: 10px !important;
         background: var(--nsc-bg-card) !important;
@@ -1768,23 +1771,29 @@
       }
       .nsc-composer-box:focus-within,
       .nsc-composer-dock .md-editor:focus-within,
-      #nsc-np-editor-host .md-editor:focus-within {
+      #nsc-np-editor-host .md-editor:focus-within,
+      #nsc-edit-editor-host .md-editor:focus-within {
         border-color: var(--nsc-accent) !important;
         box-shadow: 0 0 0 2.5px var(--nsc-accent-soft) !important;
       }
       .nsc-composer-dock #editor-body,
-      #nsc-np-editor-host #editor-body { background: transparent !important; position: static !important; margin: 0 !important; padding: 0 !important; }
+      #nsc-np-editor-host #editor-body,
+      #nsc-edit-editor-host #editor-body { background: transparent !important; position: static !important; margin: 0 !important; padding: 0 !important; }
       .nsc-composer-dock #cm-editor-wrapper,
       .nsc-composer-dock .content-area,
       .nsc-composer-dock .split-view-container,
       #nsc-np-editor-host #cm-editor-wrapper,
       #nsc-np-editor-host .content-area,
-      #nsc-np-editor-host .split-view-container {
+      #nsc-np-editor-host .split-view-container,
+      #nsc-edit-editor-host #cm-editor-wrapper,
+      #nsc-edit-editor-host .content-area,
+      #nsc-edit-editor-host .split-view-container {
         min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 0 !important;
       }
 
       .nsc-composer-dock .tab-select.window_header,
-      #nsc-np-editor-host .tab-select.window_header {
+      #nsc-np-editor-host .tab-select.window_header,
+      #nsc-edit-editor-host .tab-select.window_header {
         display: flex !important; align-items: center !important; flex-wrap: nowrap !important; gap: 3px !important;
         width: 100% !important; box-sizing: border-box !important;
         padding: 2px 8px !important; height: auto !important; min-height: 25px !important;
@@ -1793,14 +1802,17 @@
         border-radius: 10px 10px 0 0 !important;
       }
       .nsc-composer-dock .tab-select.window_header .editor-top-button,
-      #nsc-np-editor-host .tab-select.window_header .editor-top-button {
+      #nsc-np-editor-host .tab-select.window_header .editor-top-button,
+      #nsc-edit-editor-host .tab-select.window_header .editor-top-button {
         padding: 2px 5px !important; margin: 0 1px !important; flex: 0 0 auto !important;
         border-radius: 5px !important;
       }
       .nsc-composer-dock .tab-select.window_header::-webkit-scrollbar,
       .nsc-composer-dock .mde-toolbar::-webkit-scrollbar,
       #nsc-np-editor-host .tab-select.window_header::-webkit-scrollbar,
-      #nsc-np-editor-host .mde-toolbar::-webkit-scrollbar { display: none !important; }
+      #nsc-np-editor-host .mde-toolbar::-webkit-scrollbar,
+      #nsc-edit-editor-host .tab-select.window_header::-webkit-scrollbar,
+      #nsc-edit-editor-host .mde-toolbar::-webkit-scrollbar { display: none !important; }
       .nsc-composer-dock .tab-select.window_header .tab-option,
       #nsc-np-editor-host .tab-select.window_header .tab-option { padding: 2px 7px !important; font-size: 11.5px !important; cursor: pointer; white-space: nowrap !important; flex: 0 0 auto !important; }
       .nsc-composer-dock .tab-select.window_header > div[style*="margin-left: auto"],
@@ -1899,7 +1911,8 @@
       }
       .nsc-mde-toolbar.is-toolbar-hidden,
       .nsc-composer-dock .mde-toolbar.is-toolbar-hidden,
-      #nsc-np-editor-host .mde-toolbar.is-toolbar-hidden {
+      #nsc-np-editor-host .mde-toolbar.is-toolbar-hidden,
+      #nsc-edit-editor-host .mde-toolbar.is-toolbar-hidden {
         display: none !important;
       }
       body.nsc-app-active.nsc-theme-dusk .nsc-mde-toolbar,
@@ -1974,18 +1987,23 @@
         font-size: 13px !important; line-height: 1.5 !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
-      #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror {
+      #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror,
+      #nsc-edit-editor-host .md-editor:not(.fullscreen) .CodeMirror {
         height: 220px !important; min-height: 200px !important; max-height: 44vh !important;
         font-size: 13.5px !important; line-height: 1.55 !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
       .nsc-composer-dock .CodeMirror-lines,
-      #nsc-np-editor-host .CodeMirror-lines { padding: 4px 0 !important; }
-      #nsc-np-editor-host .nsc-fallback-textarea {
+      #nsc-np-editor-host .CodeMirror-lines,
+      #nsc-edit-editor-host .CodeMirror-lines { padding: 4px 0 !important; }
+      #nsc-np-editor-host .nsc-fallback-textarea,
+      #nsc-edit-editor-host .nsc-fallback-textarea {
         height: 220px; min-height: 200px; max-height: 44vh; resize: vertical; padding: 10px 12px; font-size: 13.5px; line-height: 1.55;
       }
-      #nsc-np-editor-host .nsc-u-preview { height: 220px; min-height: 200px; max-height: 44vh; }
-      #nsc-np-editor-host .md-editor .topic-select .submit.btn { display: none !important; }
+      #nsc-np-editor-host .nsc-u-preview,
+      #nsc-edit-editor-host .nsc-u-preview { height: 220px; min-height: 200px; max-height: 44vh; }
+      #nsc-np-editor-host .md-editor .topic-select .submit.btn,
+      #nsc-edit-editor-host .md-editor .topic-select .submit.btn { display: none !important; }
       .nsc-fallback-textarea {
         width: 100%; box-sizing: border-box; height: 132px; min-height: 132px; max-height: 132px;
         border: none; outline: none; resize: none;
@@ -1996,11 +2014,14 @@
       .nsc-composer-dock .exp-container.cur-sticker-group-null,
       .nsc-composer-dock .exp-container:empty,
       #nsc-np-editor-host .exp-container.cur-sticker-group-null,
-      #nsc-np-editor-host .exp-container:empty {
+      #nsc-np-editor-host .exp-container:empty,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-null,
+      #nsc-edit-editor-host .exp-container:empty {
         display: none !important;
       }
       .nsc-composer-dock .exp-container,
-      #nsc-np-editor-host .exp-container {
+      #nsc-np-editor-host .exp-container,
+      #nsc-edit-editor-host .exp-container {
         position: absolute !important; bottom: calc(100% + 4px) !important; left: 6px !important; right: 6px !important;
         z-index: 260 !important; box-sizing: border-box !important;
         display: grid !important; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)) !important;
@@ -2014,11 +2035,14 @@
         backdrop-filter: blur(20px) !important; animation: none !important; transition: none !important;
       }
       #nsc-np-editor-host .exp-container,
-      #nsc-np-editor-host .nsc-u-app-pop {
+      #nsc-np-editor-host .nsc-u-app-pop,
+      #nsc-edit-editor-host .exp-container,
+      #nsc-edit-editor-host .nsc-u-app-pop {
         top: 32px !important; bottom: auto !important;
       }
       .nsc-composer-dock .exp-container.cur-sticker-group-app,
-      #nsc-np-editor-host .exp-container.cur-sticker-group-app {
+      #nsc-np-editor-host .exp-container.cur-sticker-group-app,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-app {
         left: var(--nsc-app-pop-left, auto) !important;
         right: var(--nsc-app-pop-right, 12px) !important;
         width: fit-content !important; min-width: 0 !important; max-width: calc(100% - 12px) !important;
@@ -2028,18 +2052,22 @@
         gap: 6px !important; padding: 5px 8px !important; border-radius: 12px !important;
       }
       .nsc-composer-dock .exp-container.cur-sticker-group-app > *,
-      #nsc-np-editor-host .exp-container.cur-sticker-group-app > * {
+      #nsc-np-editor-host .exp-container.cur-sticker-group-app > *,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-app > * {
         margin: 0 !important; flex: 0 0 auto !important;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) img,
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) video,
       #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) img,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) video {
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) video,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) img,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) video {
         width: 48px !important; height: 48px !important; max-width: 48px !important; max-height: 48px !important;
         object-fit: contain !important; display: block !important;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > * {
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) > * {
         width: 54px !important; height: 54px !important; box-sizing: border-box !important;
         padding: 3px !important; margin: 0 !important; border-radius: 8px !important; cursor: pointer !important;
         scroll-snap-align: start !important;
@@ -2266,14 +2294,16 @@
       .nsc-fb-exp-item img { width: 48px; height: 48px; object-fit: contain; display: block; }
       .nsc-composer-footer,
       .nsc-composer-dock .topic-select,
-      #nsc-np-editor-host .topic-select {
+      #nsc-np-editor-host .topic-select,
+      #nsc-edit-editor-host .topic-select {
         display: flex !important; align-items: center !important; justify-content: space-between !important;
         padding: 3px 8px !important; min-height: 26px !important; border-top: 1px solid var(--nsc-border) !important;
         background: var(--nsc-hover) !important; border-radius: 0 0 10px 10px !important;
       }
       .nsc-send-btn,
       .nsc-composer-dock .topic-select .submit.btn,
-      #nsc-np-editor-host .topic-select .submit.btn {
+      #nsc-np-editor-host .topic-select .submit.btn,
+      #nsc-edit-editor-host .topic-select .submit.btn {
         height: 23px !important; padding: 0 12px !important; font-size: 11.5px !important; font-weight: 600 !important;
         border-radius: 7px !important; background: var(--nsc-accent) !important; color: #fff !important;
         border: none !important; cursor: pointer;
@@ -2754,13 +2784,25 @@
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-body {
         flex: 1; min-height: 0;
       }
-      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-np-editor-host,
-      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-np-editor-host,
-      .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-np-editor-host > .md-editor,
-      .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-edit-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-edit-editor-host,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-edit-editor-host > .md-editor,
+      .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-edit-editor-host > .md-editor,
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-editor,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-editor {
         flex: 1; min-height: 0; display: flex; flex-direction: column;
+      }
+      .nsc-screen-seg.is-compact .nsc-ns-switch-item {
+        padding: 1.5px 6px; font-size: 10.5px; line-height: 1.3;
+      }
+      .nsc-newpost-modal .nsc-np-editor-host .nsc-screen-seg,
+      .nsc-newpost-modal #nsc-edit-editor-host .nsc-screen-seg,
+      .nsc-newpost-modal .nsc-np-editor-host .editor-top-button[data-nsc-screen-bound="1"] {
+        display: none !important;
       }
       .nsc-newpost-modal[data-nsc-screen="medium"] .nsc-newpost-ta,
       .nsc-newpost-modal[data-nsc-screen="wide"] .nsc-newpost-ta {
