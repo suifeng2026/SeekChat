@@ -32,6 +32,12 @@
         --nsc-switch-active-bg: #ffffff;
         --nsc-switch-active-text: #1d1d1f;
         --nsc-switch-divider: rgba(255, 255, 255, 0.25);
+        --nsc-sel-bg: rgba(0, 122, 255, 0.24);
+        --nsc-sel-fg: #1d1d1f;
+        --nsc-sel-self-bg: rgba(15, 23, 42, 0.44);
+        --nsc-sel-self-fg: #ffffff;
+        --nsc-sel-code-bg: rgba(0, 122, 255, 0.24);
+        --nsc-sel-code-fg: #1e293b;
       }
 
       body.dark-layout {
@@ -63,6 +69,12 @@
         --nsc-switch-active-bg: #3a3f4b;
         --nsc-switch-active-text: #f5f5f7;
         --nsc-switch-divider: rgba(255, 255, 255, 0.12);
+        --nsc-sel-bg: rgba(10, 132, 255, 0.38);
+        --nsc-sel-fg: #ffffff;
+        --nsc-sel-self-bg: rgba(15, 23, 42, 0.48);
+        --nsc-sel-self-fg: #ffffff;
+        --nsc-sel-code-bg: rgba(56, 189, 248, 0.34);
+        --nsc-sel-code-fg: #ffffff;
       }
       body.nsc-app-active.dark-layout {
         background:
@@ -123,6 +135,12 @@
         --nsc-switch-active-bg: #faf4e8;
         --nsc-switch-active-text: #3a3025;
         --nsc-switch-divider: rgba(250, 244, 232, 0.25);
+        --nsc-sel-bg: rgba(184, 98, 28, 0.24);
+        --nsc-sel-fg: #2a2118;
+        --nsc-sel-self-bg: rgba(15, 23, 42, 0.44);
+        --nsc-sel-self-fg: #ffffff;
+        --nsc-sel-code-bg: rgba(184, 98, 28, 0.24);
+        --nsc-sel-code-fg: #2d2926;
         background:
           radial-gradient(ellipse at 20% 0%, rgba(245, 158, 11, 0.10), transparent 55%),
           radial-gradient(ellipse at 85% 92%, rgba(217, 119, 6, 0.07), transparent 55%),
@@ -976,7 +994,7 @@
       }
       .nsc-bubble a.nsc-mention-link:hover,
       .nsc-thread-content a.nsc-mention-link:hover {
-        background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
+        background: color-mix(in srgb, var(--nsc-accent) 22%, transparent); text-decoration: underline !important;
       }
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-mention-link,
       .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-mention-link {
@@ -1164,7 +1182,7 @@
       .nsc-thread-content .nsk-magic-tab-title.is-active,
       .nsc-thread-content .nsk-magic-tab-title.active {
         color: var(--nsc-accent) !important; background: var(--nsc-accent-soft) !important;
-        border-color: rgba(0, 122, 255, 0.22) !important; font-weight: 600 !important;
+        border-color: color-mix(in srgb, var(--nsc-accent) 30%, transparent) !important; font-weight: 600 !important;
         box-shadow: none !important;
       }
       .nsc-bubble .nsk-magic-tab-body,
@@ -1528,10 +1546,45 @@
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
       }
-      .nsc-msg.is-self .nsc-bubble ::selection,
-      .nsc-thread-item.is-self-thread .nsc-thread-content ::selection {
-        background: rgba(255, 255, 255, 0.32);
+      body.nsc-app-active #nsc-app-shell ::selection,
+      body.nsc-app-active .nsc-base-modal ::selection,
+      body.nsc-app-active .nsc-profile-modal ::selection,
+      body.nsc-app-active .nsc-space-modal ::selection,
+      body.nsc-app-active .nsc-hub-modal ::selection,
+      body.nsc-app-active .nsc-newpost-modal ::selection,
+      body.nsc-app-active .nsc-app-modal ::selection {
+        background: var(--nsc-sel-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-fg, #1d1d1f);
+      }
+      body.nsc-app-active .nsc-bubble pre:not(.nsc-ansi-pre) ::selection,
+      body.nsc-app-active .nsc-thread-content pre:not(.nsc-ansi-pre) ::selection {
+        background: var(--nsc-sel-code-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-code-fg, #1e293b);
+      }
+      body.nsc-app-active .nsc-bubble pre.nsc-ansi-pre ::selection,
+      body.nsc-app-active .nsc-thread-content pre.nsc-ansi-pre ::selection {
+        background: rgba(56, 189, 248, 0.36);
         color: #ffffff;
+      }
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble ::selection,
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content ::selection {
+        background: var(--nsc-sel-self-bg, rgba(15, 23, 42, 0.44));
+        color: var(--nsc-sel-self-fg, #ffffff);
+      }
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, table, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) ::selection,
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, table, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) ::selection {
+        background: var(--nsc-sel-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-fg, #1d1d1f);
+      }
+      body.nsc-app-active:not(.nsc-custom-theme-on) .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre) ::selection,
+      body.nsc-app-active:not(.nsc-custom-theme-on) .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) ::selection {
+        background: rgba(56, 189, 248, 0.36);
+        color: #ffffff;
+      }
+      body.nsc-app-active.nsc-custom-theme-on .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre) ::selection,
+      body.nsc-app-active.nsc-custom-theme-on .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) ::selection {
+        background: var(--nsc-sel-code-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-code-fg, #1e293b);
       }
       .nsc-floor-ref-dot { display: none !important; }
       a.nsc-floor-ref {

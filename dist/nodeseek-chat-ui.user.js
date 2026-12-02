@@ -3123,6 +3123,8 @@
       "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
       "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
       "--nsc-code-bg", "--nsc-code-text",
+      "--nsc-sel-bg", "--nsc-sel-fg", "--nsc-sel-self-bg", "--nsc-sel-self-fg",
+      "--nsc-sel-code-bg", "--nsc-sel-code-fg",
     ];
     let ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ct.enabled) {
@@ -3171,6 +3173,36 @@
       const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
       const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
+      const blendRgb = (baseRgb, topRgb, alpha) =>
+        baseRgb.map((v, idx) => Math.round(v * (1 - alpha) + topRgb[idx] * alpha));
+      const contrastRgb = (rgb1, rgb2) => {
+        const l1 = relLum(rgb1);
+        const l2 = relLum(rgb2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const pickContrastFg = (bgRgb, prefText) => {
+        const prefRgb = parseRgbTuple(prefText, [29, 29, 31]);
+        if (contrastRgb(bgRgb, prefRgb) >= 4.5) return prefText;
+        const cDark = contrastRgb(bgRgb, [17, 24, 39]);
+        const cLight = contrastRgb(bgRgb, [255, 255, 255]);
+        return cLight >= cDark ? "#ffffff" : "#111827";
+      };
+      const accentRgb = [ar, ag, ab];
+      const cardRgb = parseRgbTuple(otherBubble, baseScheme === "dark" ? [47, 51, 61] : [255, 255, 255]);
+      const selAlpha = baseScheme === "dark" ? 0.36 : 0.24;
+      const selBg = `rgba(${ar}, ${ag}, ${ab}, ${selAlpha})`;
+      const selFg = pickContrastFg(blendRgb(cardRgb, accentRgb, selAlpha), text);
+      const selfRgb = parseRgbTuple(selfBg, accentRgb);
+      const selfSelAlpha = selfIsLight ? 0.18 : 0.44;
+      const selfSelTint = selfIsLight ? [15, 23, 42] : [15, 23, 42];
+      const selfSelBg = `rgba(15, 23, 42, ${selfSelAlpha})`;
+      const selfSelFg = pickContrastFg(blendRgb(selfRgb, selfSelTint, selfSelAlpha), selfText);
+      const codeRgb = parseRgbTuple(codeBg, baseScheme === "dark" ? [15, 23, 42] : [241, 245, 249]);
+      const codeIsLight = relLum(codeRgb) > 0.38;
+      const codeSelAlpha = codeIsLight ? 0.24 : 0.36;
+      const codeSelTint = codeIsLight ? accentRgb : [56, 189, 248];
+      const codeSelBg = `rgba(${codeSelTint[0]}, ${codeSelTint[1]}, ${codeSelTint[2]}, ${codeSelAlpha})`;
+      const codeSelFg = pickContrastFg(blendRgb(codeRgb, codeSelTint, codeSelAlpha), codeText);
       if (!ctStyle && document.head) {
         ctStyle = document.createElement("style");
         ctStyle.id = "nsc-custom-theme-style";
@@ -3205,6 +3237,12 @@
             --nsc-bubble-self-border: ${selfBorder};
             --nsc-code-bg: ${codeBg};
             --nsc-code-text: ${codeText};
+            --nsc-sel-bg: ${selBg};
+            --nsc-sel-fg: ${selFg};
+            --nsc-sel-self-bg: ${selfSelBg};
+            --nsc-sel-self-fg: ${selfSelFg};
+            --nsc-sel-code-bg: ${codeSelBg};
+            --nsc-sel-code-fg: ${codeSelFg};
           }
         `;
       }
@@ -4029,6 +4067,12 @@
         --nsc-switch-active-bg: #ffffff;
         --nsc-switch-active-text: #1d1d1f;
         --nsc-switch-divider: rgba(255, 255, 255, 0.25);
+        --nsc-sel-bg: rgba(0, 122, 255, 0.24);
+        --nsc-sel-fg: #1d1d1f;
+        --nsc-sel-self-bg: rgba(15, 23, 42, 0.44);
+        --nsc-sel-self-fg: #ffffff;
+        --nsc-sel-code-bg: rgba(0, 122, 255, 0.24);
+        --nsc-sel-code-fg: #1e293b;
       }
 
       body.dark-layout {
@@ -4060,6 +4104,12 @@
         --nsc-switch-active-bg: #3a3f4b;
         --nsc-switch-active-text: #f5f5f7;
         --nsc-switch-divider: rgba(255, 255, 255, 0.12);
+        --nsc-sel-bg: rgba(10, 132, 255, 0.38);
+        --nsc-sel-fg: #ffffff;
+        --nsc-sel-self-bg: rgba(15, 23, 42, 0.48);
+        --nsc-sel-self-fg: #ffffff;
+        --nsc-sel-code-bg: rgba(56, 189, 248, 0.34);
+        --nsc-sel-code-fg: #ffffff;
       }
       body.nsc-app-active.dark-layout {
         background:
@@ -4120,6 +4170,12 @@
         --nsc-switch-active-bg: #faf4e8;
         --nsc-switch-active-text: #3a3025;
         --nsc-switch-divider: rgba(250, 244, 232, 0.25);
+        --nsc-sel-bg: rgba(184, 98, 28, 0.24);
+        --nsc-sel-fg: #2a2118;
+        --nsc-sel-self-bg: rgba(15, 23, 42, 0.44);
+        --nsc-sel-self-fg: #ffffff;
+        --nsc-sel-code-bg: rgba(184, 98, 28, 0.24);
+        --nsc-sel-code-fg: #2d2926;
         background:
           radial-gradient(ellipse at 20% 0%, rgba(245, 158, 11, 0.10), transparent 55%),
           radial-gradient(ellipse at 85% 92%, rgba(217, 119, 6, 0.07), transparent 55%),
@@ -4973,7 +5029,7 @@
       }
       .nsc-bubble a.nsc-mention-link:hover,
       .nsc-thread-content a.nsc-mention-link:hover {
-        background: rgba(0, 122, 255, 0.20); text-decoration: underline !important;
+        background: color-mix(in srgb, var(--nsc-accent) 22%, transparent); text-decoration: underline !important;
       }
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a.nsc-mention-link,
       .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a.nsc-mention-link {
@@ -5161,7 +5217,7 @@
       .nsc-thread-content .nsk-magic-tab-title.is-active,
       .nsc-thread-content .nsk-magic-tab-title.active {
         color: var(--nsc-accent) !important; background: var(--nsc-accent-soft) !important;
-        border-color: rgba(0, 122, 255, 0.22) !important; font-weight: 600 !important;
+        border-color: color-mix(in srgb, var(--nsc-accent) 30%, transparent) !important; font-weight: 600 !important;
         box-shadow: none !important;
       }
       .nsc-bubble .nsk-magic-tab-body,
@@ -5525,10 +5581,45 @@
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
       }
-      .nsc-msg.is-self .nsc-bubble ::selection,
-      .nsc-thread-item.is-self-thread .nsc-thread-content ::selection {
-        background: rgba(255, 255, 255, 0.32);
+      body.nsc-app-active #nsc-app-shell ::selection,
+      body.nsc-app-active .nsc-base-modal ::selection,
+      body.nsc-app-active .nsc-profile-modal ::selection,
+      body.nsc-app-active .nsc-space-modal ::selection,
+      body.nsc-app-active .nsc-hub-modal ::selection,
+      body.nsc-app-active .nsc-newpost-modal ::selection,
+      body.nsc-app-active .nsc-app-modal ::selection {
+        background: var(--nsc-sel-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-fg, #1d1d1f);
+      }
+      body.nsc-app-active .nsc-bubble pre:not(.nsc-ansi-pre) ::selection,
+      body.nsc-app-active .nsc-thread-content pre:not(.nsc-ansi-pre) ::selection {
+        background: var(--nsc-sel-code-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-code-fg, #1e293b);
+      }
+      body.nsc-app-active .nsc-bubble pre.nsc-ansi-pre ::selection,
+      body.nsc-app-active .nsc-thread-content pre.nsc-ansi-pre ::selection {
+        background: rgba(56, 189, 248, 0.36);
         color: #ffffff;
+      }
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble ::selection,
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content ::selection {
+        background: var(--nsc-sel-self-bg, rgba(15, 23, 42, 0.44));
+        color: var(--nsc-sel-self-fg, #ffffff);
+      }
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, table, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) ::selection,
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, table, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) ::selection {
+        background: var(--nsc-sel-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-fg, #1d1d1f);
+      }
+      body.nsc-app-active:not(.nsc-custom-theme-on) .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre) ::selection,
+      body.nsc-app-active:not(.nsc-custom-theme-on) .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) ::selection {
+        background: rgba(56, 189, 248, 0.36);
+        color: #ffffff;
+      }
+      body.nsc-app-active.nsc-custom-theme-on .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre) ::selection,
+      body.nsc-app-active.nsc-custom-theme-on .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) ::selection {
+        background: var(--nsc-sel-code-bg, rgba(0, 122, 255, 0.24));
+        color: var(--nsc-sel-code-fg, #1e293b);
       }
       .nsc-floor-ref-dot { display: none !important; }
       a.nsc-floor-ref {
@@ -30378,6 +30469,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       return ui;
     }
 
+    function blendHexOverBg(bgHex, fgHex, alpha) {
+      const b = hexToRgb(bgHex);
+      const f = hexToRgb(fgHex);
+      const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+      return `#${toHex(b[0] * (1 - alpha) + f[0] * alpha)}${toHex(b[1] * (1 - alpha) + f[1] * alpha)}${toHex(b[2] * (1 - alpha) + f[2] * alpha)}`;
+    }
+
     function evaluateCustomThemeContrast(ct) {
       const bgVsText = contrastRatio(ct.bg, ct.text);
       const cardVsText = contrastRatio(ct.cardBg, ct.text);
@@ -30385,13 +30483,24 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const selfVsText = contrastRatio(ct.selfBg, selfText);
       const codeVsText = contrastRatio(ct.codeBg, ct.codeText);
       const cardVsAccent = contrastRatio(ct.cardBg, ct.accent);
+      const selAlpha = ct.baseScheme === "dark" ? 0.36 : 0.24;
+      const cardSelHex = blendHexOverBg(ct.cardBg, ct.accent, selAlpha);
+      const rawSelContrast = contrastRatio(cardSelHex, ct.text);
+      const autoSelText = pickReadableText(cardSelHex, "#ffffff", "#111827");
+      const selTextContrast = rawSelContrast >= 4.5 ? rawSelContrast : contrastRatio(cardSelHex, autoSelText);
+      const selfIsLight = relLuminance(ct.selfBg) > 0.38;
+      const selfSelHex = blendHexOverBg(ct.selfBg, "#0f172a", selfIsLight ? 0.18 : 0.44);
+      const selfSelContrast = contrastRatio(selfSelHex, pickReadableText(selfSelHex, "#ffffff", "#111827"));
+      const selVsText = Math.min(selTextContrast, selfSelContrast);
       const issues = [];
       if (bgVsText < 4.5) issues.push(`页面背景与正文文字对比度过低 (${bgVsText.toFixed(2)}:1 < 4.5:1)`);
       if (cardVsText < 4.5) issues.push(`卡片表面与正文文字对比度过低 (${cardVsText.toFixed(2)}:1 < 4.5:1)`);
       if (selfVsText < 4.5) issues.push(`己方气泡底色与文字对比度过低 (${selfVsText.toFixed(2)}:1 < 4.5:1)`);
       if (codeVsText < 4.5) issues.push(`代码块背景与文字对比度过低 (${codeVsText.toFixed(2)}:1 < 4.5:1)`);
       if (cardVsAccent < 3.0) issues.push(`卡片表面与主题强调色对比度偏低 (${cardVsAccent.toFixed(2)}:1 < 3.0:1)`);
-      return { ok: issues.length === 0, bgVsText, cardVsText, selfVsText, codeVsText, cardVsAccent, issues };
+      if (rawSelContrast < 4.5) issues.push(`复选高亮底色与正文原色对比度不足 (${rawSelContrast.toFixed(2)}:1 < 4.5:1，已自动切反色防融色)`);
+      if (selVsText < 4.5) issues.push(`复选高亮区域文字对比度过低 (${selVsText.toFixed(2)}:1 < 4.5:1)`);
+      return { ok: issues.length === 0, bgVsText, cardVsText, selfVsText, codeVsText, cardVsAccent, selVsText, rawSelContrast, issues };
     }
 
     function renderThemeSection(body) {
@@ -30608,14 +30717,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         const selfChipBg = selfTxt === "#111827" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.22)";
         const accentRgb = hexToRgb(ct.accent);
         const accentSoft = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.14)`;
+        const selfIsLightPreview = relLuminance(ct.selfBg) > 0.38;
+        const selAlphaPreview = ct.baseScheme === "dark" ? 0.36 : 0.24;
+        const cardSelHex = blendHexOverBg(ct.cardBg, ct.accent, selAlphaPreview);
+        const cardSelFg = contrastRatio(cardSelHex, ct.text) >= 4.5 ? ct.text : pickReadableText(cardSelHex, "#ffffff", "#111827");
+        const selfSelHex = blendHexOverBg(ct.selfBg, "#0f172a", selfIsLightPreview ? 0.18 : 0.44);
+        const selfSelFg = contrastRatio(selfSelHex, selfTxt) >= 4.5 ? selfTxt : pickReadableText(selfSelHex, "#ffffff", "#111827");
         pv.style.background = ct.bg;
         pv.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <div style="padding:6px 10px;border-radius:10px;background:${escHtml(ct.cardBg)};color:${escHtml(ct.text)};border:1px solid rgba(128,128,128,0.18);font-size:12px;">
-              普通气泡：<span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">@80hou</span> <span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">#13</span> 阅读区文字清晰
+              普通气泡：<span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">@80hou</span> <span style="background:${escHtml(cardSelHex)};color:${escHtml(cardSelFg)};padding:0 3px;border-radius:3px;">复选高亮</span>
             </div>
             <div style="padding:6px 10px;border-radius:10px;background:${escHtml(ct.selfBg)};color:${escHtml(selfTxt)};font-size:12px;">
-              己方气泡：<span style="background:${escHtml(selfChipBg)};color:${escHtml(selfTxt)};padding:0 4px;border-radius:4px;font-weight:600;">#14</span> 对比正常
+              己方气泡：<span style="background:${escHtml(selfChipBg)};color:${escHtml(selfTxt)};padding:0 4px;border-radius:4px;font-weight:600;">#14</span> <span style="background:${escHtml(selfSelHex)};color:${escHtml(selfSelFg)};padding:0 3px;border-radius:3px;">复选高亮</span>
             </div>
           </div>
           <div style="padding:5px 9px;border-radius:7px;background:${escHtml(ct.codeBg)};color:${escHtml(ct.codeText)};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;border:1px solid rgba(128,128,128,0.18);">
@@ -30633,7 +30748,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         const isDarkThemeUi = document.body.classList.contains("dark-layout");
         const okTitleColor = isDarkThemeUi ? "#4ade80" : "#15803d";
         const warnTitleColor = isDarkThemeUi ? "#fbbf24" : "#c25900";
-        const ratiosText = `页面 ${res.bgVsText.toFixed(1)}:1 · 卡片 ${res.cardVsText.toFixed(1)}:1 · 己方气泡 ${res.selfVsText.toFixed(1)}:1 · 代码块 ${res.codeVsText.toFixed(1)}:1 · 强调色 ${res.cardVsAccent.toFixed(1)}:1`;
+        const ratiosText = `页面 ${res.bgVsText.toFixed(1)}:1 · 卡片 ${res.cardVsText.toFixed(1)}:1 · 己方气泡 ${res.selfVsText.toFixed(1)}:1 · 代码块 ${res.codeVsText.toFixed(1)}:1 · 强调色 ${res.cardVsAccent.toFixed(1)}:1 · 复选 ${res.selVsText.toFixed(1)}:1`;
         if (res.ok) {
           box.style.background = "rgba(52, 199, 89, 0.11)";
           box.style.border = "1px solid rgba(52, 199, 89, 0.30)";
@@ -30719,6 +30834,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         ct.selfText = pickReadableText(ct.selfBg, "#ffffff", "#111827");
         if (contrastRatio(ct.cardBg, ct.accent) < 3.0) {
           ct.accent = pickReadableText(ct.cardBg, "#60a5fa", "#0066d6");
+        }
+        const fixSelAlpha = ct.baseScheme === "dark" ? 0.36 : 0.24;
+        const fixCardSelHex = blendHexOverBg(ct.cardBg, ct.accent, fixSelAlpha);
+        if (contrastRatio(fixCardSelHex, ct.text) < 4.5) {
+          ct.accent = ct.baseScheme === "dark" ? "#0a84ff" : "#007aff";
         }
         commitCustomTheme(true);
       });

@@ -314,6 +314,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       return ui;
     }
 
+    function blendHexOverBg(bgHex, fgHex, alpha) {
+      const b = hexToRgb(bgHex);
+      const f = hexToRgb(fgHex);
+      const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+      return `#${toHex(b[0] * (1 - alpha) + f[0] * alpha)}${toHex(b[1] * (1 - alpha) + f[1] * alpha)}${toHex(b[2] * (1 - alpha) + f[2] * alpha)}`;
+    }
+
     function evaluateCustomThemeContrast(ct) {
       const bgVsText = contrastRatio(ct.bg, ct.text);
       const cardVsText = contrastRatio(ct.cardBg, ct.text);
@@ -321,13 +328,24 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const selfVsText = contrastRatio(ct.selfBg, selfText);
       const codeVsText = contrastRatio(ct.codeBg, ct.codeText);
       const cardVsAccent = contrastRatio(ct.cardBg, ct.accent);
+      const selAlpha = ct.baseScheme === "dark" ? 0.36 : 0.24;
+      const cardSelHex = blendHexOverBg(ct.cardBg, ct.accent, selAlpha);
+      const rawSelContrast = contrastRatio(cardSelHex, ct.text);
+      const autoSelText = pickReadableText(cardSelHex, "#ffffff", "#111827");
+      const selTextContrast = rawSelContrast >= 4.5 ? rawSelContrast : contrastRatio(cardSelHex, autoSelText);
+      const selfIsLight = relLuminance(ct.selfBg) > 0.38;
+      const selfSelHex = blendHexOverBg(ct.selfBg, "#0f172a", selfIsLight ? 0.18 : 0.44);
+      const selfSelContrast = contrastRatio(selfSelHex, pickReadableText(selfSelHex, "#ffffff", "#111827"));
+      const selVsText = Math.min(selTextContrast, selfSelContrast);
       const issues = [];
       if (bgVsText < 4.5) issues.push(`页面背景与正文文字对比度过低 (${bgVsText.toFixed(2)}:1 < 4.5:1)`);
       if (cardVsText < 4.5) issues.push(`卡片表面与正文文字对比度过低 (${cardVsText.toFixed(2)}:1 < 4.5:1)`);
       if (selfVsText < 4.5) issues.push(`己方气泡底色与文字对比度过低 (${selfVsText.toFixed(2)}:1 < 4.5:1)`);
       if (codeVsText < 4.5) issues.push(`代码块背景与文字对比度过低 (${codeVsText.toFixed(2)}:1 < 4.5:1)`);
       if (cardVsAccent < 3.0) issues.push(`卡片表面与主题强调色对比度偏低 (${cardVsAccent.toFixed(2)}:1 < 3.0:1)`);
-      return { ok: issues.length === 0, bgVsText, cardVsText, selfVsText, codeVsText, cardVsAccent, issues };
+      if (rawSelContrast < 4.5) issues.push(`复选高亮底色与正文原色对比度不足 (${rawSelContrast.toFixed(2)}:1 < 4.5:1，已自动切反色防融色)`);
+      if (selVsText < 4.5) issues.push(`复选高亮区域文字对比度过低 (${selVsText.toFixed(2)}:1 < 4.5:1)`);
+      return { ok: issues.length === 0, bgVsText, cardVsText, selfVsText, codeVsText, cardVsAccent, selVsText, rawSelContrast, issues };
     }
 
     function renderThemeSection(body) {
@@ -544,14 +562,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         const selfChipBg = selfTxt === "#111827" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.22)";
         const accentRgb = hexToRgb(ct.accent);
         const accentSoft = `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},0.14)`;
+        const selfIsLightPreview = relLuminance(ct.selfBg) > 0.38;
+        const selAlphaPreview = ct.baseScheme === "dark" ? 0.36 : 0.24;
+        const cardSelHex = blendHexOverBg(ct.cardBg, ct.accent, selAlphaPreview);
+        const cardSelFg = contrastRatio(cardSelHex, ct.text) >= 4.5 ? ct.text : pickReadableText(cardSelHex, "#ffffff", "#111827");
+        const selfSelHex = blendHexOverBg(ct.selfBg, "#0f172a", selfIsLightPreview ? 0.18 : 0.44);
+        const selfSelFg = contrastRatio(selfSelHex, selfTxt) >= 4.5 ? selfTxt : pickReadableText(selfSelHex, "#ffffff", "#111827");
         pv.style.background = ct.bg;
         pv.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <div style="padding:6px 10px;border-radius:10px;background:${escHtml(ct.cardBg)};color:${escHtml(ct.text)};border:1px solid rgba(128,128,128,0.18);font-size:12px;">
-              普通气泡：<span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">@80hou</span> <span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">#13</span> 阅读区文字清晰
+              普通气泡：<span style="background:${escHtml(accentSoft)};color:${escHtml(ct.accent)};padding:0 4px;border-radius:4px;font-weight:600;">@80hou</span> <span style="background:${escHtml(cardSelHex)};color:${escHtml(cardSelFg)};padding:0 3px;border-radius:3px;">复选高亮</span>
             </div>
             <div style="padding:6px 10px;border-radius:10px;background:${escHtml(ct.selfBg)};color:${escHtml(selfTxt)};font-size:12px;">
-              己方气泡：<span style="background:${escHtml(selfChipBg)};color:${escHtml(selfTxt)};padding:0 4px;border-radius:4px;font-weight:600;">#14</span> 对比正常
+              己方气泡：<span style="background:${escHtml(selfChipBg)};color:${escHtml(selfTxt)};padding:0 4px;border-radius:4px;font-weight:600;">#14</span> <span style="background:${escHtml(selfSelHex)};color:${escHtml(selfSelFg)};padding:0 3px;border-radius:3px;">复选高亮</span>
             </div>
           </div>
           <div style="padding:5px 9px;border-radius:7px;background:${escHtml(ct.codeBg)};color:${escHtml(ct.codeText)};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;border:1px solid rgba(128,128,128,0.18);">
@@ -569,7 +593,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         const isDarkThemeUi = document.body.classList.contains("dark-layout");
         const okTitleColor = isDarkThemeUi ? "#4ade80" : "#15803d";
         const warnTitleColor = isDarkThemeUi ? "#fbbf24" : "#c25900";
-        const ratiosText = `页面 ${res.bgVsText.toFixed(1)}:1 · 卡片 ${res.cardVsText.toFixed(1)}:1 · 己方气泡 ${res.selfVsText.toFixed(1)}:1 · 代码块 ${res.codeVsText.toFixed(1)}:1 · 强调色 ${res.cardVsAccent.toFixed(1)}:1`;
+        const ratiosText = `页面 ${res.bgVsText.toFixed(1)}:1 · 卡片 ${res.cardVsText.toFixed(1)}:1 · 己方气泡 ${res.selfVsText.toFixed(1)}:1 · 代码块 ${res.codeVsText.toFixed(1)}:1 · 强调色 ${res.cardVsAccent.toFixed(1)}:1 · 复选 ${res.selVsText.toFixed(1)}:1`;
         if (res.ok) {
           box.style.background = "rgba(52, 199, 89, 0.11)";
           box.style.border = "1px solid rgba(52, 199, 89, 0.30)";
@@ -655,6 +679,11 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         ct.selfText = pickReadableText(ct.selfBg, "#ffffff", "#111827");
         if (contrastRatio(ct.cardBg, ct.accent) < 3.0) {
           ct.accent = pickReadableText(ct.cardBg, "#60a5fa", "#0066d6");
+        }
+        const fixSelAlpha = ct.baseScheme === "dark" ? 0.36 : 0.24;
+        const fixCardSelHex = blendHexOverBg(ct.cardBg, ct.accent, fixSelAlpha);
+        if (contrastRatio(fixCardSelHex, ct.text) < 4.5) {
+          ct.accent = ct.baseScheme === "dark" ? "#0a84ff" : "#007aff";
         }
         commitCustomTheme(true);
       });

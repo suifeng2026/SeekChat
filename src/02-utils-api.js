@@ -2630,6 +2630,8 @@
       "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
       "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
       "--nsc-code-bg", "--nsc-code-text",
+      "--nsc-sel-bg", "--nsc-sel-fg", "--nsc-sel-self-bg", "--nsc-sel-self-fg",
+      "--nsc-sel-code-bg", "--nsc-sel-code-fg",
     ];
     let ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ct.enabled) {
@@ -2678,6 +2680,36 @@
       const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
       const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
+      const blendRgb = (baseRgb, topRgb, alpha) =>
+        baseRgb.map((v, idx) => Math.round(v * (1 - alpha) + topRgb[idx] * alpha));
+      const contrastRgb = (rgb1, rgb2) => {
+        const l1 = relLum(rgb1);
+        const l2 = relLum(rgb2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const pickContrastFg = (bgRgb, prefText) => {
+        const prefRgb = parseRgbTuple(prefText, [29, 29, 31]);
+        if (contrastRgb(bgRgb, prefRgb) >= 4.5) return prefText;
+        const cDark = contrastRgb(bgRgb, [17, 24, 39]);
+        const cLight = contrastRgb(bgRgb, [255, 255, 255]);
+        return cLight >= cDark ? "#ffffff" : "#111827";
+      };
+      const accentRgb = [ar, ag, ab];
+      const cardRgb = parseRgbTuple(otherBubble, baseScheme === "dark" ? [47, 51, 61] : [255, 255, 255]);
+      const selAlpha = baseScheme === "dark" ? 0.36 : 0.24;
+      const selBg = `rgba(${ar}, ${ag}, ${ab}, ${selAlpha})`;
+      const selFg = pickContrastFg(blendRgb(cardRgb, accentRgb, selAlpha), text);
+      const selfRgb = parseRgbTuple(selfBg, accentRgb);
+      const selfSelAlpha = selfIsLight ? 0.18 : 0.44;
+      const selfSelTint = selfIsLight ? [15, 23, 42] : [15, 23, 42];
+      const selfSelBg = `rgba(15, 23, 42, ${selfSelAlpha})`;
+      const selfSelFg = pickContrastFg(blendRgb(selfRgb, selfSelTint, selfSelAlpha), selfText);
+      const codeRgb = parseRgbTuple(codeBg, baseScheme === "dark" ? [15, 23, 42] : [241, 245, 249]);
+      const codeIsLight = relLum(codeRgb) > 0.38;
+      const codeSelAlpha = codeIsLight ? 0.24 : 0.36;
+      const codeSelTint = codeIsLight ? accentRgb : [56, 189, 248];
+      const codeSelBg = `rgba(${codeSelTint[0]}, ${codeSelTint[1]}, ${codeSelTint[2]}, ${codeSelAlpha})`;
+      const codeSelFg = pickContrastFg(blendRgb(codeRgb, codeSelTint, codeSelAlpha), codeText);
       if (!ctStyle && document.head) {
         ctStyle = document.createElement("style");
         ctStyle.id = "nsc-custom-theme-style";
@@ -2712,6 +2744,12 @@
             --nsc-bubble-self-border: ${selfBorder};
             --nsc-code-bg: ${codeBg};
             --nsc-code-text: ${codeText};
+            --nsc-sel-bg: ${selBg};
+            --nsc-sel-fg: ${selFg};
+            --nsc-sel-self-bg: ${selfSelBg};
+            --nsc-sel-self-fg: ${selfSelFg};
+            --nsc-sel-code-bg: ${codeSelBg};
+            --nsc-sel-code-fg: ${codeSelFg};
           }
         `;
       }

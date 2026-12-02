@@ -250,6 +250,10 @@ test("syncUiPresetsToDom customTheme derives readable light/dark self-bubble tok
   assert.ok(ctStyle.textContent.includes("--nsc-bubble-self-text: #111827;"));
   assert.ok(ctStyle.textContent.includes("--nsc-bubble-self-chip-bg: rgba(0, 0, 0, 0.08);"));
   assert.ok(ctStyle.textContent.includes("--nsc-accent-soft: rgba(16, 185, 129, 0.13);"));
+  assert.ok(ctStyle.textContent.includes("--nsc-sel-bg: rgba(16, 185, 129, 0.24);"));
+  assert.ok(ctStyle.textContent.includes("--nsc-sel-fg: #1d1d1f;"));
+  assert.ok(ctStyle.textContent.includes("--nsc-sel-self-fg: #111827;"));
+  assert.ok(ctStyle.textContent.includes("--nsc-sel-code-fg: #1e293b;"));
 });
 
 test("resolveSafeVideoIframeUrl validates video host whitelist and rejects unsafe origins", () => {
