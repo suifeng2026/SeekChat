@@ -2062,8 +2062,8 @@
     return html;
   }
 
-  const _APP_VOTE_ICON_SVG = `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M9 22c0-2.8 2.2-5 5-5h36c2.8 0 5 2.2 5 5v10H9V22z" fill="#5da9ff"/><rect x="6" y="30" width="52" height="28" rx="5" fill="#1677ff"/><rect x="13" y="21" width="38" height="5" rx="2.5" fill="#0d4fb8"/><path d="M18 24l18-19c1.4-1.4 3.6-1.4 5 0l11 11c1.4 1.4 1.4 3.6 0 5L47 26H18v-2z" fill="#f5f3ff"/><path d="M22 25l10-10" stroke="#5b3cc4" stroke-width="3.6" stroke-linecap="round"/><path d="M35 16l3 3 7-7" fill="none" stroke="#4ade80" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><text x="32" y="50" text-anchor="middle" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,Arial,sans-serif" font-size="14.5" font-weight="800" letter-spacing="1">VOTE</text></svg>`;
-  const _APP_STARDUST_ICON_SVG = `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32 10c14 0 24 9.5 24 21 0 3.2-1.4 5-3.4 4.7-1.9-.3-3-2.1-3.1-4.7-.3-7.8-7.5-13.5-17.5-13.5-9.5 0-16.5 6.4-16.5 14.5 0 7.6 5.6 13.8 13.5 14.8 2 .3 3.2 1.8 2.8 3.6-.3 1.7-2 2.8-4 2.5C16.2 51.3 8 42.6 8 32 8 19.6 18.6 10 32 10z" fill="#6d28d9"/><path d="M32 54c-14 0-24-9.5-24-21 0-3.2 1.4-5 3.4-4.7 1.9.3 3 2.1 3.1 4.7.3 7.8 7.5 13.5 17.5 13.5 9.5 0 16.5-6.4 16.5-14.5 0-7.6-5.6-13.8-13.5-14.8-2-.3-3.2-1.8-2.8-3.6.3-1.7 2-2.8 4-2.5C47.8 12.7 56 21.4 56 32c0 12.4-10.6 22-24 22z" fill="#9333ea"/><path d="M32 18c8.8 0 15 5.8 15 14s-6.2 14-15 14-15-5.8-15-14 6.2-14 15-14z" fill="none" stroke="#c084fc" stroke-width="3.6" stroke-dasharray="28 16" stroke-linecap="round"/><circle cx="32" cy="32" r="8.2" fill="#d97757"/><circle cx="32" cy="32" r="5.2" fill="#fde047"/><circle cx="48" cy="30" r="3" fill="#f472b6"/><circle cx="20" cy="18" r="2.2" fill="#fde047"/><circle cx="14" cy="30" r="1.8" fill="#60a5fa"/><path d="M16 12v6M13 15h6" stroke="#f472b6" stroke-width="2.4" stroke-linecap="round"/><path d="M49 16v6M46 19h6" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round"/><path d="M49 44v6M46 47h6" stroke="#fde047" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+  const _APP_VOTE_ICON_HTML = `<img src="/static/image/sticker/app/vote.png" alt="发起投票" loading="lazy" decoding="async" draggable="false" />`;
+  const _APP_STARDUST_ICON_HTML = `<img src="/static/image/sticker/app/stardust.png" alt="Stardust" loading="lazy" decoding="async" draggable="false" />`;
 
   let _stardustInsertCb = null;
   function openStardustCreatorModal(onInsert) {
@@ -2078,7 +2078,7 @@
         <div class="nsc-app-modal" role="dialog" aria-label="生成 Stardust 收款码">
           <div class="nsc-jump-head">
             <span class="nsc-jump-title" style="display:inline-flex;align-items:center;gap:7px;">
-              <span class="nsc-app-modal-title-ico">${_APP_STARDUST_ICON_SVG}</span>
+              <span class="nsc-app-modal-title-ico">${_APP_STARDUST_ICON_HTML}</span>
               <span>生成 Stardust 收款码</span>
             </span>
             <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)">✕</button>
@@ -2179,7 +2179,7 @@
         <div class="nsc-app-modal" role="dialog" aria-label="插入投票">
           <div class="nsc-jump-head">
             <span class="nsc-jump-title" style="display:inline-flex;align-items:center;gap:7px;">
-              <span class="nsc-app-modal-title-ico">${_APP_VOTE_ICON_SVG}</span>
+              <span class="nsc-app-modal-title-ico">${_APP_VOTE_ICON_HTML}</span>
               <span>插入投票</span>
             </span>
             <div style="display:flex;align-items:center;gap:8px;">
@@ -2698,7 +2698,7 @@
         voteItem.type = "button";
         voteItem.className = "nsc-u-app-sticker";
         voteItem.title = "发起投票";
-        voteItem.innerHTML = _APP_VOTE_ICON_SVG;
+        voteItem.innerHTML = _APP_VOTE_ICON_HTML;
         voteItem.addEventListener("click", (e) => {
           e.stopPropagation();
           closePopovers();
@@ -2709,7 +2709,7 @@
         sdItem.type = "button";
         sdItem.className = "nsc-u-app-sticker";
         sdItem.title = "生成 Stardust 收款码";
-        sdItem.innerHTML = _APP_STARDUST_ICON_SVG;
+        sdItem.innerHTML = _APP_STARDUST_ICON_HTML;
         sdItem.addEventListener("click", (e) => {
           e.stopPropagation();
           closePopovers();

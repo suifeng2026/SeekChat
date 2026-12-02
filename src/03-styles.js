@@ -2091,8 +2091,9 @@
         background: var(--nsc-accent-soft);
         transform: translateY(-1px);
       }
+      .nsc-u-app-sticker img,
       .nsc-u-app-sticker svg {
-        width: 40px; height: 40px; display: block;
+        width: 40px; height: 40px; object-fit: contain; display: block;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) img,
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) video,
@@ -3709,7 +3710,8 @@
         display: inline-flex; align-items: center; justify-content: center;
         width: 18px; height: 18px; flex: 0 0 18px;
       }
-      .nsc-app-modal-title-ico svg { width: 18px; height: 18px; display: block; }
+      .nsc-app-modal-title-ico img,
+      .nsc-app-modal-title-ico svg { width: 18px; height: 18px; object-fit: contain; display: block; }
       .nsc-vote-create-opts {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding-top: 2px;
