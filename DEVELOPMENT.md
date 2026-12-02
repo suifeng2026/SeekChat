@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.8`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.9`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -234,7 +234,7 @@ node build.mjs --local
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.8`）
+### 6.1 已完成能力清单（基线：`v7.29.9`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -264,11 +264,12 @@ node build.mjs --local
 
 ---
 
-- [x] **零依赖纯函数回归测试套件（`node:test`）、阅读区分页索引与体验交互修复（`v7.29.0` – `v7.29.8`）**
+- [x] **零依赖纯函数回归测试套件（`node:test`）、阅读区分页索引与体验交互修复（`v7.29.0` – `v7.29.9`）**
   - 新增 `tests/core.test.mjs`、`tests/tampermonkey-lint.test.mjs` 与 `npm test` / `npm run lint` 脚本（零外部依赖 `node:test`），覆盖分页窗口、侧边索引锚点、`escHtml`/`safeUrl`/`isSafePaneSkinUrl`/`sanitizePluginCss`/`resolveSafeVideoIframeUrl`、词法/DOM 白名单 `sanitizeNavIconHtml`（含无空格事件与 SVG 子标签绕过回归）、`sanitizeExternalHttpUrl` 伪相对路径防御、`hydrateSecureStorage` 凭据迁移、`extractPostMetaFromTempScript` 原文 Markdown 提取、自定义配色 Token 派生，以及 Tampermonkey 语法解析/元数据同步/`no-useless-call`/`no-control-regex`/`no-loop-func`/`no-dupe-keys` 零告警防线；
   - 升级阅读区顶部信息栏内置紧凑纯数字分页控件（`页: ‹ 1 2 ... N ›`，单页自动隐藏、去胶囊零遮挡正文），以及总页数 `> 5` 时动态显现的右侧 macOS 极简页码索引条（支持点击与垂直滑动直达，含并发锁与在途 `AbortController` 中止）；
   - 全仓落地 macOS 分段控件去胶囊、编辑器三态屏宽符号图标切换（默认收拢 / 中屏原地增高 / 宽屏原地展开）、`Nodeseek Max-iSen` 工具栏兼容、工作台「分区微调」与 5 维对比度实时预览、书签分组与置顶悬停栏、鸡腿/星辰极简双栏默认、`sanitizePostHtml` 内置 fail-closed `iframe` 沙箱白名单、`cleanupNativeEditor` 完整事件/全屏复位与 `.nsc-bubble:where(...)` 特异性精准防倒挂；
-  - `v7.29.8` 修复阅读区表格内图片点击错位与图片数统计遗漏、消除 `overflow: hidden` + `scrollIntoView` 导致的阅读区标题偶发上移半行裁切、支持 `.post-top-pager` `..N` 末页链接与 `postPageCount` 识别、将版块「未读」及 `@我`/`回复我`「最新 | 已读」改造为点击即刷新排序并自动回退状态（告别二次点击）、优先读取 `#temp-script` 原文 Markdown 并升级 `htmlToMarkdown` 完整保留 `[!TIP]`/`<details>`/`:::tabs`/任务列表/ANSI/对齐表格等语法；将编辑主题/评论弹窗统一接入 `buildUnifiedComposer`（完整 `内容 | 预览 | 对照` + 表情/App 栏）、还原官方原版 App 双图标并新增 macOS 风格直建投票（`POST /api/vote/info` + 已有 ID 复用）与 Stardust 收款码弹窗、修复发表新主题预览高度塌陷与表情向上弹出自动收起，并放行底栏宽屏展开层叠上下文（`isolation: auto; z-index: 9500`）不再被侧栏遮挡。
+  - `v7.29.8` 修复阅读区表格内图片点击错位与图片数统计遗漏、消除 `overflow: hidden` + `scrollIntoView` 导致的阅读区标题偶发上移半行裁切、支持 `.post-top-pager` `..N` 末页链接与 `postPageCount` 识别、将版块「未读」及 `@我`/`回复我`「最新 | 已读」改造为点击即刷新排序并自动回退状态（告别二次点击）、优先读取 `#temp-script` 原文 Markdown 并升级 `htmlToMarkdown` 完整保留 `[!TIP]`/`<details>`/`:::tabs`/任务列表/ANSI/对齐表格等语法；将编辑主题/评论弹窗统一接入 `buildUnifiedComposer`（完整 `内容 | 预览 | 对照` + 表情/App 栏）、还原官方原版 App 双图标并新增 macOS 风格直建投票（`POST /api/vote/info` + 已有 ID 复用）与 Stardust 收款码弹窗、修复发表新主题预览高度塌陷与表情向上弹出自动收起，并放行底栏宽屏展开层叠上下文（`isolation: auto; z-index: 9500`）不再被侧栏遮挡；
+  - `v7.29.9` 修复阅读区与己方气泡内嵌浅色卡片（警示块/表格/折叠/标签页/投票与星辰卡片）复选文字时强行变白导致白字融白底的问题；为浅色/黄昏/暗黑三套内置主题补全 6 项高对比度选区令牌（`--nsc-sel-*`）并修复黄昏主题两处残留蓝强调色；`syncUiPresetsToDom` 自动计算并派生自定义主题选区对比色（`>= 4.5:1`）；工作台安全对比度检测升级为 **6 维检测**（新增复选高亮对比度校验、气泡实时复选预览与「一键修正」自动调色）。
 
 ### 6.2 待开发路线图（Backlog）
 
