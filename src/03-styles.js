@@ -3577,6 +3577,34 @@
       .nsc-app-field input:focus {
         border-color: var(--nsc-accent); background: var(--nsc-bg-card);
       }
+      .nsc-vote-create-list {
+        display: flex; flex-direction: column; gap: 6px;
+        max-height: 210px; overflow-y: auto; padding-right: 2px;
+      }
+      .nsc-vote-create-row {
+        display: flex; align-items: center; gap: 6px;
+      }
+      .nsc-vote-create-row input[type="text"] {
+        flex: 1; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 9px;
+        border-radius: 7px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
+      }
+      .nsc-vote-create-row input[type="text"]:focus {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+      }
+      .nsc-vote-create-del {
+        width: 26px; height: 26px; padding: 0; border-radius: 6px;
+        border: 1px solid var(--nsc-border); background: transparent; color: var(--nsc-muted);
+        display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 26px;
+      }
+      .nsc-vote-create-del:hover:not(:disabled) {
+        color: #ff3b30; border-color: rgba(255, 59, 48, 0.35); background: rgba(255, 59, 48, 0.08);
+      }
+      .nsc-vote-create-del:disabled { opacity: 0.3; cursor: default; }
+      .nsc-vote-create-opts {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        padding-top: 2px;
+      }
       body.nsc-app-active .msc-dialog {
         font-family: var(--mac-font) !important;
         border-radius: 14px !important;

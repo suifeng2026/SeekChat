@@ -7573,6 +7573,34 @@
       .nsc-app-field input:focus {
         border-color: var(--nsc-accent); background: var(--nsc-bg-card);
       }
+      .nsc-vote-create-list {
+        display: flex; flex-direction: column; gap: 6px;
+        max-height: 210px; overflow-y: auto; padding-right: 2px;
+      }
+      .nsc-vote-create-row {
+        display: flex; align-items: center; gap: 6px;
+      }
+      .nsc-vote-create-row input[type="text"] {
+        flex: 1; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 9px;
+        border-radius: 7px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
+      }
+      .nsc-vote-create-row input[type="text"]:focus {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+      }
+      .nsc-vote-create-del {
+        width: 26px; height: 26px; padding: 0; border-radius: 6px;
+        border: 1px solid var(--nsc-border); background: transparent; color: var(--nsc-muted);
+        display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 26px;
+      }
+      .nsc-vote-create-del:hover:not(:disabled) {
+        color: #ff3b30; border-color: rgba(255, 59, 48, 0.35); background: rgba(255, 59, 48, 0.08);
+      }
+      .nsc-vote-create-del:disabled { opacity: 0.3; cursor: default; }
+      .nsc-vote-create-opts {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        padding-top: 2px;
+      }
       body.nsc-app-active .msc-dialog {
         font-family: var(--mac-font) !important;
         border-radius: 14px !important;
@@ -11115,88 +11143,265 @@
     setTimeout(() => bd.querySelector("#nsc-app-sd-diff")?.focus(), 30);
   }
 
-  let _voteModalCtx = { onInsert: null, postId: "", isNewPost: false };
-  function openVoteHelperModal({ onInsert = null, postId = "", isNewPost = false } = {}) {
-    _voteModalCtx = { onInsert, postId: String(postId || ""), isNewPost: Boolean(isNewPost) };
+  let _voteModalCtx = { onInsert: null };
+  function openVoteHelperModal({ onInsert = null } = {}) {
+    _voteModalCtx = { onInsert };
     let bd = document.getElementById("nsc-app-vote-backdrop");
     if (!bd) {
       bd = document.createElement("div");
       bd.id = "nsc-app-vote-backdrop";
       bd.className = "nsc-app-modal-backdrop";
       bd.innerHTML = `
-        <div class="nsc-app-modal" role="dialog" aria-label="插入或发起投票">
+        <div class="nsc-app-modal" role="dialog" aria-label="发起或插入投票">
           <div class="nsc-jump-head">
-            <span class="nsc-jump-title">投票卡片</span>
-            <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)">✕</button>
+            <span class="nsc-jump-title">发起投票</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="nsc-ns-switch" id="nsc-app-vote-mode-seg" role="group" aria-label="投票模式">
+                <button type="button" class="nsc-ns-switch-item is-active" data-vmode="create">新建投票</button>
+                <button type="button" class="nsc-ns-switch-item" data-vmode="existing">已有 ID</button>
+              </div>
+              <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)">✕</button>
+            </div>
           </div>
           <div class="nsc-app-modal-body">
-            <div class="nsc-jump-hint" id="nsc-app-vote-hint">输入已创建的投票 ID 或 <code>nsapp://vote?id=...</code> 链接即可直接插入当前编辑器；若需新建投票，请点击下方按钮打开官方发帖/原帖投票向导创建后复制链接填入。</div>
-            <div class="nsc-app-field">
-              <label for="nsc-app-vote-input">投票 ID 或投票协议链接</label>
-              <input type="text" id="nsc-app-vote-input" placeholder="例如 2909 或 nsapp://vote?id=2909" />
+            <div id="nsc-app-vote-create-pane" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="nsc-app-field">
+                <label for="nsc-app-vote-title">投票标题</label>
+                <input type="text" id="nsc-app-vote-title" maxlength="120" placeholder="请输入投票问题或主题..." />
+              </div>
+              <div class="nsc-app-field">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <label>投票选项（至少 2 项，最多 10 项）</label>
+                  <button type="button" class="nsc-mini-btn" id="nsc-app-vote-add-opt" style="padding:1px 7px;font-size:11px;">+ 添加选项</button>
+                </div>
+                <div class="nsc-vote-create-list" id="nsc-app-vote-items"></div>
+              </div>
+              <div class="nsc-vote-create-opts">
+                <div class="nsc-ns-switch" id="nsc-app-vote-multi-seg" role="group" aria-label="选择类型">
+                  <button type="button" class="nsc-ns-switch-item is-active" data-val="0">单选</button>
+                  <button type="button" class="nsc-ns-switch-item" data-val="1">多选</button>
+                </div>
+                <div class="nsc-ns-switch" id="nsc-app-vote-public-seg" role="group" aria-label="可见性">
+                  <button type="button" class="nsc-ns-switch-item is-active" data-val="1">公开投票</button>
+                  <button type="button" class="nsc-ns-switch-item" data-val="0">匿名投票</button>
+                </div>
+              </div>
+            </div>
+            <div id="nsc-app-vote-existing-pane" style="display:none;flex-direction:column;gap:10px;">
+              <div class="nsc-jump-hint">输入已创建的投票 ID 或 <code>nsapp://vote?id=...</code> 链接即可直接插入当前编辑器（支持跨帖复用同一投票）。</div>
+              <div class="nsc-app-field">
+                <label for="nsc-app-vote-input">投票 ID 或投票协议链接</label>
+                <input type="text" id="nsc-app-vote-input" placeholder="例如 3682 或 nsapp://vote?id=3682" />
+              </div>
             </div>
             <div id="nsc-app-vote-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
           </div>
-          <div class="nsc-jump-foot">
-            <button type="button" class="nsc-mac-btn" id="nsc-app-vote-open-orig">前往原版创建新投票</button>
+          <div class="nsc-jump-foot" style="justify-content:space-between;">
+            <span style="font-size:11px;color:var(--nsc-muted);" id="nsc-app-vote-tip">官方接口创建 · 每人每天限 5 次</span>
             <div style="display:inline-flex;align-items:center;gap:8px;">
               <button type="button" class="nsc-mac-btn" id="nsc-app-vote-cancel">取消</button>
-              <button type="button" class="nsc-mac-btn primary" id="nsc-app-vote-submit">插入投票</button>
+              <button type="button" class="nsc-mac-btn primary" id="nsc-app-vote-submit">创建并插入</button>
             </div>
           </div>
         </div>
       `;
       document.body.appendChild(bd);
+
+      const modeSeg = bd.querySelector("#nsc-app-vote-mode-seg");
+      const createPane = bd.querySelector("#nsc-app-vote-create-pane");
+      const existingPane = bd.querySelector("#nsc-app-vote-existing-pane");
+      const titleInp = bd.querySelector("#nsc-app-vote-title");
+      const itemsList = bd.querySelector("#nsc-app-vote-items");
+      const addOptBtn = bd.querySelector("#nsc-app-vote-add-opt");
+      const multiSeg = bd.querySelector("#nsc-app-vote-multi-seg");
+      const publicSeg = bd.querySelector("#nsc-app-vote-public-seg");
+      const existingInp = bd.querySelector("#nsc-app-vote-input");
+      const errEl = bd.querySelector("#nsc-app-vote-err");
+      const tipEl = bd.querySelector("#nsc-app-vote-tip");
+      const submitBtn = bd.querySelector("#nsc-app-vote-submit");
+
+      let voteMode = "create";
+      let voteMultiple = false;
+      let votePublic = true;
+
+      const setErr = (msg) => {
+        if (!errEl) return;
+        errEl.textContent = msg || "";
+        errEl.style.display = msg ? "block" : "none";
+      };
+
+      const syncDelButtons = () => {
+        const rows = itemsList.querySelectorAll(".nsc-vote-create-row");
+        const disableDel = rows.length <= 2;
+        rows.forEach((row, idx) => {
+          const inp = row.querySelector("input");
+          if (inp) inp.placeholder = `选项 ${idx + 1}`;
+          const del = row.querySelector(".nsc-vote-create-del");
+          if (del) del.disabled = disableDel;
+        });
+        if (addOptBtn) addOptBtn.disabled = rows.length >= 10;
+      };
+
+      const appendOptionRow = (val = "") => {
+        if (itemsList.querySelectorAll(".nsc-vote-create-row").length >= 10) return null;
+        const row = document.createElement("div");
+        row.className = "nsc-vote-create-row";
+        row.innerHTML = `<input type="text" maxlength="100" /><button type="button" class="nsc-vote-create-del" title="删除选项">✕</button>`;
+        const inp = row.querySelector("input");
+        inp.value = String(val || "");
+        itemsList.appendChild(row);
+        syncDelButtons();
+        return inp;
+      };
+
+      itemsList.addEventListener("click", (e) => {
+        const delBtn = e.target && e.target.closest ? e.target.closest(".nsc-vote-create-del") : null;
+        if (!delBtn || delBtn.disabled) return;
+        if (itemsList.querySelectorAll(".nsc-vote-create-row").length <= 2) return;
+        const row = delBtn.closest(".nsc-vote-create-row");
+        if (row) row.remove();
+        syncDelButtons();
+      });
+
+      addOptBtn.addEventListener("click", () => {
+        const inp = appendOptionRow("");
+        if (inp) inp.focus();
+      });
+
+      const syncSeg = (segEl, activeVal) => {
+        segEl.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.val === activeVal);
+        });
+      };
+      multiSeg.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("[data-val]") : null;
+        if (!btn) return;
+        voteMultiple = btn.dataset.val === "1";
+        syncSeg(multiSeg, btn.dataset.val);
+      });
+      publicSeg.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("[data-val]") : null;
+        if (!btn) return;
+        votePublic = btn.dataset.val === "1";
+        syncSeg(publicSeg, btn.dataset.val);
+      });
+
+      const setVoteMode = (nextMode) => {
+        voteMode = nextMode === "existing" ? "existing" : "create";
+        setErr("");
+        modeSeg.querySelectorAll(".nsc-ns-switch-item").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.vmode === voteMode);
+        });
+        createPane.style.display = voteMode === "create" ? "flex" : "none";
+        existingPane.style.display = voteMode === "existing" ? "flex" : "none";
+        if (tipEl) {
+          tipEl.textContent = voteMode === "create" ? "官方接口直建 · 每人每天限 5 次" : "输入任意有效投票 ID 或协议链接";
+        }
+        if (!submitBtn.disabled) {
+          submitBtn.textContent = voteMode === "create" ? "创建并插入" : "插入投票";
+        }
+      };
+      modeSeg.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest("[data-vmode]") : null;
+        if (!btn) return;
+        setVoteMode(btn.dataset.vmode);
+        setTimeout(() => (voteMode === "create" ? titleInp : existingInp)?.focus(), 20);
+      });
+
       const closeVote = () => bd.classList.remove("is-open");
       if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(bd, closeVote);
       else bd.addEventListener("click", (e) => { if (e.target === bd) closeVote(); });
       bd.querySelector("#nsc-app-vote-close").addEventListener("click", closeVote);
       bd.querySelector("#nsc-app-vote-cancel").addEventListener("click", closeVote);
-      bd.querySelector("#nsc-app-vote-open-orig").addEventListener("click", () => {
-        const ctx = _voteModalCtx;
-        let targetUrl = "/new-discussion";
-        if (ctx.isNewPost) {
-          const lnk = document.getElementById("nsc-np-native-link");
-          if (lnk && lnk.getAttribute("href")) targetUrl = lnk.getAttribute("href");
-        } else if (ctx.postId) {
-          targetUrl = `/post-${encodeURIComponent(ctx.postId)}-1`;
-        }
-        closeVote();
-        window.open(targetUrl, "_blank", "noopener,noreferrer");
-      });
-      const doInsertVote = () => {
-        const raw = (bd.querySelector("#nsc-app-vote-input").value || "").trim();
-        const errEl = bd.querySelector("#nsc-app-vote-err");
-        const m = raw.match(/^(?:nsapp:\/\/vote\?id=)?(\d+)$/i) || raw.match(/nsapp:\/\/vote\?id=(\d+)/i);
-        if (!m) {
-          if (errEl) {
-            errEl.textContent = "请输入有效的数字投票 ID 或 nsapp://vote?id=... 链接";
-            errEl.style.display = "block";
+
+      const resetCreateForm = () => {
+        titleInp.value = "";
+        itemsList.innerHTML = "";
+        appendOptionRow("");
+        appendOptionRow("");
+        voteMultiple = false;
+        votePublic = true;
+        syncSeg(multiSeg, "0");
+        syncSeg(publicSeg, "1");
+        existingInp.value = "";
+        setVoteMode("create");
+      };
+      bd._nscResetVoteForm = resetCreateForm;
+
+      const doSubmitVote = async () => {
+        if (submitBtn.disabled) return;
+        setErr("");
+        if (voteMode === "existing") {
+          const raw = (existingInp.value || "").trim();
+          const m = raw.match(/^(?:nsapp:\/\/vote\?id=)?(\d+)$/i) || raw.match(/nsapp:\/\/vote\?id=(\d+)/i);
+          if (!m) {
+            setErr("请输入有效的数字投票 ID 或 nsapp://vote?id=... 链接");
+            existingInp.focus();
+            return;
           }
+          const voteUrl = `nsapp://vote?id=${m[1]}`;
+          closeVote();
+          if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
           return;
         }
-        const voteUrl = `nsapp://vote?id=${m[1]}`;
-        closeVote();
-        if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
+
+        detectCurrentUser();
+        if (!state.currentUserId) {
+          setErr("请先登录后再发起投票");
+          return;
+        }
+        const title = (titleInp.value || "").trim();
+        if (!title) {
+          setErr("请输入投票标题");
+          titleInp.focus();
+          return;
+        }
+        const items = Array.from(itemsList.querySelectorAll("input"))
+          .map((el) => (el.value || "").trim())
+          .filter(Boolean);
+        if (items.length < 2) {
+          setErr("请至少填写 2 个有效投票选项");
+          return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = "创建中...";
+        try {
+          const res = await signedApiFetchJson("/api/vote/info", {
+            method: "POST",
+            bodyObj: {
+              title,
+              multiple: voteMultiple,
+              isPublic: votePublic,
+              items,
+            },
+          });
+          const voteId = res && res.vote && res.vote.id;
+          if (!voteId) {
+            throw new Error("未返回有效的投票 ID");
+          }
+          const voteUrl = `nsapp://vote?id=${voteId}`;
+          closeVote();
+          if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
+        } catch (err) {
+          setErr("创建失败：" + ((err && err.message) || "请稍后重试"));
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = voteMode === "create" ? "创建并插入" : "插入投票";
+        }
       };
-      bd.querySelector("#nsc-app-vote-submit").addEventListener("click", doInsertVote);
-      bd.querySelector("#nsc-app-vote-input").addEventListener("keydown", (e) => {
+
+      submitBtn.addEventListener("click", doSubmitVote);
+      existingInp.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          doInsertVote();
+          doSubmitVote();
         }
       });
     }
-    const inp = bd.querySelector("#nsc-app-vote-input");
-    const errEl = bd.querySelector("#nsc-app-vote-err");
-    const openBtn = bd.querySelector("#nsc-app-vote-open-orig");
-    if (inp) inp.value = "";
-    if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
-    if (openBtn) {
-      openBtn.textContent = _voteModalCtx.isNewPost || !_voteModalCtx.postId ? "打开原版发帖创建" : "打开原帖创建投票";
-    }
+    if (typeof bd._nscResetVoteForm === "function") bd._nscResetVoteForm();
     bd.classList.add("is-open");
-    setTimeout(() => inp?.focus(), 30);
+    setTimeout(() => bd.querySelector("#nsc-app-vote-title")?.focus(), 30);
   }
 
   function buildUnifiedComposer(opts = {}) {
@@ -11541,8 +11746,6 @@
       e.stopPropagation();
       closePopovers();
       openVoteHelperModal({
-        postId: state.currentPostId || "",
-        isNewPost: prefix === "nsc-np",
         onInsert: (voteUrl) => {
           setMode("write");
           pushSnap(ta.value);
@@ -12183,8 +12386,6 @@
             openStardustCreatorModal(insertIntoNative);
           } else if (isVote) {
             openVoteHelperModal({
-              postId: state.currentPostId || "",
-              isNewPost: Boolean(editor.closest("#nsc-newpost-backdrop")),
               onInsert: insertIntoNative,
             });
           }
