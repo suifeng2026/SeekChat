@@ -1256,6 +1256,7 @@
         }
         nat.style.display = "block";
         if (npUni) npUni.style.display = "none";
+        ensureNativeEditorWriteTab(nat);
         setNativeEditorValue(nat, _composerDrafts.get("newpost") || "");
         syncNativeEditorContextUi(nat);
         requestAnimationFrame(() => {
@@ -1276,6 +1277,7 @@
         npHost.appendChild(npUni);
       }
       npUni.style.display = "block";
+      if (typeof npUni._setMode === "function") npUni._setMode("write");
       const uTa = npUni.querySelector("#nsc-np-unified-ta");
       if (uTa) {
         uTa.value = _composerDrafts.get("newpost") || "";
@@ -3366,6 +3368,32 @@
       };
       expContainer.addEventListener("click", onNativeAppItemClick, true);
       cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick, true));
+
+      const onNativeStickerClick = (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (expContainer.classList.contains("cur-sticker-group-app")) return;
+        const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
+        const grp = m ? m[1] : "";
+        if (!grp || grp === "null") return;
+        const t = e.target;
+        if (!t || t === expContainer || !expContainer.contains(t)) return;
+        const cell = t.closest ? t.closest(".exp-container > *") : null;
+        if (!cell) return;
+        setTimeout(() => {
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          const curM = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
+          const curGrp = curM ? curM[1] : "";
+          if (!curGrp || curGrp === "null" || curGrp === "app") return;
+          const activeTab =
+            editor.querySelector(`.expression .exp-item.sticker-group-${curGrp}`) ||
+            editor.querySelector(".expression .exp-item.active");
+          if (activeTab) activeTab.click();
+          const cm = getNativeCodeMirror(editor);
+          if (cm && typeof cm.focus === "function") cm.focus();
+        }, 30);
+      };
+      expContainer.addEventListener("click", onNativeStickerClick);
+      cleanups.push(() => expContainer.removeEventListener("click", onNativeStickerClick));
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
