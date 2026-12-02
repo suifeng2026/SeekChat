@@ -2031,38 +2031,52 @@
     return html;
   }
 
+  const _APP_VOTE_ICON_SVG = `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M9 22c0-2.8 2.2-5 5-5h36c2.8 0 5 2.2 5 5v10H9V22z" fill="#5da9ff"/><rect x="6" y="30" width="52" height="28" rx="5" fill="#1677ff"/><rect x="13" y="21" width="38" height="5" rx="2.5" fill="#0d4fb8"/><path d="M18 24l18-19c1.4-1.4 3.6-1.4 5 0l11 11c1.4 1.4 1.4 3.6 0 5L47 26H18v-2z" fill="#f5f3ff"/><path d="M22 25l10-10" stroke="#5b3cc4" stroke-width="3.6" stroke-linecap="round"/><path d="M35 16l3 3 7-7" fill="none" stroke="#4ade80" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><text x="32" y="50" text-anchor="middle" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,Arial,sans-serif" font-size="14.5" font-weight="800" letter-spacing="1">VOTE</text></svg>`;
+  const _APP_STARDUST_ICON_SVG = `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32 10c14 0 24 9.5 24 21 0 3.2-1.4 5-3.4 4.7-1.9-.3-3-2.1-3.1-4.7-.3-7.8-7.5-13.5-17.5-13.5-9.5 0-16.5 6.4-16.5 14.5 0 7.6 5.6 13.8 13.5 14.8 2 .3 3.2 1.8 2.8 3.6-.3 1.7-2 2.8-4 2.5C16.2 51.3 8 42.6 8 32 8 19.6 18.6 10 32 10z" fill="#6d28d9"/><path d="M32 54c-14 0-24-9.5-24-21 0-3.2 1.4-5 3.4-4.7 1.9.3 3 2.1 3.1 4.7.3 7.8 7.5 13.5 17.5 13.5 9.5 0 16.5-6.4 16.5-14.5 0-7.6-5.6-13.8-13.5-14.8-2-.3-3.2-1.8-2.8-3.6.3-1.7 2-2.8 4-2.5C47.8 12.7 56 21.4 56 32c0 12.4-10.6 22-24 22z" fill="#9333ea"/><path d="M32 18c8.8 0 15 5.8 15 14s-6.2 14-15 14-15-5.8-15-14 6.2-14 15-14z" fill="none" stroke="#c084fc" stroke-width="3.6" stroke-dasharray="28 16" stroke-linecap="round"/><circle cx="32" cy="32" r="8.2" fill="#d97757"/><circle cx="32" cy="32" r="5.2" fill="#fde047"/><circle cx="48" cy="30" r="3" fill="#f472b6"/><circle cx="20" cy="18" r="2.2" fill="#fde047"/><circle cx="14" cy="30" r="1.8" fill="#60a5fa"/><path d="M16 12v6M13 15h6" stroke="#f472b6" stroke-width="2.4" stroke-linecap="round"/><path d="M49 16v6M46 19h6" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round"/><path d="M49 44v6M46 47h6" stroke="#fde047" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+
   let _stardustInsertCb = null;
   function openStardustCreatorModal(onInsert) {
     _stardustInsertCb = typeof onInsert === "function" ? onInsert : null;
+    const genRefId = () => String(Math.floor(10000000 + Math.random() * 89999999));
     let bd = document.getElementById("nsc-app-sd-backdrop");
     if (!bd) {
       bd = document.createElement("div");
       bd.id = "nsc-app-sd-backdrop";
       bd.className = "nsc-app-modal-backdrop";
       bd.innerHTML = `
-        <div class="nsc-app-modal" role="dialog" aria-label="生成星辰收款码">
+        <div class="nsc-app-modal" role="dialog" aria-label="生成 Stardust 收款码">
           <div class="nsc-jump-head">
-            <span class="nsc-jump-title">星辰收款卡片</span>
+            <span class="nsc-jump-title" style="display:inline-flex;align-items:center;gap:7px;">
+              <span class="nsc-app-modal-title-ico">${_APP_STARDUST_ICON_SVG}</span>
+              <span>生成 Stardust 收款码</span>
+            </span>
             <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)">✕</button>
           </div>
           <div class="nsc-app-modal-body">
             <div class="nsc-app-field">
-              <label for="nsc-app-sd-diff">收款星辰数（1 - 1000）</label>
-              <input type="number" id="nsc-app-sd-diff" min="1" max="1000" value="1" />
+              <label for="nsc-app-sd-diff">数额（1 - 1000）</label>
+              <input type="number" id="nsc-app-sd-diff" min="1" max="1000" placeholder="请输入数额" value="1" />
             </div>
             <div class="nsc-app-field">
-              <label for="nsc-app-sd-desc">收款说明（可选）</label>
-              <input type="text" id="nsc-app-sd-desc" placeholder="Pay with Stardust" />
+              <label for="nsc-app-sd-ref">Ref ID</label>
+              <div class="nsc-app-ref-wrap">
+                <input type="text" id="nsc-app-sd-ref" placeholder="8 位交易追踪编号" />
+                <button type="button" class="nsc-mini-btn" id="nsc-app-sd-reroll" title="重新生成随机 Ref ID">↻</button>
+              </div>
+            </div>
+            <div class="nsc-app-field">
+              <label for="nsc-app-sd-desc">备注</label>
+              <input type="text" id="nsc-app-sd-desc" placeholder="Pay with Stardust" value="Pay with Stardust" />
             </div>
             <label class="nsc-jump-skip-label">
               <input type="checkbox" id="nsc-app-sd-once" />
-              <span>仅限一人领取一次（一次性）</span>
+              <span>一次性付款</span>
             </label>
             <div id="nsc-app-sd-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
           </div>
           <div class="nsc-jump-foot" style="justify-content:flex-end;">
             <button type="button" class="nsc-mac-btn" id="nsc-app-sd-cancel">取消</button>
-            <button type="button" class="nsc-mac-btn primary" id="nsc-app-sd-submit">插入收款码</button>
+            <button type="button" class="nsc-mac-btn primary" id="nsc-app-sd-submit">生成付款码</button>
           </div>
         </div>
       `;
@@ -2072,28 +2086,52 @@
       else bd.addEventListener("click", (e) => { if (e.target === bd) closeSd(); });
       bd.querySelector("#nsc-app-sd-close").addEventListener("click", closeSd);
       bd.querySelector("#nsc-app-sd-cancel").addEventListener("click", closeSd);
-      bd.querySelector("#nsc-app-sd-submit").addEventListener("click", () => {
+      bd.querySelector("#nsc-app-sd-reroll").addEventListener("click", () => {
+        const refInp = bd.querySelector("#nsc-app-sd-ref");
+        if (refInp) refInp.value = genRefId();
+      });
+      const doSubmitSd = () => {
         detectCurrentUser();
         const uid = state.currentUserId;
         const errEl = bd.querySelector("#nsc-app-sd-err");
         if (!uid) {
           if (errEl) {
-            errEl.textContent = "请先登录后再生成星辰收款码";
+            errEl.textContent = "请先登录后再生成 Stardust 收款码";
             errEl.style.display = "block";
           }
           return;
         }
-        const diff = Math.min(1000, Math.max(1, parseInt(bd.querySelector("#nsc-app-sd-diff").value, 10) || 1));
+        const rawDiff = parseInt(bd.querySelector("#nsc-app-sd-diff").value, 10);
+        if (!Number.isFinite(rawDiff) || rawDiff < 1 || rawDiff > 1000) {
+          if (errEl) {
+            errEl.textContent = "请输入 1 到 1000 之间的有效数额";
+            errEl.style.display = "block";
+          }
+          bd.querySelector("#nsc-app-sd-diff")?.focus();
+          return;
+        }
+        const rawRef = (bd.querySelector("#nsc-app-sd-ref").value || "").replace(/[^\w-]/g, "").trim();
+        const refId = rawRef || genRefId();
         const desc = bd.querySelector("#nsc-app-sd-desc").value.trim() || "Pay with Stardust";
         const onetime = Boolean(bd.querySelector("#nsc-app-sd-once").checked);
-        const refId = Math.floor(10000000 + Math.random() * 89999999);
-        const url = `nsapp://stardust-receive?member_id=${uid}&ref_id=${refId}&description=${encodeURIComponent(desc)}&diff=${diff}&onetime=${onetime}`;
+        const url = `nsapp://stardust-receive?member_id=${uid}&ref_id=${encodeURIComponent(refId)}&description=${encodeURIComponent(desc)}&diff=${rawDiff}&onetime=${onetime}`;
         closeSd();
         if (_stardustInsertCb) _stardustInsertCb(url);
+      };
+      bd.querySelector("#nsc-app-sd-submit").addEventListener("click", doSubmitSd);
+      bd.querySelectorAll("#nsc-app-sd-diff, #nsc-app-sd-ref, #nsc-app-sd-desc").forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            doSubmitSd();
+          }
+        });
       });
     }
     const errEl = bd.querySelector("#nsc-app-sd-err");
     if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
+    const refInp = bd.querySelector("#nsc-app-sd-ref");
+    if (refInp) refInp.value = genRefId();
     bd.classList.add("is-open");
     setTimeout(() => bd.querySelector("#nsc-app-sd-diff")?.focus(), 30);
   }
@@ -2107,9 +2145,12 @@
       bd.id = "nsc-app-vote-backdrop";
       bd.className = "nsc-app-modal-backdrop";
       bd.innerHTML = `
-        <div class="nsc-app-modal" role="dialog" aria-label="发起或插入投票">
+        <div class="nsc-app-modal" role="dialog" aria-label="插入投票">
           <div class="nsc-jump-head">
-            <span class="nsc-jump-title">发起投票</span>
+            <span class="nsc-jump-title" style="display:inline-flex;align-items:center;gap:7px;">
+              <span class="nsc-app-modal-title-ico">${_APP_VOTE_ICON_SVG}</span>
+              <span>插入投票</span>
+            </span>
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="nsc-ns-switch" id="nsc-app-vote-mode-seg" role="group" aria-label="投票模式">
                 <button type="button" class="nsc-ns-switch-item is-active" data-vmode="create">新建投票</button>
@@ -2121,14 +2162,11 @@
           <div class="nsc-app-modal-body">
             <div id="nsc-app-vote-create-pane" style="display:flex;flex-direction:column;gap:10px;">
               <div class="nsc-app-field">
-                <label for="nsc-app-vote-title">投票标题</label>
-                <input type="text" id="nsc-app-vote-title" maxlength="120" placeholder="请输入投票问题或主题..." />
+                <label for="nsc-app-vote-title">标题</label>
+                <input type="text" id="nsc-app-vote-title" maxlength="120" placeholder="请输入标题" />
               </div>
               <div class="nsc-app-field">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                  <label>投票选项（至少 2 项，最多 10 项）</label>
-                  <button type="button" class="nsc-mini-btn" id="nsc-app-vote-add-opt" style="padding:1px 7px;font-size:11px;">+ 添加选项</button>
-                </div>
+                <label>选项</label>
                 <div class="nsc-vote-create-list" id="nsc-app-vote-items"></div>
               </div>
               <div class="nsc-vote-create-opts">
@@ -2152,10 +2190,10 @@
             <div id="nsc-app-vote-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
           </div>
           <div class="nsc-jump-foot" style="justify-content:space-between;">
-            <span style="font-size:11px;color:var(--nsc-muted);" id="nsc-app-vote-tip">官方接口创建 · 每人每天限 5 次</span>
+            <span style="font-size:11px;color:var(--nsc-muted);" id="nsc-app-vote-tip">官方接口直建 · 每人每天限 5 次</span>
             <div style="display:inline-flex;align-items:center;gap:8px;">
               <button type="button" class="nsc-mac-btn" id="nsc-app-vote-cancel">取消</button>
-              <button type="button" class="nsc-mac-btn primary" id="nsc-app-vote-submit">创建并插入</button>
+              <button type="button" class="nsc-mac-btn primary" id="nsc-app-vote-submit">生成投票</button>
             </div>
           </div>
         </div>
@@ -2167,7 +2205,6 @@
       const existingPane = bd.querySelector("#nsc-app-vote-existing-pane");
       const titleInp = bd.querySelector("#nsc-app-vote-title");
       const itemsList = bd.querySelector("#nsc-app-vote-items");
-      const addOptBtn = bd.querySelector("#nsc-app-vote-add-opt");
       const multiSeg = bd.querySelector("#nsc-app-vote-multi-seg");
       const publicSeg = bd.querySelector("#nsc-app-vote-public-seg");
       const existingInp = bd.querySelector("#nsc-app-vote-input");
@@ -2185,42 +2222,62 @@
         errEl.style.display = msg ? "block" : "none";
       };
 
-      const syncDelButtons = () => {
-        const rows = itemsList.querySelectorAll(".nsc-vote-create-row");
-        const disableDel = rows.length <= 2;
+      const syncOptionRows = () => {
+        const rows = Array.from(itemsList.querySelectorAll(".nsc-vote-create-row"));
+        const count = rows.length;
         rows.forEach((row, idx) => {
           const inp = row.querySelector("input");
           if (inp) inp.placeholder = `选项 ${idx + 1}`;
-          const del = row.querySelector(".nsc-vote-create-del");
-          if (del) del.disabled = disableDel;
+          const addBtn = row.querySelector('[data-vop="add"]');
+          const delBtn = row.querySelector('[data-vop="del"]');
+          const upBtn = row.querySelector('[data-vop="up"]');
+          const downBtn = row.querySelector('[data-vop="down"]');
+          if (addBtn) addBtn.disabled = count >= 10;
+          if (delBtn) delBtn.disabled = count <= 2;
+          if (upBtn) upBtn.disabled = idx === 0;
+          if (downBtn) downBtn.disabled = idx === count - 1;
         });
-        if (addOptBtn) addOptBtn.disabled = rows.length >= 10;
       };
 
-      const appendOptionRow = (val = "") => {
-        if (itemsList.querySelectorAll(".nsc-vote-create-row").length >= 10) return null;
+      const buildOptionRow = (val = "") => {
         const row = document.createElement("div");
         row.className = "nsc-vote-create-row";
-        row.innerHTML = `<input type="text" maxlength="100" /><button type="button" class="nsc-vote-create-del" title="删除选项">✕</button>`;
-        const inp = row.querySelector("input");
-        inp.value = String(val || "");
-        itemsList.appendChild(row);
-        syncDelButtons();
-        return inp;
+        row.innerHTML = `
+          <input type="text" maxlength="100" />
+          <div class="nsc-vote-row-ops">
+            <button type="button" class="nsc-vote-op-btn is-add" data-vop="add" title="添加选项">+</button>
+            <button type="button" class="nsc-vote-op-btn is-del" data-vop="del" title="删除此项">−</button>
+            <button type="button" class="nsc-vote-op-btn" data-vop="up" title="上移">↑</button>
+            <button type="button" class="nsc-vote-op-btn" data-vop="down" title="下移">↓</button>
+          </div>
+        `;
+        row.querySelector("input").value = String(val || "");
+        return row;
       };
 
       itemsList.addEventListener("click", (e) => {
-        const delBtn = e.target && e.target.closest ? e.target.closest(".nsc-vote-create-del") : null;
-        if (!delBtn || delBtn.disabled) return;
-        if (itemsList.querySelectorAll(".nsc-vote-create-row").length <= 2) return;
-        const row = delBtn.closest(".nsc-vote-create-row");
-        if (row) row.remove();
-        syncDelButtons();
-      });
-
-      addOptBtn.addEventListener("click", () => {
-        const inp = appendOptionRow("");
-        if (inp) inp.focus();
+        const opBtn = e.target && e.target.closest ? e.target.closest("[data-vop]") : null;
+        if (!opBtn || opBtn.disabled) return;
+        const row = opBtn.closest(".nsc-vote-create-row");
+        if (!row) return;
+        const op = opBtn.dataset.vop;
+        if (op === "add") {
+          if (itemsList.querySelectorAll(".nsc-vote-create-row").length >= 10) return;
+          const newRow = buildOptionRow("");
+          row.after(newRow);
+          syncOptionRows();
+          newRow.querySelector("input")?.focus();
+        } else if (op === "del") {
+          if (itemsList.querySelectorAll(".nsc-vote-create-row").length <= 2) return;
+          row.remove();
+          syncOptionRows();
+        } else if (op === "up" && row.previousElementSibling) {
+          itemsList.insertBefore(row, row.previousElementSibling);
+          syncOptionRows();
+        } else if (op === "down" && row.nextElementSibling) {
+          row.nextElementSibling.after(row);
+          syncOptionRows();
+        }
       });
 
       const syncSeg = (segEl, activeVal) => {
@@ -2253,7 +2310,7 @@
           tipEl.textContent = voteMode === "create" ? "官方接口直建 · 每人每天限 5 次" : "输入任意有效投票 ID 或协议链接";
         }
         if (!submitBtn.disabled) {
-          submitBtn.textContent = voteMode === "create" ? "创建并插入" : "插入投票";
+          submitBtn.textContent = voteMode === "create" ? "生成投票" : "插入投票";
         }
       };
       modeSeg.addEventListener("click", (e) => {
@@ -2272,8 +2329,9 @@
       const resetCreateForm = () => {
         titleInp.value = "";
         itemsList.innerHTML = "";
-        appendOptionRow("");
-        appendOptionRow("");
+        itemsList.appendChild(buildOptionRow(""));
+        itemsList.appendChild(buildOptionRow(""));
+        syncOptionRows();
         voteMultiple = false;
         votePublic = true;
         syncSeg(multiSeg, "0");
@@ -2320,7 +2378,7 @@
         }
 
         submitBtn.disabled = true;
-        submitBtn.textContent = "创建中...";
+        submitBtn.textContent = "生成中...";
         try {
           const res = await signedApiFetchJson("/api/vote/info", {
             method: "POST",
@@ -2339,10 +2397,10 @@
           closeVote();
           if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
         } catch (err) {
-          setErr("创建失败：" + ((err && err.message) || "请稍后重试"));
+          setErr("生成失败：" + ((err && err.message) || "请稍后重试"));
         } finally {
           submitBtn.disabled = false;
-          submitBtn.textContent = voteMode === "create" ? "创建并插入" : "插入投票";
+          submitBtn.textContent = voteMode === "create" ? "生成投票" : "插入投票";
         }
       };
 
@@ -2412,25 +2470,6 @@
         <div class="nsc-u-preview"></div>
       </div>
       <div class="exp-container cur-sticker-group-null"></div>
-      <div class="nsc-u-app-pop">
-        <div class="nsc-u-app-row">
-          <button type="button" class="nsc-u-app-btn" data-role="app-stardust">${ICONS.stardust}<span>星辰收款</span></button>
-          <button type="button" class="nsc-u-app-btn" data-role="app-vote">${ICONS.review}<span>发起投票</span></button>
-        </div>
-        <div class="nsc-u-sd-form">
-          <div style="display:flex;gap:5px;align-items:center;">
-            <input type="number" data-role="sd-diff" min="1" max="1000" value="1" placeholder="星辰数" style="width:74px;" />
-            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--nsc-muted);white-space:nowrap;">
-              <input type="checkbox" data-role="sd-once" />一次性
-            </label>
-          </div>
-          <input type="text" data-role="sd-desc" placeholder="收款说明（可选）..." />
-          <div style="display:flex;justify-content:flex-end;gap:6px;">
-            <button type="button" class="nsc-mini-btn" data-role="sd-cancel">取消</button>
-            <button type="button" class="nsc-send-btn" data-role="sd-ins">插入收款码</button>
-          </div>
-        </div>
-      </div>
       <div class="topic-select nsc-composer-footer">
         <div style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
           <span id="${prefix}-unified-status" class="nsc-ni-status" style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">支持完整 Markdown · Ctrl+V 贴图 · 工具栏右上角可打开图床</span>
@@ -2444,8 +2483,6 @@
     const previewEl = box.querySelector(".nsc-u-preview");
     const toolbarEl = box.querySelector(".nsc-mde-toolbar");
     const stickerPop = box.querySelector(".exp-container");
-    const appPop = box.querySelector(".nsc-u-app-pop");
-    const sdForm = box.querySelector(".nsc-u-sd-form");
     const statusEl = box.querySelector(`#${prefix}-unified-status`);
     const sendBtn = box.querySelector(`#${prefix}-unified-send`);
     if (prefix === "nsc") {
@@ -2594,8 +2631,18 @@
       activeStickerGroup = "";
       stickerPop.className = "exp-container cur-sticker-group-null";
       stickerPop.innerHTML = "";
-      appPop.classList.remove("is-open");
       box.querySelectorAll(".nsc-u-exp-tab").forEach((t) => t.classList.remove("active"));
+    };
+
+    const insertProtocolUrl = (urlStr) => {
+      setMode("write");
+      pushSnap(ta.value);
+      const s = ta.selectionStart || 0;
+      const end = ta.selectionEnd || 0;
+      const prefixStr = s > 0 && !ta.value.slice(0, s).endsWith("\n") ? "\n" : "";
+      ta.setRangeText(`${prefixStr}${urlStr}\n`, s, end, "end");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      ta.focus({ preventScroll: true });
     };
 
     const renderGroupPop = (gid, tabBtn) => {
@@ -2607,15 +2654,44 @@
       activeStickerGroup = gid;
       if (tabBtn) tabBtn.classList.add("active");
       if (gid === "app") {
-        const dockRect = box.getBoundingClientRect();
-        const btnRect = tabBtn ? tabBtn.getBoundingClientRect() : null;
-        if (btnRect && dockRect.width > 0) {
-          const leftPx = Math.max(8, Math.min(btnRect.left - dockRect.left, dockRect.width - 220));
-          appPop.style.left = `${Math.round(leftPx)}px`;
-          appPop.style.right = "auto";
-        }
-        sdForm.classList.remove("is-open");
-        appPop.classList.add("is-open");
+        stickerPop.className = "exp-container cur-sticker-group-app";
+        stickerPop.innerHTML = "";
+
+        const voteItem = document.createElement("button");
+        voteItem.type = "button";
+        voteItem.className = "nsc-u-app-sticker";
+        voteItem.title = "发起投票";
+        voteItem.innerHTML = _APP_VOTE_ICON_SVG;
+        voteItem.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closePopovers();
+          openVoteHelperModal({ onInsert: insertProtocolUrl });
+        });
+
+        const sdItem = document.createElement("button");
+        sdItem.type = "button";
+        sdItem.className = "nsc-u-app-sticker";
+        sdItem.title = "生成 Stardust 收款码";
+        sdItem.innerHTML = _APP_STARDUST_ICON_SVG;
+        sdItem.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closePopovers();
+          openStardustCreatorModal(insertProtocolUrl);
+        });
+
+        stickerPop.appendChild(voteItem);
+        stickerPop.appendChild(sdItem);
+        requestAnimationFrame(() => {
+          const boxRect = box.getBoundingClientRect();
+          const btnRect = tabBtn ? tabBtn.getBoundingClientRect() : null;
+          const popW = stickerPop.offsetWidth || 120;
+          if (boxRect.width > 0 && btnRect && btnRect.width > 0) {
+            const centerLeft = (btnRect.left - boxRect.left) + (btnRect.width - popW) / 2;
+            const clampedLeft = Math.max(8, Math.min(centerLeft, boxRect.width - popW - 8));
+            stickerPop.style.setProperty("--nsc-app-pop-left", `${Math.round(clampedLeft)}px`);
+            stickerPop.style.setProperty("--nsc-app-pop-right", "auto");
+          }
+        });
         return;
       }
       const grp = getEffectiveStickerGroups().find((g) => g.id === gid);
@@ -2656,64 +2732,6 @@
       });
     });
 
-    box.querySelector('[data-role="app-stardust"]').addEventListener("click", (e) => {
-      e.stopPropagation();
-      closePopovers();
-      openStardustCreatorModal((sdUrl) => {
-        setMode("write");
-        pushSnap(ta.value);
-        const s = ta.selectionStart || 0;
-        const end = ta.selectionEnd || 0;
-        const prefixStr = s > 0 && !ta.value.slice(0, s).endsWith("\n") ? "\n" : "";
-        ta.setRangeText(`${prefixStr}${sdUrl}\n`, s, end, "end");
-        ta.dispatchEvent(new Event("input", { bubbles: true }));
-        ta.focus({ preventScroll: true });
-      });
-    });
-    box.querySelector('[data-role="sd-cancel"]').addEventListener("click", (e) => {
-      e.stopPropagation();
-      sdForm.classList.remove("is-open");
-    });
-    box.querySelector('[data-role="sd-ins"]').addEventListener("click", (e) => {
-      e.stopPropagation();
-      detectCurrentUser();
-      const uid = state.currentUserId;
-      if (!uid) {
-        if (statusEl) statusEl.textContent = "请先登录后生成星辰收款码";
-        return;
-      }
-      const diff = Math.min(1000, Math.max(1, parseInt(box.querySelector('[data-role="sd-diff"]').value, 10) || 1));
-      const desc = box.querySelector('[data-role="sd-desc"]').value.trim() || "Pay with Stardust";
-      const onetime = box.querySelector('[data-role="sd-once"]').checked;
-      const refId = Math.floor(10000000 + Math.random() * 89999999);
-      const url = `nsapp://stardust-receive?member_id=${uid}&ref_id=${refId}&description=${encodeURIComponent(desc)}&diff=${diff}&onetime=${onetime}`;
-      setMode("write");
-      pushSnap(ta.value);
-      const s = ta.selectionStart || 0;
-      const end = ta.selectionEnd || 0;
-      const prefixStr = s > 0 && !ta.value.slice(0, s).endsWith("\n") ? "\n" : "";
-      ta.setRangeText(`${prefixStr}${url}\n`, s, end, "end");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-      closePopovers();
-      ta.focus({ preventScroll: true });
-    });
-    box.querySelector('[data-role="app-vote"]').addEventListener("click", (e) => {
-      e.stopPropagation();
-      closePopovers();
-      openVoteHelperModal({
-        onInsert: (voteUrl) => {
-          setMode("write");
-          pushSnap(ta.value);
-          const s = ta.selectionStart || 0;
-          const end = ta.selectionEnd || 0;
-          const prefixStr = s > 0 && !ta.value.slice(0, s).endsWith("\n") ? "\n" : "";
-          ta.setRangeText(`${prefixStr}${voteUrl}\n`, s, end, "end");
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
-          ta.focus({ preventScroll: true });
-        },
-      });
-    });
-
     const onDocPointerDown = (e) => {
       if (!box.isConnected) {
         document.removeEventListener("pointerdown", onDocPointerDown, true);
@@ -2721,7 +2739,7 @@
       }
       if (!activeStickerGroup) return;
       const t = e.target;
-      if (t && t.closest && (t.closest(".nsc-u-exp-tabs") || t.closest(".exp-container") || t.closest(".nsc-u-app-pop"))) {
+      if (t && t.closest && (t.closest(".nsc-u-exp-tabs") || t.closest(".exp-container"))) {
         if (box.contains(t)) return;
       }
       closePopovers();

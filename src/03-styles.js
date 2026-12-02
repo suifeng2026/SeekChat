@@ -2042,9 +2042,7 @@
         backdrop-filter: blur(20px) !important; animation: none !important; transition: none !important;
       }
       #nsc-np-editor-host .exp-container,
-      #nsc-np-editor-host .nsc-u-app-pop,
-      #nsc-edit-editor-host .exp-container,
-      #nsc-edit-editor-host .nsc-u-app-pop {
+      #nsc-edit-editor-host .exp-container {
         top: 32px !important; bottom: auto !important;
       }
       .nsc-composer-dock .exp-container.cur-sticker-group-app,
@@ -2062,6 +2060,19 @@
       #nsc-np-editor-host .exp-container.cur-sticker-group-app > *,
       #nsc-edit-editor-host .exp-container.cur-sticker-group-app > * {
         margin: 0 !important; flex: 0 0 auto !important;
+      }
+      .nsc-u-app-sticker {
+        width: 48px; height: 48px; padding: 4px; border: none; border-radius: 9px;
+        background: transparent; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+        transition: background 0.12s ease, transform 0.12s ease;
+      }
+      .nsc-u-app-sticker:hover {
+        background: var(--nsc-accent-soft);
+        transform: translateY(-1px);
+      }
+      .nsc-u-app-sticker svg {
+        width: 40px; height: 40px; display: block;
       }
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) img,
       .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) video,
@@ -2241,32 +2252,6 @@
       }
       .nsc-screen-badge {
         font-size: 9.5px; font-weight: 700; margin-left: 2px; line-height: 1;
-      }
-      .nsc-u-app-pop {
-        position: absolute; bottom: calc(100% + 4px); right: 12px; z-index: 265;
-        display: none; flex-direction: column; gap: 6px; width: fit-content; min-width: 196px; max-width: 300px;
-        padding: 8px 10px; border-radius: 12px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); box-shadow: 0 12px 32px rgba(0,0,0,0.18);
-        backdrop-filter: blur(20px);
-      }
-      .nsc-u-app-pop.is-open { display: flex; }
-      .nsc-u-app-row { display: inline-flex; align-items: center; gap: 6px; }
-      .nsc-u-app-btn {
-        display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
-        border-radius: 8px; border: 1px solid var(--nsc-border); background: var(--nsc-hover);
-        color: var(--nsc-text); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
-      }
-      .nsc-u-app-btn svg { width: 14px; height: 14px; color: var(--nsc-accent); }
-      .nsc-u-app-btn:hover { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); color: var(--nsc-accent); }
-      .nsc-u-sd-form {
-        display: none; flex-direction: column; gap: 6px; padding-top: 6px;
-        border-top: 1px dashed var(--nsc-border); font-size: 11.5px;
-      }
-      .nsc-u-sd-form.is-open { display: flex; }
-      .nsc-u-sd-form input[type="text"],
-      .nsc-u-sd-form input[type="number"] {
-        width: 100%; box-sizing: border-box; height: 26px; padding: 0 8px; border-radius: 7px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover); color: var(--nsc-text); font-size: 12px; outline: none;
       }
       .nsc-fb-exp-pop {
         position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 260;
@@ -3582,25 +3567,55 @@
         max-height: 210px; overflow-y: auto; padding-right: 2px;
       }
       .nsc-vote-create-row {
-        display: flex; align-items: center; gap: 6px;
+        display: flex; align-items: stretch; gap: 0;
       }
       .nsc-vote-create-row input[type="text"] {
         flex: 1; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 9px;
-        border-radius: 7px; border: 1px solid var(--nsc-border);
+        border-radius: 7px 0 0 7px; border: 1px solid var(--nsc-border);
         background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
       }
       .nsc-vote-create-row input[type="text"]:focus {
-        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card); position: relative; z-index: 1;
       }
-      .nsc-vote-create-del {
-        width: 26px; height: 26px; padding: 0; border-radius: 6px;
-        border: 1px solid var(--nsc-border); background: transparent; color: var(--nsc-muted);
-        display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 26px;
+      .nsc-vote-row-ops {
+        display: inline-flex; align-items: stretch; flex: 0 0 auto;
+        border: 1px solid var(--nsc-border); border-left: none;
+        border-radius: 0 7px 7px 0; overflow: hidden;
+        background: var(--nsc-bg-card);
       }
-      .nsc-vote-create-del:hover:not(:disabled) {
-        color: #ff3b30; border-color: rgba(255, 59, 48, 0.35); background: rgba(255, 59, 48, 0.08);
+      .nsc-vote-op-btn {
+        width: 26px; height: 28px; padding: 0; border: none; margin: 0;
+        background: transparent; color: var(--nsc-muted);
+        font-size: 13px; font-weight: 700; line-height: 1;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: background 0.12s ease, color 0.12s ease;
       }
-      .nsc-vote-create-del:disabled { opacity: 0.3; cursor: default; }
+      .nsc-vote-op-btn + .nsc-vote-op-btn {
+        border-left: 1px solid var(--nsc-border);
+      }
+      .nsc-vote-op-btn.is-add { color: #16a34a; }
+      .nsc-vote-op-btn.is-del { color: #ef4444; }
+      body.dark-layout .nsc-vote-op-btn.is-add { color: #4ade80; }
+      body.dark-layout .nsc-vote-op-btn.is-del { color: #f87171; }
+      .nsc-vote-op-btn:hover:not(:disabled) {
+        background: var(--nsc-hover);
+      }
+      .nsc-vote-op-btn.is-del:hover:not(:disabled) {
+        background: rgba(255, 59, 48, 0.12);
+      }
+      .nsc-vote-op-btn.is-add:hover:not(:disabled) {
+        background: rgba(52, 199, 89, 0.13);
+      }
+      .nsc-vote-op-btn:disabled { opacity: 0.28; cursor: default; }
+      .nsc-app-ref-wrap {
+        display: flex; align-items: stretch; gap: 6px;
+      }
+      .nsc-app-ref-wrap input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+      .nsc-app-modal-title-ico {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 18px; height: 18px; flex: 0 0 18px;
+      }
+      .nsc-app-modal-title-ico svg { width: 18px; height: 18px; display: block; }
       .nsc-vote-create-opts {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding-top: 2px;
