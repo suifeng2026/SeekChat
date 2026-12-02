@@ -347,3 +347,47 @@ test("extractPostMetaFromTempScript extracts rawMarkdown for OP and comments", (
   assert.equal(metaMap.get("1").rawMarkdown, "**加粗** 与 `代码`");
   assert.equal(metaMap.get("0").legs, 3);
 });
+
+test("parsePagesFromDoc detects ..N last page links and temp-script postPageCount", () => {
+  const postChatSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "07-post-chat.js"), "utf8");
+  const match = postChatSrc.match(/function parsePagesFromDoc\([\s\S]*?\n  \}/);
+  assert.ok(match, "parsePagesFromDoc must exist in 07-post-chat.js");
+  const localCtx = {
+    Map,
+    Number,
+    String,
+    Array,
+    parseTempScriptConfig: ctx.parseTempScriptConfig,
+  };
+  vm.runInNewContext(match[0], localCtx);
+
+  const mkEl = (text, href = "", isCur = false) => ({
+    textContent: text,
+    getAttribute: (k) => (k === "href" ? href : null),
+    classList: { contains: (c) => isCur && c === "pager-cur" },
+  });
+  const fakeDoc = {
+    querySelectorAll: () => [
+      mkEl("1", "/post-999-1", true),
+      mkEl("2", "/post-999-2"),
+      mkEl("3", "/post-999-3"),
+      mkEl("4", "/post-999-4"),
+      mkEl("5", "/post-999-5"),
+      mkEl("..9", "/post-999-9"),
+    ],
+    getElementById: () => null,
+  };
+  const pages = localCtx.parsePagesFromDoc(fakeDoc, "999");
+  assert.equal(pages.length, 9);
+  assert.equal(pages[8].num, 9);
+  assert.equal(pages[8].href, "/post-999-9");
+
+  const payload = { postData: { postPageCount: 12 } };
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
+  const fakeDocTemp = {
+    querySelectorAll: () => [mkEl("1", "/post-888-1", true)],
+    getElementById: (id) => (id === "temp-script" ? { textContent: b64 } : null),
+  };
+  const pagesFromTemp = localCtx.parsePagesFromDoc(fakeDocTemp, "888");
+  assert.equal(pagesFromTemp.length, 12);
+});

@@ -4687,22 +4687,22 @@
       body.dark-layout .nsc-chat-copy-tip { color: #4ade80; }
       .nsc-chat-copy-tip.is-show { display: inline-flex; align-items: center; }
       .nsc-chat-meta-bar {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; min-width: 0;
+        display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; min-width: 0;
       }
       .nsc-chat-sub-group {
-        display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0;
+        display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0;
       }
-      .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+      .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; }
       .nsc-chat-action-group {
         display: inline-flex; align-items: stretch; border-radius: 6px; overflow: hidden;
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); flex-wrap: nowrap;
       }
       .nsc-pill-btn {
-        height: 23px; padding: 0 8px; border-radius: 0; border: none;
+        height: 23px; padding: 0 6.5px; border-radius: 0; border: none;
         background: transparent; color: var(--nsc-text); font-size: 11px; font-weight: 500; cursor: pointer;
-        display: inline-flex; align-items: center; gap: 3.5px; white-space: nowrap;
+        display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
         box-shadow: none;
         transition: background 0.12s ease, color 0.12s ease;
       }
@@ -5638,40 +5638,35 @@
         padding-right: 58px;
       }
 
-      /* macOS 阅读区顶部紧凑数字分页控件（‹ 1 2 ··· 4 5 6 ··· 尾页 ›；单页自动隐藏） */
+      /* macOS 阅读区顶部极简数字分页控件（‹ 1 2 3 4 5 ... 9 ›；单页自动隐藏） */
       .nsc-header-pager-host {
         display: inline-flex; align-items: center; max-width: 100%; flex: 0 0 auto;
       }
       .nsc-chat-pager {
-        display: inline-flex; align-items: stretch; flex-wrap: nowrap;
-        height: 23px; box-sizing: border-box;
-        border-radius: 6px; overflow: hidden;
-        border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+        display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 1px;
+        height: 22px; box-sizing: border-box; padding: 0 2px;
+        border-radius: 6px;
+        background: transparent;
         font-variant-numeric: tabular-nums;
         max-width: 100%; overflow-x: auto; scrollbar-width: none;
       }
       .nsc-chat-pager::-webkit-scrollbar { display: none; }
       .nsc-chat-pager .nsc-pager-btn,
       .nsc-chat-pager .nsc-pager-ellipsis {
-        height: 21px; min-width: 21px; padding: 0 5.5px; border: none; border-radius: 0; margin: 0;
+        height: 20px; min-width: 19px; padding: 0 4.5px; border: none; border-radius: 5px; margin: 0;
         background: transparent; color: var(--nsc-muted);
         font-size: 11px; font-weight: 600;
         display: inline-flex; align-items: center; justify-content: center;
         white-space: nowrap; transition: background 0.12s ease, color 0.12s ease;
       }
       .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
-      .nsc-chat-pager .nsc-pager-btn.is-step { padding: 0 5px; font-size: 12px; }
-      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 16px; padding: 0 3px; opacity: 0.65; }
-      .nsc-chat-pager > * + * {
-        border-left: 1px solid var(--nsc-border) !important;
-      }
+      .nsc-chat-pager .nsc-pager-btn.is-step { min-width: 16px; padding: 0 3px; font-size: 12px; }
+      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 13px; padding: 0 1.5px; font-size: 10.5px; letter-spacing: -0.5px; opacity: 0.65; }
       .nsc-chat-pager .nsc-pager-btn:hover:not(:disabled) {
         background: var(--nsc-hover); color: var(--nsc-accent);
       }
       .nsc-chat-pager .nsc-pager-btn:disabled {
-        opacity: 0.36; cursor: default;
+        opacity: 0.32; cursor: default;
       }
       .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
         background: var(--nsc-accent-soft);
@@ -5688,6 +5683,7 @@
       body.nsc-app-active .nsc-chat-pager .nsc-pager-btn.is-current {
         background: var(--nsc-accent) !important;
         color: #ffffff !important; font-weight: 700;
+        box-shadow: 0 1px 3px rgba(0, 122, 255, 0.28);
       }
 
       /* macOS 右侧悬浮磨砂页码索引条（>5 页自动出现，支持点击与按住滑动速览） */
@@ -16063,9 +16059,9 @@
     if (!subEl || !room) return;
     const totalPages = getRoomTotalPages(room);
     subEl.innerHTML = `
-      ${room.catName ? `<span>版块: ${escHtml(room.catName)}</span>` : ""}
+      ${room.catName ? `<span>${escHtml(room.catName)}</span>` : ""}
       <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
-      <span>已加载 ${room.flatComments.length} 条回复${totalPages <= 1 ? " (1/1 页)" : ""}</span>
+      <span>${room.flatComments.length} 回复${totalPages <= 1 ? " (1/1页)" : ""}</span>
     `;
   }
 
@@ -16123,7 +16119,7 @@
       if (it.type === "ellipsis") {
         const sp = document.createElement("span");
         sp.className = "nsc-pager-ellipsis";
-        sp.textContent = "··";
+        sp.textContent = "...";
         pager.appendChild(sp);
         continue;
       }
@@ -16778,16 +16774,37 @@
 
   function parsePagesFromDoc(doc, pid) {
     const byNum = new Map();
-    for (const a of doc.querySelectorAll(".post-top-pager a.pager-pos, .post-top-pager span.pager-pos")) {
-      const label = a.textContent.trim();
-      if (!/^\d+$/.test(label)) continue;
-      const num = Number(label);
-      if (!byNum.has(num)) {
-        const href = a.getAttribute("href") || `/post-${pid}-${num}`;
-        byNum.set(num, { num, label, href, cur: a.classList.contains("pager-cur") });
+    const sel = ".post-top-pager a, .post-top-pager span, .post-bottom-pager a, .post-bottom-pager span, .nsk-pager a, .nsk-pager span";
+    const nodes = doc && doc.querySelectorAll ? doc.querySelectorAll(sel) : [];
+    for (const a of nodes) {
+      const href = (a.getAttribute && a.getAttribute("href")) || "";
+      const hrefMatch = href.match(/\/post-\d+-(\d+)/);
+      const rawText = (a.textContent || "").trim();
+      const cleanLabel = rawText.replace(/^[.\u2026\s]+|[.\u2026\s]+$/g, "");
+      const num = hrefMatch
+        ? Number(hrefMatch[1])
+        : (/^\d+$/.test(cleanLabel) ? Number(cleanLabel) : 0);
+      if (!Number.isFinite(num) || num <= 0) continue;
+      const isCur = Boolean(a.classList && a.classList.contains("pager-cur"));
+      const prev = byNum.get(num);
+      if (!prev || (!prev.cur && isCur) || (!prev.href && href)) {
+        byNum.set(num, {
+          num,
+          label: String(num),
+          href: href || `/post-${pid}-${num}`,
+          cur: isCur || Boolean(prev && prev.cur),
+        });
       }
     }
-    const maxNum = byNum.size > 0 ? Math.max(...byNum.keys()) : 0;
+    let maxNum = byNum.size > 0 ? Math.max(...byNum.keys()) : 0;
+    if (typeof parseTempScriptConfig === "function") {
+      const cfg = parseTempScriptConfig(doc);
+      const pd = cfg && cfg.postData;
+      const tempPageCount = Number((pd && (pd.postPageCount ?? pd.pageCount ?? pd.totalPages)) || 0);
+      if (Number.isFinite(tempPageCount) && tempPageCount > maxNum) {
+        maxNum = Math.floor(tempPageCount);
+      }
+    }
     if (maxNum <= 1) {
       return Array.from(byNum.values()).sort((a, b) => a.num - b.num);
     }

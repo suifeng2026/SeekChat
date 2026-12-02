@@ -113,9 +113,9 @@
     if (!subEl || !room) return;
     const totalPages = getRoomTotalPages(room);
     subEl.innerHTML = `
-      ${room.catName ? `<span>版块: ${escHtml(room.catName)}</span>` : ""}
+      ${room.catName ? `<span>${escHtml(room.catName)}</span>` : ""}
       <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
-      <span>已加载 ${room.flatComments.length} 条回复${totalPages <= 1 ? " (1/1 页)" : ""}</span>
+      <span>${room.flatComments.length} 回复${totalPages <= 1 ? " (1/1页)" : ""}</span>
     `;
   }
 
@@ -173,7 +173,7 @@
       if (it.type === "ellipsis") {
         const sp = document.createElement("span");
         sp.className = "nsc-pager-ellipsis";
-        sp.textContent = "··";
+        sp.textContent = "...";
         pager.appendChild(sp);
         continue;
       }
@@ -828,16 +828,37 @@
 
   function parsePagesFromDoc(doc, pid) {
     const byNum = new Map();
-    for (const a of doc.querySelectorAll(".post-top-pager a.pager-pos, .post-top-pager span.pager-pos")) {
-      const label = a.textContent.trim();
-      if (!/^\d+$/.test(label)) continue;
-      const num = Number(label);
-      if (!byNum.has(num)) {
-        const href = a.getAttribute("href") || `/post-${pid}-${num}`;
-        byNum.set(num, { num, label, href, cur: a.classList.contains("pager-cur") });
+    const sel = ".post-top-pager a, .post-top-pager span, .post-bottom-pager a, .post-bottom-pager span, .nsk-pager a, .nsk-pager span";
+    const nodes = doc && doc.querySelectorAll ? doc.querySelectorAll(sel) : [];
+    for (const a of nodes) {
+      const href = (a.getAttribute && a.getAttribute("href")) || "";
+      const hrefMatch = href.match(/\/post-\d+-(\d+)/);
+      const rawText = (a.textContent || "").trim();
+      const cleanLabel = rawText.replace(/^[.\u2026\s]+|[.\u2026\s]+$/g, "");
+      const num = hrefMatch
+        ? Number(hrefMatch[1])
+        : (/^\d+$/.test(cleanLabel) ? Number(cleanLabel) : 0);
+      if (!Number.isFinite(num) || num <= 0) continue;
+      const isCur = Boolean(a.classList && a.classList.contains("pager-cur"));
+      const prev = byNum.get(num);
+      if (!prev || (!prev.cur && isCur) || (!prev.href && href)) {
+        byNum.set(num, {
+          num,
+          label: String(num),
+          href: href || `/post-${pid}-${num}`,
+          cur: isCur || Boolean(prev && prev.cur),
+        });
       }
     }
-    const maxNum = byNum.size > 0 ? Math.max(...byNum.keys()) : 0;
+    let maxNum = byNum.size > 0 ? Math.max(...byNum.keys()) : 0;
+    if (typeof parseTempScriptConfig === "function") {
+      const cfg = parseTempScriptConfig(doc);
+      const pd = cfg && cfg.postData;
+      const tempPageCount = Number((pd && (pd.postPageCount ?? pd.pageCount ?? pd.totalPages)) || 0);
+      if (Number.isFinite(tempPageCount) && tempPageCount > maxNum) {
+        maxNum = Math.floor(tempPageCount);
+      }
+    }
     if (maxNum <= 1) {
       return Array.from(byNum.values()).sort((a, b) => a.num - b.num);
     }
