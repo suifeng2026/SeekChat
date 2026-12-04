@@ -55,6 +55,7 @@
     MV_STRATEGY_PREFIX: "nsc_v7_mv_strategy_",
     HEAD_COLLAPSED: "nsc_v7_head_collapsed",
     SEARCH_HISTORY: "nsc_v7_search_history",
+    TEMP_NATIVE_PID: "nsc_temp_native_pid",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -74,7 +75,7 @@
   // 防闪屏：document-start 阶段预先隐藏原生 #nsk-frame（排除双收缩临时原版看帖跳转）
   let _isTempNativePostInit = false;
   try {
-    _isTempNativePostInit = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && /^\/post-\d+/.test(location.pathname));
+    _isTempNativePostInit = Boolean(sessionStorage.getItem(LS.TEMP_NATIVE_PID) && /^\/post-\d+/.test(location.pathname));
   } catch (_) {}
   if (safeGetLs(LS.ENABLED) !== "0" && isBrowsePath(location.pathname) && window.self === window.top && !_isTempNativePostInit) {
     const preStyle = document.createElement("style");

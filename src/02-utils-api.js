@@ -114,14 +114,8 @@
       try { plugins = JSON.parse(plugins); } catch (_) { plugins = null; }
     }
     if (!Array.isArray(plugins)) plugins = [];
-    const legacyPluginsRaw = readLegacyLs(LS.USER_PLUGINS);
-    if (legacyPluginsRaw !== null) {
-      let parsedLegacy = null;
-      try { parsedLegacy = JSON.parse(legacyPluginsRaw); } catch (_) {}
-      if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0 && plugins.length === 0) {
-        plugins = parsedLegacy;
-        secureSet(LS.USER_PLUGINS, plugins);
-      }
+    // 安全边界：严禁从站内可写的 localStorage 自动提权迁移可执行 JS 插件至 GM_setValue
+    if (readLegacyLs(LS.USER_PLUGINS) !== null) {
       safeRemoveLs(LS.USER_PLUGINS);
     }
     state.userPlugins = plugins;
@@ -452,22 +446,34 @@
       .replace(/'/g, "&#39;");
   }
 
-  function withHiddenIframe(url, { pollMs = 220, timeoutMs = 6000, onPoll } = {}) {
+  function withHiddenIframe(url, { pollMs = 220, timeoutMs = 6000, signal = null, onPoll } = {}) {
     return new Promise((resolve) => {
+      if (signal && signal.aborted) {
+        resolve(null);
+        return;
+      }
       const iframe = document.createElement("iframe");
       iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:900px;height:600px;opacity:0;pointer-events:none;border:0;";
       iframe.src = url;
       let done = false;
       let poll = null;
       let timer = null;
+      let onOuterAbort = null;
       const finish = (res) => {
         if (done) return;
         done = true;
         if (poll) { clearInterval(poll); poll = null; }
         if (timer) { clearTimeout(timer); timer = null; }
+        if (signal && onOuterAbort) {
+          try { signal.removeEventListener("abort", onOuterAbort); } catch (_) {}
+        }
         try { iframe.remove(); } catch (_) {}
         resolve(res);
       };
+      if (signal) {
+        onOuterAbort = () => finish(null);
+        signal.addEventListener("abort", onOuterAbort, { once: true });
+      }
       timer = setTimeout(() => finish(null), timeoutMs);
       const onFrameLoad = () => {
         if (done) return;
@@ -690,6 +696,14 @@
   function genCsrfToken(len = 16) {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let out = "";
+    try {
+      if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+        const buf = new Uint8Array(len);
+        crypto.getRandomValues(buf);
+        for (let i = 0; i < len; i++) out += chars.charAt(buf[i] % chars.length);
+        return out;
+      }
+    } catch (_) {}
     for (let i = 0; i < len; i++) out += chars.charAt(Math.floor(Math.random() * chars.length));
     return out;
   }
@@ -1934,7 +1948,7 @@
     const { owner, repo, branch, restPath } = parsed;
     const cleanVer = String(latestVersion || "").replace(/^v/i, "").trim();
 
-    if (cleanVer) {
+    if (/^\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?$/.test(cleanVer)) {
       const probePath = /\.user\.js$/i.test(restPath) ? restPath.replace(/\.user\.js$/i, ".meta.js") : restPath;
       for (const tagRef of [`v${cleanVer}`, cleanVer]) {
         const probeUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${probePath}`;
@@ -2117,25 +2131,27 @@
 
   function sanitizePluginCss(cssText) {
     let s = String(cssText || "").replace(_CTRL_CHARS_RE, "");
-    // 1. 迭代剥除 CSS 注释，防止 @/*x*/import 或 u/*x*/rl(...) 拆分绕过
+    // 1. 迭代剥除 CSS 注释与 CSS 转义（含十六进制 \hh 与非十六进制单字符转义 \i/\r 等），防止拆分绕过
     let prev = "";
-    while (s !== prev) {
+    let guardSteps = 0;
+    while (s !== prev && guardSteps < 6) {
       prev = s;
+      guardSteps++;
       s = s.replace(/\/\*[\s\S]*?\*\//g, "");
+      s = s.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => {
+        const cp = parseInt(hex, 16);
+        if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return "";
+        try { return String.fromCodePoint(cp); } catch (_) { return ""; }
+      });
+      s = s.replace(/\\([^0-9a-fA-F\r\n])/g, "$1");
     }
-    // 2. 规范化 CSS 十六进制转义（如 @\69mport -> @import、\75rl( -> url(）
-    s = s.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => {
-      const cp = parseInt(hex, 16);
-      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return "";
-      try { return String.fromCodePoint(cp); } catch (_) { return ""; }
-    });
-    // 3. 拦截危险指令与外部侧信道资源加载
+    // 2. 拦截危险指令与外部侧信道资源加载（含厂商前缀 -webkit-/-moz-image-set）
     s = s
       .replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, "/* blocked-at-rule */")
       .replace(/expression\s*\(/gi, "/* blocked */(")
       .replace(/(?:behavior|-moz-binding)\s*:/gi, "/* blocked */:")
       .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
-      .replace(/image-set\s*\([^)]*\)/gi, "none")
+      .replace(/(?:-[a-z]+-)?image-set\s*\([^)]*\)/gi, "none")
       .replace(/url\s*\(\s*(?:(["'])(.*?)\1|([^)]*?))\s*\)/gi, (_, __, qUrl, uUrl) => {
         const inner = String(qUrl !== undefined ? qUrl : uUrl || "").trim();
         if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(inner)) {
@@ -2147,30 +2163,33 @@
   }
 
   var ALLOWED_VIDEO_IFRAME_HOSTS = [
-    "bilibili.com",
+    "player.bilibili.com",
+    "www.bilibili.com",
+    "www.youtube.com",
     "youtube.com",
+    "www.youtube-nocookie.com",
     "youtube-nocookie.com",
     "player.vimeo.com",
-    "vimeo.com",
     "v.qq.com",
-    "iqiyi.com",
-    "youku.com",
-    "dailymotion.com",
-    "twitch.tv",
+    "open.iqiyi.com",
+    "player.youku.com",
+    "www.dailymotion.com",
+    "player.twitch.tv",
   ];
 
   function resolveSafeVideoIframeUrl(rawSrc) {
     let cleaned = String(rawSrc || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!cleaned) return "";
     if (cleaned.startsWith("//")) cleaned = `https:${cleaned}`;
+    else if (/^http:\/\//i.test(cleaned)) cleaned = `https://${cleaned.slice(7)}`;
     const safe = safeUrl(cleaned, false);
     if (!safe) return "";
     try {
       const parsed = new URL(safe);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      if (parsed.protocol !== "https:") return "";
       const host = parsed.hostname.toLowerCase();
       if (!host) return "";
-      const isAllowed = ALLOWED_VIDEO_IFRAME_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+      const isAllowed = ALLOWED_VIDEO_IFRAME_HOSTS.includes(host);
       return isAllowed ? parsed.toString() : "";
     } catch (_) {
       return "";
@@ -2942,7 +2961,11 @@
 
   function applyPaneSkinCssToEl(el, rawUrl, cfg) {
     if (!el) return;
-    const validUrl = isSafePaneSkinUrl(rawUrl) ? String(rawUrl).trim() : "";
+    const trimmed = String(rawUrl || "").trim();
+    const isRasterData = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(trimmed);
+    const validUrl = !isSafePaneSkinUrl(trimmed)
+      ? ""
+      : (isRasterData ? trimmed : safeUrl(trimmed, true));
     const safeCssUrl = validUrl
       ? `url("${validUrl.replace(/["\\\n\r]/g, (ch) => encodeURIComponent(ch))}")`
       : "none";
@@ -3177,9 +3200,10 @@
       }
       if (ctStyle) {
         ctStyle.textContent = `
-          body.nsc-app-active.nsc-custom-theme-on,
-          body.nsc-app-active.dark-layout.nsc-custom-theme-on,
-          body.nsc-app-active.nsc-theme-dusk.nsc-custom-theme-on {
+          body.nsc-app-active.nsc-custom-theme-on[data-nsc-theme],
+          body.nsc-app-active.nsc-custom-theme-on.dark-layout[data-nsc-theme],
+          body.nsc-app-active.nsc-custom-theme-on.nsc-theme-dusk[data-nsc-theme],
+          body.nsc-app-active.nsc-custom-theme-on {
             --nsc-bg: ${bg};
             --nsc-bg-elev: ${cardBg};
             --nsc-bg-card: ${cardBg};
@@ -3392,6 +3416,12 @@
 
   const _STRICT_EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
 
+  function isSafeMailtoAddress(rawEmail) {
+    const clean = String(rawEmail || "").replace(_CTRL_CHARS_RE, "").trim();
+    if (!clean || clean.includes("?") || clean.includes("&") || clean.includes("/") || clean.includes("\\")) return false;
+    return _STRICT_EMAIL_RE.test(clean);
+  }
+
   function decodeCfEmailsInRoot(rootEl) {
     if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
     const nodes = rootEl.querySelectorAll('[data-cfemail], .__cf_email__, a[href*="/cdn-cgi/l/email-protection"]');
@@ -3406,7 +3436,7 @@
       const decoded = decodeCfEmailHex(hex);
       if (!decoded) continue;
       const safeEmail = decoded.trim();
-      if (!_STRICT_EMAIL_RE.test(safeEmail)) continue;
+      if (!isSafeMailtoAddress(safeEmail)) continue;
       if (el.tagName === "A") {
         el.textContent = safeEmail;
         el.classList.remove("__cf_email__");
@@ -3433,32 +3463,53 @@
     }
   }
 
-  const JUMP_WHITELIST = new Set([
+  const JUMP_WHITELIST_EXACT = new Set([
     "github.com",
+    "raw.githubusercontent.com",
+    "gist.github.com",
     "gitlab.com",
-    "docker.com",
-    "mozilla.org",
+    "www.docker.com",
+    "hub.docker.com",
+    "developer.mozilla.org",
     "stackoverflow.com",
     "t.me",
+    "www.bilibili.com",
     "bilibili.com",
+    "www.youtube.com",
     "youtube.com",
+    "youtu.be",
     "twitter.com",
-    "facebook.com",
+    "x.com",
+    "www.facebook.com",
     "wikipedia.org",
-    "google.com",
+    "en.wikipedia.org",
+    "zh.wikipedia.org",
+    "www.google.com",
     "nodeseek.com",
+    "www.nodeseek.com",
     "nodehatch.com",
+    "www.nodehatch.com",
     "namatra.de",
     "deepflood.com",
+    "www.deepflood.com",
     "nodequality.com",
+    "www.nodequality.com",
   ]);
+  const JUMP_WHITELIST_DOMAIN_SUFFIXES = [
+    "nodeseek.com",
+    "deepflood.com",
+    "bilibili.com",
+    "wikipedia.org",
+    "mozilla.org",
+  ];
 
   function isJumpWhitelisted(targetUrl) {
     try {
-      const host = new URL(targetUrl).hostname.toLowerCase();
-      const parts = host.split(".");
-      const rootDomain = parts.length >= 2 ? parts.slice(-2).join(".") : host;
-      return JUMP_WHITELIST.has(host) || JUMP_WHITELIST.has(rootDomain);
+      const u = new URL(targetUrl);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+      const host = u.hostname.toLowerCase();
+      if (JUMP_WHITELIST_EXACT.has(host)) return true;
+      return JUMP_WHITELIST_DOMAIN_SUFFIXES.some((d) => host === d || host.endsWith(`.${d}`));
     } catch (_) {
       return false;
     }
@@ -4472,6 +4523,7 @@
               const iframeCards = await withHiddenIframe(`/member?q=${encodeURIComponent(cleanQ)}`, {
                 pollMs: 240,
                 timeoutMs: 5500,
+                signal: tok.signal,
                 onPoll(idoc, attempts, finish) {
                   if (!guard.isCurrent(tok.seq)) {
                     finish([]);
@@ -4556,6 +4608,126 @@
     };
   }
 
+  function gmRequestJson(url, { method = "GET", headers = {}, body = null, anonymous = true, withCredentials = false, timeout = 15000, signal = null } = {}) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        const abErr = new Error("Aborted");
+        abErr.name = "AbortError";
+        reject(abErr);
+        return;
+      }
+      const upper = String(method || "GET").toUpperCase();
+      const hasBody = body !== null && body !== undefined && upper !== "GET" && upper !== "HEAD";
+      const payload = hasBody ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined;
+      const reqHeaders = {
+        Accept: "application/json, text/plain, */*",
+        ...(hasBody ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      };
+      const parseResponse = (status, text) => {
+        const json = safeJsonParse(text || "", null);
+        if (status >= 200 && status < 300) {
+          return { status, data: json !== null ? json : text };
+        }
+        const errMsg = (json && (json.message || json.error || json.msg || json.detail)) || `HTTP ${status}`;
+        const err = new Error(String(errMsg));
+        err.status = status;
+        err.data = json;
+        throw err;
+      };
+      if (typeof GM_xmlhttpRequest === "function") {
+        let settled = false;
+        let onAbort = null;
+        const reqHandle = GM_xmlhttpRequest({
+          method: upper,
+          url,
+          headers: reqHeaders,
+          data: payload,
+          anonymous: Boolean(anonymous),
+          withCredentials: Boolean(withCredentials),
+          timeout,
+          onload: (res) => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
+            try { resolve(parseResponse(res.status, res.responseText || "")); } catch (err) { reject(err); }
+          },
+          onerror: () => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
+            reject(new Error("网络请求失败"));
+          },
+          ontimeout: () => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
+            reject(new Error("请求超时"));
+          },
+        });
+        if (signal) {
+          onAbort = () => {
+            if (settled) return;
+            settled = true;
+            if (reqHandle && typeof reqHandle.abort === "function") { try { reqHandle.abort(); } catch (_) {} }
+            const abErr = new Error("Aborted");
+            abErr.name = "AbortError";
+            reject(abErr);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+        return;
+      }
+      fetchWithTimeout(url, {
+        method: upper,
+        headers: reqHeaders,
+        body: payload,
+        credentials: withCredentials ? "include" : (anonymous ? "omit" : "same-origin"),
+        timeoutMs: timeout,
+        signal,
+      })
+        .then(async (resp) => parseResponse(resp.status, await resp.text().catch(() => "")))
+        .then(resolve, reject);
+    });
+  }
+
+  function normalizeHexColor(val, fallback = "#000000") {
+    const s = String(val || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+    }
+    if (/^#[0-9a-fA-F]{8}$/.test(s)) return s.slice(0, 7).toLowerCase();
+    return normalizeHexColor(fallback, "#000000");
+  }
+
+  function hexToRgb(hex) {
+    const n = normalizeHexColor(hex, "#000000");
+    return [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16)];
+  }
+
+  function relLuminance(hex) {
+    const [r, g, b] = hexToRgb(hex).map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function contrastRatio(hex1, hex2) {
+    const l1 = relLuminance(hex1);
+    const l2 = relLuminance(hex2);
+    const hi = Math.max(l1, l2);
+    const lo = Math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
+    const cLight = contrastRatio(bgHex, lightCandidate);
+    const cDark = contrastRatio(bgHex, darkCandidate);
+    return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
+  }
+
   const searchDispatcher = createSearchDispatcher();
   function getSearchDispatcher() {
     return searchDispatcher;
@@ -4564,6 +4736,13 @@
   registerAuthResetHook("core-utils", () => {
     searchDispatcher.resetSession();
     searchDispatcher.clearCache();
+    clearSearchHistory();
+    state.userCache = {};
+    safeRemoveLs(LS.USER_CACHE);
+    state.rulingCache = {};
+    safeRemoveLs(LS.RULING_CACHE);
+    state.lastSpeakCache = {};
+    safeRemoveLs(LS.LAST_SPEAK_CACHE);
     state.collectedSet = new Set();
     state.collectionsLoaded = false;
     safeRemoveLs(LS.COLLECTIONS);

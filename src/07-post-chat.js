@@ -541,6 +541,21 @@
   const _expandedThreadFloors = new Set();
   let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
 
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("post-chat", () => {
+      if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+      _postRoomCache.clear();
+      _expandedThreadFloors.clear();
+      _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+      state.currentRoom = null;
+      state.currentPostId = null;
+      state.currentPostUrl = null;
+      state.loadedPages.clear();
+      state.opAuthor = "";
+      state.members = [];
+    });
+  }
+
   function isThreadCollapsedForFloor(floorId) {
     return Boolean(state.threadsCollapsed && !_expandedThreadFloors.has(String(floorId)));
   }
@@ -1786,6 +1801,7 @@
     "SVG", "MATH", "FORM", "TEXTAREA", "SELECT", "BUTTON", "OPTION",
     "LINK", "META", "BASE", "FRAME", "FRAMESET", "AUDIO", "CANVAS",
     "MAP", "AREA", "TITLE", "HEAD", "HTML", "BODY",
+    "XMP", "NOEMBED", "NOFRAMES", "PLAINTEXT", "LISTING",
   ]);
 
   const _CTRL_RANGE_POST = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
@@ -1813,10 +1829,10 @@
       cleanVal = `https:${cleanVal}`;
     }
     if (allowMailto && /^mailto:/i.test(compact)) {
-      try {
-        const u = new URL(cleanVal);
-        if (u.protocol === "mailto:") return cleanVal;
-      } catch (_) {}
+      const addr = cleanVal.replace(/^mailto:/i, "").trim();
+      if (typeof isSafeMailtoAddress === "function" ? isSafeMailtoAddress(addr) : /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(addr) && !addr.includes("?")) {
+        return `mailto:${addr}`;
+      }
       return "";
     }
     if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|$)/i.test(compact)) {
@@ -1897,7 +1913,7 @@
           const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
           for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
           node.setAttribute("src", resolvedIframeUrl);
-          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
           node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
           if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
           if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());

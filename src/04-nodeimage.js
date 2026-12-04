@@ -305,7 +305,7 @@
 
   function formatNiDate(raw) {
     if (!raw) return "";
-    const d = new Date(raw);
+    const d = new Date(typeof parseFlexibleDate === "function" ? parseFlexibleDate(raw) : raw);
     if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
     const pad = (x) => String(x).padStart(2, "0");
     return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
@@ -339,7 +339,7 @@
                 </div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="text" id="nsc-ni-key-input" name="nsc_ni_api_key" class="nsc-search-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="或直接粘贴 NodeImage API Key..." style="flex:1;-webkit-text-security:disc;" />
+                <input type="password" id="nsc-ni-key-input" name="nsc_ni_api_key" class="nsc-search-input" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="粘贴 NodeImage API Key..." style="flex:1;" />
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-save-key">保存 Key</button>
               </div>
             </div>
@@ -425,7 +425,10 @@
         if (settingsPanel) {
           settingsPanel.classList.toggle("is-open", forceShowSettings || !k);
         }
-        if (inp && k && !inp.value) inp.value = k;
+        if (inp) {
+          inp.value = "";
+          inp.placeholder = k ? "已保存密钥（留空保留，或粘贴新 Key 覆盖）" : "粘贴 NodeImage API Key...";
+        }
         NodeImage.syncDots();
       };
 
@@ -742,6 +745,10 @@
 
       niBackdrop.querySelector("#nsc-ni-save-key").addEventListener("click", () => {
         const val = niBackdrop.querySelector("#nsc-ni-key-input").value.trim();
+        if (!val && NodeImage.getKey()) {
+          refreshAuthUi(false);
+          return;
+        }
         NodeImage.setKey(val);
         refreshAuthUi(!val);
         if (val) loadNiImages();

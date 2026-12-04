@@ -7,10 +7,22 @@ const SRC_DIR = path.join(ROOT, "src");
 const THEMES_DIR = path.join(SRC_DIR, "themes");
 const PLUGINS_DIR = path.join(SRC_DIR, "plugins");
 const DIST_DIR = path.join(ROOT, "dist");
-const TEMP_SYNC = "C:/Users/Administrator/Pictures/Temp/nodeseek-chat-ui.user.js";
+const TEMP_SYNC = process.env.SEEKCHAT_TEMP_SYNC || "";
 const isLocalBuild = process.argv.includes("--local") || process.env.SEEKCHAT_LOCAL === "1";
 
 fs.mkdirSync(DIST_DIR, { recursive: true });
+
+// 构建前版本三端一致性校验（00-meta.js / package.json / 01-config-icons.js）
+const pkgVer = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+const metaRawForVer = fs.readFileSync(path.join(SRC_DIR, "00-meta.js"), "utf8");
+const metaVerMatch = metaRawForVer.match(/^\/\/\s*@version\s+(\S+)/m);
+const cfgRawForVer = fs.readFileSync(path.join(SRC_DIR, "01-config-icons.js"), "utf8");
+if (!metaVerMatch || metaVerMatch[1] !== pkgVer) {
+  throw new Error(`Version mismatch: package.json=${pkgVer}, 00-meta.js=${metaVerMatch ? metaVerMatch[1] : "missing"}`);
+}
+if (!cfgRawForVer.includes(`"${pkgVer}"`)) {
+  throw new Error(`Version mismatch: 01-config-icons.js fallback version does not contain "${pkgVer}"`);
+}
 
 function readDirJsOrdered(dirPath, prefix = "") {
   if (!fs.existsSync(dirPath)) return [];
@@ -93,7 +105,7 @@ if (!isLocalBuild) {
   fs.writeFileSync(outMetaJs, `${meta}\n`, "utf8");
 }
 
-if (fs.existsSync(path.dirname(TEMP_SYNC))) {
+if (TEMP_SYNC && fs.existsSync(path.dirname(TEMP_SYNC))) {
   fs.writeFileSync(TEMP_SYNC, output, "utf8");
 }
 

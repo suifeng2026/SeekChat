@@ -341,9 +341,47 @@ test("Single-Authority architectural lint: every LS.* key is declared in 01-conf
     }
     if (path.basename(file) !== "02-utils-api.js") {
       assert.equal(
-        /\bfunction\s+(?:safeUrl|sanitizeExternalHttpUrl|parseFlexibleDate|resolveUidViaSpaceIframe|parseSearchTerms|highlightSearchMatch|matchSpaceOrHubItem)\s*\(/.test(src),
+        /\bfunction\s+(?:safeUrl|sanitizeExternalHttpUrl|parseFlexibleDate|formatChineseTime|resolveUidByUsername|resolveUidViaSpaceIframe|parseSearchTerms|highlightSearchMatch|matchSpaceOrHubItem|sanitizePluginCss|scanMarkdownFences|createKeyedInFlight|createLatestGuard|createActionLock|createSearchDispatcher|escHtml|gmRequestJson|hexToRgb|relLuminance|contrastRatio)\s*\(/.test(src),
         false,
         `${rel} must reuse single-authority helpers from 02-utils-api.js`
+      );
+      assert.equal(
+        /\bnew\s+Function\s*\(|\beval\s*\(/.test(scanJsLexemes(src).strippedCode),
+        false,
+        `${rel} must not use eval or new Function`
+      );
+    }
+  }
+});
+
+test("Cross-module top-level function uniqueness & no-dupe-keys / no-raw-nsc-temp-pid lint", () => {
+  const topLevelFnOwners = new Map();
+  const coreFiles = fs
+    .readdirSync(path.join(ROOT, "src"))
+    .filter((f) => /^\d{2}-.*\.js$/.test(f) && f !== "00-meta.js")
+    .sort()
+    .map((f) => path.join(ROOT, "src", f));
+
+  for (const file of coreFiles) {
+    const src = fs.readFileSync(file, "utf8");
+    const rel = path.relative(ROOT, file);
+    for (const m of src.matchAll(/^  function\s+([A-Za-z0-9_$]+)\s*\(/gm)) {
+      const fnName = m[1];
+      if (topLevelFnOwners.has(fnName)) {
+        assert.fail(`Duplicate top-level function "${fnName}" in ${rel} and ${topLevelFnOwners.get(fnName)}`);
+      }
+      topLevelFnOwners.set(fnName, rel);
+    }
+  }
+
+  for (const file of collectSrcFiles()) {
+    const src = fs.readFileSync(file, "utf8");
+    const rel = path.relative(ROOT, file);
+    if (path.basename(file) !== "01-config-icons.js") {
+      assert.equal(
+        src.includes('"nsc_temp_native_pid"') || src.includes("'nsc_temp_native_pid'"),
+        false,
+        `${rel} must use LS.TEMP_NATIVE_PID`
       );
     }
   }

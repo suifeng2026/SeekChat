@@ -1054,88 +1054,95 @@
       return md;
     }
 
+    const _exportRankLock = typeof createActionLock === "function" ? createActionLock() : null;
+
     async function exportStardustSummaryMarkdown(records, btnEl, activeUid) {
       if (!records || records.length === 0) return;
-      const origText = btnEl ? btnEl.textContent : "📋 复制统计排行";
+      const runExport = async () => {
+        const origText = btnEl ? btnEl.textContent : "📋 复制统计排行";
 
-      const rankUpIn = buildStardustRankList(records, "upvote_in");
-      const rankUpOut = buildStardustRankList(records, "upvote_out");
-      const rankTrIn = buildStardustRankList(records, "transfer_in");
-      const rankTrOut = buildStardustRankList(records, "transfer_out");
+        const rankUpIn = buildStardustRankList(records, "upvote_in");
+        const rankUpOut = buildStardustRankList(records, "upvote_out");
+        const rankTrIn = buildStardustRankList(records, "transfer_in");
+        const rankTrOut = buildStardustRankList(records, "transfer_out");
 
-      const topUids = Array.from(new Set([
-        ...rankUpIn.slice(0, 20).map((u) => u.uid),
-        ...rankUpOut.slice(0, 20).map((u) => u.uid),
-        ...rankTrIn.slice(0, 20).map((u) => u.uid),
-        ...rankTrOut.slice(0, 20).map((u) => u.uid),
-      ])).filter((uid) => uid && !getResolvedStardustUserName(uid));
+        const topUids = Array.from(new Set([
+          ...rankUpIn.slice(0, 20).map((u) => u.uid),
+          ...rankUpOut.slice(0, 20).map((u) => u.uid),
+          ...rankTrIn.slice(0, 20).map((u) => u.uid),
+          ...rankTrOut.slice(0, 20).map((u) => u.uid),
+        ])).filter((uid) => uid && !getResolvedStardustUserName(uid));
 
-      if (topUids.length > 0) {
-        if (btnEl) btnEl.disabled = true;
-        let done = 0;
-        try {
-          const concurrency = 3;
-          for (let i = 0; i < topUids.length; i += concurrency) {
-            const batch = topUids.slice(i, i + concurrency);
-            await Promise.all(batch.map((uid) => fetchUserProfile(String(uid), "")));
-            done += batch.length;
-            if (btnEl) btnEl.textContent = `⏳ 补全榜上昵称 (${done}/${topUids.length})...`;
-            await new Promise((r) => setTimeout(r, 120));
+        if (topUids.length > 0) {
+          if (btnEl) btnEl.disabled = true;
+          let done = 0;
+          try {
+            const concurrency = 3;
+            for (let i = 0; i < topUids.length; i += concurrency) {
+              if (stardustUi.targetUid && String(activeUid) !== String(stardustUi.targetUid)) return;
+              const batch = topUids.slice(i, i + concurrency);
+              await Promise.all(batch.map((uid) => fetchUserProfile(String(uid), "")));
+              done += batch.length;
+              if (btnEl && btnEl.isConnected) btnEl.textContent = `⏳ 补全榜上昵称 (${done}/${topUids.length})...`;
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          } finally {
+            if (btnEl && btnEl.isConnected) btnEl.disabled = false;
           }
-        } finally {
-          if (btnEl) btnEl.disabled = false;
         }
-      }
 
-      const summary = computeStardustSummary(records, activeUid);
-      let fullMd = ":::: tabs\n";
+        const summary = computeStardustSummary(records, activeUid);
+        let fullMd = ":::: tabs\n";
 
-      fullMd += "::: tab-item 📊 统计总览\n";
-      fullMd += "| 统计维度 | 笔数 / 次数 | 合计星辰 |\n";
-      fullMd += "| :--- | :--- | :--- |\n";
-      fullMd += `| 当前核算余额 | - | **${summary.displayBal}** |\n`;
-      fullMd += `| 收到点赞（他人赠予） | ${summary.upvoteInCount} 次 | **+${summary.upvoteInStardust}** |\n`;
-      fullMd += `| 送出点赞（赞赏他人） | ${summary.upvoteOutCount} 次 | - |\n`;
-      fullMd += `| 收到转账 | ${summary.transferInCount} 笔 | **+${summary.transferInStardust}** |\n`;
-      fullMd += `| 送出转账 | ${summary.transferOutCount} 笔 | **-${summary.transferOutStardust}** |\n`;
-      fullMd += `| 累计净收支 | ${summary.upvoteInCount + summary.transferInCount + summary.transferOutCount} 笔 | +${summary.totalIncome} / -${summary.totalExpense} |\n\n`;
-      fullMd += ":::\n";
+        fullMd += "::: tab-item 📊 统计总览\n";
+        fullMd += "| 统计维度 | 笔数 / 次数 | 合计星辰 |\n";
+        fullMd += "| :--- | :--- | :--- |\n";
+        fullMd += `| 当前核算余额 | - | **${summary.displayBal}** |\n`;
+        fullMd += `| 收到点赞（他人赠予） | ${summary.upvoteInCount} 次 | **+${summary.upvoteInStardust}** |\n`;
+        fullMd += `| 送出点赞（赞赏他人） | ${summary.upvoteOutCount} 次 | - |\n`;
+        fullMd += `| 收到转账 | ${summary.transferInCount} 笔 | **+${summary.transferInStardust}** |\n`;
+        fullMd += `| 送出转账 | ${summary.transferOutCount} 笔 | **-${summary.transferOutStardust}** |\n`;
+        fullMd += `| 累计净收支 | ${summary.upvoteInCount + summary.transferInCount + summary.transferOutCount} 笔 | +${summary.totalIncome} / -${summary.totalExpense} |\n\n`;
+        fullMd += ":::\n";
 
-      fullMd += `::: tab-item 💖 获赞排行 Top 20\n`;
-      fullMd += `共 ${rankUpIn.length} 位社区好友点赞（合计 +${summary.upvoteInStardust} 星辰）\n\n`;
-      fullMd += buildMarkdownTopRankTable(rankUpIn, "upvote_in", 20);
-      fullMd += ":::\n";
+        fullMd += `::: tab-item 💖 获赞排行 Top 20\n`;
+        fullMd += `共 ${rankUpIn.length} 位社区好友点赞（合计 +${summary.upvoteInStardust} 星辰）\n\n`;
+        fullMd += buildMarkdownTopRankTable(rankUpIn, "upvote_in", 20);
+        fullMd += ":::\n";
 
-      fullMd += `::: tab-item 👍 送赞排行 Top 20\n`;
-      fullMd += `共为 ${rankUpOut.length} 位用户送出点赞（合计 ${summary.upvoteOutCount} 次）\n\n`;
-      fullMd += buildMarkdownTopRankTable(rankUpOut, "upvote_out", 20);
-      fullMd += ":::\n";
+        fullMd += `::: tab-item 👍 送赞排行 Top 20\n`;
+        fullMd += `共为 ${rankUpOut.length} 位用户送出点赞（合计 ${summary.upvoteOutCount} 次）\n\n`;
+        fullMd += buildMarkdownTopRankTable(rankUpOut, "upvote_out", 20);
+        fullMd += ":::\n";
 
-      fullMd += `::: tab-item 💰 收到转账 Top 20\n`;
-      fullMd += `共 ${rankTrIn.length} 位用户转入星辰（合计 +${summary.transferInStardust} 星辰）\n\n`;
-      fullMd += buildMarkdownTopRankTable(rankTrIn, "transfer_in", 20);
-      fullMd += ":::\n";
+        fullMd += `::: tab-item 💰 收到转账 Top 20\n`;
+        fullMd += `共 ${rankTrIn.length} 位用户转入星辰（合计 +${summary.transferInStardust} 星辰）\n\n`;
+        fullMd += buildMarkdownTopRankTable(rankTrIn, "transfer_in", 20);
+        fullMd += ":::\n";
 
-      fullMd += `::: tab-item 💸 送出转账 Top 20\n`;
-      fullMd += `共向 ${rankTrOut.length} 位用户转出星辰（合计 -${summary.transferOutStardust} 星辰）\n\n`;
-      fullMd += buildMarkdownTopRankTable(rankTrOut, "transfer_out", 20);
-      fullMd += ":::\n";
+        fullMd += `::: tab-item 💸 送出转账 Top 20\n`;
+        fullMd += `共向 ${rankTrOut.length} 位用户转出星辰（合计 -${summary.transferOutStardust} 星辰）\n\n`;
+        fullMd += buildMarkdownTopRankTable(rankTrOut, "transfer_out", 20);
+        fullMd += ":::\n";
 
-      fullMd += "::::\n";
+        fullMd += "::::\n";
 
-      const ok = await copyTextToClipboard(fullMd);
-      if (btnEl) {
-        btnEl.textContent = ok ? "✅ 已复制统计排行" : "❌ 复制失败";
-        setTimeout(() => {
-          btnEl.textContent = origText;
-        }, 2400);
-      }
+        const ok = await copyTextToClipboard(fullMd);
+        if (btnEl && btnEl.isConnected) {
+          btnEl.textContent = ok ? "✅ 已复制统计排行" : "❌ 复制失败";
+          setTimeout(() => {
+            if (btnEl.isConnected) btnEl.textContent = origText;
+          }, 2400);
+        }
 
-      document.querySelectorAll("[data-nsc-sd-uid]").forEach((el) => {
-        const u = el.getAttribute("data-nsc-sd-uid");
-        const name = getResolvedStardustUserName(u);
-        if (name) el.textContent = `@${name}`;
-      });
+        document.querySelectorAll("[data-nsc-sd-uid]").forEach((el) => {
+          const u = el.getAttribute("data-nsc-sd-uid");
+          const name = getResolvedStardustUserName(u);
+          if (name) el.textContent = `@${name}`;
+        });
+      };
+      if (_exportRankLock) await _exportRankLock.run(`export:${activeUid}`, runExport);
+      else await runExport();
     }
 
     function ensureStardustDrawer() {
@@ -2084,6 +2091,7 @@
         stardustUi.targetInput = "";
         stardustUi.targetError = "";
         stardustUi.runCtx = null;
+        stardustUi.lastTableHost = null;
         stardustUi.lastRecords = [];
         stardustUi.failedUids.clear();
         stardustUi.resolveQueue = [];

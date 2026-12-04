@@ -225,18 +225,27 @@
         height: calc(100vh - 10px) !important; margin: 5px auto;
       }
       #nsc-head-expand-btn,
-      #nsc-chat-head-expand-btn {
+      #nsc-chat-head-expand-btn,
+      #nsc-head-native-fallback-btn {
         display: none; align-items: center; justify-content: center; gap: 3px;
         height: 21px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-accent); font-size: 11px; font-weight: 600;
         cursor: pointer; flex: 0 0 auto; transition: background 0.14s ease, border-color 0.14s ease;
       }
+      #nsc-head-native-fallback-btn { color: var(--nsc-text); }
       #nsc-head-expand-btn svg,
       #nsc-chat-head-expand-btn svg { width: 12px; height: 12px; }
       #nsc-head-expand-btn:hover,
-      #nsc-chat-head-expand-btn:hover { background: var(--nsc-accent-soft); border-color: var(--nsc-accent); }
+      #nsc-chat-head-expand-btn:hover,
+      #nsc-head-native-fallback-btn:hover { background: var(--nsc-accent-soft); border-color: var(--nsc-accent); color: var(--nsc-accent); }
       body.nsc-app-active.nsc-head-collapsed #nsc-head-expand-btn { display: inline-flex; }
       body.nsc-app-active.nsc-head-collapsed #nsc-app-shell.is-nav-collapsed #nsc-chat-head-expand-btn { display: inline-flex; }
+      body.nsc-app-active.nsc-head-collapsed #nsc-head-native-fallback-btn { display: inline-flex; }
+      body.nsc-app-active.nsc-head-collapsed .nsc-mac-traffic { gap: 3px; padding: 1px 2px 6px 3px; }
+      body.nsc-app-active.nsc-head-collapsed .nsc-mac-dots { gap: 4px; }
+      body.nsc-app-active.nsc-head-collapsed .nsc-mac-dot { width: 8px; height: 8px; }
+      body.nsc-app-active.nsc-head-collapsed .nsc-theme-btn { width: 18px; }
+      body.nsc-app-active.nsc-head-collapsed #nsc-head-expand-btn { padding: 0 4px; height: 20px; }
 
       html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
       body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
@@ -2336,7 +2345,7 @@
         backdrop-filter: none !important;
         isolation: auto !important;
         overflow: visible !important;
-        z-index: 9500 !important;
+        z-index: 9350 !important;
       }
       /* 阅读区底栏「中」屏：保持在原阅读栏原地增高（不飞跃居中） */
       .nsc-composer-dock .nsc-composer-box[data-nsc-screen="medium"]:not(.is-fullscreen),
@@ -2358,7 +2367,7 @@
         transform: var(--nsc-wide-tx, translateX(-50%)) !important;
         width: var(--nsc-wide-w, min(1320px, 94vw)) !important;
         height: min(74vh, 680px) !important;
-        z-index: 9500 !important; border-radius: 14px !important;
+        z-index: 9350 !important; border-radius: 14px !important;
         display: flex !important; flex-direction: column !important;
         box-shadow: 0 22px 60px rgba(0, 0, 0, 0.28) !important;
         transition: width 0.18s ease, height 0.18s ease, left 0.18s ease;
@@ -2840,7 +2849,7 @@
       .nsc-lb-top-badge:empty { display: none; }
 
       #nsc-profile-backdrop {
-        position: fixed; inset: 0; z-index: 9000;
+        position: fixed; inset: 0; z-index: 9460;
         background: rgba(15, 23, 42, 0.35); backdrop-filter: blur(4px);
         display: none; align-items: center; justify-content: center;
       }
@@ -3406,6 +3415,17 @@
       .nsc-icon-refresh-btn:disabled svg { animation: nsc-spin 0.8s linear infinite; color: var(--nsc-accent); }
       .nsc-hub-kpi-strip {
         display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px;
+      }
+      @media (max-width: 1120px) {
+        .nsc-pane-nav { width: 138px; flex: 0 0 138px; }
+        .nsc-pane-list { width: 256px; flex: 0 0 256px; }
+        .nsc-pane-right { width: 252px; flex: 0 0 252px; }
+      }
+      @media (max-width: 860px) {
+        .nsc-pane-nav { width: 124px; flex: 0 0 124px; }
+        .nsc-pane-list { width: 224px; flex: 0 0 224px; }
+        .nsc-pane-right { display: none; }
+        .nsc-pane-divider.for-right { display: none; }
       }
       @media (max-width: 720px) {
         .nsc-hub-kpi-strip { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }

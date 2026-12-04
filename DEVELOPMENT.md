@@ -32,7 +32,7 @@
 3. **遵循不变量**：
    - 低编号模块不强假设高编号模块符号已定义，跨层晚绑定调用须用 `typeof fn === "function"` 防御；
    - 异步切换帖子、私信或分页时必须校验 `state.chatViewSeq` 与目标 ID；
-   - 修改气泡正文渲染管线时严格遵守 `3.2` 节声明的五步执行顺序；
+   - 修改气泡正文渲染管线时严格遵守 `3.2` 节声明的 9 项执行顺序；
    - 保持零外部依赖与三套主题样式同步。
 4. **本地迭代与构建校验**：
    - 本地魔改测试执行 `node build.mjs --local`，输出 `dist/nodeseek-chat-ui.local.user.js`（已 gitignore，不触发上游更新覆写）；
@@ -44,8 +44,8 @@
 ## 2. 目录结构、构建与防覆盖机制
 
 ```text
-├── build.mjs                      # 零依赖打包脚本：按序合并 src/01..09 并执行 node --check
-├── package.json                   # 版本号与 build / build:local / check 脚本入口
+├── build.mjs                      # 零依赖打包脚本：按序合并 src/01..08、themes/*.js、plugins/*.js 与 09-main.js 并校验版本与语法
+├── package.json                   # 版本号与 build / build:local / check / test / lint 脚本入口
 ├── LICENSE                        # MIT 开源许可证
 ├── README.md                      # 安装指南与功能概览
 ├── DEVELOPMENT.md                 # 本文档：架构规范、接口契约与开发路线图
@@ -89,7 +89,7 @@ node build.mjs --local
 - `02-utils-api.js` 中的 `getScriptUpdateTargets()` 动态读取当前运行实例 `GM_info.script`（及 `scriptMetaStr`）中的 `@updateURL` 与 `@downloadURL`，不再硬编码官方仓库路径；更新缓存 `LS.UPDATE_CHECK` 同时绑定 `metaUrl` 校验。
 - **本地自用魔改**：使用 `node build.mjs --local`。产物自动移除 `@updateURL`/`@downloadURL`，并将 `@name` 改写为 `SeekChat (Local)`、`@namespace` 改写为 `https://www.nodeseek.com/#seekchat-local`，左下角显示「本地 vX.Y.Z」并禁用远程更新。
 - **Fork 后公开分发**：仅需修改 `src/00-meta.js` 的 `@name`、`@namespace`、`@updateURL` 与 `@downloadURL` 为自有仓库地址，`02-utils-api.js` 自动跟随生效；如需隔离本地缓存，在 `01-config-icons.js` 统一为 `LS` 键值增加前缀即可。
-- **版本基线管理**：正式发布合并至 `main` 并打 Tag（如 `v7.20.2`）供检出基线；实验性改动在独立分支或 GitHub Pre-release 验证后再合入主线。
+- **版本基线管理**：正式发布合并至 `main` 并打 Tag（如 `v7.29.9`）供检出基线；日常迭代在 `dev` 分支或 GitHub Pre-release 验证后再合入 `main`。
 
 ---
 
@@ -112,15 +112,16 @@ node build.mjs --local
 
 ### 3.2 不可破坏的运行时不变量
 
-1. **气泡内容增强管线顺序**（`05-shell-composer.js`、`06`、`07`，可在「基座 → 扩展与兼容」按需开关）：
+1. **气泡内容增强管线顺序**（`05-shell-composer.js`、`06`、`07`，可在「基座 → 流水管线」按需开关）：
    ```text
+   05: enhanceCfEmails(el)            // 解码并校验 Cloudflare 邮箱保护节点（严格邮箱正则）
    10: enhanceNsApps(el)              // 解析 nsapp:// 与原生 .stardust-panel / .vote-panel
    20: linkifyFloorReferences(el)     // 识别 #楼层文本（排除 .nsc-sd-card / .nsc-vote-card）
    30: enhanceMagicTabs(el)           // 绑定测评帖直系标签切换（禁止外包父容器）
    35: enhanceAnsiBlocks(el)          // 解析 ANSI 256/16/真彩终端序列并提取纯文本
    38: enhanceTables(el)              // 包装 Markdown 表格容器（圆角边框与横向滚动）
    40: enhanceCodeBlocks(el)          // 挂载代码块复制按钮（ANSI 优先复制纯文本）
-   45: enhanceVideos(el)              // 16:9 宽屏自适应视频容器（B站/外链 iframe & video）
+   45: enhanceVideos(el)              // 16:9 宽屏自适应视频容器（B站/外链 HTTPS 白名单 iframe & video）
    50: processBubbleImages(el)        // 连续纯图宫格画廊与灯箱绑定（避开卡片/表格/标签页）
    ```
 2. **Magic Tabs 原生 DOM 结构约束**（`05-shell-composer.js: enhanceMagicTabs`）：  
@@ -160,18 +161,18 @@ body.nsc-app-active [.nsc-head-collapsed]
 │     └── #nsc-head-collapse-btn                 // 顶栏全局收起按钮（切换 body.nsc-head-collapsed）
 └── #nsc-app-shell                               // 高度：默认 calc(100vh - 48px)；顶栏折叠态 calc(100vh - 10px)
       ├── <nav class="nsc-pane-nav">             // 左1栏（导航区）
-      │     ├── .nsc-mac-traffic                 // 红绿灯 + 主题三态 + 折叠态浮现 #nsc-head-expand-btn / 快捷切原版
+      │     ├── .nsc-mac-traffic                 // 红绿灯 + 折叠态浮现 #nsc-head-expand-btn + 主题三态
       │     ├── #nsc-pane-nav                    // 浏览 / 消息 / 版块 / registerNavItem 插槽
       │     └── #nsc-nav-footer                  // 管理 / 商家 / 友链 / 检查更新
       ├── <aside class="nsc-pane-list">          // 左2栏（中栏列表与搜索）
       │     ├── .nsc-list-head
       │     │     ├── .nsc-list-title-row        // #nsc-channel-title + [搜索|用户]二联开关(#nsc-list-mode-switch) + 版规按钮
-      │     │     ├── .nsc-search-wrap           // #nsc-feed-search + 清空按钮 + 搜索作用域提示
+      │     │     ├── .nsc-search-wrap           // #nsc-feed-search（作用域 placeholder 提示）+ #nsc-feed-search-clear
       │     │     ├── #nsc-search-history-bar    // 聚焦/搜索态展开的最近搜索历史胶囊与 [当前分区|全站] 作用域切换
       │     │     └── #nsc-list-toolbar          // 排序 / 未读 / 已读 / 消息筛选 / 远程搜索状态栏
       │     └── #nsc-topic-scroll                // 频道瀑布流 / 混合本地+官方搜索结果列表渲染容器
       ├── <main class="nsc-pane-chat">           // 左3栏（主阅读与群聊区）
-      │     ├── .nsc-chat-header                 // #nsc-chat-title + #nsc-header-pager-host + #nsc-chat-actions（含顶栏兜底展开）
+      │     ├── .nsc-chat-header                 // .nsc-chat-title-row(#nsc-chat-title + #nsc-chat-head-expand-btn + #nsc-head-native-fallback-btn) + #nsc-header-pager-host + #nsc-chat-actions
       │     ├── #nsc-chat-stage                  // #nsc-chat-messages + #nsc-page-rail
       │     └── #nsc-composer-dock               // 原生 .md-editor 或 buildUnifiedComposer 兜底
       └── <aside class="nsc-pane-right">         // 左4栏（右信息生态区）
@@ -297,7 +298,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
 - [x] **插槽化扩展底座**：`build.mjs` 自动扫描 `themes/` 与 `plugins/`（`custom-*` 后置隔离）、`ThemeRegistry` 三态主题、共享 `FeedEngine` 与五大扩展插槽（`02`、`03`、`05`、`08`）
 - [x] **独立十二栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `分区微调` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件开关` / `动态插槽` / `流水管线` / `环境兼容` / `社区鸣谢`（`core-workbench-base.js`）
-- [x] **独立惰性「基座」悬浮窗**：可拖动记忆位置悬浮球懒加载开启，含外观主题、四区皮肤、栏位调序、排版与交互、原版 CSS 备忘录及 8 项正文增强/扩展兼容开关（`core-workbench-base.js`）
+- [x] **独立惰性「基座」悬浮窗**：可拖动记忆位置悬浮球懒加载开启，含外观主题、四区皮肤、栏位调序、排版与交互、原版 CSS 备忘录及 9 项正文增强/扩展兼容开关（`core-workbench-base.js`）
 - [x] **同源界面换肤**：个人中心「设置 / 幸运抽奖 / 邀请好友」同源 iframe 套用 macOS 主题并自动定位扩展区（`08`）
 
 #### 频道浏览、阅读体验与编辑器

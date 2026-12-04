@@ -58,7 +58,10 @@
     };
   }
 
+  let _appStarted = false;
   function startApp() {
+    if (_appStarted) return;
+    _appStarted = true;
     injectStyles();
     if (typeof hydrateSecureStorage === "function") hydrateSecureStorage();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
@@ -109,7 +112,7 @@
         if (!document.getElementById("nsc-mode-switch-btn")) ensureHeaderSwitch();
         let isTempNative = false;
         try {
-          isTempNative = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+          isTempNative = Boolean(sessionStorage.getItem(LS.TEMP_NATIVE_PID) && isPostPath(location.pathname));
         } catch (_) {}
         const shouldActive = state.enabled && isForumBrowseRoute() && !isTempNative;
         if (document.body.classList.contains("nsc-app-active") !== shouldActive) {

@@ -43,70 +43,13 @@
     }
   }
 
-  function gmRequestJson(url, { method = "GET", headers = {}, body = null, anonymous = true, withCredentials = false, timeout = 15000 } = {}) {
-    return new Promise((resolve, reject) => {
-      const upper = String(method || "GET").toUpperCase();
-      const hasBody = body !== null && body !== undefined && upper !== "GET" && upper !== "HEAD";
-      const payload = hasBody ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined;
-      const reqHeaders = {
-        Accept: "application/json, text/plain, */*",
-        ...(hasBody ? { "Content-Type": "application/json" } : {}),
-        ...headers,
-      };
-
-      const parseResponse = (status, text) => {
-        let json = null;
-        if (text) {
-          try { json = JSON.parse(text); } catch (_) { json = null; }
-        }
-        if (status >= 200 && status < 300) {
-          return { status, data: json !== null ? json : text };
-        }
-        const errMsg =
-          (json && (json.message || json.error || json.msg || json.detail)) ||
-          `HTTP ${status}`;
-        const err = new Error(String(errMsg));
-        err.status = status;
-        err.data = json;
-        throw err;
-      };
-
-      if (typeof GM_xmlhttpRequest === "function") {
-        GM_xmlhttpRequest({
-          method: upper,
-          url,
-          headers: reqHeaders,
-          data: payload,
-          anonymous: Boolean(anonymous),
-          withCredentials: Boolean(withCredentials),
-          timeout,
-          onload: (res) => {
-            try {
-              const out = parseResponse(res.status, res.responseText || "");
-              resolve(out.data);
-            } catch (err) {
-              reject(err);
-            }
-          },
-          onerror: () => reject(new Error("网络请求失败")),
-          ontimeout: () => reject(new Error("请求超时")),
-        });
-        return;
-      }
-
-      fetch(url, {
-        method: upper,
-        headers: reqHeaders,
-        body: payload,
-        credentials: withCredentials ? "include" : "omit",
-        cache: "no-store",
-      })
-        .then(async (resp) => {
-          const txt = await resp.text().catch(() => "");
-          return parseResponse(resp.status, txt).data;
-        })
-        .then(resolve, reject);
-    });
+  async function requestServiceJson(url, opts = {}) {
+    if (typeof gmRequestJson === "function") {
+      const out = await gmRequestJson(url, opts);
+      return out && typeof out === "object" && "data" in out ? out.data : out;
+    }
+    const resp = await fetch(url, { method: opts.method || "GET", headers: opts.headers || {} });
+    return resp.json();
   }
 
   function ensureServicesStyles() {
@@ -486,20 +429,31 @@
     persistRestockWatch();
   }
 
+  const _restockMerchantsGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _restockEventsGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _agentListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _agentConvGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _seekPopLock = typeof createActionLock === "function" ? createActionLock() : null;
+
   async function fetchRestockMerchants(force = false) {
-    if (restockState.merchantsLoading) return;
     if (restockState.merchantsLoaded && !force) return;
+    const tok = _restockMerchantsGuard ? _restockMerchantsGuard.next() : { seq: 0, signal: undefined };
     restockState.merchantsLoading = true;
     restockState.merchantsError = "";
     try {
-      const res = await gmRequestJson(`${RESTOCK_BASE}/merchants`, { anonymous: true });
+      const res = await requestServiceJson(`${RESTOCK_BASE}/merchants`, { anonymous: true, signal: tok.signal });
+      if (_restockMerchantsGuard && !_restockMerchantsGuard.isCurrent(tok.seq)) return;
       const list = Array.isArray(res?.merchants) ? res.merchants : Array.isArray(res) ? res : [];
       restockState.merchants = list;
       restockState.merchantsLoaded = true;
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (_restockMerchantsGuard && !_restockMerchantsGuard.isCurrent(tok.seq)) return;
       restockState.merchantsError = err.message || "加载商家失败";
     } finally {
-      restockState.merchantsLoading = false;
+      if (!_restockMerchantsGuard || _restockMerchantsGuard.isCurrent(tok.seq)) {
+        restockState.merchantsLoading = false;
+      }
     }
   }
 
@@ -526,7 +480,7 @@
     const reqPromise = (async () => {
       try {
         const query = scope === "instock" ? "?in_stock=1" : "";
-        const res = await gmRequestJson(`${RESTOCK_BASE}/products${query}`, { anonymous: true });
+        const res = await requestServiceJson(`${RESTOCK_BASE}/products${query}`, { anonymous: true });
         if (seq !== restockState.productsRequestSeq) return;
         const list = Array.isArray(res?.products) ? res.products : Array.isArray(res) ? res : [];
         restockState.products = list;
@@ -555,12 +509,13 @@
   }
 
   async function fetchRestockEvents(force = false) {
-    if (restockState.eventsLoading) return;
     if (restockState.eventsLoaded && !force && restockState.lastSeq > 0) {
       // 切回动态页签时仅增量拉取 since=lastSeq，避免从 cursor=0 全量重拉并覆盖 SSE 新事件
+      const tok = _restockEventsGuard ? _restockEventsGuard.next() : { seq: 0, signal: undefined };
       restockState.eventsLoading = true;
       try {
-        const res = await gmRequestJson(`${RESTOCK_BASE}/events?since=${restockState.lastSeq}&limit=1000`, { anonymous: true });
+        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${restockState.lastSeq}&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
         const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
         if (list.length > 0) {
           const seenSeq = new Set(restockState.events.map((e) => Number(e?.seq) || 0).filter(Boolean));
@@ -571,18 +526,22 @@
         }
       } catch (_) {
       } finally {
-        restockState.eventsLoading = false;
+        if (!_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq)) {
+          restockState.eventsLoading = false;
+        }
       }
       return;
     }
     if (restockState.eventsLoaded && !force) return;
+    const tok = _restockEventsGuard ? _restockEventsGuard.next() : { seq: 0, signal: undefined };
     restockState.eventsLoading = true;
     restockState.eventsError = "";
     try {
       let cursor = 0;
       let all = [];
       for (let i = 0; i < 12; i++) {
-        const res = await gmRequestJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, { anonymous: true });
+        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
         const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
         if (list.length === 0) break;
         all = all.concat(list);
@@ -590,6 +549,7 @@
         if (!Number.isFinite(nextCur) || nextCur <= cursor || list.length < 1000) break;
         cursor = nextCur;
       }
+      if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
       if (all.length > 0) {
         const maxFetchedSeq = Math.max(0, ...all.map((e) => Number(e?.seq) || 0));
         restockState.lastSeq = Math.max(restockState.lastSeq || 0, maxFetchedSeq);
@@ -603,9 +563,13 @@
       restockState.events = [...newerSse, ...fetchedEvents].slice(0, 150);
       restockState.eventsLoaded = true;
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
       restockState.eventsError = err.message || "加载动态失败";
     } finally {
-      restockState.eventsLoading = false;
+      if (!_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq)) {
+        restockState.eventsLoading = false;
+      }
     }
   }
 
@@ -626,8 +590,21 @@
 
   function isRestockPanelActive() {
     if ((state.rightPanelMode || "social") !== "restock") return false;
+    if (document.visibilityState === "hidden") return false;
+    if (state.paneCollapsed && state.paneCollapsed.right) return false;
     const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
     return Boolean(activeRoot && activeRoot.isConnected);
+  }
+
+  if (!document.documentElement.dataset.nscRestockVisBound) {
+    document.documentElement.dataset.nscRestockVisBound = "1";
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        closeRestockStream();
+      } else if (isRestockPanelActive()) {
+        ensureRestockStream();
+      }
+    });
   }
 
   function ensureRestockStream() {
@@ -1299,7 +1276,7 @@
   async function seekMailFetch(path, { method = "GET", body = null } = {}) {
     const key = getSeekMailKey();
     if (!key) throw new Error("请先配置 Seek.li API Key");
-    return gmRequestJson(`${SEEKMAIL_BASE}${path}`, {
+    return requestServiceJson(`${SEEKMAIL_BASE}${path}`, {
       method,
       headers: { Authorization: `Bearer ${key}` },
       body,
@@ -1711,8 +1688,9 @@
         seekMailState.search = searchEl.value;
         clearTimeout(searchTimer);
         searchTimer = setTimeout(async () => {
+          if (!searchEl.isConnected || (state.rightPanelMode || "social") !== "mail") return;
           await loadSeekMailboxesAndMails();
-          if (root.isConnected) renderSeekMailBodyOnly(root, host);
+          if (root.isConnected && (state.rightPanelMode || "social") === "mail") renderSeekMailBodyOnly(root, host);
         }, 320);
       });
 
@@ -1770,30 +1748,42 @@
       renderSeekMailPopover(root, host);
     });
 
-    pop.querySelector("#nsc-sm-check-btn").addEventListener("click", async () => {
+    const checkBtn = pop.querySelector("#nsc-sm-check-btn");
+    checkBtn.addEventListener("click", async () => {
       const addr = normalizeAddr();
       if (!addr) {
         msgEl.style.color = "#ff3b30";
         msgEl.textContent = "请输入邮箱地址或前缀";
         return;
       }
-      msgEl.style.color = "var(--nsc-muted)";
-      msgEl.textContent = "正在检查可用性...";
-      try {
-        const res = await seekMailFetch(`/mailboxes/check?address=${encodeURIComponent(addr)}`, {
-          method: "POST",
-          body: { address: addr },
-        });
-        const available = res?.available ?? res?.ok ?? res?.valid ?? true;
-        msgEl.style.color = available ? "#16a34a" : "#ff3b30";
-        msgEl.textContent = res?.message || (available ? `✓ ${addr} 可用` : `✕ ${addr} 已被占用或不可用`);
-      } catch (err) {
-        msgEl.style.color = "#ff3b30";
-        msgEl.textContent = err.message || "检查失败";
-      }
+      const runCheck = async () => {
+        checkBtn.disabled = true;
+        msgEl.style.color = "var(--nsc-muted)";
+        msgEl.textContent = "正在检查可用性...";
+        try {
+          const res = await seekMailFetch(`/mailboxes/check?address=${encodeURIComponent(addr)}`, {
+            method: "POST",
+            body: { address: addr },
+          });
+          if (!msgEl.isConnected) return;
+          const available = res?.available ?? res?.ok ?? res?.valid ?? true;
+          msgEl.style.color = available ? "#16a34a" : "#ff3b30";
+          msgEl.textContent = res?.message || (available ? `✓ ${addr} 可用` : `✕ ${addr} 已被占用或不可用`);
+        } catch (err) {
+          if (msgEl.isConnected) {
+            msgEl.style.color = "#ff3b30";
+            msgEl.textContent = err.message || "检查失败";
+          }
+        } finally {
+          if (checkBtn.isConnected) checkBtn.disabled = false;
+        }
+      };
+      if (_seekPopLock) await _seekPopLock.run("sm-check", runCheck);
+      else await runCheck();
     });
 
-    pop.querySelector("#nsc-sm-create-btn").addEventListener("click", async () => {
+    const createBtn = pop.querySelector("#nsc-sm-create-btn");
+    createBtn.addEventListener("click", async () => {
       const addr = normalizeAddr();
       if (!addr || seekMailState.createBusy) {
         if (!addr) {
@@ -1803,6 +1793,7 @@
         return;
       }
       seekMailState.createBusy = true;
+      createBtn.disabled = true;
       msgEl.style.color = "var(--nsc-muted)";
       msgEl.textContent = "正在创建邮箱...";
       try {
@@ -1822,10 +1813,13 @@
           renderSeekMailBodyOnly(root, host);
         }
       } catch (err) {
-        msgEl.style.color = "#ff3b30";
-        msgEl.textContent = err.message || "创建失败";
+        if (msgEl.isConnected) {
+          msgEl.style.color = "#ff3b30";
+          msgEl.textContent = err.message || "创建失败";
+        }
       } finally {
         seekMailState.createBusy = false;
+        if (createBtn.isConnected) createBtn.disabled = false;
       }
     });
 
@@ -1990,7 +1984,7 @@
     if (agentState.signKey && !force) return agentState.signKey;
     const runFetch = async () => {
       if (agentState.signKey && !force) return agentState.signKey;
-      const res = await gmRequestJson(`${AGENT_API_BASE}/edge-api/auth/sign-key`, {
+      const res = await requestServiceJson(`${AGENT_API_BASE}/edge-api/auth/sign-key`, {
         method: "POST",
         headers: { "x-application": "nTrade" },
         anonymous: false,
@@ -2044,7 +2038,7 @@
     const url = new URL(path, AGENT_API_BASE).toString();
     const doCall = async (forceKey) => {
       const signHeaders = await buildAgentSignedHeaders(method, path, forceKey);
-      return gmRequestJson(url, {
+      return requestServiceJson(url, {
         method,
         headers: signHeaders,
         body,
@@ -2185,29 +2179,34 @@
   }
 
   async function fetchAgentList() {
-    if (agentState.agentsLoading) return;
+    const tok = _agentListGuard ? _agentListGuard.next() : { seq: 0 };
     agentState.agentsLoading = true;
     agentState.agentsError = "";
     renderAgentModalBody();
     try {
       const res = await agentSignedRequest("/api/common/agents");
+      if (_agentListGuard && !_agentListGuard.isCurrent(tok.seq)) return;
       const list = Array.isArray(res?.agents) ? res.agents : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       agentState.agents = list;
     } catch (err) {
+      if (_agentListGuard && !_agentListGuard.isCurrent(tok.seq)) return;
       agentState.agentsError = err.message || "加载中介列表失败";
     } finally {
-      agentState.agentsLoading = false;
-      renderAgentModalBody();
+      if (!_agentListGuard || _agentListGuard.isCurrent(tok.seq)) {
+        agentState.agentsLoading = false;
+        renderAgentModalBody();
+      }
     }
   }
 
   async function fetchAgentConversations() {
-    if (agentState.conversationsLoading) return;
+    const tok = _agentConvGuard ? _agentConvGuard.next() : { seq: 0 };
     agentState.conversationsLoading = true;
     agentState.conversationsError = "";
     renderAgentModalBody();
     try {
       const res = await agentSignedRequest("/api/common/conversations");
+      if (_agentConvGuard && !_agentConvGuard.isCurrent(tok.seq)) return;
       const list = Array.isArray(res?.conversations) ? res.conversations : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       agentState.conversations = list;
       if (!agentState.activeConversationId && list.length > 0) {
@@ -2218,10 +2217,13 @@
         }
       }
     } catch (err) {
+      if (_agentConvGuard && !_agentConvGuard.isCurrent(tok.seq)) return;
       agentState.conversationsError = err.message || "加载会话列表失败";
     } finally {
-      agentState.conversationsLoading = false;
-      renderAgentModalBody();
+      if (!_agentConvGuard || _agentConvGuard.isCurrent(tok.seq)) {
+        agentState.conversationsLoading = false;
+        renderAgentModalBody();
+      }
     }
   }
 
@@ -2319,6 +2321,8 @@
         res?.data?.conversation_id ??
         res?.conversation?.id ??
         res?.id;
+      const bd = document.getElementById("nsc-agent-backdrop");
+      if (!bd || !bd.classList.contains("is-open")) return;
       agentState.tradePopoverAgentId = "";
       agentState.tab = "chat";
       if (cid) agentState.activeConversationId = String(cid);
@@ -3020,6 +3024,13 @@
   }
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("right-services", () => {
+      if (_restockMerchantsGuard) _restockMerchantsGuard.abort();
+      if (_restockEventsGuard) _restockEventsGuard.abort();
+      if (_agentListGuard) _agentListGuard.abort();
+      if (_agentConvGuard) _agentConvGuard.abort();
+      if (_seekMailListGuard) _seekMailListGuard.abort();
+      if (_mailDetailGuard) _mailDetailGuard.abort();
+      if (_agentCreditGuard) _agentCreditGuard.abort();
       resetAgentSession();
       closeRestockStream();
     });

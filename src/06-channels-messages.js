@@ -264,7 +264,10 @@
     const syncPanelLink = (panelSelector, targetId, fallbackHref) => {
       const src = document.querySelector(panelSelector);
       const dst = document.getElementById(targetId);
-      if (dst) dst.href = (src && src.getAttribute("href")) || fallbackHref;
+      if (dst) {
+        const rawHref = (src && src.getAttribute("href")) || fallbackHref;
+        dst.href = (typeof safeUrl === "function" ? safeUrl(rawHref, true) : "") || fallbackHref;
+      }
     };
     syncPanelLink('#nsk-right-panel-container a[href*="ruling"]', "nsc-nf-ruling", "/ruling");
     syncPanelLink('#nsk-right-panel-container a[href*="partner"], #nsk-right-panel-container a[href*="merchant"]', "nsc-nf-partner", "/categories/promotion");
@@ -415,8 +418,8 @@
       const btn = e.target && e.target.closest ? e.target.closest("#nsc-mode-switch-btn") : null;
       if (!btn) return;
       try {
-        if (sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname)) {
-          sessionStorage.removeItem("nsc_temp_native_pid");
+        if (sessionStorage.getItem(LS.TEMP_NATIVE_PID) && isPostPath(location.pathname)) {
+          sessionStorage.removeItem(LS.TEMP_NATIVE_PID);
           if (state.enabled) state.enabled = false;
         }
       } catch (_) {}
@@ -428,9 +431,9 @@
     let isTempNativePost = false;
     try {
       if (!isPostPath(location.pathname)) {
-        sessionStorage.removeItem("nsc_temp_native_pid");
+        sessionStorage.removeItem(LS.TEMP_NATIVE_PID);
       }
-      isTempNativePost = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+      isTempNativePost = Boolean(sessionStorage.getItem(LS.TEMP_NATIVE_PID) && isPostPath(location.pathname));
     } catch (_) {}
     const canShowApp = enable && isForumBrowseRoute() && !isTempNativePost;
     const wasActive = document.body.classList.contains("nsc-app-active");
@@ -704,7 +707,10 @@
     }
     const inp = document.getElementById("nsc-feed-search");
     const clr = document.getElementById("nsc-feed-search-clear");
-    if (inp) inp.value = cleanQ;
+    if (inp) {
+      if (typeof inp._nscCancelDebounce === "function") inp._nscCancelDebounce();
+      inp.value = cleanQ;
+    }
     if (clr) clr.classList.add("is-visible");
     state.searchKeyword = cleanQ.toLowerCase();
     syncListSearchHeaderUi();
@@ -829,9 +835,19 @@
     }
   }
 
+  const _notifGuards = {
+    "at-me": typeof createLatestGuard === "function" ? createLatestGuard() : null,
+    "reply-me": typeof createLatestGuard === "function" ? createLatestGuard() : null,
+  };
+  const _pmListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _sysNoticeGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
+
   async function fetchNotifications(kind, silent = false) {
     const store = state.notifData[kind];
-    if (!store || store.loading) return;
+    if (!store) return;
+    const guard = _notifGuards[kind];
+    const tok = guard ? guard.next() : { seq: 0, signal: undefined };
     store.loading = true;
     store.error = null;
     if (!silent && state.activeChannel === kind) renderTopicList();
@@ -840,6 +856,7 @@
     const countKey = kind === "at-me" ? "atMe" : "reply";
     if (!state.unreadLoaded) {
       await fetchUnreadCounts();
+      if (guard && !guard.isCurrent(tok.seq)) return;
     }
     const mapItems = (raw) =>
       raw.map((it) => {
@@ -876,15 +893,18 @@
       const merged = [];
       const seenKeys = new Set();
       for (let page = 1; page <= 8; page++) {
-        const resp = await fetch(`${endpointBase}${page > 1 ? `?page=${page}` : ""}`, {
+        const json = await fetchJsonWithTimeout(`${endpointBase}${page > 1 ? `?page=${page}` : ""}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
+          timeoutMs: 12000,
+          signal: tok.signal,
+        }).catch((e) => {
+          if (e && e.name === "AbortError") throw e;
+          if (page === 1) throw e;
+          return null;
         });
-        if (!resp.ok) {
-          if (page === 1) throw new Error(`HTTP ${resp.status}`);
-          break;
-        }
-        const json = await resp.json();
+        if (guard && !guard.isCurrent(tok.seq)) return;
+        if (!json) break;
         const raw = Array.isArray(json.data) ? json.data : Array.isArray(json.notifications) ? json.notifications : [];
         if (raw.length === 0) break;
         const pageItems = mapItems(raw);
@@ -901,18 +921,23 @@
         const serverUnread = Number(state.unreadCounts[countKey]) || 0;
         if (added === 0 || serverUnread === 0 || localUnread >= serverUnread || raw.length < 20) break;
       }
+      if (guard && !guard.isCurrent(tok.seq)) return;
       store.items = merged;
       store.loaded = true;
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (guard && !guard.isCurrent(tok.seq)) return;
       store.error = err.message;
     } finally {
-      store.loading = false;
-      if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
-      if (state.activeChannel === kind) {
-        renderListToolbar();
-        renderTopicList();
+      if (!guard || guard.isCurrent(tok.seq)) {
+        store.loading = false;
+        if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+        if (state.activeChannel === kind) {
+          renderListToolbar();
+          renderTopicList();
+        }
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       }
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     }
   }
 
@@ -1089,7 +1114,7 @@
   }
 
   async function fetchPmList(silent = false) {
-    if (state.pmList.loading) return;
+    const tok = _pmListGuard ? _pmListGuard.next() : { seq: 0, signal: undefined };
     state.pmList.loading = true;
     state.pmList.error = null;
     if (!silent && state.activeChannel === "pm") renderTopicList();
@@ -1101,15 +1126,18 @@
       const unreadMsgIds = [];
       const seenRowIds = new Set();
       for (let page = 1; page <= 5; page++) {
-        const resp = await fetch(`/api/notification/message/list?page=${page}`, {
+        const json = await fetchJsonWithTimeout(`/api/notification/message/list?page=${page}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
+          timeoutMs: 12000,
+          signal: tok.signal,
+        }).catch((e) => {
+          if (e && e.name === "AbortError") throw e;
+          if (page === 1) throw e;
+          return null;
         });
-        if (!resp.ok) {
-          if (page === 1) throw new Error(`HTTP ${resp.status}`);
-          break;
-        }
-        const json = await resp.json();
+        if (_pmListGuard && !_pmListGuard.isCurrent(tok.seq)) return;
+        if (!json) break;
         const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
         if (rows.length === 0) break;
         let newRowsOnPage = 0;
@@ -1127,7 +1155,7 @@
           const isUnread = (!myId || rid === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0");
           if (isUnread && Number(r.id) > 0) unreadMsgIds.push(Number(r.id));
           const prev = map.get(peerId);
-          const ts = new Date(r.created_at || 0).getTime() || 0;
+          const ts = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(r.created_at) : new Date(r.created_at || 0).getTime()) || 0;
           if (!prev || ts >= prev.ts) {
             map.set(peerId, {
               uid: String(peerId),
@@ -1144,6 +1172,7 @@
         }
         if (newRowsOnPage === 0 || rows.length < 20) break;
       }
+      if (_pmListGuard && !_pmListGuard.isCurrent(tok.seq)) return;
       state.pmList.items = Array.from(map.values()).sort((a, b) => b.ts - a.ts);
       state.pmList.unreadMsgIds = unreadMsgIds;
       state.pmList.loaded = true;
@@ -1155,11 +1184,15 @@
       renderLeftNav();
       syncUserCardNotifyBadge();
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (_pmListGuard && !_pmListGuard.isCurrent(tok.seq)) return;
       state.pmList.error = err.message;
     } finally {
-      state.pmList.loading = false;
-      if (state.activeChannel === "pm") renderTopicList();
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      if (!_pmListGuard || _pmListGuard.isCurrent(tok.seq)) {
+        state.pmList.loading = false;
+        if (state.activeChannel === "pm") renderTopicList();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      }
     }
   }
 
@@ -1293,7 +1326,11 @@
         if (titleEl) titleEl.textContent = `私信：${state.activePmPeer.name}`;
       }
       const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
-      rows.sort((a, b) => (new Date(a.created_at).getTime() || 0) - (new Date(b.created_at).getTime() || 0) || (Number(a.id) || 0) - (Number(b.id) || 0));
+      rows.sort((a, b) => {
+        const ta = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(a.created_at) : new Date(a.created_at).getTime()) || 0;
+        const tb = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(b.created_at) : new Date(b.created_at).getTime()) || 0;
+        return ta - tb || (Number(a.id) || 0) - (Number(b.id) || 0);
+      });
       state.pmMessages = rows;
       if (msgsEl) msgsEl.classList.remove("is-switching");
       renderPmMessages(silent && samePeer);
@@ -1711,7 +1748,7 @@
   }
 
   async function fetchSysNotices(silent = false) {
-    if (state.sysNoticeList.loading) return;
+    const tok = _sysNoticeGuard ? _sysNoticeGuard.next() : { seq: 0, signal: undefined };
     state.sysNoticeList.loading = true;
     state.sysNoticeList.error = null;
     if (!silent && state.activeChannel === "sys-notice") renderTopicList();
@@ -1722,15 +1759,18 @@
       const rows = [];
       for (let page = 1; page <= 5; page++) {
         const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
-        const resp = await fetch(url, {
+        const json = await fetchJsonWithTimeout(url, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
+          timeoutMs: 12000,
+          signal: tok.signal,
+        }).catch((e) => {
+          if (e && e.name === "AbortError") throw e;
+          if (page === 1) throw e;
+          return null;
         });
-        if (!resp.ok) {
-          if (page === 1) throw new Error(`HTTP ${resp.status}`);
-          break;
-        }
-        const json = await resp.json();
+        if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
+        if (!json) break;
         const pageRows = Array.isArray(json.msgArray) ? json.msgArray : [];
         if (pageRows.length === 0) break;
         let added = 0;
@@ -1743,6 +1783,7 @@
         }
         if (added === 0 || pageRows.length < 20) break;
       }
+      if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
       const myId = state.currentUserId;
       const items = rows.map((r) => {
         const parsed = formatSysNoticeHtml(r.content || "");
@@ -1762,7 +1803,7 @@
           floorId: parsed.floorId,
           summaryText: parsed.summaryText,
           timeText: formatChineseTime("", r.created_at, ""),
-          ts: new Date(r.created_at || 0).getTime() || 0,
+          ts: (typeof parseFlexibleDate === "function" ? parseFlexibleDate(r.created_at) : new Date(r.created_at || 0).getTime()) || 0,
           unread: isUnread,
         };
       });
@@ -1783,11 +1824,15 @@
         setTimeout(() => enrichSysNoticeTitles(), 120);
       }
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
       state.sysNoticeList.error = err.message;
     } finally {
-      state.sysNoticeList.loading = false;
-      if (state.activeChannel === "sys-notice") renderTopicList();
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      if (!_sysNoticeGuard || _sysNoticeGuard.isCurrent(tok.seq)) {
+        state.sysNoticeList.loading = false;
+        if (state.activeChannel === "sys-notice") renderTopicList();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      }
     }
   }
 
@@ -2460,6 +2505,10 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("channels-messages", () => {
       if (_hotPostsGuard) _hotPostsGuard.abort();
+      if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();
+      if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
+      if (_pmListGuard) _pmListGuard.abort();
+      if (_sysNoticeGuard) _sysNoticeGuard.abort();
       state.unreadLoaded = false;
       state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
       state.notifData = {
@@ -2540,12 +2589,20 @@
     }
     const scanBtn = panel.querySelector("#nsc-tr-scan");
     if (scanBtn) {
-      scanBtn.addEventListener("click", async () => {
-        if (typeof scanSmartRulePosts !== "function") return;
+      if (_ruleScanLock && _ruleScanLock.isLocked("rules-scan")) {
         scanBtn.disabled = true;
         scanBtn.textContent = "扫描中";
-        try { await scanSmartRulePosts({ fetchRemote: true }); } catch (_) {}
-        renderTopicList();
+      }
+      scanBtn.addEventListener("click", async () => {
+        if (typeof scanSmartRulePosts !== "function") return;
+        const run = async () => {
+          scanBtn.disabled = true;
+          scanBtn.textContent = "扫描中";
+          try { await scanSmartRulePosts({ fetchRemote: true }); } catch (_) {}
+          renderTopicList();
+        };
+        if (_ruleScanLock) await _ruleScanLock.run("rules-scan", run);
+        else await run();
       });
     }
     panel.querySelector("#nsc-tr-manage")?.addEventListener("click", () => {

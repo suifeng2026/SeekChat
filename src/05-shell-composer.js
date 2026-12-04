@@ -371,7 +371,7 @@
     const safePid = String(pid || "").trim();
     if (!safePid) return;
     try {
-      sessionStorage.setItem("nsc_temp_native_pid", safePid);
+      sessionStorage.setItem(LS.TEMP_NATIVE_PID, safePid);
     } catch (_) {}
     const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
     if (curPostId && String(curPostId) === safePid) {
@@ -729,6 +729,7 @@
             <div style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;">
               <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
               <button type="button" id="nsc-chat-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}<span>顶栏</span></button>
+              <button type="button" id="nsc-head-native-fallback-btn" title="切回原版论坛界面">原版论坛</button>
             </div>
           </div>
           <div class="nsc-chat-meta-bar">
@@ -1621,6 +1622,16 @@
     if (headExpandBtn) headExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
     const chatHeadExpandBtn = shell.querySelector("#nsc-chat-head-expand-btn");
     if (chatHeadExpandBtn) chatHeadExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
+    const headNativeFallbackBtn = shell.querySelector("#nsc-head-native-fallback-btn");
+    if (headNativeFallbackBtn) {
+      headNativeFallbackBtn.addEventListener("click", () => {
+        state.enabled = false;
+        if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "0");
+        if (typeof toggleAppMode === "function") toggleAppMode(false);
+        const topBtn = document.getElementById("nsc-mode-switch-btn");
+        if (topBtn && typeof topBtn._nscSyncLabel === "function") topBtn._nscSyncLabel();
+      });
+    }
     syncHeadCollapseUi();
 
     const listModeSwitch = shell.querySelector("#nsc-list-mode-switch");
@@ -1679,6 +1690,7 @@
           renderTopicList();
         }, 140);
       });
+      feedSearchInput._nscCancelDebounce = () => clearTimeout(searchTimer);
       feedSearchInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -2916,7 +2928,13 @@
       stickerPop.className = `exp-container cur-sticker-group-${escHtml(gid)}`;
       stickerPop.innerHTML = "";
       const list = Array.isArray(grp.items)
-        ? grp.items.map((it) => ({ src: it.url, ins: `![${it.name || "sticker"}](${it.url})`, title: it.name || it.url }))
+        ? grp.items.reduce((acc, it) => {
+            const safeImg = it && typeof safeUrl === "function" ? safeUrl(it.url, false) : "";
+            if (!safeImg) return acc;
+            const cleanName = String(it.name || "sticker").replace(/[\[\]()\r\n]/g, "").trim() || "sticker";
+            acc.push({ src: safeImg, ins: `![${cleanName}](${safeImg})`, title: cleanName });
+            return acc;
+          }, [])
         : (grp.files || []).slice(0, gid === "ac" ? 32 : 99).map((file) => {
             const codeNum = file.replace(/\.[^.]+$/, "");
             const sc = `:${grp.id}${codeNum}:`;
@@ -4294,7 +4312,8 @@
           continue;
         }
         el.setAttribute("src", resolvedIframeUrl);
-        el.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+        el.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
+        el.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
         el.setAttribute("allowfullscreen", "true");
         if (!el.getAttribute("allow")) {
           el.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture");
@@ -4704,7 +4723,8 @@
         return;
       }
       if (errorMsg && !vote) {
-        const postHref = state.currentPostId ? `/post-${state.currentPostId}-1` : "/";
+        const cleanPid = state.currentPostId ? String(state.currentPostId).replace(/[^\d]/g, "") : "";
+        const postHref = cleanPid ? `/post-${cleanPid}-1` : "/";
         card.innerHTML = `
           <div class="nsc-vote-head">
             <div class="nsc-vote-title">投票 #${escHtml(String(voteId))} 加载失败</div>

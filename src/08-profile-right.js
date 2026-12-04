@@ -46,8 +46,11 @@
             info.signature = d.signature || d.sign || "";
             info.readme = d.readme || "";
             if (d.created_at) {
-              const days = Math.max(1, Math.floor((Date.now() - new Date(d.created_at).getTime()) / 86400000));
-              info.days = `${days}天`;
+              const cMs = typeof parseFlexibleDate === "function" ? parseFlexibleDate(d.created_at) : new Date(d.created_at).getTime();
+              if (cMs > 0) {
+                const days = Math.max(1, Math.floor((Date.now() - cMs) / 86400000));
+                info.days = `${days}天`;
+              }
             }
             state.userCache[uidKey] = info;
             pruneTimedCache(state.userCache, 400, 300);
@@ -133,9 +136,15 @@
     }).then((res) => res || []);
   }
 
+  const _fansGuards = {
+    fans: typeof createLatestGuard === "function" ? createLatestGuard() : null,
+    follow: typeof createLatestGuard === "function" ? createLatestGuard() : null,
+  };
+
   async function fetchFansOrFollow(type) {
     const store = type === "follow" ? state.followData : state.fansData;
-    if (store.loading) return;
+    const guard = _fansGuards[type];
+    const tok = guard ? guard.next() : { seq: 0, signal: undefined };
     store.loading = true;
     store.error = null;
     renderRightBody();
@@ -143,12 +152,17 @@
     try {
       let list = [];
       // 首选 NodeSeek 官方 JSON 接口：/api/fans/follow 与 /api/fans/fans
-      const apiResp = await fetch(`/api/fans/${type}`, {
+      const data = await fetchJsonWithTimeout(`/api/fans/${type}`, {
         headers: { Accept: "application/json, text/plain, */*" },
         credentials: "include",
+        timeoutMs: 12000,
+        signal: tok.signal,
+      }).catch((e) => {
+        if (e && e.name === "AbortError") throw e;
+        return null;
       });
-      if (apiResp.ok) {
-        const data = await apiResp.json().catch(() => null);
+      if (guard && !guard.isCurrent(tok.seq)) return;
+      if (data) {
         const rawList =
           (data && Array.isArray(data.memberList) && data.memberList) ||
           (data && Array.isArray(data.list) && data.list) ||
@@ -174,7 +188,8 @@
 
       if (list.length === 0) {
         const url = `/fans?type=${type}`;
-        const resp = await fetch(url, { credentials: "include" });
+        const resp = await fetchWithTimeout(url, { credentials: "include", timeoutMs: 12000, signal: tok.signal });
+        if (guard && !guard.isCurrent(tok.seq)) return;
         if (resp.ok) {
           const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
           list = extractUsersFromDom(doc);
@@ -186,13 +201,18 @@
           list = await fetchFansViaHiddenIframe(url);
         }
       }
+      if (guard && !guard.isCurrent(tok.seq)) return;
       store.items = list;
       store.loaded = true;
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (guard && !guard.isCurrent(tok.seq)) return;
       store.error = err.message;
     } finally {
-      store.loading = false;
-      renderRightBody();
+      if (!guard || guard.isCurrent(tok.seq)) {
+        store.loading = false;
+        renderRightBody();
+      }
     }
   }
 
@@ -617,10 +637,14 @@
     }
   }
 
+  const _spaceLoadLock = typeof createActionLock === "function" ? createActionLock() : null;
+
   async function loadSpaceTabPage(store, kind, reset = false) {
     if (!store || !store.uid) return;
     const st = kind === "comments" ? store.comments : store.posts;
-    if (st.loading || st.fullLoading) return;
+    if (st.fullLoading || (!reset && st.loading)) return;
+    const targetUid = String(store.uid);
+    const reqSeq = (st._pageSeq = (st._pageSeq || 0) + 1);
     if (reset) {
       st.items = [];
       st.page = 0;
@@ -636,6 +660,7 @@
       const nextPage = st.page + 1;
       const endpoint = buildContentListUrl(store.uid, kind, nextPage);
       const json = await apiGetJson(endpoint);
+      if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid && st._pageSeq !== reqSeq) return;
       const rows = extractContentRows(json, kind);
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
@@ -654,10 +679,12 @@
       }
       await saveContentIndexToIdb(store.uid, kind, st);
     } catch (err) {
-      st.error = err.message;
+      if (reqSeq === st._pageSeq) st.error = err.message;
     } finally {
-      st.loading = false;
-      renderUserSpaceIfOpen(store.uid);
+      if (reqSeq === st._pageSeq) {
+        st.loading = false;
+        renderUserSpaceIfOpen(store.uid);
+      }
     }
   }
 
@@ -975,9 +1002,21 @@
       bkBtn.style.color = "#ff3b30";
       bkBtn.textContent = blackActive ? "移出黑名单" : "加入黑名单";
       bkBtn.addEventListener("click", async () => {
-        bkBtn.disabled = true;
-        await toggleBlacklist(info);
-        renderUserSpaceModal();
+        const run = async () => {
+          bkBtn.disabled = true;
+          try {
+            const res = await toggleBlacklist(info);
+            if (!res || !res.ok) {
+              bkBtn.textContent = (res && res.message) ? res.message.slice(0, 12) : "操作失败";
+              return;
+            }
+            renderUserSpaceModal();
+          } finally {
+            if (bkBtn.isConnected) bkBtn.disabled = false;
+          }
+        };
+        if (_spaceLoadLock) await _spaceLoadLock.run(`space-black:${uid}`, run);
+        else await run();
       });
       ops.appendChild(pmBtn);
       ops.appendChild(frBtn);
@@ -1628,7 +1667,12 @@
 
   let _batchRatePopoverEl = null;
   let _batchRateOutsideHandler = null;
+  let _batchRateOutsideTimer = 0;
   function closeBatchRatePopover() {
+    if (_batchRateOutsideTimer) {
+      clearTimeout(_batchRateOutsideTimer);
+      _batchRateOutsideTimer = 0;
+    }
     if (_batchRateOutsideHandler) {
       document.removeEventListener("mousedown", _batchRateOutsideHandler, true);
       _batchRateOutsideHandler = null;
@@ -1706,7 +1750,12 @@
         }
       };
       _batchRateOutsideHandler = onOutside;
-      setTimeout(() => document.addEventListener("mousedown", onOutside, true), 0);
+      _batchRateOutsideTimer = setTimeout(() => {
+        _batchRateOutsideTimer = 0;
+        if (_batchRatePopoverEl === pop && _batchRateOutsideHandler === onOutside) {
+          document.addEventListener("mousedown", onOutside, true);
+        }
+      }, 0);
     });
     return btn;
   }
@@ -2411,8 +2460,9 @@
 
   async function loadPaginatedHubStore(st, buildUrl, extractRows, onRows, reset = false, needUid = false, idbKind = "") {
     detectCurrentUser();
-    const uid = state.currentUserId;
-    if ((needUid && !uid) || st.loading || st.fullLoading) return;
+    const uid = Number(state.currentUserId) || 0;
+    if ((needUid && !uid) || st.fullLoading || (!reset && st.loading)) return;
+    const reqSeq = (st._hubSeq = (st._hubSeq || 0) + 1);
     if (reset) {
       st.items = [];
       st.page = 0;
@@ -2427,6 +2477,7 @@
     try {
       const nextPage = st.page + 1;
       const json = await apiGetJson(buildUrl(uid, nextPage));
+      if (reqSeq !== st._hubSeq || (Number(state.currentUserId) || 0) !== uid) return;
       const rows = extractRows(json);
       if (rows === null) {
         st.noMore = true;
@@ -2441,10 +2492,12 @@
         await saveContentIndexToIdb(uid, idbKind, st);
       }
     } catch (err) {
-      st.error = err.message;
+      if (reqSeq === st._hubSeq && (Number(state.currentUserId) || 0) === uid) st.error = err.message;
     } finally {
-      st.loading = false;
-      renderUserHubIfOpen();
+      if (reqSeq === st._hubSeq) {
+        st.loading = false;
+        renderUserHubIfOpen();
+      }
     }
   }
 
@@ -3008,8 +3061,11 @@
   }
 
   function getBeijingDateStr(dateInput = new Date()) {
-    const base = dateInput instanceof Date ? dateInput : new Date(dateInput);
-    if (Number.isNaN(base.getTime())) return "";
+    const ms = dateInput instanceof Date
+      ? dateInput.getTime()
+      : (typeof parseFlexibleDate === "function" ? parseFlexibleDate(dateInput) : new Date(dateInput).getTime());
+    if (!ms || Number.isNaN(ms)) return "";
+    const base = new Date(ms);
     const d = new Date(base.getTime() + (base.getTimezoneOffset() + 480) * 60000);
     return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
   }
@@ -4203,16 +4259,12 @@
         return { label: delta >= 0 ? "收入" : "支出", toneCls: delta >= 0 ? "is-tone-feed-in" : "is-tone-feed-out", tagCls: "is-neutral", peerName: "" };
       };
       const lookupCachedUid = (name) => {
-        if (!name || !state.userCache) return "";
+        if (!name) return "";
         const clean = String(name).trim();
-        const lower = clean.toLowerCase();
-        if (state.currentUser && String(state.currentUser).trim().toLowerCase() === lower && state.currentUserId) {
+        if (state.currentUser && String(state.currentUser).trim().toLowerCase() === clean.toLowerCase() && state.currentUserId) {
           return String(state.currentUserId);
         }
-        for (const [k, info] of Object.entries(state.userCache)) {
-          if (info && info.name && String(info.name).trim().toLowerCase() === lower) return String(info.uid || k);
-        }
-        return "";
+        return typeof findCachedUidByName === "function" ? findCachedUidByName(clean) : "";
       };
 
       const feedList = document.createElement("div");
@@ -4943,6 +4995,16 @@
     }
   }
 
+  function closeUserHubModal() {
+    const bd = document.getElementById("nsc-hub-backdrop");
+    if (!bd) return;
+    bd.classList.remove("is-open");
+    bd.querySelectorAll("iframe.nsc-hub-iframe").forEach((fr) => {
+      try { fr.src = "about:blank"; } catch (_) {}
+      fr.remove();
+    });
+  }
+
   function openUserHubModal(tab = "notif") {
     let bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) {
@@ -4950,10 +5012,10 @@
       bd.id = "nsc-hub-backdrop";
       bd.innerHTML = `<div class="nsc-hub-modal" role="dialog" aria-label="个人中心"></div>`;
       if (typeof bindBackdropSafeClose === "function") {
-        bindBackdropSafeClose(bd, () => bd.classList.remove("is-open"));
+        bindBackdropSafeClose(bd, closeUserHubModal);
       } else {
         bd.addEventListener("click", (e) => {
-          if (e.target === bd) bd.classList.remove("is-open");
+          if (e.target === bd) closeUserHubModal();
         });
       }
       document.body.appendChild(bd);
@@ -4997,6 +5059,10 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("profile-right", () => {
+      if (_fansGuards.fans) _fansGuards.fans.abort();
+      if (_fansGuards.follow) _fansGuards.follow.abort();
+      closeUserHubModal();
+      closeBatchRatePopover();
       state.followData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state.fansData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state._autoCheckinAttempted = false;

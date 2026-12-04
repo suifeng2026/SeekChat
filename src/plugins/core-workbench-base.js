@@ -222,46 +222,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       barStyle: "solid",
     };
 
-    function normalizeHexColor(val, fallback = "#000000") {
-      const s = String(val || "").trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
-      if (/^#[0-9a-fA-F]{3}$/.test(s)) {
-        return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
-      }
-      if (/^#[0-9a-fA-F]{8}$/.test(s)) return s.slice(0, 7).toLowerCase();
-      return normalizeHexColor(fallback, "#000000");
-    }
-
-    function hexToRgb(hex) {
-      const n = normalizeHexColor(hex, "#000000");
-      return [
-        parseInt(n.slice(1, 3), 16),
-        parseInt(n.slice(3, 5), 16),
-        parseInt(n.slice(5, 7), 16),
-      ];
-    }
-
-    function relLuminance(hex) {
-      const [r, g, b] = hexToRgb(hex).map((v) => {
-        const s = v / 255;
-        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-      });
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    }
-
-    function contrastRatio(hex1, hex2) {
-      const l1 = relLuminance(hex1);
-      const l2 = relLuminance(hex2);
-      const hi = Math.max(l1, l2);
-      const lo = Math.min(l1, l2);
-      return (hi + 0.05) / (lo + 0.05);
-    }
-
-    function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
-      const cLight = contrastRatio(bgHex, lightCandidate);
-      const cDark = contrastRatio(bgHex, darkCandidate);
-      return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
-    }
+    const _rulesScanLock = typeof createActionLock === "function" ? createActionLock() : null;
 
     function ensureUiPresets() {
       if (!state.uiPresets || typeof state.uiPresets !== "object") state.uiPresets = {};
@@ -1152,17 +1113,25 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       const ruleListEl = ruleBox.querySelector("#nsc-rule-list");
 
       const scanBtn = ruleBox.querySelector("#nsc-rule-smart-scan");
-      scanBtn.addEventListener("click", async () => {
-        if (typeof scanSmartRulePosts !== "function") return;
+      if (_rulesScanLock && _rulesScanLock.isLocked("base-rules-scan")) {
         scanBtn.disabled = true;
         scanBtn.textContent = "扫描中...";
-        try {
-          const added = await scanSmartRulePosts({ fetchRemote: true });
-          _rulesScanStatus = added.length > 0 ? `已智能收纳 ${added.length} 篇新帖` : "已是最新，暂无新增管理层帖子";
-        } catch (_) {
-          _rulesScanStatus = "扫描部分失败，请稍后重试";
-        }
-        renderBaseModalIfOpen();
+      }
+      scanBtn.addEventListener("click", async () => {
+        if (typeof scanSmartRulePosts !== "function") return;
+        const run = async () => {
+          scanBtn.disabled = true;
+          scanBtn.textContent = "扫描中...";
+          try {
+            const added = await scanSmartRulePosts({ fetchRemote: true });
+            _rulesScanStatus = added.length > 0 ? `已智能收纳 ${added.length} 篇新帖` : "已是最新，暂无新增管理层帖子";
+          } catch (_) {
+            _rulesScanStatus = "扫描部分失败，请稍后重试";
+          }
+          if (state.workbenchSection === "rules") renderBaseModalIfOpen();
+        };
+        if (_rulesScanLock) await _rulesScanLock.run("base-rules-scan", run);
+        else await run();
       });
 
       ruleBox.querySelector("#nsc-rule-restore-presets").addEventListener("click", () => {
@@ -1495,15 +1464,16 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       `;
       stkBox.querySelector("#nsc-stk-add-btn").addEventListener("click", () => {
         const gLabel = stkBox.querySelector("#nsc-stk-grp-name").value.trim() || "自定义表情";
-        const iName = stkBox.querySelector("#nsc-stk-item-name").value.trim() || "sticker";
-        const iUrl = stkBox.querySelector("#nsc-stk-item-url").value.trim();
-        if (!/^https?:\/\//i.test(iUrl)) return;
+        const iName = (stkBox.querySelector("#nsc-stk-item-name").value.trim() || "sticker").replace(/[\[\]()\r\n]/g, "");
+        const rawUrl = stkBox.querySelector("#nsc-stk-item-url").value.trim();
+        const iUrl = typeof safeUrl === "function" ? safeUrl(rawUrl, false) : "";
+        if (!iUrl) return;
         let grp = state.customStickers.find((g) => g.label === gLabel);
         if (!grp) {
           grp = { id: `custom_${Date.now().toString(36)}`, label: gLabel, items: [] };
           state.customStickers.push(grp);
         }
-        grp.items.push({ name: iName, url: iUrl });
+        grp.items.push({ name: iName || "sticker", url: iUrl });
         saveJson(LS.CUSTOM_STICKERS, state.customStickers);
         if (typeof refreshAllUnifiedComposerStickers === "function") refreshAllUnifiedComposerStickers();
         renderBaseModalIfOpen();
@@ -1532,9 +1502,10 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           });
           const prevEl = gRow.querySelector(".nsc-base-sticker-preview");
           grp.items.forEach((it, iIdx) => {
+            const safeStickerImg = typeof safeUrl === "function" ? safeUrl(it && it.url, false) : "";
             const chip = document.createElement("span");
             chip.className = "nsc-base-sticker-chip";
-            chip.innerHTML = `<img src="${escHtml(it.url)}" alt="" /><span>${escHtml(it.name || "贴图")}</span><button type="button" style="border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;padding:0 2px;">✕</button>`;
+            chip.innerHTML = `${safeStickerImg ? `<img src="${escHtml(safeStickerImg)}" alt="" />` : ""}<span>${escHtml((it && it.name) || "贴图")}</span><button type="button" style="border:none;background:transparent;color:var(--nsc-muted);cursor:pointer;padding:0 2px;">✕</button>`;
             chip.querySelector("button").addEventListener("click", () => {
               grp.items.splice(iIdx, 1);
               if (grp.items.length === 0) state.customStickers.splice(gIdx, 1);
