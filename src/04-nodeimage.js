@@ -42,7 +42,7 @@
       const ok = Boolean(NodeImage.getKey());
       document.querySelectorAll(".nsc-ni-dot").forEach((d) => d.classList.toggle("is-ok", ok));
     },
-    gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false }) {
+    gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous = false, timeout = 20000 }) {
       return new Promise((resolve, reject) => {
         const key = NodeImage.getKey();
         const hdrs = {
@@ -56,22 +56,39 @@
             url,
             headers: hdrs,
             data,
-            withCredentials: true,
-            responseType: "json",
+            anonymous: Boolean(anonymous),
+            withCredentials: !anonymous,
+            timeout,
             onload: (resp) => {
-              let body = resp.response;
-              if (!body && resp.responseText) {
-                try { body = JSON.parse(resp.responseText); } catch (_) {}
-              }
+              const body = typeof safeJsonParse === "function"
+                ? safeJsonParse(resp.responseText || "", null)
+                : (() => { try { return JSON.parse(resp.responseText || ""); } catch (_) { return null; } })();
               if (resp.status >= 200 && resp.status < 300 && body) resolve(body);
               else reject(new Error((body && (body.error || body.message)) || `HTTP ${resp.status}`));
             },
             onerror: () => reject(new Error("网络请求失败")),
+            ontimeout: () => reject(new Error("请求超时")),
           });
         } else {
-          fetch(url, { method, headers: hdrs, body: data, credentials: "include" })
-            .then((r) => r.json().then((j) => (r.ok ? resolve(j) : reject(new Error(j.error || `HTTP ${r.status}`)))))
-            .catch(reject);
+          const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+          const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeout) : null;
+          fetch(url, {
+            method,
+            headers: hdrs,
+            body: data,
+            credentials: anonymous ? "omit" : "include",
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          })
+            .then(async (r) => {
+              const txt = await r.text().catch(() => "");
+              const j = typeof safeJsonParse === "function"
+                ? safeJsonParse(txt, null)
+                : (() => { try { return JSON.parse(txt); } catch (_) { return null; } })();
+              if (r.ok && j) return j;
+              throw new Error((j && (j.error || j.message)) || `HTTP ${r.status}`);
+            })
+            .then(resolve, (err) => reject(err && err.name === "AbortError" ? new Error("请求超时") : err))
+            .finally(() => { if (timer) clearTimeout(timer); });
         }
       });
     },
@@ -253,6 +270,13 @@
           e.preventDefault();
           e.stopPropagation();
           handleFiles(files);
+        }
+      }, true);
+      containerEl.addEventListener("dragover", (e) => {
+        if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
+        const dt = e.dataTransfer;
+        if (dt && Array.from(dt.types || []).includes("Files")) {
+          e.preventDefault();
         }
       }, true);
       containerEl.addEventListener("drop", (e) => {
@@ -601,10 +625,14 @@
         }
       };
 
+      const niListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
       const loadNiImages = async () => {
+        const guardTok = niListGuard ? niListGuard.next() : null;
         grid.innerHTML = `<div style="padding:18px;font-size:12px;color:var(--nsc-muted);">正在加载图床列表...</div>`;
         try {
-          _niImages = await NodeImage.listImages();
+          const list = await NodeImage.listImages();
+          if (guardTok && niListGuard && !niListGuard.isCurrent(guardTok.seq)) return;
+          _niImages = list;
           const pageSize = state.nodeImagePageSize || 6;
           _niDisplayCount = pageSize;
           _niSelected.clear();
@@ -616,6 +644,7 @@
               : "暂无图片，点击首格卡片或 Ctrl+V 即可上传";
           }
         } catch (err) {
+          if (guardTok && niListGuard && !niListGuard.isCurrent(guardTok.seq)) return;
           grid.innerHTML = `<div style="padding:18px;font-size:12px;color:#ff3b30;">加载失败: ${escHtml(err.message)}</div>`;
         }
       };
@@ -670,6 +699,38 @@
           e.preventDefault();
         }
       });
+
+      const onNiModalPaste = (e) => {
+        if (!niBackdrop.classList.contains("is-open")) return;
+        if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
+        const active = document.activeElement;
+        if (active && niBackdrop.contains(active) && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+          if (!(e.clipboardData && e.clipboardData.files && e.clipboardData.files.length > 0)) return;
+        }
+        const cd = e.clipboardData;
+        if (!cd) return;
+        const files = [];
+        if (cd.files && cd.files.length > 0) {
+          for (const f of cd.files) {
+            if (f && f.type && f.type.startsWith("image/")) files.push(f);
+          }
+        }
+        if (files.length === 0 && cd.items) {
+          for (const it of cd.items) {
+            if (it.kind === "file" && it.type && it.type.startsWith("image/")) {
+              const f = it.getAsFile();
+              if (f) files.push(f);
+            }
+          }
+        }
+        if (files.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleUploadFiles(files);
+        }
+      };
+      niBackdrop.addEventListener("paste", onNiModalPaste);
+      document.addEventListener("paste", onNiModalPaste);
 
       niBackdrop.querySelector("#nsc-ni-detect").addEventListener("click", async () => {
         if (tip) tip.textContent = "正在连接 api.nodeimage.com 获取授权...";

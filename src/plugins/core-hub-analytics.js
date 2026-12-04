@@ -83,23 +83,23 @@
       return stats;
     }
 
-    function findCachedUidByName(name) {
-      if (!name || !state.userCache) return "";
-      const target = String(name).trim();
-      const lower = target.toLowerCase();
-      let ciMatch = "";
-      for (const [uid, info] of Object.entries(state.userCache)) {
-        if (!info || !info.name) continue;
-        if (info.name === target) return String(uid);
-        if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+    const creditRowKey = (row) => {
+      if (!row) return "";
+      if (!Array.isArray(row) && (row.id !== undefined && row.id !== null && row.id !== "")) {
+        return `id:${row.id}`;
       }
-      return ciMatch;
-    }
+      const val = Array.isArray(row) ? row[0] : (row.amount ?? row.change ?? row.delta ?? "");
+      const bal = Array.isArray(row) ? row[1] : (row.balance ?? row.remain ?? "");
+      const rsn = Array.isArray(row) ? row[2] : (row.reason ?? row.description ?? row.note ?? "");
+      const ts = Array.isArray(row) ? row[3] : (row.created_at ?? row.time ?? row.timestamp ?? "");
+      return `sig:${val}|${bal}|${rsn}|${ts}`;
+    };
 
     const creditEngine = createFeedEngine({
       key: "hub-credit-100p",
       mutexGroup: "nodeseek-heavy-scan",
       delayMs: 150,
+      keyOf: creditRowKey,
       async fetchPage({ page, signal }) {
         const resp = await fetch(`/api/account/credit/page-${page}`, {
           credentials: "include",
@@ -351,9 +351,22 @@
     // =========================================================================
     // 2. 全量星辰账本分析器（支持任意用户查询 + 分 UID 缓存 + 双向转账分类 + 侧滑预览抽屉）
     // =========================================================================
+    const STARDUST_CACHE_MAX_USERS = 20;
+    const STARDUST_FAIL_UID_TTL_MS = 10 * 60 * 1000;
     const _stardustUidCache = new Map();
     const _sdIdbChecked = new Set();
     const _sdIdbLoading = new Set();
+    const _sdTargetGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+
+    function setStardustMemCache(suid, entry) {
+      if (!suid) return;
+      if (_stardustUidCache.has(suid)) _stardustUidCache.delete(suid);
+      _stardustUidCache.set(suid, entry);
+      if (_stardustUidCache.size > STARDUST_CACHE_MAX_USERS) {
+        const oldest = _stardustUidCache.keys().next().value;
+        if (oldest !== undefined) _stardustUidCache.delete(oldest);
+      }
+    }
 
     const stardustUi = {
       filter: "all",
@@ -363,7 +376,7 @@
       visibleCount: STARDUST_PAGE_SIZE,
       rankCat: "upvote_in",
       showRank: true,
-      failedUids: new Set(),
+      failedUids: new Map(),
       resolveQueue: [],
       pendingResolveSet: new Set(),
       resolvingWorker: false,
@@ -381,11 +394,11 @@
 
     function formatExactTime(val) {
       if (!val) return "-";
-      const d = typeof val === "number"
-        ? new Date(val > 1e11 ? val : val * 1000)
-        : new Date(val);
-      if (Number.isNaN(d.getTime())) return String(val);
-
+      const ms = typeof parseFlexibleDate === "function"
+        ? parseFlexibleDate(val)
+        : (typeof val === "number" ? (val > 1e11 ? val : val * 1000) : new Date(val).getTime());
+      if (!ms || Number.isNaN(ms)) return String(val);
+      const d = new Date(ms);
       const pad = (n) => String(n).padStart(2, "0");
       return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
     }
@@ -437,9 +450,9 @@
 
     function stardustRecordKey(r) {
       const side = r._querySide || "recv";
-      const rawCreatedAt = typeof r.created_at === "number"
-        ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000)
-        : new Date(r.created_at).getTime();
+      const rawCreatedAt = typeof parseFlexibleDate === "function"
+        ? parseFlexibleDate(r.created_at)
+        : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : new Date(r.created_at).getTime());
       const base = (r.id !== undefined && r.id !== null && r.id !== "")
         ? String(r.id)
         : `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
@@ -457,9 +470,9 @@
         if (seenKeys.has(dedupId)) continue;
         seenKeys.add(dedupId);
 
-        const rawCreatedAt = typeof r.created_at === "number"
-          ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000)
-          : new Date(r.created_at).getTime();
+        const rawCreatedAt = typeof parseFlexibleDate === "function"
+          ? parseFlexibleDate(r.created_at)
+          : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : new Date(r.created_at).getTime());
         const mId = r.member_id ? parseInt(r.member_id, 10) : 0;
         const pId = r.peer_id ? parseInt(r.peer_id, 10) : 0;
         const rawType = String(r.type || "").toLowerCase();
@@ -684,7 +697,7 @@
             commentId: r.commentId ? String(r.commentId) : "",
             refId: r.refId ? String(r.refId) : "",
           }));
-          _stardustUidCache.set(suid, {
+          setStardustMemCache(suid, {
             uid: suid,
             name: stored.name || getResolvedStardustUserName(suid) || "",
             records: normalized,
@@ -712,7 +725,7 @@
         lastSyncTs: Date.now(),
         fullFetched: Boolean(fullFetched),
       };
-      _stardustUidCache.set(suid, entry);
+      setStardustMemCache(suid, entry);
       _sdIdbChecked.add(suid);
       if (typeof nscIdbSet === "function") {
         nscIdbSet("sd_ledger_" + suid, entry);
@@ -723,12 +736,14 @@
       const cleaned = String(rawInput || "").trim().replace(/^@+/, "").trim();
       stardustUi.targetInput = rawInput;
       stardustUi.targetError = "";
+      const tok = _sdTargetGuard ? _sdTargetGuard.next() : { seq: 0 };
 
       if (!cleaned) {
         stardustUi.resolvingTarget = true;
         renderUserHubIfOpen();
         try {
           const selfUid = String(await ensureStardustUid());
+          if (_sdTargetGuard && !_sdTargetGuard.isCurrent(tok.seq)) return;
           if (stardustUi.runCtx && stardustUi.runCtx.uid !== selfUid) {
             stardustEngine.abort();
             stardustUi.runCtx = null;
@@ -739,10 +754,14 @@
           closeStardustDrawer();
           loadStardustCacheFromIdb(selfUid);
         } catch (err) {
-          stardustUi.targetError = err && err.message ? err.message : "未能识别当前用户";
+          if (!_sdTargetGuard || _sdTargetGuard.isCurrent(tok.seq)) {
+            stardustUi.targetError = err && err.message ? err.message : "未能识别当前用户";
+          }
         } finally {
-          stardustUi.resolvingTarget = false;
-          renderUserHubIfOpen();
+          if (!_sdTargetGuard || _sdTargetGuard.isCurrent(tok.seq)) {
+            stardustUi.resolvingTarget = false;
+            renderUserHubIfOpen();
+          }
         }
         return;
       }
@@ -753,13 +772,14 @@
           stardustEngine.abort();
           stardustUi.runCtx = null;
         }
+        stardustUi.resolvingTarget = false;
         stardustUi.targetUid = uid;
         stardustUi.visibleCount = STARDUST_PAGE_SIZE;
         closeStardustDrawer();
         loadStardustCacheFromIdb(uid);
         if (!getResolvedStardustUserName(uid) && typeof fetchUserProfile === "function") {
           fetchUserProfile(uid, "").then(() => {
-            if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
+            if ((!_sdTargetGuard || _sdTargetGuard.isCurrent(tok.seq)) && state.hubTab === "stardust" && state.hubStardustView === "analytics") {
               renderUserHubIfOpen();
             }
           });
@@ -770,97 +790,13 @@
 
       stardustUi.resolvingTarget = true;
       renderUserHubIfOpen();
-
-      let resolvedUid = findCachedUidByName(cleaned);
-
-      if (!resolvedUid) {
-        try {
-          const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(cleaned)}`, { credentials: "include" });
-          if (resp.ok) {
-            const data = await resp.json().catch(() => null);
-            if (data && data.success && data.detail) {
-              const d = data.detail;
-              const parsed = parseInt(d.member_id || d.id || d.uid, 10);
-              if (parsed) {
-                resolvedUid = String(parsed);
-                if (state.userCache) {
-                  state.userCache[resolvedUid] = {
-                    ...(state.userCache[resolvedUid] || {}),
-                    v: 2,
-                    uid: resolvedUid,
-                    name: d.member_name || cleaned,
-                    avatar: `/avatar/${resolvedUid}.png`,
-                    stars: d.stardust !== undefined ? String(d.stardust) : "--",
-                    ts: Date.now(),
-                  };
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (!resolvedUid) {
-        try {
-          const resp = await fetch(`/space/${encodeURIComponent(cleaned)}`, { credentials: "include" });
-          if (resp.ok) {
-            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
-            if (urlM && urlM[1]) {
-              resolvedUid = urlM[1];
-            } else {
-              const html = await resp.text();
-              const doc = new DOMParser().parseFromString(html, "text/html");
-              const metaUrl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
-              const metaHref = metaUrl ? (metaUrl.getAttribute("href") || metaUrl.getAttribute("content") || "") : "";
-              const metaM = metaHref.match(/\/space\/(\d+)/);
-              if (metaM && metaM[1]) {
-                resolvedUid = metaM[1];
-              }
-              if (!resolvedUid) {
-                const avatarEl = doc.querySelector('.user-card img[src*="/avatar/"], #nsk-body-left img[src*="/avatar/"], .nsk-container img[src*="/avatar/"]');
-                const avSrc = avatarEl ? (avatarEl.getAttribute("src") || "") : "";
-                const avM = avSrc.match(/\/avatar\/(\d+)\.png/);
-                if (avM && avM[1]) resolvedUid = avM[1];
-              }
-              if (!resolvedUid) {
-                const spaceLink = doc.querySelector('.user-card a[href*="/space/"], #nsk-body-left a[href*="/space/"]');
-                const spHref = spaceLink ? (spaceLink.getAttribute("href") || "") : "";
-                const spM = spHref.match(/\/space\/(\d+)/);
-                if (spM && spM[1]) resolvedUid = spM[1];
-              }
-              if (!resolvedUid && typeof parseTempScriptConfig === "function") {
-                const cfg = parseTempScriptConfig(doc);
-                if (cfg) {
-                  const walkFind = (node) => {
-                    if (!node || typeof node !== "object" || resolvedUid) return;
-                    if (Array.isArray(node)) {
-                      for (const x of node) walkFind(x);
-                      return;
-                    }
-                    const nm = node.member_name || node.username || node.name;
-                    const idVal = node.member_id || node.uid || node.user_id;
-                    if (nm && idVal && String(nm).toLowerCase() === cleaned.toLowerCase()) {
-                      resolvedUid = String(idVal);
-                      return;
-                    }
-                    for (const k of Object.keys(node)) {
-                      walkFind(node[k]);
-                    }
-                  };
-                  walkFind(cfg);
-                }
-              }
-              if (!resolvedUid) {
-                const escaped = cleaned.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const nearRe = new RegExp(`"(?:member_id|uid)"\\s*:\\s*(\\d+)[^}]{0,180}"(?:member_name|username|name)"\\s*:\\s*"${escaped}"`, "i");
-                const revRe = new RegExp(`"(?:member_name|username|name)"\\s*:\\s*"${escaped}"[^}]{0,180}"(?:member_id|uid)"\\s*:\\s*(\\d+)`, "i");
-                const m1 = html.match(nearRe) || html.match(revRe);
-                if (m1 && m1[1]) resolvedUid = m1[1];
-              }
-            }
-          }
-        } catch (_) {}
-      }
+      let resolvedUid = "";
+      try {
+        if (typeof resolveUidByUsername === "function") {
+          resolvedUid = await resolveUidByUsername(cleaned, { allowHtmlFallback: true });
+        }
+      } catch (_) {}
+      if (_sdTargetGuard && !_sdTargetGuard.isCurrent(tok.seq)) return;
 
       stardustUi.resolvingTarget = false;
       if (!resolvedUid) {
@@ -878,6 +814,7 @@
       closeStardustDrawer();
       if (!getResolvedStardustUserName(resolvedUid) && typeof fetchUserProfile === "function") {
         await fetchUserProfile(resolvedUid, cleaned);
+        if (_sdTargetGuard && !_sdTargetGuard.isCurrent(tok.seq)) return;
       }
       loadStardustCacheFromIdb(resolvedUid);
       renderUserHubIfOpen();
@@ -967,23 +904,24 @@
       },
       onUpdate(snap) {
         const ctx = stardustUi.runCtx;
-        if (ctx && !snap.running && !snap.error) {
-          if (snap.lastDoneAt > 0) {
+        if (ctx && !snap.running) {
+          if (!snap.error && snap.lastDoneAt > 0) {
             const freshRecords = normalizeStardustRecords(snap.items || [], ctx.uid);
             const merged = ctx.mode === "incremental"
               ? mergeStardustRecords(freshRecords, ctx.baseRecords)
               : freshRecords;
             saveStardustCache(ctx.uid, merged, true);
-            stardustUi.runCtx = null;
-          } else if (snap.items && snap.items.length > 0) {
-            // 用户手动停止时也保留已拉取部分至缓存，避免进度丢失
-            const freshRecords = normalizeStardustRecords(snap.items, ctx.uid);
-            const merged = ctx.mode === "incremental"
-              ? mergeStardustRecords(freshRecords, ctx.baseRecords)
-              : freshRecords;
+          } else if (snap.items && snap.items.length > 0 && !snap.error) {
             const prevEntry = _stardustUidCache.get(ctx.uid);
-            saveStardustCache(ctx.uid, merged, Boolean(prevEntry && prevEntry.fullFetched));
+            if (!prevEntry || !prevEntry.fullFetched) {
+              const freshRecords = normalizeStardustRecords(snap.items, ctx.uid);
+              const merged = ctx.mode === "incremental"
+                ? mergeStardustRecords(freshRecords, ctx.baseRecords)
+                : freshRecords;
+              saveStardustCache(ctx.uid, merged, false);
+            }
           }
+          stardustUi.runCtx = null;
         }
         if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
           renderUserHubIfOpen();
@@ -995,7 +933,7 @@
       const suid = String(uid || "");
       if (!suid) return;
       const cached = _stardustUidCache.get(suid);
-      const effectiveMode = (mode === "incremental" && cached && cached.records && cached.records.length > 0)
+      const effectiveMode = (mode === "incremental" && cached && cached.fullFetched && cached.records && cached.records.length > 0)
         ? "incremental"
         : "full";
 
@@ -1035,15 +973,17 @@
 
           const uid = stardustUi.resolveQueue.shift();
           stardustUi.pendingResolveSet.delete(uid);
-          if (!uid || getResolvedStardustUserName(uid) || stardustUi.failedUids.has(uid)) continue;
+          const failTs = stardustUi.failedUids.get(uid) || 0;
+          if (!uid || getResolvedStardustUserName(uid) || (failTs && Date.now() - failTs < STARDUST_FAIL_UID_TTL_MS)) continue;
 
           await fetchUserProfile(uid, "");
           if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") break;
 
           const name = getResolvedStardustUserName(uid);
           if (!name) {
-            stardustUi.failedUids.add(uid);
+            stardustUi.failedUids.set(uid, Date.now());
           } else {
+            stardustUi.failedUids.delete(uid);
             const escapedUid = typeof CSS !== "undefined" && typeof CSS.escape === "function"
               ? CSS.escape(uid)
               : String(uid).replace(/["\\]/g, "\\$&");
@@ -1059,9 +999,11 @@
     }
 
     function resolveVisibleStardustUids(uids) {
+      const now = Date.now();
       for (const rawId of uids || []) {
         const uid = String(rawId || "");
-        if (!uid || getResolvedStardustUserName(uid) || stardustUi.failedUids.has(uid) || stardustUi.pendingResolveSet.has(uid)) {
+        const failTs = stardustUi.failedUids.get(uid) || 0;
+        if (!uid || getResolvedStardustUserName(uid) || (failTs && now - failTs < STARDUST_FAIL_UID_TTL_MS) || stardustUi.pendingResolveSet.has(uid)) {
           continue;
         }
         stardustUi.pendingResolveSet.add(uid);
@@ -1131,14 +1073,18 @@
       if (topUids.length > 0) {
         if (btnEl) btnEl.disabled = true;
         let done = 0;
-        for (let i = 0; i < topUids.length; i += STARDUST_BATCH_CONCURRENCY) {
-          const batch = topUids.slice(i, i + STARDUST_BATCH_CONCURRENCY);
-          await Promise.all(batch.map((uid) => fetchUserProfile(String(uid), "")));
-          done += batch.length;
-          if (btnEl) btnEl.textContent = `⏳ 补全榜上昵称 (${done}/${topUids.length})...`;
-          await new Promise((r) => setTimeout(r, 60));
+        try {
+          const concurrency = 3;
+          for (let i = 0; i < topUids.length; i += concurrency) {
+            const batch = topUids.slice(i, i + concurrency);
+            await Promise.all(batch.map((uid) => fetchUserProfile(String(uid), "")));
+            done += batch.length;
+            if (btnEl) btnEl.textContent = `⏳ 补全榜上昵称 (${done}/${topUids.length})...`;
+            await new Promise((r) => setTimeout(r, 120));
+          }
+        } finally {
+          if (btnEl) btnEl.disabled = false;
         }
-        if (btnEl) btnEl.disabled = false;
       }
 
       const summary = computeStardustSummary(records, activeUid);
@@ -1787,7 +1733,7 @@
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
         btnGroup.appendChild(stopBtn);
-      } else if (records.length > 0) {
+      } else if (records.length > 0 && cached && cached.fullFetched) {
         const incBtn = document.createElement("button");
         incBtn.type = "button";
         incBtn.className = "nsc-mac-btn primary";
@@ -1807,7 +1753,7 @@
         const fetchBtn = document.createElement("button");
         fetchBtn.type = "button";
         fetchBtn.className = "nsc-mac-btn primary";
-        fetchBtn.textContent = "开始全量拉取";
+        fetchBtn.textContent = records.length > 0 ? "补全全量拉取" : "开始全量拉取";
         fetchBtn.disabled = !activeUid || snap.running;
         fetchBtn.addEventListener("click", async () => {
           const uid = activeUid || String(await ensureStardustUid());
@@ -2125,4 +2071,24 @@
         }
       },
     });
+
+    if (typeof registerAuthResetHook === "function") {
+      registerAuthResetHook("hub-analytics", () => {
+        creditEngine.reset();
+        stardustEngine.reset();
+        _stardustUidCache.clear();
+        _sdIdbChecked.clear();
+        _sdIdbLoading.clear();
+        stardustUi.myUid = null;
+        stardustUi.targetUid = "";
+        stardustUi.targetInput = "";
+        stardustUi.targetError = "";
+        stardustUi.runCtx = null;
+        stardustUi.lastRecords = [];
+        stardustUi.failedUids.clear();
+        stardustUi.resolveQueue = [];
+        stardustUi.pendingResolveSet.clear();
+        closeStardustDrawer();
+      });
+    }
   })();

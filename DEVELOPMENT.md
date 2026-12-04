@@ -23,7 +23,7 @@
 5. **macOS 视觉系统与表面隔离**  
    通过 CSS Custom Properties 维护浅色（Light）、黄昏护眼（Dusk）与分层暗黑（Dark）三套外观；气泡内嵌交互组件（星辰卡片、投票卡片、代码块、魔术标签页）独立声明表面背景与前景色，避免受外层气泡配色反色影响。
 
-### 1.2 Agent 接手与二次开发流程
+### 1.2 Agent 接手与二次开发流程（同步遵循根目录 `AGENTS.md`）
 
 开发代理（Coding Agent）或贡献者接手新需求时，按以下顺序执行：
 
@@ -36,7 +36,7 @@
    - 保持零外部依赖与三套主题样式同步。
 4. **本地迭代与构建校验**：
    - 本地魔改测试执行 `node build.mjs --local`，输出 `dist/nodeseek-chat-ui.local.user.js`（已 gitignore，不触发上游更新覆写）；
-   - 正式发布构建执行 `node build.mjs`，生成 `dist/nodeseek-chat-ui.user.js` 与 `.meta.js` 并自动运行 `node --check` 语法校验。
+   - 正式发布构建执行 `node build.mjs && npm test && npm run lint`，确保 0 error / 0 warning。
 5. **变更收尾**：同步更新 `src/00-meta.js`、`src/01-config-icons.js`（兜底版本号）、`package.json`、`dist/*` 及本文档第 6 节状态勾选，随后提交推送。
 
 ---
@@ -126,6 +126,19 @@ node build.mjs --local
 2. **Magic Tabs 原生 DOM 结构约束**（`05-shell-composer.js: enhanceMagicTabs`）：  
    `.nsk-magic-tabs` 的直接子元素仅允许为 `.nsk-magic-tab-title` 与 `.nsk-magic-tab-body`；严禁向其内部插入额外包裹节点（如 `.nsc-magic-tab-bar`），否则站内 CSS 校验规则会隐藏标题并渲染 `Only tab item is allowed in tabs` 异常提示。
 3. **HTML 安全转义**：所有接口或用户输入的纯文本进入 `innerHTML` 前必须经 `escHtml()` 处理；用户签名与简易 Markdown 输出须经 `sanitizeSignatureHtml()` 净化。
+
+### 3.3 单一权威实现登记表（Single-Authority Registry）
+
+为杜绝同一功能散落在多个模块导致“修一处漏三处”，以下底层能力严格收口为单一权威实现，高编号模块与 `plugins/` 禁止私自重复定义：
+
+| 能力域 | 权威入口 | 所在模块 | 禁止行为 |
+| :--- | :--- | :--- | :--- |
+| 存储键名 | `LS` | `01-config-icons.js` | 业务层裸写 `"nsc_v7_*"` 字符串 |
+| 网络与并发 | `fetchJsonWithTimeout` / `createKeyedInFlight` / `createLatestGuard` / `createActionLock` | `02-utils-api.js` | 无超时 `fetch`/`GM_xmlhttpRequest`、`if (loading) return` 丢弃切页意图 |
+| 日期解析 | `parseFlexibleDate` / `formatChineseTime` | `02-utils-api.js` | 各自手写日期兼容或 `-` 替换触发 Safari `Invalid Date` |
+| UID 解析 | `resolveUidByUsername` | `02-utils-api.js` | 插件内自建 `/space/:name` 爬虫或误读 `.user-card` |
+| 安全净化 | `escHtml` / `safeUrl` / `sanitizeExternalHttpUrl` / `sanitizePluginCss` / `scanMarkdownFences` | `02-utils-api.js` | 在插件中局部重定义 `safeUrl` 或在 HTML 拼接后再做字符串 `.replace()` |
+| 账号重置 | `registerAuthResetHook` / `registerAuthLoginHook` | `02-utils-api.js` & `09-main.js` | `09-main.js` 硬编码直接操作插件内部私有变量 |
 
 ---
 
@@ -239,6 +252,7 @@ node build.mjs --local
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
 - [x] **插槽化扩展底座**：`build.mjs` 自动扫描 `themes/` 与 `plugins/`（`custom-*` 后置隔离）、`ThemeRegistry` 三态主题、共享 `FeedEngine` 与五大扩展插槽（`02`、`03`、`05`、`08`）
+- [x] **独立十二栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `分区微调` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件开关` / `动态插槽` / `流水管线` / `环境兼容` / `社区鸣谢`（`core-workbench-base.js`）
 - [x] **独立惰性「基座」悬浮窗**：可拖动记忆位置悬浮球懒加载开启，含外观主题、四区皮肤、栏位调序、排版与交互、原版 CSS 备忘录及 8 项正文增强/扩展兼容开关（`core-workbench-base.js`）
 - [x] **同源界面换肤**：个人中心「设置 / 幸运抽奖 / 邀请好友」同源 iframe 套用 macOS 主题并自动定位扩展区（`08`）
 
@@ -267,9 +281,10 @@ node build.mjs --local
 - [x] **零依赖纯函数回归测试套件（`node:test`）、阅读区分页索引与体验交互修复（`v7.29.0` – `v7.29.9`）**
   - 新增 `tests/core.test.mjs`、`tests/tampermonkey-lint.test.mjs` 与 `npm test` / `npm run lint` 脚本（零外部依赖 `node:test`），覆盖分页窗口、侧边索引锚点、`escHtml`/`safeUrl`/`isSafePaneSkinUrl`/`sanitizePluginCss`/`resolveSafeVideoIframeUrl`、词法/DOM 白名单 `sanitizeNavIconHtml`（含无空格事件与 SVG 子标签绕过回归）、`sanitizeExternalHttpUrl` 伪相对路径防御、`hydrateSecureStorage` 凭据迁移、`extractPostMetaFromTempScript` 原文 Markdown 提取、自定义配色 Token 派生，以及 Tampermonkey 语法解析/元数据同步/`no-useless-call`/`no-control-regex`/`no-loop-func`/`no-dupe-keys` 零告警防线；
   - 升级阅读区顶部信息栏内置紧凑纯数字分页控件（`页: ‹ 1 2 ... N ›`，单页自动隐藏、去胶囊零遮挡正文），以及总页数 `> 5` 时动态显现的右侧 macOS 极简页码索引条（支持点击与垂直滑动直达，含并发锁与在途 `AbortController` 中止）；
-  - 全仓落地 macOS 分段控件去胶囊、编辑器三态屏宽符号图标切换（默认收拢 / 中屏原地增高 / 宽屏原地展开）、`Nodeseek Max-iSen` 工具栏兼容、工作台「分区微调」与 5 维对比度实时预览、书签分组与置顶悬停栏、鸡腿/星辰极简双栏默认、`sanitizePostHtml` 内置 fail-closed `iframe` 沙箱白名单、`cleanupNativeEditor` 完整事件/全屏复位与 `.nsc-bubble:where(...)` 特异性精准防倒挂；
+  - 全仓落地 macOS 分段控件去胶囊、编辑器三态屏宽符号图标切换（默认收拢 / 中屏原地增高 / 宽屏原地展开）、`Nodeseek Max-iSen` 工具栏兼容、工作台「分区微调」与 6 维对比度实时预览、书签分组与置顶悬停栏、鸡腿/星辰极简双栏默认、`sanitizePostHtml` 内置 fail-closed `iframe` 沙箱白名单、`cleanupNativeEditor` 完整事件/全屏复位与 `.nsc-bubble:where(...)` 特异性精准防倒挂；
   - `v7.29.8` 修复阅读区表格内图片点击错位与图片数统计遗漏、消除 `overflow: hidden` + `scrollIntoView` 导致的阅读区标题偶发上移半行裁切、支持 `.post-top-pager` `..N` 末页链接与 `postPageCount` 识别、将版块「未读」及 `@我`/`回复我`「最新 | 已读」改造为点击即刷新排序并自动回退状态（告别二次点击）、优先读取 `#temp-script` 原文 Markdown 并升级 `htmlToMarkdown` 完整保留 `[!TIP]`/`<details>`/`:::tabs`/任务列表/ANSI/对齐表格等语法；将编辑主题/评论弹窗统一接入 `buildUnifiedComposer`（完整 `内容 | 预览 | 对照` + 表情/App 栏）、还原官方原版 App 双图标并新增 macOS 风格直建投票（`POST /api/vote/info` + 已有 ID 复用）与 Stardust 收款码弹窗、修复发表新主题预览高度塌陷与表情向上弹出自动收起，并放行底栏宽屏展开层叠上下文（`isolation: auto; z-index: 9500`）不再被侧栏遮挡；
   - `v7.29.9` 修复阅读区与己方气泡内嵌浅色卡片（警示块/表格/折叠/标签页/投票与星辰卡片）复选文字时强行变白导致白字融白底的问题；为浅色/黄昏/暗黑三套内置主题补全 6 项高对比度选区令牌（`--nsc-sel-*`）并修复黄昏主题两处残留蓝强调色；`syncUiPresetsToDom` 自动计算并派生自定义主题选区对比色（`>= 4.5:1`）；工作台安全对比度检测升级为 **6 维检测**（新增复选高亮对比度校验、气泡实时复选预览与「一键修正」自动调色）。
+  - `v7.29.9` 架构级缺陷治理与深模块收敛：新增 `AGENTS.md` 与 `DEVELOPMENT.md` 单一权威登记表及静态防退化门禁；在 `02-utils-api.js` 收口 `fetchWithTimeout`/`fetchJsonWithTimeout`、`createKeyedInFlight`、`createLatestGuard`、`createActionLock`、`parseFlexibleDate`（Safari 兼容）、`resolveUidByUsername`（排 `.user-card` + LRU + 失败冷却）、`scanMarkdownFences`（CommonMark 行内代码与 `:::: tabs` / `::: tab-item` 往返）、`readMap` 世代水合状态机、`openNscIdb` 可重试重连、以及 `registerAuthResetHook`/`registerAuthLoginHook` 账号切换全清理机制；修复补货 SSE 增量拉取与商家展开态保持、双 Worker 索引严格有序归并、`loadedPages` 连续区间与 `jumpToFloor` 防 429 保护、`enhanceNativeEditor` `MutationObserver` 范围收敛、中介发送与授权防卡死、Seek.li `iframe` 外链可用与 `no-referrer` 隐私隔离、CSS 注释/转义/`url()` 净化与 `DOM Clobbering` `id` 剥离。
 
 ### 6.2 待开发路线图（Backlog）
 

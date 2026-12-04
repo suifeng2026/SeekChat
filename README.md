@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.7-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.9-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -33,7 +33,7 @@
 
 ### 1. 四栏可收缩桌面与外观体系
 - **macOS 四栏协同**：左侧版块与消息导航、中间双序列表瀑布流、主阅读区与编辑器、右侧生态面板自由伸缩，双收缩左侧栏支持联动原版视图。
-- **三态外观与自由定制**：内置浅色（Light）、黄昏护眼（Dusk）与分层暗黑（Dark），支持四分区独立背景图/透明度/模糊度调节、左侧导航四分区配色预设与微调，以及带 5 维 WCAG 对比度安全保护与实时预览的自定义配色编辑器。
+- **三态外观与自由定制**：内置浅色（Light）、黄昏护眼（Dusk）与分层暗黑（Dark），支持四分区独立背景图/透明度/模糊度调节、左侧导航四分区配色预设与微调，以及带 6 维 WCAG 对比度安全保护与实时预览的自定义配色编辑器。
 - **桌面个性化悬浮球**：支持按住拖拽记忆位置，并可切换默认图标、任意 UID 头像或自定义图片。
 - **独立十二栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `分区微调` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件开关` / `动态插槽` / `流水管线` / `环境兼容` / `社区鸣谢`，全面收口高级配置与扩展开关，并支持帖子区右上角「版规 / 隐藏」快速切换阅读。
 

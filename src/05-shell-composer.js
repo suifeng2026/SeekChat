@@ -1960,13 +1960,17 @@
     return false;
   }
 
+  let _composerSubmitSeq = 0;
+
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
     const content = typeof sanitizeMarkdownBeforeSubmit === "function"
       ? sanitizeMarkdownBeforeSubmit(rawContent)
       : String(rawContent || "").trim();
     if (!content) return;
+    const submitSeq = ++_composerSubmitSeq;
     const submitCtxKey = getActiveComposerContextKey();
     const isSameCtx = () => getActiveComposerContextKey() === submitCtxKey;
+    const isLatestSubmit = () => submitSeq === _composerSubmitSeq;
 
     if (state.activePmPeer) {
       const peer = state.activePmPeer;
@@ -1993,7 +1997,7 @@
       } catch (err) {
         if (isSameCtx() && setStatusFn) setStatusFn("发送失败: " + err.message);
       } finally {
-        if (setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
+        if (isLatestSubmit() && setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
       }
       return;
     }
@@ -2020,21 +2024,39 @@
         const lastPage = Math.max(1, (room.pages && room.pages.length) || 1);
         let pDoc = await fetchPostPageDoc(`/post-${pid}-${lastPage}`);
         if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
-          let added = typeof appendRoomCommentsIncrementally === "function"
-            ? appendRoomCommentsIncrementally(room, pDoc, lastPage)
-            : 0;
-          const totalAfter = room.pages.length || 1;
-          if (added === 0 && totalAfter > lastPage) {
-            pDoc = await fetchPostPageDoc(`/post-${pid}-${totalAfter}`);
-            if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
-              added = typeof appendRoomCommentsIncrementally === "function"
-                ? appendRoomCommentsIncrementally(room, pDoc, totalAfter)
-                : 0;
+          const isContigPage = (pg) => {
+            if (!state.loadedPages || state.loadedPages.size === 0) return true;
+            if (state.loadedPages.has(pg)) return true;
+            const maxL = Math.max(...Array.from(state.loadedPages));
+            const minL = Math.min(...Array.from(state.loadedPages));
+            return pg === maxL + 1 || pg === minL - 1;
+          };
+          if (isContigPage(lastPage)) {
+            let added = typeof appendRoomCommentsIncrementally === "function"
+              ? appendRoomCommentsIncrementally(room, pDoc, lastPage)
+              : 0;
+            const totalAfter = room.pages.length || 1;
+            if (added === 0 && totalAfter > lastPage) {
+              pDoc = await fetchPostPageDoc(`/post-${pid}-${totalAfter}`);
+              if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
+                if (isContigPage(totalAfter) && typeof appendRoomCommentsIncrementally === "function") {
+                  added = appendRoomCommentsIncrementally(room, pDoc, totalAfter);
+                } else if (typeof navigateToRoomPage === "function") {
+                  await navigateToRoomPage(room, totalAfter);
+                }
+              }
             }
-          }
-          if (added === 0 && typeof appendRoomCommentsIncrementally !== "function") {
-            mergePostPageComments(room, pDoc, lastPage);
-            renderChatRoom(room, true);
+            if (added === 0 && typeof appendRoomCommentsIncrementally !== "function") {
+              mergePostPageComments(room, pDoc, lastPage);
+              renderChatRoom(room, true);
+            }
+          } else if (typeof navigateToRoomPage === "function") {
+            for (const np of parsePagesFromDoc(pDoc, room.pid)) {
+              if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+            }
+            room.pages.sort((a, b) => a.num - b.num);
+            const targetPg = Math.max(lastPage, room.pages.length || 1);
+            await navigateToRoomPage(room, targetPg);
           }
           const msgsEl = document.getElementById("nsc-chat-messages");
           if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
@@ -2044,7 +2066,7 @@
     } catch (err) {
       if (isSameCtx() && setStatusFn) setStatusFn("发送失败: " + err.message);
     } finally {
-      if (setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
+      if (isLatestSubmit() && setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
     }
   }
 
@@ -2141,8 +2163,17 @@
           bd.querySelector("#nsc-app-sd-diff")?.focus();
           return;
         }
-        const rawRef = (bd.querySelector("#nsc-app-sd-ref").value || "").replace(/[^\w-]/g, "").trim();
-        const refId = rawRef || genRefId();
+        const rawRefInput = (bd.querySelector("#nsc-app-sd-ref").value || "").trim();
+        const digitsRef = rawRefInput.replace(/\D/g, "");
+        if (rawRefInput && (!/^[1-9]\d*$/.test(rawRefInput) || digitsRef !== rawRefInput)) {
+          if (errEl) {
+            errEl.textContent = "Ref ID 必须为纯数字正整数";
+            errEl.style.display = "block";
+          }
+          bd.querySelector("#nsc-app-sd-ref")?.focus();
+          return;
+        }
+        const refId = digitsRef || genRefId();
         const desc = bd.querySelector("#nsc-app-sd-desc").value.trim() || "Pay with Stardust";
         const onetime = Boolean(bd.querySelector("#nsc-app-sd-once").checked);
         const url = `nsapp://stardust-receive?member_id=${uid}&ref_id=${encodeURIComponent(refId)}&description=${encodeURIComponent(desc)}&diff=${rawDiff}&onetime=${onetime}`;
@@ -2762,12 +2793,24 @@
       }
     };
 
-    box.querySelectorAll(".nsc-u-exp-tab").forEach((tb) => {
-      tb.addEventListener("click", (e) => {
+    const expTabsEl = box.querySelector(".nsc-u-exp-tabs");
+    if (expTabsEl) {
+      expTabsEl.addEventListener("click", (e) => {
+        const tb = e.target && e.target.closest ? e.target.closest(".nsc-u-exp-tab") : null;
+        if (!tb || !expTabsEl.contains(tb)) return;
         e.stopPropagation();
         renderGroupPop(tb.dataset.ugroup, tb);
       });
-    });
+    }
+    box._nscRefreshStickerTabs = () => {
+      const host = box.querySelector(".nsc-u-exp-tabs");
+      if (!host) return;
+      const curGroups = getEffectiveStickerGroups();
+      host.innerHTML = `${curGroups.map((g) => `<button type="button" class="nsc-u-exp-tab${activeStickerGroup === g.id ? " active" : ""}" data-ugroup="${escHtml(g.id)}">${escHtml(g.label)}</button>`).join("")}<button type="button" class="nsc-u-exp-tab sticker-group-app${activeStickerGroup === "app" ? " active" : ""}" data-ugroup="app">App</button>`;
+      if (activeStickerGroup && activeStickerGroup !== "app" && !curGroups.some((g) => g.id === activeStickerGroup)) {
+        closePopovers();
+      }
+    };
 
     const onDocPointerDown = (e) => {
       if (!box.isConnected) {
@@ -3285,16 +3328,29 @@
     if (editor.dataset.nscTbObs !== "1") {
       editor.dataset.nscTbObs = "1";
       let tbRaf = 0;
-      const tbObs = new MutationObserver(() => {
+      const tbObs = new MutationObserver((mutations) => {
         if (!document.body.classList.contains("nsc-app-active")) return;
-        if (tbRaf) return;
+        // 严格过滤 CodeMirror 内部文本行/光标变动，杜绝打字期级联重绘
+        const hasToolbarRelevant = mutations.some((m) => {
+          const tgt = m.target;
+          if (!tgt || tgt.nodeType !== 1) return false;
+          if (tgt.closest && tgt.closest(".CodeMirror")) return false;
+          return true;
+        });
+        if (!hasToolbarRelevant || tbRaf) return;
         tbRaf = requestAnimationFrame(() => {
           tbRaf = 0;
           if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeToolbarEnhanced(editor);
         });
       });
-      tbObs.observe(editor, { childList: true, subtree: true });
+      const headerNode = editor.querySelector(".tab-select.window_header");
+      const mdeTbNode = editor.querySelector(".mde-toolbar");
+      if (headerNode) tbObs.observe(headerNode, { childList: true });
+      if (mdeTbNode) tbObs.observe(mdeTbNode, { childList: true });
+      if (!headerNode && !mdeTbNode) {
+        tbObs.observe(editor, { childList: true });
+      }
       editor._nscTbObs = tbObs;
     }
 
@@ -3535,8 +3591,18 @@
   let _applyLbTransform = null;
 
   function closeLightbox() {
+    _lbDragging = false;
+    _lbMoved = false;
     const lb = document.getElementById("nsc-lightbox");
     if (lb) lb.classList.remove("is-open");
+  }
+
+  function refreshAllUnifiedComposerStickers() {
+    document.querySelectorAll(".nsc-unified-editor").forEach((ed) => {
+      if (typeof ed._nscRefreshStickerTabs === "function") {
+        try { ed._nscRefreshStickerTabs(); } catch (_) {}
+      }
+    });
   }
 
   function showLightboxAt(idx) {
@@ -4146,8 +4212,16 @@
     }
   }
 
-  const _nsVoteCache = new Map();
-  const _nsStardustCache = new Map();
+  const _NS_APP_CACHE_MAX = 200;
+  function setBoundedAppCache(cacheMap, key, val) {
+    if (cacheMap.has(key)) cacheMap.delete(key);
+    cacheMap.set(key, val);
+    while (cacheMap.size > _NS_APP_CACHE_MAX) {
+      const oldest = cacheMap.keys().next().value;
+      if (oldest === undefined) break;
+      cacheMap.delete(oldest);
+    }
+  }
 
   function parseStardustReceiveUrl(rawUrl) {
     try {
@@ -4281,10 +4355,10 @@
         } catch (_) {}
       }
       const res = { count, total, paid, guest: !myUid };
-      _nsStardustCache.set(key, { ts: Date.now(), data: res });
+      setBoundedAppCache(_nsStardustCache, key, { ts: Date.now(), data: res });
       return res;
     })();
-    _nsStardustCache.set(key, { ts: Date.now(), promise: work });
+    setBoundedAppCache(_nsStardustCache, key, { ts: Date.now(), promise: work });
     try {
       return await work;
     } catch (err) {
@@ -4302,7 +4376,10 @@
     const cachedUser = state.userCache[receipt.memberId];
     const initName = (cachedUser && cachedUser.name) || `用户 #${receipt.memberId}`;
     const validAmount = receipt.diff !== null;
-    const isSelfReceiver = Boolean(state.currentUserId && String(state.currentUserId) === receipt.memberId);
+    const checkIsSelfReceiver = () => {
+      if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
+      return Boolean(state.currentUserId && String(state.currentUserId) === receipt.memberId);
+    };
 
     card.innerHTML = `
       <div class="nsc-sd-head">
@@ -4371,7 +4448,7 @@
             payBtn.textContent = st.paid ? "已付款 (一次性)" : "已被支付";
             payBtn.classList.add("is-done");
             payBtn.disabled = true;
-          } else if (isSelfReceiver) {
+          } else if (checkIsSelfReceiver()) {
             payBtn.textContent = "本人收款码";
             payBtn.classList.add("is-done");
             payBtn.disabled = true;
@@ -4421,9 +4498,9 @@
       if (popup) {
         const startedAt = Date.now();
         const timer = setInterval(() => {
-          if (popup.closed || Date.now() - startedAt > 180000) {
+          if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
             clearInterval(timer);
-            if (card.isConnected) loadStatus(true);
+            if (card.isConnected && popup.closed) loadStatus(true);
           }
         }, 550);
       }
@@ -4444,10 +4521,10 @@
       if (!json || !json.vote || !Array.isArray(json.vote.items)) {
         throw new Error((json && json.message) || "投票数据格式异常");
       }
-      _nsVoteCache.set(voteId, { ts: Date.now(), data: json.vote });
+      setBoundedAppCache(_nsVoteCache, voteId, { ts: Date.now(), data: json.vote });
       return json.vote;
     })();
-    _nsVoteCache.set(voteId, { ts: Date.now(), promise: work });
+    setBoundedAppCache(_nsVoteCache, voteId, { ts: Date.now(), promise: work });
     try {
       return await work;
     } catch (err) {

@@ -313,6 +313,7 @@
   }
 
   function restoreNativeWidgets() {
+    if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
     document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on");
     delete document.body.dataset.nscTheme;
     const ctStyle = document.getElementById("nsc-custom-theme-style");
@@ -413,19 +414,24 @@
     document.addEventListener("click", (e) => {
       const btn = e.target && e.target.closest ? e.target.closest("#nsc-mode-switch-btn") : null;
       if (!btn) return;
-      if (sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname)) {
-        sessionStorage.removeItem("nsc_temp_native_pid");
-        if (state.enabled) state.enabled = false;
-      }
+      try {
+        if (sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname)) {
+          sessionStorage.removeItem("nsc_temp_native_pid");
+          if (state.enabled) state.enabled = false;
+        }
+      } catch (_) {}
     }, true);
   }
 
   function toggleAppMode(enable) {
     ensureTempNativeModeSwitchHook();
-    if (!isPostPath(location.pathname)) {
-      sessionStorage.removeItem("nsc_temp_native_pid");
-    }
-    const isTempNativePost = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+    let isTempNativePost = false;
+    try {
+      if (!isPostPath(location.pathname)) {
+        sessionStorage.removeItem("nsc_temp_native_pid");
+      }
+      isTempNativePost = Boolean(sessionStorage.getItem("nsc_temp_native_pid") && isPostPath(location.pathname));
+    } catch (_) {}
     const canShowApp = enable && isForumBrowseRoute() && !isTempNativePost;
     const wasActive = document.body.classList.contains("nsc-app-active");
     document.body.classList.toggle("nsc-app-active", canShowApp);
@@ -486,7 +492,7 @@
     }
   }
 
-  const HOME_SWR_KEY = "nsc_v7_home_swr";
+  const HOME_SWR_KEY = LS.HOME_SWR;
   function saveHomeSwrSnapshot(items) {
     if (!Array.isArray(items) || items.length === 0 || state.sortMode !== "reply") return;
     try {
@@ -499,7 +505,7 @@
     try {
       const raw = sessionStorage.getItem(HOME_SWR_KEY);
       if (!raw) return null;
-      const obj = JSON.parse(raw);
+      const obj = typeof safeJsonParse === "function" ? safeJsonParse(raw, null) : JSON.parse(raw);
       if (obj && Array.isArray(obj.items) && obj.items.length > 0) return obj;
     } catch (_) {}
     return null;
@@ -789,31 +795,24 @@
             } catch (_) {}
           }
         } else {
-          const strategyKey = `nsc_v7_mv_strategy_${kind}`;
+          const strategyKey = `${LS.MV_STRATEGY_PREFIX}${kind}`;
           const candidates = [];
           if (numId > 0) {
             if (kind === "at-me") {
-              candidates.push({ name: "atMeArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ atMe: [numId] }) }) });
-              candidates.push({ name: "atMesArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ atMes: [numId] }) }) });
+              candidates.push({ name: "atMeArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ atMe: [numId] }), timeoutMs: 10000 }) });
             } else {
-              candidates.push({ name: "replyToMeArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ replyToMe: [numId] }) }) });
-              candidates.push({ name: "replyArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ reply: [numId] }) }) });
-              candidates.push({ name: "repliesArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ replies: [numId] }) }) });
+              candidates.push({ name: "replyToMeArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ replyToMe: [numId] }), timeoutMs: 10000 }) });
             }
-            candidates.push({ name: "notificationsArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ notifications: [numId] }) }) });
-            candidates.push({ name: "idListArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ idList: [numId] }) }) });
-            candidates.push({ name: "idsArr", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ ids: [numId] }) }) });
-            candidates.push({ name: "idScalar", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ id: numId }) }) });
-            candidates.push({ name: "idQueryPost", run: () => fetch(`${api}?id=${numId}`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders() }) });
-            candidates.push({ name: "idQueryGet", run: () => fetch(`${api}?id=${numId}`, { method: "GET", credentials: "include", headers: { Accept: "application/json, text/plain, */*" } }) });
+            candidates.push({ name: "notificationsArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ notifications: [numId] }), timeoutMs: 10000 }) });
+            candidates.push({ name: "idsArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ ids: [numId] }), timeoutMs: 10000 }) });
+            candidates.push({ name: "idScalar", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ id: numId }), timeoutMs: 10000 }) });
+            candidates.push({ name: "idQueryPost", run: () => fetchWithTimeout(`${api}?id=${numId}`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), timeoutMs: 10000 }) });
           }
           if (commentIdNum > 0 && commentIdNum !== numId) {
-            candidates.push({ name: "commentId", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ commentId: commentIdNum }) }) });
+            candidates.push({ name: "commentId", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ commentId: commentIdNum }), timeoutMs: 10000 }) });
           }
           if (postIdNum > 0) {
-            candidates.push({ name: "postFloorCamel", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ postId: postIdNum, floorId: floorIdNum }) }) });
-            candidates.push({ name: "postFloorSnake", run: () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ post_id: postIdNum, floor_id: floorIdNum }) }) });
-            candidates.push({ name: "postFloorQuery", run: () => fetch(`${api}?postId=${postIdNum}&floorId=${floorIdNum}`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders() }) });
+            candidates.push({ name: "postFloorCamel", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ postId: postIdNum, floorId: floorIdNum }), timeoutMs: 10000 }) });
           }
 
           const cachedName = typeof safeGetLs === "function" ? safeGetLs(strategyKey, "") : "";
@@ -822,23 +821,13 @@
             if (hitCand) {
               try {
                 const resp = await hitCand.run();
-                const resJson = await resp.json().catch(() => null);
-                if (resp.ok && (!resJson || resJson.success !== false) && beforeCount > 0) {
-                  const after = await readServerUnreadCountFor(countKey);
-                  if (after !== null && after < beforeCount) {
-                    ok = true;
-                  } else {
-                    if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
-                    else try { localStorage.removeItem(strategyKey); } catch (_) {}
-                  }
-                } else {
+                const resJson = safeJsonParse(await resp.text().catch(() => ""), null);
+                if (resp.ok && (!resJson || resJson.success !== false)) {
+                  ok = true;
+                } else if (resp.status >= 400 || (resJson && resJson.success === false)) {
                   if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
-                  else try { localStorage.removeItem(strategyKey); } catch (_) {}
                 }
-              } catch (_) {
-                if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
-                else try { localStorage.removeItem(strategyKey); } catch (_) {}
-              }
+              } catch (_) {}
             }
           }
 
@@ -847,12 +836,11 @@
               if (cand.name === cachedName) continue;
               try {
                 const resp = await cand.run();
-                const resJson = await resp.json().catch(() => null);
+                const resJson = safeJsonParse(await resp.text().catch(() => ""), null);
                 if (!resp.ok || (resJson && resJson.success === false)) continue;
                 const after = await readServerUnreadCountFor(countKey);
                 if (after !== null && after < beforeCount) {
                   if (typeof safeSetLs === "function") safeSetLs(strategyKey, cand.name);
-                  else try { localStorage.setItem(strategyKey, cand.name); } catch (_) {}
                   ok = true;
                   break;
                 }
@@ -861,12 +849,13 @@
           }
         }
 
-        if (!ok && !all && store) {
+        if (!ok && !all && store && store.items.length > 0) {
           const allLocallyRead = store.items.every((x) => x.viewed);
-          if (allLocallyRead && beforeCount > 0 && beforeCount <= store.items.length) {
+          const freshBeforeAll = await readServerUnreadCountFor(countKey);
+          if (allLocallyRead && freshBeforeAll !== null && freshBeforeAll > 0 && freshBeforeAll <= beforeCount && freshBeforeAll <= store.items.length) {
             const attempts = [
-              () => fetch(`${api}?all=true`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: "{}" }),
-              () => fetch(`${api}?all=true`, { method: "POST", credentials: "include", headers: { Accept: "application/json, text/plain, */*" } }),
+              () => fetchWithTimeout(`${api}?all=true`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: "{}", timeoutMs: 10000 }),
+              () => fetchWithTimeout(`${api}?all=true`, { method: "POST", credentials: "include", headers: { Accept: "application/json, text/plain, */*" }, timeoutMs: 10000 }),
             ];
             for (const run of attempts) {
               try {
@@ -999,14 +988,8 @@
   }
 
   function clearPostRoomState() {
-    if (state._nextPageAbortCtrl) {
-      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-      state._nextPageAbortCtrl = null;
-    }
-    if (state._prevPageAbortCtrl) {
-      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
-      state._prevPageAbortCtrl = null;
-    }
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+    if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
     state.currentRoom = null;
     state.loadedPages.clear();
     state.loadingNextPage = false;
@@ -1114,14 +1097,25 @@
         .filter((r) => (!myId || Number(r.receiver_id) === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0") && r.id)
         .map((r) => Number(r.id));
       if (unreadIds.length > 0) {
-        fetch("/api/notification/message/markViewed", {
+        fetchWithTimeout("/api/notification/message/markViewed", {
           method: "POST",
           credentials: "include",
           headers: getNodeSeekPostHeaders(),
           body: JSON.stringify({ messages: unreadIds }),
-        }).then(() => {
+          timeoutMs: 10000,
+        }).then((resp) => {
+          if (!resp || !resp.ok) return;
           const hit = state.pmList.items.find((x) => x.uid === peerUid);
           if (hit) hit.unread = false;
+          const readSet = new Set(unreadIds.map((id) => Number(id)));
+          if (Array.isArray(state.pmList.unreadMsgIds)) {
+            state.pmList.unreadMsgIds = state.pmList.unreadMsgIds.filter((id) => !readSet.has(Number(id)));
+            state.unreadCounts.message = state.pmList.unreadMsgIds.length;
+          } else {
+            state.unreadCounts.message = Math.max(0, (Number(state.unreadCounts.message) || 0) - unreadIds.length);
+          }
+          renderLeftNav();
+          syncUserCardNotifyBadge();
           fetchUnreadCounts();
           if (state.activeChannel === "pm") renderTopicList();
         }).catch(() => {});
@@ -1363,24 +1357,49 @@
       };
     }
 
+    const buildSegmentedNoticeHtml = (plainStr, replacements) => {
+      const text = String(plainStr || "");
+      const valid = (replacements || []).filter((r) => r && r.token);
+      if (!valid.length) return escHtml(text);
+      const segments = [];
+      let cursor = 0;
+      while (cursor < text.length) {
+        let bestIdx = -1;
+        let bestItem = null;
+        for (const item of valid) {
+          const idx = text.indexOf(item.token, cursor);
+          if (idx !== -1 && (bestIdx === -1 || idx < bestIdx || (idx === bestIdx && item.token.length > bestItem.token.length))) {
+            bestIdx = idx;
+            bestItem = item;
+          }
+        }
+        if (bestIdx === -1 || !bestItem) {
+          segments.push(escHtml(text.slice(cursor)));
+          break;
+        }
+        if (bestIdx > cursor) segments.push(escHtml(text.slice(cursor, bestIdx)));
+        segments.push(bestItem.html);
+        cursor = bestIdx + bestItem.token.length;
+      }
+      return segments.join("");
+    };
+
     // 模板 3：管理扣分 / 违规警告
     if (/警告|封禁|禁言|违规|删除|-\d+\s*鸡腿/.test(src)) {
-      let clean = plain
+      const clean = plain
         .replace(/您的帖子『#?\s*/g, "")
         .replace(/』\s*/g, " ")
         .replace(/详细信息\s*$/g, "")
         .replace(/\s+/g, " ")
         .trim();
       const summaryText = clean;
-      if (firstPost && firstPost.title && clean.includes(firstPost.title)) {
-        clean = escHtml(clean).replace(escHtml(firstPost.title), () => makePostHtml(firstPost));
-      } else {
-        clean = escHtml(clean);
-      }
+      const html = buildSegmentedNoticeHtml(clean, [
+        firstPost && firstPost.title ? { token: firstPost.title, html: makePostHtml(firstPost) } : null,
+      ]);
       const actorUid = userInfo ? userInfo.uid : "";
       const actorName = (userInfo && userInfo.name) || "系统通知";
       return {
-        html: clean,
+        html,
         firstPost,
         tag: { label: "⚠️ 管理", cls: "nsc-sn-kw-warn" },
         actorUid,
@@ -1395,20 +1414,17 @@
     }
 
     // 模板 4：其他通用通知
-    let clean = plain
+    const clean = plain
       .replace(/您的帖子『#?\s*/g, "")
       .replace(/』\s*/g, " ")
       .replace(/[您你]关注的用户\s*/g, "")
       .replace(/\s+/g, " ")
       .trim();
     const summaryText = clean;
-    let html = escHtml(clean);
-    if (userInfo && userInfo.name) {
-      html = html.replace(escHtml(userInfo.name), () => makeUserHtml(userInfo.name, userInfo.uid));
-    }
-    if (firstPost && firstPost.title && !firstPost.needsTitle) {
-      html = html.replace(escHtml(firstPost.title), () => makePostHtml(firstPost));
-    }
+    const html = buildSegmentedNoticeHtml(clean, [
+      userInfo && userInfo.name ? { token: userInfo.name, html: makeUserHtml(userInfo.name, userInfo.uid) } : null,
+      firstPost && firstPost.title && !firstPost.needsTitle ? { token: firstPost.title, html: makePostHtml(firstPost) } : null,
+    ]);
     const actorUid = userInfo ? userInfo.uid : "";
     const actorName = (userInfo && userInfo.name) || "系统通知";
     return {
@@ -2096,13 +2112,15 @@
     fetchChannelData(chId, nextPage, false, false);
   }
 
+  const _hotPostsGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+
   async function fetchHotPosts(tabType = state.hotTab, force = false) {
     const cached = state.hotCache[tabType];
     if (!force && cached && cached.fetchedAt && Date.now() - cached.fetchedAt < 5 * 60 * 1000) {
       if (state.rightTab === "hot") renderRightBody();
       return;
     }
-    if (state.hotLoading) return;
+    const guardTok = _hotPostsGuard ? _hotPostsGuard.next() : { seq: 0, signal: undefined };
     state.hotLoading = true;
     state.hotError = null;
     if (state.rightTab === "hot" && !(cached && cached.items && cached.items.length > 0)) renderRightBody();
@@ -2115,12 +2133,8 @@
 
     try {
       const url = `${apiMap[tabType] || apiMap.realtime}?t=${Date.now()}`;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      const resp = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
+      const json = await fetchJsonWithTimeout(url, { timeoutMs: 8000, signal: guardTok.signal });
+      if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
       if (json && Array.isArray(json.posts)) {
         const items = json.posts.map((item) => {
           const p = item.post || item;
@@ -2142,10 +2156,13 @@
         throw new Error("Invalid hot json");
       }
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
       try {
         const map = new Map();
         for (const pUrl of ["/", "/page-2"]) {
-          const r = await fetch(pUrl, { credentials: "include" });
+          const r = await fetchWithTimeout(pUrl, { credentials: "include", timeoutMs: 8000, signal: guardTok.signal });
+          if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
           if (!r.ok) continue;
           const doc = new DOMParser().parseFromString(await r.text(), "text/html");
           for (const it of parsePostListFromDoc(doc)) {
@@ -2155,16 +2172,57 @@
             }
           }
         }
+        if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
         const items = Array.from(map.values()).sort((a, b) => b.score - a.score);
         state.hotCache[tabType] = { items, updatedAt: Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
         scheduleSaveJson(LS.HOT_CACHE, state.hotCache);
-      } catch (_) {
-        state.hotError = err.message;
+      } catch (fbErr) {
+        if (fbErr && fbErr.name === "AbortError") return;
+        if (!_hotPostsGuard || _hotPostsGuard.isCurrent(guardTok.seq)) {
+          state.hotError = err.message;
+        }
       }
     } finally {
-      state.hotLoading = false;
-      if (state.rightTab === "hot") renderRightBody();
+      if (!_hotPostsGuard || _hotPostsGuard.isCurrent(guardTok.seq)) {
+        state.hotLoading = false;
+        if (state.rightTab === "hot") renderRightBody();
+      }
     }
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("channels-messages", () => {
+      if (_hotPostsGuard) _hotPostsGuard.abort();
+      state.unreadLoaded = false;
+      state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
+      state.notifData = {
+        "at-me": { items: [], loading: false, loaded: false, error: null },
+        "reply-me": { items: [], loading: false, loaded: false, error: null },
+      };
+      state.pmList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
+      state.sysNoticeList = { items: [], loading: false, loaded: false, error: null };
+      state.activePmPeer = null;
+      state.pmMessages = [];
+      state.selectedNotifKey = "";
+      state.readNotifs = {};
+      safeRemoveLs(LS.READ_NOTIFS);
+      try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
+      renderLeftNav();
+      syncUserCardNotifyBadge();
+      if (["at-me", "reply-me", "pm", "sys-notice"].includes(state.activeChannel)) {
+        renderTopicList();
+      }
+    });
+  }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("channels-messages", () => {
+      if (typeof mountNativeWidgetsIntoApp === "function") mountNativeWidgetsIntoApp();
+      startUnreadPoller();
+      fetchUnreadCounts();
+      if (typeof fetchServerBlockList === "function") fetchServerBlockList(true, true);
+      renderLeftNav();
+      if (typeof renderRightBody === "function") renderRightBody();
+    });
   }
 
   const _autoClearedOlderNotifTs = {};

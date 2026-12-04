@@ -50,6 +50,9 @@
     UI_PRESETS: "nsc_v7_ui_presets",
     BATCH_QUERY_DELAY: "nsc_v7_batch_query_delay",
     CREDIT_UID_CACHE: "nsc_v7_credit_uid_cache",
+    NODEIMAGE_PAGE_SIZE: "nsc_v7_nodeimage_page_size",
+    HOME_SWR: "nsc_v7_home_swr",
+    MV_STRATEGY_PREFIX: "nsc_v7_mv_strategy_",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -84,6 +87,11 @@
     `;
     document.documentElement.classList.add("nsc-prehide");
     (document.head || document.documentElement).appendChild(preStyle);
+    setTimeout(() => {
+      if (document.documentElement.classList.contains("nsc-prehide") && !document.getElementById("nsc-app-shell")) {
+        document.documentElement.classList.remove("nsc-prehide");
+      }
+    }, 4500);
   }
 
   // 在隐藏 iframe 中用于提取动态渲染数据时不运行外层外壳；若为个人中心同源换肤 iframe，则在 document-start 预设防闪屏隐藏
@@ -293,7 +301,7 @@
     fansData: { items: [], loading: false, loaded: false, error: null, sortByActive: false },
     blockListState: { items: [], loading: false, loaded: false, error: null },
     batchQuery: { running: false, done: 0, total: 0, stopRequested: false },
-    batchQueryDelayMs: (function () { const n = Number(safeGetLs("nsc_v7_batch_query_delay", "350")); return [180, 350, 650].includes(n) ? n : 350; })(),
+    batchQueryDelayMs: (function () { const n = Number(safeGetLs(LS.BATCH_QUERY_DELAY, "350")); return [180, 350, 650].includes(n) ? n : 350; })(),
     removedFans: new Set(),
     searchKeyword: "",
     readFilterMode: "all",
@@ -411,7 +419,18 @@
     rulingCache: loadJson(LS.RULING_CACHE, {}),
     seekViewerCache: loadJson(LS.SEEK_VIEWER_CACHE, { username: "", uid: "" }),
     nodeImagePageSize: (function () {
-      const n = Number(safeGetLs(LS.NODEIMAGE_PAGE_SIZE, "6"));
+      let raw = safeGetLs(LS.NODEIMAGE_PAGE_SIZE, "");
+      if (!raw) {
+        const legacyUndef = safeGetLs("undefined", "");
+        if (["6", "9", "12"].includes(legacyUndef)) {
+          raw = legacyUndef;
+          try {
+            localStorage.setItem(LS.NODEIMAGE_PAGE_SIZE, legacyUndef);
+            localStorage.removeItem("undefined");
+          } catch (_) {}
+        }
+      }
+      const n = Number(raw || "6");
       return [6, 9, 12].includes(n) ? n : 6;
     })(),
     registry: {

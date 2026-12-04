@@ -9,21 +9,14 @@
   // =========================================================================
   // Shared Helpers & Styles
   // =========================================================================
-  function safeUrl(raw) {
-    const s = String(raw || "").trim();
-    if (!s) return "";
-    if (/^(?:javascript|data|vbscript):/i.test(s)) return "";
-    try {
-      const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-      return u.toString();
-    } catch (_) {
-      return "";
-    }
+  function resolveServiceHttpUrl(raw) {
+    return typeof sanitizeExternalHttpUrl === "function"
+      ? sanitizeExternalHttpUrl(raw, false)
+      : (typeof safeUrl === "function" ? safeUrl(raw, false) : "");
   }
 
   function openUrl(raw) {
-    const u = safeUrl(raw);
+    const u = resolveServiceHttpUrl(raw);
     if (!u) return;
     if (typeof openExternalUrl === "function") {
       openExternalUrl(u);
@@ -34,30 +27,14 @@
 
   function formatTs(input) {
     if (!input) return "";
-    if (typeof input === "number") {
-      const ms = input > 1e12 ? input : input * 1000;
-      return formatRelativeFromMs(ms);
-    }
-    const n = Number(input);
-    if (!Number.isNaN(n) && n > 0) {
-      const ms = n > 1e12 ? n : n * 1000;
-      return formatRelativeFromMs(ms);
-    }
-    const ms = new Date(input).getTime();
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : new Date(input).getTime();
     if (!Number.isNaN(ms) && ms > 0) return formatRelativeFromMs(ms);
     return String(input);
   }
 
   function formatFullDate(input) {
     if (!input) return "";
-    let ms = 0;
-    if (typeof input === "number") ms = input > 1e12 ? input : input * 1000;
-    else if (!Number.isNaN(Number(input)) && Number(input) > 0) {
-      const n = Number(input);
-      ms = n > 1e12 ? n : n * 1000;
-    } else {
-      ms = new Date(input).getTime();
-    }
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : new Date(input).getTime();
     if (!ms || Number.isNaN(ms)) return String(input);
     try {
       return new Date(ms).toLocaleString("zh-CN", { hour12: false });
@@ -472,6 +449,8 @@
     eventsLoading: false,
     eventsError: "",
     eventsLoaded: false,
+    lastSeq: 0,
+    expandedMerchants: new Set(),
   };
 
   function getRestockWatch() {
@@ -577,6 +556,25 @@
 
   async function fetchRestockEvents(force = false) {
     if (restockState.eventsLoading) return;
+    if (restockState.eventsLoaded && !force && restockState.lastSeq > 0) {
+      // 切回动态页签时仅增量拉取 since=lastSeq，避免从 cursor=0 全量重拉并覆盖 SSE 新事件
+      restockState.eventsLoading = true;
+      try {
+        const res = await gmRequestJson(`${RESTOCK_BASE}/events?since=${restockState.lastSeq}&limit=1000`, { anonymous: true });
+        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        if (list.length > 0) {
+          const seenSeq = new Set(restockState.events.map((e) => Number(e?.seq) || 0).filter(Boolean));
+          const fresh = list.filter((e) => !Number(e?.seq) || !seenSeq.has(Number(e.seq)));
+          restockState.events = [...fresh.reverse(), ...restockState.events].slice(0, 150);
+          const maxNewSeq = Math.max(restockState.lastSeq || 0, ...list.map((e) => Number(e?.seq) || 0));
+          restockState.lastSeq = maxNewSeq;
+        }
+      } catch (_) {
+      } finally {
+        restockState.eventsLoading = false;
+      }
+      return;
+    }
     if (restockState.eventsLoaded && !force) return;
     restockState.eventsLoading = true;
     restockState.eventsError = "";
@@ -593,9 +591,16 @@
         cursor = nextCur;
       }
       if (all.length > 0) {
-        restockState.lastSeq = Number(all[all.length - 1]?.seq) || restockState.lastSeq || 0;
+        const maxFetchedSeq = Math.max(0, ...all.map((e) => Number(e?.seq) || 0));
+        restockState.lastSeq = Math.max(restockState.lastSeq || 0, maxFetchedSeq);
       }
-      restockState.events = all.slice(-120).reverse();
+      const fetchedEvents = all.slice(-120).reverse();
+      // 保留并发期间 SSE 已经推送来的更新事件
+      const newerSse = (restockState.events || []).filter((e) => {
+        const s = Number(e?.seq) || 0;
+        return s > 0 && !fetchedEvents.some((fe) => Number(fe?.seq) === s);
+      });
+      restockState.events = [...newerSse, ...fetchedEvents].slice(0, 150);
       restockState.eventsLoaded = true;
     } catch (err) {
       restockState.eventsError = err.message || "加载动态失败";
@@ -683,7 +688,9 @@
           const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
           if (activeRoot && activeRoot.isConnected && (state.rightPanelMode || "social") === "restock") {
             syncStreamDot();
-            renderRestockListOnly(activeRoot);
+            if (restockState.subTab !== "merchants") {
+              renderRestockListOnly(activeRoot);
+            }
           }
         } catch (_) {}
       };
@@ -928,7 +935,7 @@
     const badge = getProductStockBadge(p);
     const isIn = badge.cls === "is-in";
     const priceText = typeof p?.price === "object" ? (p.price?.text || "") : (p?.price || "");
-    const cardUrl = safeUrl(p?.url || "");
+    const cardUrl = resolveServiceHttpUrl(p?.url || "");
     const statusHtml = isIn
       ? (cardUrl
         ? `<button type="button" class="nsc-rs-buy-btn" title="${escHtml(badge.qty > 0 ? `库存 ${badge.qty} · 点击打开购买链接` : "点击打开购买链接")}">购买<span class="nsc-ext-ico">${ICONS.external}</span></button>`
@@ -976,6 +983,8 @@
   function renderRestockListOnly(root) {
     const listHost = root.querySelector("#nsc-rs-list-host");
     if (!listHost) return;
+    const scrollContainer = document.getElementById("nsc-right-scroll");
+    const prevScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
     listHost.innerHTML = "";
     const watch = getRestockWatch();
     const kw = restockState.search.trim().toLowerCase();
@@ -1082,6 +1091,8 @@
         };
         expandBtn.addEventListener("click", async () => {
           const opening = prodBox.style.display === "none";
+          if (opening) restockState.expandedMerchants.add(mid);
+          else restockState.expandedMerchants.delete(mid);
           prodBox.style.display = opening ? "flex" : "none";
           expandBtn.innerHTML = opening ? CHEVRON_UP_ICON : CHEVRON_DOWN_ICON;
           expandBtn.title = opening ? "收起单品列表" : "展开挑选该商家的单个套餐（无需订阅整家全部产品）";
@@ -1092,8 +1103,15 @@
           }
           if (prodBox.isConnected) renderMerchantSubProducts();
         });
+        if (restockState.expandedMerchants.has(mid)) {
+          prodBox.style.display = "flex";
+          expandBtn.innerHTML = CHEVRON_UP_ICON;
+          expandBtn.title = "收起单品列表";
+          renderMerchantSubProducts();
+        }
         listHost.appendChild(row);
       });
+      if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
       return;
     }
 
@@ -1133,7 +1151,7 @@
       filtered.slice(0, 80).forEach((ev) => {
         const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
         const isRestock = isEvRestock(ev);
-        const evUrl = safeUrl(prod.url || ev.url || "");
+        const evUrl = resolveServiceHttpUrl(prod.url || ev.url || "");
         const pid = String(prod.id ?? ev.product_id ?? ev.id ?? "");
         const mid = String(prod.merchant || ev.merchant || "");
         const isProdWatched = Boolean(pid && watch.products.includes(pid));
@@ -1246,6 +1264,7 @@
     items.forEach((p) => {
       listHost.appendChild(renderRestockProductCard(p, watch, root));
     });
+    if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
   }
 
   // =========================================================================
@@ -1320,12 +1339,16 @@
     return "";
   }
 
+  const _seekMailListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _mailDetailGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+
   async function loadSeekMailboxesAndMails() {
-    if (seekMailState.loading) return;
+    const tok = _seekMailListGuard ? _seekMailListGuard.next() : { seq: 0 };
     seekMailState.loading = true;
     seekMailState.error = "";
     try {
       const mbRes = await seekMailFetch("/mailboxes");
+      if (_seekMailListGuard && !_seekMailListGuard.isCurrent(tok.seq)) return;
       const mbs = Array.isArray(mbRes?.mailboxes) ? mbRes.mailboxes : Array.isArray(mbRes?.data) ? mbRes.data : Array.isArray(mbRes) ? mbRes : [];
       seekMailState.mailboxes = mbs;
 
@@ -1335,12 +1358,16 @@
       params.set("limit", "25");
 
       const mailRes = await seekMailFetch(`/mails?${params.toString()}`);
+      if (_seekMailListGuard && !_seekMailListGuard.isCurrent(tok.seq)) return;
       const list = Array.isArray(mailRes?.mails) ? mailRes.mails : Array.isArray(mailRes?.data) ? mailRes.data : Array.isArray(mailRes) ? mailRes : [];
       seekMailState.mails = list;
     } catch (err) {
+      if (_seekMailListGuard && !_seekMailListGuard.isCurrent(tok.seq)) return;
       seekMailState.error = err.message || "加载收件箱失败";
     } finally {
-      seekMailState.loading = false;
+      if (!_seekMailListGuard || _seekMailListGuard.isCurrent(tok.seq)) {
+        seekMailState.loading = false;
+      }
     }
   }
 
@@ -1421,7 +1448,7 @@
     const timeText = formatFullDate(m.receivedAt || m.received_at || m.createdAt || m.created_at || m.date);
     metaEl.textContent = [fromText && `发件: ${fromText}`, toText && `收件: ${toText}`, timeText].filter(Boolean).join(" · ");
 
-    const extUrl = safeUrl(m.web_url || m.url || "") || "https://seek.li/";
+    const extUrl = resolveServiceHttpUrl(m.web_url || m.url || "") || "https://seek.li/";
     extEl.href = extUrl;
 
     otpHost.innerHTML = "";
@@ -1466,9 +1493,9 @@
       const borderCol = isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
       const iframe = document.createElement("iframe");
       iframe.className = "nsc-sm-mail-iframe";
-      iframe.setAttribute("sandbox", "");
+      iframe.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
       iframe.setAttribute("referrerpolicy", "no-referrer");
-      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank" rel="noopener noreferrer"><style>html,body{margin:0;padding:4px 2px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}a{color:${linkCol};}img{max-width:100%;height:auto;}table{max-width:100%;border-collapse:collapse;}pre,code{white-space:pre-wrap;word-break:break-word;}blockquote{margin:8px 0;padding-left:10px;border-left:3px solid ${borderCol};}</style></head><body>${safeHtml}</body></html>`;
+      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><base target="_blank" rel="noopener noreferrer"><style>html,body{margin:0;padding:4px 2px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}a{color:${linkCol};}img{max-width:100%;height:auto;}table{max-width:100%;border-collapse:collapse;}pre,code{white-space:pre-wrap;word-break:break-word;}blockquote{margin:8px 0;padding-left:10px;border-left:3px solid ${borderCol};}</style></head><body>${safeHtml}</body></html>`;
       frame.appendChild(iframe);
     } else {
       const pre = document.createElement("pre");
@@ -1480,6 +1507,7 @@
   }
 
   async function openMailDetailModal(mailPreview) {
+    const tok = _mailDetailGuard ? _mailDetailGuard.next() : { seq: 0 };
     const bd = ensureMailDetailModal();
     bd.classList.add("is-open");
     seekMailState.detailMail = mailPreview || {};
@@ -1497,17 +1525,21 @@
 
     try {
       const res = await seekMailFetch(`/mails/${encodeURIComponent(String(mailId))}`);
+      if (_mailDetailGuard && !_mailDetailGuard.isCurrent(tok.seq)) return;
       const detail = res?.data?.mail || res?.mail || res?.data || res;
       if (detail && typeof detail === "object") {
         seekMailState.detailMail = { ...mailPreview, ...detail };
       }
     } catch (err) {
+      if (_mailDetailGuard && !_mailDetailGuard.isCurrent(tok.seq)) return;
       if (!mailPreview?.text && !mailPreview?.html && !mailPreview?.bodyText && !mailPreview?.bodyHtml) {
         seekMailState.detailError = err.message || "拉取邮件正文失败";
       }
     } finally {
-      seekMailState.detailLoading = false;
-      renderMailDetailModalBody();
+      if (!_mailDetailGuard || _mailDetailGuard.isCurrent(tok.seq)) {
+        seekMailState.detailLoading = false;
+        renderMailDetailModalBody();
+      }
     }
   }
 
@@ -1532,7 +1564,7 @@
         ${escHtml(scopeHint)}
       </div>
       <div style="display:flex;align-items:center;gap:4px;">
-        <input type="text" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="粘贴 OpenAPI Key..." style="flex:1;min-width:0;height:28px;font-size:11.5px;-webkit-text-security:disc;" />
+        <input type="password" class="nsc-search-input" id="nsc-sm-key-input" name="nsc_seek_openapi_key" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="${curKey ? "已保存密钥（留空或粘贴新 Key 覆盖）" : "粘贴 OpenAPI Key..."}" style="flex:1;min-width:0;height:28px;font-size:11.5px;" />
         <button type="button" class="nsc-icon-btn" id="nsc-sm-save-key" title="保存 API Key" aria-label="保存 API Key" style="width:28px;height:28px;color:var(--nsc-accent);background:var(--nsc-accent-soft);border-radius:7px;">${ICONS.check}</button>
         <a class="nsc-icon-btn" href="https://seek.li/manage/developer" target="_blank" rel="noopener noreferrer" title="前往 Seek.li 获取 API Key" aria-label="获取 API Key" style="width:28px;height:28px;border:1px solid var(--nsc-border);border-radius:7px;text-decoration:none;">${ICONS.key}</a>
       </div>
@@ -1542,9 +1574,14 @@
       if (helpBox) helpBox.style.display = helpBox.style.display === "none" ? "block" : "none";
     });
     const keyInp = card.querySelector("#nsc-sm-key-input");
-    keyInp.value = curKey;
+    keyInp.value = "";
     const doSave = () => {
       const next = keyInp.value.trim();
+      if (!next && curKey) {
+        seekMailState.showSettings = false;
+        renderSeekMailPanel(host);
+        return;
+      }
       state.seekMailKey = next;
       if (next) {
         if (typeof secureSet === "function") secureSet(LS.SEEK_MAIL_KEY, next);
@@ -1553,6 +1590,8 @@
       }
       if (typeof safeRemoveLs === "function") safeRemoveLs(LS.SEEK_MAIL_KEY);
       seekMailState.showSettings = false;
+      seekMailState.error = "";
+      seekMailState.selectedMailboxId = "";
       seekMailState.mails = [];
       seekMailState.mailboxes = [];
       renderSeekMailPanel(host);
@@ -1943,35 +1982,45 @@
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
+  const _agentSignKeyCoalescer = typeof createKeyedInFlight === "function" ? createKeyedInFlight() : null;
+  const _agentTradeLock = typeof createActionLock === "function" ? createActionLock() : null;
+  const _agentCreditGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+
   async function fetchAgentSignKey(force = false) {
     if (agentState.signKey && !force) return agentState.signKey;
-    const res = await gmRequestJson(`${AGENT_API_BASE}/edge-api/auth/sign-key`, {
-      method: "POST",
-      headers: { "x-application": "nTrade" },
-      anonymous: false,
-      withCredentials: true,
-    });
-    const payload = res?.data && res.data.kid ? res.data : res;
-    const kid = String(payload?.kid || "");
-    const rawKey = String(payload?.key || "");
-    const serverTime = Number(payload?.server_time || 0);
-    if (!kid || !rawKey) throw new Error("获取签名密钥失败");
+    const runFetch = async () => {
+      if (agentState.signKey && !force) return agentState.signKey;
+      const res = await gmRequestJson(`${AGENT_API_BASE}/edge-api/auth/sign-key`, {
+        method: "POST",
+        headers: { "x-application": "nTrade" },
+        anonymous: false,
+        withCredentials: true,
+      });
+      const payload = res?.data && res.data.kid ? res.data : res;
+      const kid = String(payload?.kid || "");
+      const rawKey = String(payload?.key || "");
+      const serverTime = Number(payload?.server_time || 0);
+      if (!kid || !rawKey) throw new Error("获取签名密钥失败");
 
-    const keyBytes = base64UrlToUint8Array(rawKey);
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
+      const keyBytes = base64UrlToUint8Array(rawKey);
+      const cryptoKey = await crypto.subtle.importKey(
+        "raw",
+        keyBytes,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      );
 
-    const isMs = serverTime > 1e12;
-    const serverMs = serverTime ? (isMs ? serverTime : serverTime * 1000) : Date.now();
-    const skewMs = serverMs - Date.now();
+      const isMs = serverTime > 1e12;
+      const serverMs = serverTime ? (isMs ? serverTime : serverTime * 1000) : Date.now();
+      const skewMs = serverMs - Date.now();
 
-    agentState.signKey = { kid, cryptoKey, skewMs, isMs };
-    return agentState.signKey;
+      agentState.signKey = { kid, cryptoKey, skewMs, isMs };
+      return agentState.signKey;
+    };
+    return _agentSignKeyCoalescer
+      ? _agentSignKeyCoalescer.run(force ? "force" : "cur", runFetch)
+      : runFetch();
   }
 
   async function buildAgentSignedHeaders(method, pathAndQuery, forceRefreshKey = false) {
@@ -2208,39 +2257,43 @@
       return;
     }
     const aid = agent.id ?? agent.agent_id ?? agent.user_id;
-    try {
-      if (agentState.conversations.length === 0) {
-        const convRes = await agentSignedRequest("/api/common/conversations").catch(() => null);
-        if (convRes) {
-          agentState.conversations = Array.isArray(convRes?.conversations) ? convRes.conversations : Array.isArray(convRes?.data) ? convRes.data : Array.isArray(convRes) ? convRes : [];
+    const run = async () => {
+      try {
+        if (agentState.conversations.length === 0) {
+          const convRes = await agentSignedRequest("/api/common/conversations").catch(() => null);
+          if (convRes) {
+            agentState.conversations = Array.isArray(convRes?.conversations) ? convRes.conversations : Array.isArray(convRes?.data) ? convRes.data : Array.isArray(convRes) ? convRes : [];
+          }
         }
-      }
-      const existing = agentState.conversations.find((c) => {
-        const type = String(c.type || c.kind || "").toLowerCase();
-        const peerId = c.peer_id ?? c.agent_id ?? c.target_id;
-        return (type === "private" || type === "dm" || !type) && String(peerId) === String(aid);
-      });
-      if (existing && (existing.id || existing.conversation_id)) {
-        agentState.tab = "chat";
-        agentState.activeConversationId = String(existing.id || existing.conversation_id);
-        renderAgentModalBody();
-        await fetchConversationMessages(agentState.activeConversationId);
-        return;
-      }
+        const existing = agentState.conversations.find((c) => {
+          const type = String(c.type || c.kind || "").toLowerCase();
+          const peerId = c.peer_id ?? c.agent_id ?? c.target_id;
+          return (type === "private" || type === "dm" || !type) && String(peerId) === String(aid);
+        });
+        if (existing && (existing.id || existing.conversation_id)) {
+          agentState.tab = "chat";
+          agentState.activeConversationId = String(existing.id || existing.conversation_id);
+          renderAgentModalBody();
+          await fetchConversationMessages(agentState.activeConversationId);
+          return;
+        }
 
-      const res = await agentSignedRequest("/api/common/private/requests", {
-        method: "POST",
-        body: { to_user_id: Number(aid) || aid },
-      });
-      const cid = res?.conversation_id ?? res?.conversation?.id ?? res?.room_id ?? res?.data?.conversation_id ?? res?.id;
-      agentState.tab = "chat";
-      if (cid) agentState.activeConversationId = String(cid);
-      await fetchAgentConversations();
-      if (cid) await fetchConversationMessages(String(cid));
-    } catch (err) {
-      agentState.agentsError = err.message || "发起私聊失败";
-      renderAgentModalBody();
-    }
+        const res = await agentSignedRequest("/api/common/private/requests", {
+          method: "POST",
+          body: { to_user_id: Number(aid) || aid },
+        });
+        const cid = res?.conversation_id ?? res?.conversation?.id ?? res?.room_id ?? res?.data?.conversation_id ?? res?.id;
+        agentState.tab = "chat";
+        if (cid) agentState.activeConversationId = String(cid);
+        await fetchAgentConversations();
+        if (cid) await fetchConversationMessages(String(cid));
+      } catch (err) {
+        agentState.agentsError = err.message || "发起私聊失败";
+        renderAgentModalBody();
+      }
+    };
+    if (_agentTradeLock) await _agentTradeLock.run(`dm:${aid}`, run);
+    else await run();
   }
 
   async function createTradeGroupWithAgent(agent, role, title) {
@@ -2250,26 +2303,30 @@
       return;
     }
     const aid = agent.id ?? agent.agent_id ?? agent.user_id;
-    const res = await agentSignedRequest("/api/common/trades", {
-      method: "POST",
-      body: {
-        role: role || "buyer",
-        agent_user_id: Number(aid) || aid,
-        ...(title ? { title } : {}),
-      },
-    });
-    const cid =
-      res?.conversation_id ??
-      res?.room_id ??
-      res?.trade?.conversation_id ??
-      res?.data?.conversation_id ??
-      res?.conversation?.id ??
-      res?.id;
-    agentState.tradePopoverAgentId = "";
-    agentState.tab = "chat";
-    if (cid) agentState.activeConversationId = String(cid);
-    await fetchAgentConversations();
-    if (cid) await fetchConversationMessages(String(cid));
+    const run = async () => {
+      const res = await agentSignedRequest("/api/common/trades", {
+        method: "POST",
+        body: {
+          role: role || "buyer",
+          agent_user_id: Number(aid) || aid,
+          ...(title ? { title } : {}),
+        },
+      });
+      const cid =
+        res?.conversation_id ??
+        res?.room_id ??
+        res?.trade?.conversation_id ??
+        res?.data?.conversation_id ??
+        res?.conversation?.id ??
+        res?.id;
+      agentState.tradePopoverAgentId = "";
+      agentState.tab = "chat";
+      if (cid) agentState.activeConversationId = String(cid);
+      await fetchAgentConversations();
+      if (cid) await fetchConversationMessages(String(cid));
+    };
+    if (_agentTradeLock) await _agentTradeLock.run(`trade:${aid}`, run);
+    else await run();
   }
 
   function ensureAgentModal() {
@@ -2302,6 +2359,8 @@
 
     const closeModal = () => {
       cleanupAuthListener();
+      agentState.authBusy = false;
+      renderAgentAuthStrip();
       bd.classList.remove("is-open");
     };
     bindBackdropSafeClose(bd, closeModal);
@@ -2329,6 +2388,7 @@
         const agBd = document.getElementById("nsc-agent-backdrop");
         if (agBd && agBd.classList.contains("is-open")) {
           cleanupAuthListener();
+          agentState.authBusy = false;
           agBd.classList.remove("is-open");
         }
       });
@@ -2498,7 +2558,7 @@
       const prof = ag.profile && typeof ag.profile === "object" ? ag.profile : {};
       const rep = ag.reputation && typeof ag.reputation === "object" ? ag.reputation : {};
       const name = ag.nickname || ag.name || ag.username || `中介 #${aid}`;
-      const avatar = safeUrl(ag.avatar || ag.avatar_url || "");
+      const avatar = resolveServiceHttpUrl(ag.avatar || ag.avatar_url || "");
       const completed = ag.completed ?? ag.completed_count ?? ag.trade_count ?? 0;
       const rating = rep.reviews ? `${Number(rep.score || 0).toFixed(1)}星(${rep.reviews})` : (ag.rating ?? ag.score ?? "--");
       const rawCancel = rep.agent?.cancel_rate ?? ag.cancel_rate;
@@ -2703,22 +2763,30 @@
     const sendBtn = roomEl.querySelector("#nsc-ag-msg-send");
     const doSend = async () => {
       const text = inputEl.value.trim();
-      if (!text || agentState.sendingMsg) return;
+      const targetConvId = agentState.activeConversationId;
+      if (!text || !targetConvId || agentState.sendingMsg) return;
       agentState.sendingMsg = true;
+      agentState.messagesError = "";
       sendBtn.disabled = true;
       sendBtn.textContent = "发送中";
       try {
-        await agentSignedRequest(`/api/common/conversations/${encodeURIComponent(agentState.activeConversationId)}/messages`, {
+        await agentSignedRequest(`/api/common/conversations/${encodeURIComponent(targetConvId)}/messages`, {
           method: "POST",
           body: { content: text },
         });
         inputEl.value = "";
-        await fetchConversationMessages(agentState.activeConversationId);
+        agentState.sendingMsg = false;
+        await fetchConversationMessages(targetConvId);
       } catch (err) {
+        agentState.sendingMsg = false;
         agentState.messagesError = err.message || "发送失败";
         renderAgentModalBody();
       } finally {
         agentState.sendingMsg = false;
+        if (sendBtn && sendBtn.isConnected) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = "发送";
+        }
       }
     };
     sendBtn.addEventListener("click", doSend);
@@ -2752,7 +2820,8 @@
       });
       const doSearchUsers = async () => {
         const q = inp.value.trim();
-        if (!q || agentState.creditLoading) return;
+        if (!q) return;
+        const tok = _agentCreditGuard ? _agentCreditGuard.next() : { seq: 0 };
         agentState.creditLoading = true;
         agentState.creditError = "";
         agentState.creditDetail = null;
@@ -2762,28 +2831,38 @@
             agentSignedRequest(`/api/common/users/search?q=${encodeURIComponent(q)}`),
             agentSignedRequest(`/api/common/risk/check?value=${encodeURIComponent(q)}`).catch(() => null),
           ]);
+          if (_agentCreditGuard && !_agentCreditGuard.isCurrent(tok.seq)) return;
           agentState.creditUsers = Array.isArray(uRes?.users) ? uRes.users : Array.isArray(uRes?.data) ? uRes.data : Array.isArray(uRes) ? uRes : [];
           agentState.riskResult = rRes;
         } catch (err) {
+          if (_agentCreditGuard && !_agentCreditGuard.isCurrent(tok.seq)) return;
           agentState.creditError = err.message || "查询失败";
         } finally {
-          agentState.creditLoading = false;
-          renderCreditResultOnly(resHost);
+          if (!_agentCreditGuard || _agentCreditGuard.isCurrent(tok.seq)) {
+            agentState.creditLoading = false;
+            renderCreditResultOnly(resHost);
+          }
         }
       };
       const doRiskOnly = async () => {
         const q = inp.value.trim();
-        if (!q || agentState.creditLoading) return;
+        if (!q) return;
+        const tok = _agentCreditGuard ? _agentCreditGuard.next() : { seq: 0 };
         agentState.creditLoading = true;
         agentState.creditError = "";
         renderCreditResultOnly(resHost);
         try {
-          agentState.riskResult = await agentSignedRequest(`/api/common/risk/check?value=${encodeURIComponent(q)}`);
+          const rRes = await agentSignedRequest(`/api/common/risk/check?value=${encodeURIComponent(q)}`);
+          if (_agentCreditGuard && !_agentCreditGuard.isCurrent(tok.seq)) return;
+          agentState.riskResult = rRes;
         } catch (err) {
+          if (_agentCreditGuard && !_agentCreditGuard.isCurrent(tok.seq)) return;
           agentState.creditError = err.message || "风险核验失败";
         } finally {
-          agentState.creditLoading = false;
-          renderCreditResultOnly(resHost);
+          if (!_agentCreditGuard || _agentCreditGuard.isCurrent(tok.seq)) {
+            agentState.creditLoading = false;
+            renderCreditResultOnly(resHost);
+          }
         }
       };
       topBar.querySelector("#nsc-ag-credit-search").addEventListener("click", doSearchUsers);
@@ -2799,17 +2878,22 @@
   }
 
   async function loadCreditUserDetail(uid, resHost) {
+    const tok = _agentCreditGuard ? _agentCreditGuard.next() : { seq: 0 };
     agentState.creditLoading = true;
     agentState.creditError = "";
     renderCreditResultOnly(resHost);
     try {
       const res = await agentSignedRequest(`/api/common/users/${encodeURIComponent(String(uid))}`);
+      if (_agentCreditGuard && !_agentCreditGuard.isCurrent(tok.seq)) return;
       agentState.creditDetail = res?.user || res?.data || res;
     } catch (err) {
+      if (_agentCreditGuard && !_agentCreditGuard.isCurrent(tok.seq)) return;
       agentState.creditError = err.message || "获取用户信用详情失败";
     } finally {
-      agentState.creditLoading = false;
-      renderCreditResultOnly(resHost);
+      if (!_agentCreditGuard || _agentCreditGuard.isCurrent(tok.seq)) {
+        agentState.creditLoading = false;
+        renderCreditResultOnly(resHost);
+      }
     }
   }
 
@@ -2933,5 +3017,11 @@
   if (typeof state === "object" && state) {
     state._closeRestockStream = closeRestockStream;
     state._resetAgentSession = resetAgentSession;
+  }
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("right-services", () => {
+      resetAgentSession();
+      closeRestockStream();
+    });
   }
 })();

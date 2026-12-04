@@ -1,4 +1,4 @@
-  // 工作台配置中心插件：11 项四字导航（外观主题 / 分区皮肤 / 栏位布局 / 精选版规 / 排版交互 / 原版样式 / 插件开关 / 动态插槽 / 流水管线 / 环境兼容 / 社区鸣谢）
+  // 工作台配置中心插件：12 项四字导航（外观主题 / 分区皮肤 / 分区微调 / 栏位布局 / 精选版规 / 排版交互 / 原版样式 / 插件开关 / 动态插槽 / 流水管线 / 环境兼容 / 社区鸣谢）
   (function initWorkbenchBasePlugin() {
     const SECTIONS = [
       { id: "theme", label: "外观主题", desc: "切换配色方案、自定义主题色及悬浮球图标。", icon: () => ICONS.palette },
@@ -456,7 +456,9 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         `;
         const urlInp = orbCfgBody.querySelector("#nsc-orb-url-inp");
         const fileInp = orbCfgBody.querySelector("#nsc-orb-file-inp");
-        const applyUrl = () => {
+        const applyUrl = async () => {
+          if (typeof deleteBaseOrbLocalImage === "function") await deleteBaseOrbLocalImage();
+          state.baseOrbAppearance.hasLocalImg = false;
           state.baseOrbAppearance.url = urlInp.value.trim();
           saveOrbApp(true);
         };
@@ -471,9 +473,20 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             return;
           }
           const reader = new FileReader();
-          reader.onload = () => {
+          reader.onload = async () => {
             if (typeof reader.result === "string") {
-              state.baseOrbAppearance.url = reader.result;
+              if (typeof saveBaseOrbLocalImage === "function") {
+                const ok = await saveBaseOrbLocalImage(reader.result);
+                if (!ok) {
+                  urlInp.placeholder = "本地存储空间不足，请改用图床直链";
+                  return;
+                }
+                state.baseOrbAppearance.hasLocalImg = true;
+                state.baseOrbAppearance.url = "";
+              } else {
+                state.baseOrbAppearance.hasLocalImg = false;
+                state.baseOrbAppearance.url = reader.result;
+              }
               saveOrbApp(true);
             }
           };
@@ -975,8 +988,13 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           const reader = new FileReader();
           reader.onload = async () => {
             if (typeof reader.result === "string") {
+              let savedOk = true;
               if (typeof savePaneSkinLocalImage === "function") {
-                await savePaneSkinLocalImage(spec.id, reader.result);
+                savedOk = await savePaneSkinLocalImage(spec.id, reader.result);
+              }
+              if (!savedOk) {
+                urlInp.placeholder = "本地 IndexedDB 写入失败，请重试或改用图床链接";
+                return;
               }
               const cur = state.paneSkins[spec.id] || {};
               state.paneSkins[spec.id] = {
@@ -1487,6 +1505,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         }
         grp.items.push({ name: iName, url: iUrl });
         saveJson(LS.CUSTOM_STICKERS, state.customStickers);
+        if (typeof refreshAllUnifiedComposerStickers === "function") refreshAllUnifiedComposerStickers();
         renderBaseModalIfOpen();
       });
 
@@ -1508,6 +1527,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           gRow.querySelector(".nsc-stk-del-grp").addEventListener("click", () => {
             state.customStickers.splice(gIdx, 1);
             saveJson(LS.CUSTOM_STICKERS, state.customStickers);
+            if (typeof refreshAllUnifiedComposerStickers === "function") refreshAllUnifiedComposerStickers();
             renderBaseModalIfOpen();
           });
           const prevEl = gRow.querySelector(".nsc-base-sticker-preview");
@@ -1519,6 +1539,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
               grp.items.splice(iIdx, 1);
               if (grp.items.length === 0) state.customStickers.splice(gIdx, 1);
               saveJson(LS.CUSTOM_STICKERS, state.customStickers);
+              if (typeof refreshAllUnifiedComposerStickers === "function") refreshAllUnifiedComposerStickers();
               renderBaseModalIfOpen();
             });
             prevEl.appendChild(chip);
@@ -2009,8 +2030,8 @@ sdk.registerUserAction({
         <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
-            <input type="checkbox" id="nsc-up-trust-chk" ${editingItem ? "checked" : ""} style="accent-color:var(--nsc-accent);cursor:pointer;" />
-            <span>我确认该脚本来源可信（与工作台共享页面会话权限）</span>
+            <input type="checkbox" id="nsc-up-trust-chk" style="accent-color:var(--nsc-accent);cursor:pointer;" />
+            <span>我已审计上述脚本（与工作台共享同源与扩展权限，无隔离沙箱）</span>
           </label>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
@@ -2024,7 +2045,17 @@ sdk.registerUserAction({
       const upDescInp = sdkBox.querySelector("#nsc-up-desc");
       const upCodeTa = sdkBox.querySelector("#nsc-up-code");
       const upErrEl = sdkBox.querySelector("#nsc-up-err");
-      if (editingItem) upCodeTa.value = editingItem.code || "";
+      const trustChk = sdkBox.querySelector("#nsc-up-trust-chk");
+      const origCode = editingItem ? String(editingItem.code || "") : "";
+      if (editingItem) {
+        upCodeTa.value = origCode;
+        if (trustChk) trustChk.checked = true;
+      }
+      upCodeTa.addEventListener("input", () => {
+        if (trustChk && (!editingItem || upCodeTa.value !== origCode)) {
+          trustChk.checked = false;
+        }
+      });
 
       sdkBox.querySelectorAll("[data-up-tpl]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -2033,6 +2064,7 @@ sdk.registerUserAction({
           if (!upNameInp.value.trim()) upNameInp.value = tpl.name;
           if (!upDescInp.value.trim()) upDescInp.value = tpl.desc;
           upCodeTa.value = tpl.code;
+          if (trustChk) trustChk.checked = false;
         });
       });
 
@@ -2236,50 +2268,6 @@ sdk.registerUserAction({
       }
     }
 
-    async function resolveUidViaSpaceIframe(username) {
-      const clean = String(username || "").trim();
-      if (!clean || typeof withHiddenIframe !== "function") return "";
-      try {
-        const uid = await withHiddenIframe(`/space/${encodeURIComponent(clean)}`, {
-          pollMs: 220,
-          timeoutMs: 4500,
-          onPoll(idoc, attempts, finish) {
-            const imgs = idoc.querySelectorAll('.user-card img[src*="/avatar/"], #nsk-body-left img[src*="/avatar/"], .nsk-container img[src*="/avatar/"]');
-            for (const im of imgs) {
-              const mm = (im.getAttribute("src") || "").match(/\/avatar\/(\d+)\.png/);
-              if (mm && mm[1]) {
-                finish(mm[1]);
-                return;
-              }
-            }
-            const links = idoc.querySelectorAll('.user-card a[href*="/space/"], #nsk-body-left a[href*="/space/"]');
-            for (const a of links) {
-              const sm = (a.getAttribute("href") || "").match(/\/space\/(\d+)/);
-              if (sm && sm[1]) {
-                finish(sm[1]);
-                return;
-              }
-            }
-            if (attempts > 16) finish("");
-          },
-        });
-        if (uid && state.userCache && typeof state.userCache === "object") {
-          state.userCache[uid] = {
-            ...(state.userCache[uid] || {}),
-            v: (state.userCache[uid] && state.userCache[uid].v) || 1,
-            uid,
-            name: clean,
-            avatar: `/avatar/${uid}.png`,
-            ts: Date.now(),
-          };
-          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.USER_CACHE, state.userCache);
-        }
-        return uid || "";
-      } catch (_) {
-        return "";
-      }
-    }
-
     const CREDIT_UID_TTL_MS = 30 * 24 * 3600 * 1000;
     const _creditUidCache = new Map();
     const _creditUidInFlight = new Map();
@@ -2341,10 +2329,7 @@ sdk.registerUserAction({
           uid = await resolveUidByPostUrl(nsPostLink.url, author);
         }
         if (!uid && typeof resolveUidByUsername === "function") {
-          uid = await resolveUidByUsername(author);
-        }
-        if (!uid) {
-          uid = await resolveUidViaSpaceIframe(author);
+          uid = await resolveUidByUsername(author, { allowHtmlFallback: true });
         }
         if (uid && /^\d+$/.test(String(uid))) {
           saveCreditUidPersistentEntry(lower, uid);
@@ -2712,6 +2697,16 @@ sdk.registerUserAction({
         const cleanUid = String(app.uid || state.currentUserId || "").replace(/[^\d]/g, "");
         if (cleanUid) imgSrc = `/avatar/${cleanUid}.png`;
       } else if (app.mode === "url") {
+        if (app.hasLocalImg && typeof getBaseOrbLocalImage === "function") {
+          getBaseOrbLocalImage().then((localData) => {
+            if (!localData || !orb.isConnected) return;
+            const curApp = state.baseOrbAppearance || {};
+            if (curApp.mode !== "url" || !curApp.hasLocalImg) return;
+            orb.classList.add("has-custom-avatar");
+            orb.innerHTML = `<img class="nsc-orb-avatar" src="${escHtml(localData)}" alt="工作台" />`;
+          }).catch(() => {});
+          return;
+        }
         const raw = String(app.url || "").trim();
         if (typeof isSafePaneSkinUrl === "function" ? isSafePaneSkinUrl(raw) : /^https?:\/\//i.test(raw)) {
           imgSrc = raw;
@@ -2799,14 +2794,35 @@ sdk.registerUserAction({
             state.baseOrbPos = pos;
             saveJson(LS.BASE_ORB_POS, pos);
           }
+          setTimeout(() => { hasMoved = false; }, 0);
         };
         window.addEventListener("pointermove", onMove, { passive: true });
         window.addEventListener("pointerup", onUp);
         window.addEventListener("pointercancel", onUp);
       });
 
+      const clampOrbViewport = () => {
+        if (!orb.isConnected) return;
+        const rect = orb.getBoundingClientRect();
+        const maxR = Math.max(10, (window.innerWidth || 1200) - 52);
+        const maxB = Math.max(10, (window.innerHeight || 800) - 52);
+        const curR = parseFloat(orb.style.right) || (window.innerWidth - rect.right);
+        const curB = parseFloat(orb.style.bottom) || (window.innerHeight - rect.bottom);
+        const nr = Math.max(10, Math.min(maxR, curR));
+        const nb = Math.max(10, Math.min(maxB, curB));
+        orb.style.right = `${Math.round(nr)}px`;
+        orb.style.bottom = `${Math.round(nb)}px`;
+      };
+      window.addEventListener("resize", clampOrbViewport, { passive: true });
+
+      orb.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") hasMoved = false;
+      });
       orb.addEventListener("click", () => {
-        if (hasMoved) return;
+        if (hasMoved) {
+          hasMoved = false;
+          return;
+        }
         openWorkbenchBaseModal();
       });
 

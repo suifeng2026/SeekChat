@@ -133,11 +133,21 @@
   const _CTRL_CHARS_RE = new RegExp(`[${_CTRL_RANGE}]+`, "g");
   const _SVG_CTRL_CHARS_RE = new RegExp(`[${_SVG_CTRL_RANGE}]+`, "g");
 
+  function safeJsonParse(text, fallback = null) {
+    if (typeof text !== "string" || !text.trim()) return fallback;
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   function safeUrl(raw, allowRelative = false) {
     const s = String(raw || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!s) return "";
     if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
-    if (allowRelative && s.startsWith("/") && !s.startsWith("//")) {
+    if (s.startsWith("//") || s.startsWith("/\\")) return "";
+    if (allowRelative && s.startsWith("/")) {
       try {
         const u = new URL(s, location.origin);
         if (u.origin === location.origin) return `${u.pathname}${u.search}${u.hash}`;
@@ -149,6 +159,33 @@
     try {
       const u = new URL(s);
       if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      return u.toString();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
+    const raw = String(rawUrl || "").replace(_CTRL_CHARS_RE, "").trim();
+    if (!raw) return "";
+    if (/^(?:javascript|data|vbscript|file|blob):/i.test(raw)) return "";
+    if (raw.startsWith("//") || raw.startsWith("/\\")) return "";
+    if (allowRelative && raw.startsWith("/")) {
+      try {
+        const relUrl = new URL(raw, location.origin);
+        if (relUrl.origin === location.origin) return raw;
+      } catch (_) {}
+      return "";
+    }
+    const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
+      const m = matched.match(/(https?:\/\/)$/i);
+      return m ? m[1].toLowerCase() : "https://";
+    });
+    const withProto = /^https?:\/\//i.test(deduped) ? deduped : `https://${deduped}`;
+    try {
+      const u = new URL(withProto);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+      if (!u.hostname || (!u.hostname.includes(".") && u.hostname !== "localhost")) return "";
       return u.toString();
     } catch (_) {
       return "";
@@ -176,20 +213,41 @@
   function openNscIdb() {
     if (_nscIdbPromise) return _nscIdbPromise;
     if (typeof indexedDB === "undefined") return Promise.resolve(null);
-    _nscIdbPromise = new Promise((resolve) => {
+    const p = new Promise((resolve) => {
       try {
         const req = indexedDB.open("nsc_seekchat_db_v1", 1);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (db) {
+            db.onversionchange = () => {
+              try { db.close(); } catch (_) {}
+              if (_nscIdbPromise === p) _nscIdbPromise = null;
+            };
+            db.onclose = () => {
+              if (_nscIdbPromise === p) _nscIdbPromise = null;
+            };
+          }
+          resolve(db || null);
+        };
+        req.onerror = () => {
+          if (_nscIdbPromise === p) _nscIdbPromise = null;
+          resolve(null);
+        };
+        req.onblocked = () => {
+          if (_nscIdbPromise === p) _nscIdbPromise = null;
+          resolve(null);
+        };
       } catch (_) {
+        if (_nscIdbPromise === p) _nscIdbPromise = null;
         resolve(null);
       }
     });
-    return _nscIdbPromise;
+    _nscIdbPromise = p;
+    return p;
   }
 
   async function nscIdbGet(key) {
@@ -255,47 +313,124 @@
     return nscIdbDelete(`pane_skin_img_${id}`);
   }
 
+  let _baseOrbLocalCache = "";
+  async function saveBaseOrbLocalImage(dataUrl) {
+    const val = String(dataUrl || "");
+    if (!val) return deleteBaseOrbLocalImage();
+    const ok = await nscIdbSet("base_orb_local_img", val);
+    if (ok) _baseOrbLocalCache = val;
+    return ok;
+  }
+
+  async function getBaseOrbLocalImage() {
+    if (_baseOrbLocalCache) return _baseOrbLocalCache;
+    const val = await nscIdbGet("base_orb_local_img");
+    if (typeof val === "string" && val) _baseOrbLocalCache = val;
+    return _baseOrbLocalCache;
+  }
+
+  async function deleteBaseOrbLocalImage() {
+    _baseOrbLocalCache = "";
+    return nscIdbDelete("base_orb_local_img");
+  }
+
+  function scanMarkdownFences(lines, onLine) {
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    const arr = Array.isArray(lines) ? lines : String(lines || "").split(/\r?\n/);
+    for (let i = 0; i < arr.length; i++) {
+      const line = arr[i];
+      const fenceMatch = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        const rest = fenceMatch[2] || "";
+        if (!inFence) {
+          // CommonMark §4.5: 反引号围栏的 info string 不允许出现反引号，如 ```inline``` 属于行内代码
+          if (marker[0] === "`" && rest.includes("`")) {
+            if (typeof onLine === "function") onLine(line, { index: i, inFence: false, isFenceEdge: false, fenceChar: "", fenceLen: 0 });
+            continue;
+          }
+          inFence = true;
+          fenceChar = marker[0];
+          fenceLen = marker.length;
+          if (typeof onLine === "function") onLine(line, { index: i, inFence: true, isFenceEdge: true, isOpening: true, fenceChar, fenceLen });
+          continue;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*$/.test(rest)) {
+          const prevChar = fenceChar;
+          const prevLen = fenceLen;
+          inFence = false;
+          fenceChar = "";
+          fenceLen = 0;
+          if (typeof onLine === "function") onLine(line, { index: i, inFence: false, isFenceEdge: true, isClosing: true, fenceChar: prevChar, fenceLen: prevLen });
+          continue;
+        }
+      }
+      if (typeof onLine === "function") onLine(line, { index: i, inFence, isFenceEdge: false, fenceChar, fenceLen });
+    }
+    return { inFence, fenceChar, fenceLen };
+  }
+
+  function stripUnintendedEscapesOutsideInlineCode(line) {
+    let out = "";
+    let i = 0;
+    const n = line.length;
+    while (i < n) {
+      if (line[i] === "`") {
+        let tickLen = 0;
+        while (i + tickLen < n && line[i + tickLen] === "`") tickLen++;
+        const closeMarker = "`".repeat(tickLen);
+        const closeIdx = line.indexOf(closeMarker, i + tickLen);
+        if (closeIdx !== -1 && (closeIdx === i + tickLen || line[closeIdx - 1] !== "`") && line[closeIdx + tickLen] !== "`") {
+          out += line.slice(i, closeIdx + tickLen);
+          i = closeIdx + tickLen;
+          continue;
+        }
+        out += closeMarker;
+        i += tickLen;
+        continue;
+      }
+      if (line[i] === "\\") {
+        const next = line[i + 1] || "";
+        if (next === "\\") {
+          out += "\\\\";
+          i += 2;
+          continue;
+        }
+        if ("_*~`[]".includes(next)) {
+          out += next;
+          i += 2;
+          continue;
+        }
+      }
+      out += line[i];
+      i++;
+    }
+    return out;
+  }
+
   function sanitizeMarkdownBeforeSubmit(md) {
     let text = String(md || "");
     if (!text) return "";
     text = text.replace(/\r\n?/g, "\n").replace(/[\u200B-\u200D\uFEFF]/g, "");
     const lines = text.split("\n");
     const out = [];
-    let inFence = false;
-    let fenceChar = "";
-    let fenceLen = 0;
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i];
-      const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
-      if (fenceMatch) {
-        const marker = fenceMatch[1];
-        if (!inFence) {
-          inFence = true;
-          fenceChar = marker[0];
-          fenceLen = marker.length;
-        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
-          inFence = false;
-        }
-        out.push(line.replace(/[ \t]+$/, ""));
-        continue;
+    const endState = scanMarkdownFences(lines, (rawLine, info) => {
+      let line = rawLine;
+      if (info.isFenceEdge || info.inFence) {
+        out.push(info.isFenceEdge ? line.replace(/[ \t]+$/, "") : line);
+        return;
       }
-      if (inFence) {
-        out.push(line);
-        continue;
-      }
-      // 保留 Markdown 双空格硬换行，其余行尾多余空白清理
       if (!/  $/.test(line)) {
         line = line.replace(/[ \t]+$/, "");
       }
-      // 修正 htmlToMarkdown 可能误转义的常见符号（仅非反斜杠转义场景）
-      line = line.replace(/\\([_*~`\[\]])/g, "$1");
+      line = stripUnintendedEscapesOutsideInlineCode(line);
       out.push(line);
+    });
+    if (endState.inFence) {
+      out.push(endState.fenceChar.repeat(Math.max(3, endState.fenceLen)));
     }
-    if (inFence) {
-      out.push(fenceChar.repeat(Math.max(3, fenceLen)));
-    }
-    let cleaned = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    return cleaned;
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   function pruneTimedCache(mapObj, maxKeys = 400, keepKeys = 300) {
@@ -313,7 +448,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function withHiddenIframe(url, { pollMs = 220, timeoutMs = 6000, onPoll } = {}) {
@@ -333,9 +469,19 @@
         resolve(res);
       };
       timer = setTimeout(() => finish(null), timeoutMs);
-      iframe.addEventListener("load", () => {
+      const onFrameLoad = () => {
+        if (done) return;
+        if (poll) {
+          clearInterval(poll);
+          poll = null;
+        }
         let attempts = 0;
         poll = setInterval(() => {
+          if (done) {
+            clearInterval(poll);
+            poll = null;
+            return;
+          }
           attempts++;
           try {
             const idoc = iframe.contentDocument;
@@ -345,30 +491,145 @@
             }
           } catch (_) {}
         }, pollMs);
-      });
+      };
+      iframe.addEventListener("load", onFrameLoad);
       document.body.appendChild(iframe);
     });
   }
 
-  async function apiGetJson(url) {
-    const resp = await fetch(url, {
-      headers: { Accept: "application/json, text/plain, */*" },
-      credentials: "include",
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return resp.json();
+  function createKeyedInFlight() {
+    const map = new Map();
+    return {
+      has(key) { return map.has(String(key)); },
+      clear() { map.clear(); },
+      run(key, factory) {
+        const k = String(key);
+        if (map.has(k)) return map.get(k);
+        const p = Promise.resolve().then(factory).finally(() => {
+          if (map.get(k) === p) map.delete(k);
+        });
+        map.set(k, p);
+        return p;
+      },
+    };
   }
 
-  async function apiPostJson(url, bodyObj) {
-    const resp = await fetch(url, {
+  function createLatestGuard() {
+    let seq = 0;
+    let ctrl = null;
+    return {
+      next() {
+        seq += 1;
+        if (ctrl) {
+          try { ctrl.abort(); } catch (_) {}
+        }
+        ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        return { seq, signal: ctrl ? ctrl.signal : undefined };
+      },
+      isCurrent(s) {
+        return s === seq;
+      },
+      abort() {
+        seq += 1;
+        if (ctrl) {
+          try { ctrl.abort(); } catch (_) {}
+          ctrl = null;
+        }
+      },
+    };
+  }
+
+  function createActionLock() {
+    const locks = new Set();
+    return {
+      isLocked(key = "default") { return locks.has(String(key)); },
+      async run(key, fn) {
+        const k = String(key || "default");
+        if (locks.has(k)) return { locked: true, skipped: true };
+        locks.add(k);
+        try {
+          return await fn();
+        } finally {
+          locks.delete(k);
+        }
+      },
+    };
+  }
+
+  async function fetchWithTimeout(url, { timeoutMs = 15000, signal = null, ...fetchOpts } = {}) {
+    const hasAbort = typeof AbortController === "function";
+    const ctrl = hasAbort ? new AbortController() : null;
+    let timedOut = false;
+    let timer = null;
+    let onOuterAbort = null;
+    if (ctrl && signal) {
+      if (signal.aborted) {
+        try { ctrl.abort(); } catch (_) {}
+      } else {
+        onOuterAbort = () => { try { ctrl.abort(); } catch (_) {} };
+        signal.addEventListener("abort", onOuterAbort, { once: true });
+      }
+    }
+    if (ctrl && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        try { ctrl.abort(); } catch (_) {}
+      }, timeoutMs);
+    }
+    try {
+      return await fetch(url, { ...fetchOpts, ...(ctrl ? { signal: ctrl.signal } : {}) });
+    } catch (err) {
+      if (timedOut) {
+        const tErr = new Error("请求超时");
+        tErr.name = "TimeoutError";
+        throw tErr;
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal && onOuterAbort) {
+        try { signal.removeEventListener("abort", onOuterAbort); } catch (_) {}
+      }
+    }
+  }
+
+  async function fetchJsonWithTimeout(url, opts = {}) {
+    const resp = await fetchWithTimeout(url, opts);
+    const text = await resp.text().catch(() => "");
+    const json = safeJsonParse(text, null);
+    if (!resp.ok) {
+      const msg = (json && (json.message || json.error || json.msg)) || `HTTP ${resp.status}`;
+      const err = new Error(String(msg));
+      err.status = resp.status;
+      err.data = json;
+      throw err;
+    }
+    if (json === null && text.trim()) {
+      const err = new Error("服务端返回非 JSON 响应");
+      err.status = resp.status;
+      throw err;
+    }
+    return json !== null ? json : {};
+  }
+
+  async function apiGetJson(url, opts = {}) {
+    return fetchJsonWithTimeout(url, {
+      headers: { Accept: "application/json, text/plain, */*" },
+      credentials: "include",
+      ...opts,
+    });
+  }
+
+  async function apiPostJson(url, bodyObj, opts = {}) {
+    const json = await fetchJsonWithTimeout(url, {
       method: "POST",
       credentials: "include",
       headers: getNodeSeekPostHeaders(),
       body: JSON.stringify(bodyObj || {}),
+      ...opts,
     });
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok || json.success === false) {
-      throw new Error(json.message || `HTTP ${resp.status}`);
+    if (json && json.success === false) {
+      throw new Error(json.message || "请求失败");
     }
     return json;
   }
@@ -407,14 +668,16 @@
           "X-Requested-With": "XMLHttpRequest",
           ...(sign ? { "x-dynamic-sign": sign } : {}),
         };
-    const resp = await fetch(absUrl, {
+    const resp = await fetchWithTimeout(absUrl, {
       method: upperMethod,
       credentials: "include",
       cache: "no-store",
       headers,
+      timeoutMs: 15000,
       ...(hasBody ? { body: bodyText } : {}),
     });
-    const json = await resp.json().catch(() => null);
+    const rawText = await resp.text().catch(() => "");
+    const json = safeJsonParse(rawText, null);
     if (!resp.ok || !json || json.success === false) {
       const msg = (json && json.message) || (resp.status === 401 ? "请先登录后操作" : `HTTP ${resp.status}`);
       const err = new Error(msg);
@@ -569,14 +832,47 @@
     return `${Math.floor(day / 365)}年前`;
   }
 
+  function parseFlexibleDate(raw) {
+    if (raw === null || raw === undefined || raw === "") return NaN;
+    if (raw instanceof Date) {
+      const ms = raw.getTime();
+      return Number.isFinite(ms) ? ms : NaN;
+    }
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw) || raw <= 0) return NaN;
+      return raw > 1e12 ? raw : raw * 1000;
+    }
+    const s = String(raw).trim();
+    if (!s) return NaN;
+    if (/^\d+(?:\.\d+)?$/.test(s)) {
+      const n = Number(s);
+      if (!Number.isFinite(n) || n <= 0) return NaN;
+      return n > 1e12 ? n : n * 1000;
+    }
+    // 兼容 Safari/WebKit：显式解析 YYYY-MM-DD HH:mm:ss 与 YYYY/MM/DD HH:mm:ss
+    const ymdHm = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\.(\d{1,3}))?)?(?:Z|([+-]\d{2}):?(\d{2}))?$/i);
+    if (ymdHm && !s.endsWith("Z") && !ymdHm[8]) {
+      const yr = Number(ymdHm[1]);
+      const mo = Number(ymdHm[2]);
+      const dy = Number(ymdHm[3]);
+      const hr = Number(ymdHm[4] || 0);
+      const mn = Number(ymdHm[5] || 0);
+      const sc = Number(ymdHm[6] || 0);
+      const msPart = Number((ymdHm[7] || "0").padEnd(3, "0"));
+      const dt = new Date(yr, mo - 1, dy, hr, mn, sc, msPart);
+      return Number.isFinite(dt.getTime()) ? dt.getTime() : NaN;
+    }
+    const ms = new Date(s).getTime();
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+
   function formatChineseTime(rawText, datetimeAttr, titleAttr) {
     if (datetimeAttr) {
-      const ms = new Date(datetimeAttr).getTime();
+      const ms = parseFlexibleDate(datetimeAttr);
       if (!Number.isNaN(ms) && ms > 0) return formatRelativeFromMs(ms);
     }
     if (titleAttr) {
-      const norm = titleAttr.replace(/\//g, "-").trim();
-      const ms = new Date(norm).getTime();
+      const ms = parseFlexibleDate(titleAttr);
       if (!Number.isNaN(ms) && ms > 0) return formatRelativeFromMs(ms);
     }
     const s = String(rawText || "").trim();
@@ -653,77 +949,187 @@
     }
   }
 
-  const _uidResolveInFlight = new Map();
+  const _uidResolveCoalescer = createKeyedInFlight();
+  const _uidMemLru = new Map();
+  const _uidFailCooldown = new Map();
+  const UID_LRU_MAX = 400;
+  const UID_FAIL_TTL_MS = 5 * 60 * 1000;
+
+  function _cacheUidLru(lowerName, uid) {
+    if (!lowerName || !uid) return;
+    if (_uidMemLru.has(lowerName)) _uidMemLru.delete(lowerName);
+    _uidMemLru.set(lowerName, uid);
+    if (_uidMemLru.size > UID_LRU_MAX) {
+      const oldest = _uidMemLru.keys().next().value;
+      if (oldest !== undefined) _uidMemLru.delete(oldest);
+    }
+  }
 
   function findCachedUidByName(name) {
-    if (!name || !state.userCache) return "";
+    if (!name) return "";
     const target = String(name).trim();
     const lower = target.toLowerCase();
+    if (_uidMemLru.has(lower)) {
+      const hit = _uidMemLru.get(lower);
+      _cacheUidLru(lower, hit);
+      return hit;
+    }
+    if (!state.userCache) return "";
     let ciMatch = "";
     for (const [uid, info] of Object.entries(state.userCache)) {
       if (!info || !info.name) continue;
       if (info.name === target) return String(uid);
       if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
     }
+    if (ciMatch) _cacheUidLru(lower, ciMatch);
     return ciMatch;
   }
 
-  async function resolveUidByUsername(username) {
+  function extractUidFromSpaceDocSafe(doc, html, expectedName) {
+    if (!doc) return "";
+    const cleanLower = String(expectedName || "").trim().toLowerCase();
+    const metaUrl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
+    const metaHref = metaUrl ? (metaUrl.getAttribute("href") || metaUrl.getAttribute("content") || "") : "";
+    const metaM = metaHref.match(/\/space\/(\d+)/);
+    if (metaM && metaM[1]) return metaM[1];
+
+    const cfg = parseTempScriptConfig(doc);
+    if (cfg) {
+      let foundId = "";
+      const walkFind = (node) => {
+        if (!node || typeof node !== "object" || foundId) return;
+        if (Array.isArray(node)) {
+          for (const x of node) walkFind(x);
+          return;
+        }
+        const nm = node.member_name || node.username || node.name;
+        const idVal = node.member_id || node.uid || node.user_id;
+        if (nm && idVal && /^\d+$/.test(String(idVal)) && String(nm).trim().toLowerCase() === cleanLower) {
+          foundId = String(idVal);
+          return;
+        }
+        for (const k of Object.keys(node)) {
+          walkFind(node[k]);
+        }
+      };
+      walkFind(cfg);
+      if (foundId) return foundId;
+    }
+
+    // 严格剥离页眉、右侧登录用户卡与全局导航，防止错绑为当前登录者自己
+    const scopeSelectors = ["#nsk-body-left", ".nsk-container", "main"];
+    const excludedSelector = ".user-card, #nsk-right-panel-container, .nsc-right-user, header, nav, #nsk-head, .hover-user-card, .nsk-new-member-board";
+    for (const sel of scopeSelectors) {
+      const root = doc.querySelector(sel);
+      if (!root) continue;
+      const clone = root.cloneNode(true);
+      clone.querySelectorAll(excludedSelector).forEach((n) => n.remove());
+      const spaceLinks = clone.querySelectorAll('a[href*="/space/"]');
+      for (const a of spaceLinks) {
+        const sm = (a.getAttribute("href") || "").match(/\/space\/(\d+)/);
+        if (sm && sm[1]) {
+          const txt = (a.textContent || "").trim().toLowerCase();
+          if (!txt || txt === cleanLower) return sm[1];
+        }
+      }
+      const avImg = clone.querySelector('img[src*="/avatar/"]');
+      const avM = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
+      if (avM && avM[1]) return avM[1];
+    }
+
+    if (html && cleanLower) {
+      const escaped = expectedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const nearRe = new RegExp(`"(?:member_id|uid)"\\s*:\\s*(\\d+)[^}]{0,180}"(?:member_name|username|name)"\\s*:\\s*"${escaped}"`, "i");
+      const revRe = new RegExp(`"(?:member_name|username|name)"\\s*:\\s*"${escaped}"[^}]{0,180}"(?:member_id|uid)"\\s*:\\s*(\\d+)`, "i");
+      const m1 = String(html).match(nearRe) || String(html).match(revRe);
+      if (m1 && m1[1]) return m1[1];
+    }
+    return "";
+  }
+
+  async function resolveUidByUsername(username, { allowHtmlFallback = false, force = false } = {}) {
     const clean = String(username || "").trim();
     if (!clean) return "";
+    if (/^\d+$/.test(clean)) return clean;
     const lower = clean.toLowerCase();
-    if (state.userCache && typeof state.userCache === "object") {
-      let ciUid = "";
-      for (const [k, rec] of Object.entries(state.userCache)) {
-        if (!rec || !rec.name) continue;
-        const recName = String(rec.name).trim();
-        const recUid = String(rec.uid || k || "").trim();
-        if (!recUid) continue;
-        if (recName === clean) return recUid;
-        if (!ciUid && recName.toLowerCase() === lower) ciUid = recUid;
-      }
-      if (ciUid) return ciUid;
+    if (!force) {
+      const cached = findCachedUidByName(clean);
+      if (cached) return cached;
+      const failTs = _uidFailCooldown.get(lower) || 0;
+      if (failTs && Date.now() - failTs < UID_FAIL_TTL_MS) return "";
     }
-    if (_uidResolveInFlight.has(lower)) {
-      return _uidResolveInFlight.get(lower);
-    }
-    const reqPromise = (async () => {
+    return _uidResolveCoalescer.run(`${lower}:${allowHtmlFallback ? 1 : 0}`, async () => {
+      let uid = "";
+      let name = clean;
+      let detailRef = null;
       try {
-        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(clean)}`, {
+        const resp = await fetchWithTimeout(`/api/account/getInfo/${encodeURIComponent(clean)}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
+          timeoutMs: 12000,
         });
-        if (!resp.ok) return "";
-        const json = await resp.json().catch(() => null);
-        const detail = json && json.detail;
-        if (!json || json.success === false || !detail) return "";
-        const rawId = detail.member_id || detail.id || detail.uid;
-        const uid = rawId !== undefined && rawId !== null && String(rawId).trim() !== "" ? String(rawId).trim() : "";
-        if (!uid) return "";
-        if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
-        const prev = state.userCache[uid] || {};
-        state.userCache[uid] = {
-          ...prev,
-          v: prev.v || 1,
-          uid,
-          name: String(detail.member_name || detail.username || prev.name || clean).trim(),
-          avatar: prev.avatar || `/avatar/${uid}.png`,
-          ...(detail.rank !== undefined ? { level: `Lv ${detail.rank}` } : {}),
-          ...(detail.coin !== undefined ? { legs: String(detail.coin) } : {}),
-          ...(detail.stardust !== undefined ? { stars: String(detail.stardust) } : {}),
-          ts: Date.now(),
-        };
-        pruneTimedCache(state.userCache, 400, 300);
-        scheduleSaveJson(LS.USER_CACHE, state.userCache);
-        return uid;
-      } catch (_) {
+        if (resp.ok) {
+          const text = await resp.text().catch(() => "");
+          const json = safeJsonParse(text, null);
+          const detail = json && json.detail;
+          if (json && json.success !== false && detail) {
+            const rawId = detail.member_id || detail.id || detail.uid;
+            if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
+              uid = String(rawId).trim();
+              name = String(detail.member_name || detail.username || clean).trim();
+              detailRef = detail;
+            }
+          }
+        }
+      } catch (_) {}
+
+      if (!uid && allowHtmlFallback) {
+        try {
+          const resp = await fetchWithTimeout(`/space/${encodeURIComponent(clean)}`, {
+            credentials: "include",
+            timeoutMs: 12000,
+          });
+          if (resp.ok) {
+            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
+            if (urlM && urlM[1]) {
+              uid = urlM[1];
+            } else if (typeof DOMParser === "function") {
+              const html = await resp.text();
+              const doc = new DOMParser().parseFromString(html, "text/html");
+              uid = extractUidFromSpaceDocSafe(doc, html, clean);
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!uid) {
+        _uidFailCooldown.set(lower, Date.now());
+        if (_uidFailCooldown.size > 300) {
+          const firstKey = _uidFailCooldown.keys().next().value;
+          if (firstKey !== undefined) _uidFailCooldown.delete(firstKey);
+        }
         return "";
       }
-    })().finally(() => {
-      _uidResolveInFlight.delete(lower);
+
+      _uidFailCooldown.delete(lower);
+      _cacheUidLru(lower, uid);
+      if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
+      const prev = state.userCache[uid] || {};
+      state.userCache[uid] = {
+        ...prev,
+        v: detailRef ? 2 : (prev.v || 1),
+        uid,
+        name: name || prev.name || clean,
+        avatar: prev.avatar || `/avatar/${uid}.png`,
+        ...(detailRef && detailRef.rank !== undefined ? { level: `Lv ${detailRef.rank}` } : {}),
+        ...(detailRef && detailRef.coin !== undefined ? { legs: String(detailRef.coin) } : {}),
+        ...(detailRef && detailRef.stardust !== undefined ? { stars: String(detailRef.stardust) } : {}),
+        ts: Date.now(),
+      };
+      pruneTimedCache(state.userCache, 400, 300);
+      scheduleSaveJson(LS.USER_CACHE, state.userCache);
+      return uid;
     });
-    _uidResolveInFlight.set(lower, reqPromise);
-    return reqPromise;
   }
 
   function getCurrentUserRank() {
@@ -789,8 +1195,9 @@
     renderRightBody();
   }
 
+  const _blockListCoalescer = createKeyedInFlight();
+
   async function fetchServerBlockList(silent = false, force = false) {
-    if (state.blockListState.loading) return state.blacklist;
     let lastSyncTs = 0;
     try { lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0; } catch (_) {}
     if (silent && !force && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
@@ -798,51 +1205,52 @@
       state.blockListState.loaded = true;
       return state.blacklist;
     }
-    state.blockListState.loading = true;
-    state.blockListState.error = null;
-    if (!silent && state.rightTab === "blacklist") renderRightBody();
+    return _blockListCoalescer.run(force ? "force" : "sync", async () => {
+      state.blockListState.loading = true;
+      state.blockListState.error = null;
+      if (!silent && state.rightTab === "blacklist") renderRightBody();
 
-    try {
-      const resp = await fetch("/api/block-list/list", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      const raw =
-        (json && Array.isArray(json.data) && json.data) ||
-        (json && Array.isArray(json.list) && json.list) ||
-        [];
-      const mapped = [];
-      const seen = new Set();
-      for (const it of raw) {
-        const uid = String(it.block_member_id || it.member_id || it.uid || "").trim();
-        const name = String(it.block_member_name || it.member_name || it.username || it.name || "").trim();
-        if (!name && !uid) continue;
-        const key = name || uid;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        mapped.push({
-          uid,
-          name: name || `用户#${uid}`,
-          avatar: uid ? `/avatar/${uid}.png` : "",
+      try {
+        const json = await fetchJsonWithTimeout("/api/block-list/list", {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+          timeoutMs: 12000,
         });
+        const raw =
+          (json && Array.isArray(json.data) && json.data) ||
+          (json && Array.isArray(json.list) && json.list) ||
+          [];
+        const mapped = [];
+        const seen = new Set();
+        for (const it of raw) {
+          const uid = String(it.block_member_id || it.member_id || it.uid || "").trim();
+          const name = String(it.block_member_name || it.member_name || it.username || it.name || "").trim();
+          if (!name && !uid) continue;
+          const key = name || uid;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          mapped.push({
+            uid,
+            name: name || `用户#${uid}`,
+            avatar: uid ? `/avatar/${uid}.png` : "",
+          });
+        }
+        state.blockListState.items = mapped;
+        state.blockListState.loaded = true;
+        state.blacklist = mapped;
+        rebuildBlacklistSet();
+        saveJson(LS.BLACKLIST, state.blacklist);
+        safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
+        renderTopicList();
+        applyMessageFilters();
+      } catch (err) {
+        state.blockListState.error = err.message;
+      } finally {
+        state.blockListState.loading = false;
+        if (state.rightTab === "blacklist") renderRightBody();
       }
-      state.blockListState.items = mapped;
-      state.blockListState.loaded = true;
-      state.blacklist = mapped;
-      rebuildBlacklistSet();
-      saveJson(LS.BLACKLIST, state.blacklist);
-      safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
-      renderTopicList();
-      applyMessageFilters();
-    } catch (err) {
-      state.blockListState.error = err.message;
-    } finally {
-      state.blockListState.loading = false;
-      if (state.rightTab === "blacklist") renderRightBody();
-    }
-    return state.blacklist;
+      return state.blacklist;
+    });
   }
 
   async function toggleBlacklist(member) {
@@ -861,23 +1269,18 @@
         const hit = state.blacklist.find((b) => b.name === name);
         if (hit && hit.uid) targetUid = hit.uid;
       }
-      if (targetUid) {
-        try {
-          const resp = await fetch("/api/block-list/del", {
-            method: "POST",
-            credentials: "include",
-            headers: getNodeSeekPostHeaders(),
-            body: JSON.stringify({ block_member_id: Number(targetUid) }),
-          });
-          const resJson = await resp.json().catch(() => ({}));
-          if (!resp.ok || resJson.success === false) {
-            return { ok: false, message: resJson.message || `HTTP ${resp.status}` };
-          }
-        } catch (err) {
-          return { ok: false, message: err.message };
-        }
+      if (!targetUid && name) {
+        targetUid = await resolveUidByUsername(name);
       }
-      state.blacklist = state.blacklist.filter((b) => b.name !== name && (!targetUid || String(b.uid) !== String(targetUid)));
+      if (!targetUid || !/^\d+$/.test(String(targetUid))) {
+        return { ok: false, message: "未能获取该用户的 UID，无法从服务端移除黑名单" };
+      }
+      try {
+        await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
+      } catch (err) {
+        return { ok: false, message: err.message };
+      }
+      state.blacklist = state.blacklist.filter((b) => b.name !== name && String(b.uid) !== String(targetUid));
       rebuildBlacklistSet();
       state.removedFans.delete(name);
       saveJson(LS.BLACKLIST, state.blacklist);
@@ -889,16 +1292,7 @@
 
     if (!name) return { ok: false, message: "请输入用户名" };
     try {
-      const resp = await fetch("/api/block-list/add", {
-        method: "POST",
-        credentials: "include",
-        headers: getNodeSeekPostHeaders(),
-        body: JSON.stringify({ block_member_name: name }),
-      });
-      const resJson = await resp.json().catch(() => ({}));
-      if (!resp.ok || resJson.success === false) {
-        return { ok: false, message: resJson.message || `HTTP ${resp.status}` };
-      }
+      await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
     } catch (err) {
       return { ok: false, message: err.message };
     }
@@ -922,6 +1316,8 @@
   const READ_MAP_KEEP_ITEMS = 8000;
   const READ_MAP_TTL_MS = 365 * 24 * 60 * 60 * 1000;
   let _readMapIdbHydrated = false;
+  let _readMapHydratePromise = null;
+  let _readMapEpoch = 0;
 
   function pruneReadMapInPlace(mapObj) {
     if (!mapObj || typeof mapObj !== "object") return;
@@ -951,39 +1347,77 @@
 
   async function hydrateReadMapFromIdb() {
     if (_readMapIdbHydrated) return state.readMap;
-    _readMapIdbHydrated = true;
-    const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
-    if (idbData && typeof idbData === "object") {
-      let merged = false;
-      for (const [k, v] of Object.entries(idbData)) {
-        if (!v) continue;
-        const cur = state.readMap[k];
-        if (!cur || (v.ts || 0) > (cur.ts || 0)) {
-          state.readMap[k] = { ...cur, ...v, replies: Math.max(Number(cur?.replies) || 0, Number(v.replies) || 0) };
-          merged = true;
+    if (_readMapHydratePromise) return _readMapHydratePromise;
+    const startEpoch = _readMapEpoch;
+    const p = (async () => {
+      const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
+      if (startEpoch !== _readMapEpoch) return state.readMap;
+      if (idbData && typeof idbData === "object") {
+        let merged = false;
+        for (const [k, v] of Object.entries(idbData)) {
+          if (!v) continue;
+          const cur = state.readMap[k];
+          if (!cur) {
+            state.readMap[k] = { ...v, replies: Number(v.replies) || 0 };
+            merged = true;
+          } else {
+            const curTs = Number(cur.ts) || 0;
+            const idbTs = Number(v.ts) || 0;
+            const maxReplies = Math.max(Number(cur.replies) || 0, Number(v.replies) || 0);
+            if (idbTs > curTs) {
+              state.readMap[k] = { ...cur, ...v, replies: maxReplies };
+              merged = true;
+            } else if (maxReplies > (Number(cur.replies) || 0)) {
+              state.readMap[k] = { ...v, ...cur, replies: maxReplies };
+              merged = true;
+            }
+          }
+        }
+        pruneReadMapInPlace(state.readMap);
+        _readMapIdbHydrated = true;
+        if (merged) {
+          scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+          if (typeof renderLeftNav === "function") renderLeftNav();
+        }
+      } else {
+        _readMapIdbHydrated = true;
+        if (Object.keys(state.readMap).length > 0) {
+          await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
         }
       }
-      pruneReadMapInPlace(state.readMap);
-      if (merged && typeof renderLeftNav === "function") renderLeftNav();
-    } else if (Object.keys(state.readMap).length > 0) {
-      nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
-    }
-    return state.readMap;
+      return state.readMap;
+    })().finally(() => {
+      if (_readMapHydratePromise === p) _readMapHydratePromise = null;
+    });
+    _readMapHydratePromise = p;
+    return p;
   }
 
   let _readMapIdbTimer = 0;
   function scheduleSaveReadMapIdb(delayMs = 1500) {
     if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
-    _readMapIdbTimer = setTimeout(() => {
+    const schedEpoch = _readMapEpoch;
+    _readMapIdbTimer = setTimeout(async () => {
       _readMapIdbTimer = 0;
-      nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+      if (!_readMapIdbHydrated && schedEpoch === _readMapEpoch) {
+        await hydrateReadMapFromIdb();
+      }
+      if (schedEpoch !== _readMapEpoch) return;
+      await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     }, delayMs);
   }
 
   function clearReadMapAll() {
+    _readMapEpoch += 1;
+    _readMapHydratePromise = null;
+    _readMapIdbHydrated = true;
     if (_readMapIdbTimer) {
       clearTimeout(_readMapIdbTimer);
       _readMapIdbTimer = 0;
+    }
+    if (_saveJsonTimers.has(LS.READ_MAP)) {
+      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
+      _saveJsonTimers.delete(LS.READ_MAP);
     }
     state.readMap = {};
     saveJson(LS.READ_MAP, {});
@@ -1290,24 +1724,40 @@
     _collectionsPromise = (async () => {
       try {
         const nextSet = new Set();
-        for (let page = 1; page <= 3; page++) {
-          const resp = await fetch(`/api/statistics/list-collection?page=${page}`, {
+        let complete = true;
+        for (let page = 1; page <= 50; page++) {
+          const json = await fetchJsonWithTimeout(`/api/statistics/list-collection?page=${page}`, {
             headers: { Accept: "application/json, text/plain, */*" },
             credentials: "include",
+            timeoutMs: 12000,
+          }).catch(() => {
+            complete = false;
+            return null;
           });
-          if (!resp.ok) break;
-          const json = await resp.json().catch(() => null);
+          if (!json) {
+            complete = false;
+            break;
+          }
           const rows = (json && (json.collections || json.data || json.list)) || [];
           if (!Array.isArray(rows) || rows.length === 0) break;
+          let addedOnPage = 0;
           for (const it of rows) {
             const pid = String(it.post_id || it.postId || it.id || "").trim();
-            if (pid) nextSet.add(pid);
+            if (pid && !nextSet.has(pid)) {
+              nextSet.add(pid);
+              addedOnPage++;
+            }
           }
-          if (rows.length < 15) break;
+          if (rows.length < 15 || addedOnPage === 0) break;
         }
-        state.collectedSet = nextSet;
-        state.collectionsLoaded = true;
-        saveJson(LS.COLLECTIONS, Array.from(nextSet).slice(0, 300));
+        if (complete) {
+          state.collectedSet = nextSet;
+          state.collectionsLoaded = true;
+          saveJson(LS.COLLECTIONS, Array.from(nextSet).slice(0, 1000));
+        } else if (nextSet.size > 0) {
+          for (const pid of nextSet) state.collectedSet.add(pid);
+          saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
+        }
         if (state.currentRoom && state.currentPostId) {
           const colBtn = document.getElementById("nsc-collect-post-btn");
           if (colBtn) {
@@ -1452,19 +1902,24 @@
     };
   }
 
+  function extractShaFromGitRefs(refsText, branch) {
+    const safeBranch = String(branch || "main").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = String(refsText || "").match(new RegExp(`([0-9a-f]{40})\\s+refs/heads/${safeBranch}(?:\\x00|\\r|\\n|$)`, "i"));
+    return (m && m[1]) ? m[1] : "";
+  }
+
   async function resolveLatestGithubSha(owner, repo, branch) {
     try {
       const refsText = await fetchRemoteMetaText(
         `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}.git/info/refs?service=git-upload-pack`
       );
-      const safeBranch = String(branch || "main").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const m = refsText.match(new RegExp(`([0-9a-f]{40})\\s+refs/heads/${safeBranch}(?:\\r|\\n|$)`, "i"));
-      if (m && m[1]) return m[1];
+      const sha = extractShaFromGitRefs(refsText, branch);
+      if (sha) return sha;
     } catch (_) {}
 
     try {
       const apiText = await fetchRemoteMetaText(`https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(branch)}`);
-      const json = JSON.parse(apiText);
+      const json = safeJsonParse(apiText, null);
       return (json && json.sha) ? String(json.sha) : "";
     } catch (_) {
       return "";
@@ -1480,10 +1935,12 @@
     const cleanVer = String(latestVersion || "").replace(/^v/i, "").trim();
 
     if (cleanVer) {
+      const probePath = /\.user\.js$/i.test(restPath) ? restPath.replace(/\.user\.js$/i, ".meta.js") : restPath;
       for (const tagRef of [`v${cleanVer}`, cleanVer]) {
+        const probeUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${probePath}`;
         const tagUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${restPath}`;
         try {
-          const text = await fetchRemoteMetaText(tagUrl);
+          const text = await fetchRemoteMetaText(probeUrl);
           const vm = text.match(/\/\/\s*@version\s+([^\s]+)/i);
           if (vm && compareSemver(vm[1].trim(), cleanVer) >= 0) {
             return tagUrl;
@@ -1659,11 +2116,34 @@
   const BUILTIN_THEME_IDS = new Set(["light", "dusk", "dark"]);
 
   function sanitizePluginCss(cssText) {
-    return String(cssText || "")
-      .replace(/@import\b[^;]*(?:;|$)/gi, "/* blocked-import */")
+    let s = String(cssText || "").replace(_CTRL_CHARS_RE, "");
+    // 1. 迭代剥除 CSS 注释，防止 @/*x*/import 或 u/*x*/rl(...) 拆分绕过
+    let prev = "";
+    while (s !== prev) {
+      prev = s;
+      s = s.replace(/\/\*[\s\S]*?\*\//g, "");
+    }
+    // 2. 规范化 CSS 十六进制转义（如 @\69mport -> @import、\75rl( -> url(）
+    s = s.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return "";
+      try { return String.fromCodePoint(cp); } catch (_) { return ""; }
+    });
+    // 3. 拦截危险指令与外部侧信道资源加载
+    s = s
+      .replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, "/* blocked-at-rule */")
       .replace(/expression\s*\(/gi, "/* blocked */(")
-      .replace(/behavior\s*:/gi, "/* blocked */:")
-      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
+      .replace(/(?:behavior|-moz-binding)\s*:/gi, "/* blocked */:")
+      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
+      .replace(/image-set\s*\([^)]*\)/gi, "none")
+      .replace(/url\s*\(\s*(?:(["'])(.*?)\1|([^)]*?))\s*\)/gi, (_, __, qUrl, uUrl) => {
+        const inner = String(qUrl !== undefined ? qUrl : uUrl || "").trim();
+        if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(inner)) {
+          return `url("${inner}")`;
+        }
+        return "/* blocked-url */none";
+      });
+    return s;
   }
 
   var ALLOWED_VIDEO_IFRAME_HOSTS = [
@@ -2098,33 +2578,9 @@
     try {
       const code = String(spec.code || "").trim();
       if (code) {
-        const fn = new Function(
-          "sdk",
-          "ICONS",
-          "GM_xmlhttpRequest",
-          "GM_getValue",
-          "GM_setValue",
-          "GM_deleteValue",
-          "GM_info",
-          "GM_openInTab",
-          "unsafeWindow",
-          "localStorage",
-          "sessionStorage",
-          `"use strict";\n${code}`
-        );
-        const ret = fn(
-          frozenSdk,
-          frozenIcons,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined
-        );
+        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱）
+        const fn = new Function("sdk", "ICONS", `"use strict";\n${code}`);
+        const ret = fn(frozenSdk, frozenIcons);
         if (typeof ret === "function") cleanups.push(ret);
       } else if (typeof spec.setup === "function") {
         const ret = spec.setup(frozenSdk, frozenIcons);
@@ -2382,11 +2838,11 @@
       const seq = ++st.runSeq;
       st.loading = true;
       st.error = null;
-      st.abortCtrl = new AbortController();
+      st.abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       notify();
       try {
         const nextPage = st.page + 1;
-        const res = await spec.fetchPage({ page: nextPage, cursor: st.cursor, signal: st.abortCtrl.signal });
+        const res = await spec.fetchPage({ page: nextPage, cursor: st.cursor, signal: st.abortCtrl ? st.abortCtrl.signal : undefined });
         if (seq !== st.runSeq) return getSnapshot();
         const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
         const added = appendRows(rows);
@@ -2427,13 +2883,13 @@
       st.loading = true;
       st.error = null;
       st.progress = { done: 0, total: maxPages };
-      st.abortCtrl = new AbortController();
+      st.abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       notify();
 
       try {
         for (let p = 1; p <= maxPages; p++) {
           if (seq !== st.runSeq) break;
-          const res = await spec.fetchPage({ page: p, cursor: st.cursor, signal: st.abortCtrl.signal });
+          const res = await spec.fetchPage({ page: p, cursor: st.cursor, signal: st.abortCtrl ? st.abortCtrl.signal : undefined });
           if (seq !== st.runSeq) break;
           const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
           if (rows.length === 0) {
@@ -2441,10 +2897,13 @@
             st.progress.done = p;
             break;
           }
-          appendRows(rows);
+          const prevCursor = st.cursor;
+          const added = appendRows(rows);
           st.page = p;
           st.cursor = res && res.nextCursor !== undefined ? res.nextCursor : st.cursor;
-          st.hasMore = Boolean(res && res.hasMore);
+          const cursorAdvanced = res && res.nextCursor !== undefined && res.nextCursor !== prevCursor;
+          const stagnantPage = typeof spec.keyOf === "function" && added === 0 && !cursorAdvanced;
+          st.hasMore = Boolean(res && res.hasMore) && !stagnantPage;
           st.progress.done = p;
           notify();
           if (!st.hasMore || p >= maxPages) break;
@@ -2566,6 +3025,14 @@
 
     const snColorMode = ui.sysNoticeTitleColor || "text";
     const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+    const parseRgbTuple = (col, fb = [0, 122, 255]) => {
+      const s = String(col || "").trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+      if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
+      const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+      if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
+      return fb;
+    };
     const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
       ? String(ui.sysNoticeTitleCustomColor).trim()
       : "#007aff";
@@ -2599,8 +3066,9 @@
       };
       if (dotMode === "custom") {
         const cHex = safeNt(nt.unreadDotCustom, "#38bdf8");
+        const [dr, dg, db] = parseRgbTuple(cHex, [56, 189, 248]);
         decls.push(`--nsc-unread-dot-bg: ${cHex};`);
-        decls.push(`--nsc-unread-dot-glow: ${cHex}66;`);
+        decls.push(`--nsc-unread-dot-glow: rgba(${dr}, ${dg}, ${db}, 0.40);`);
       } else if (dotPresetMap[dotMode]) {
         decls.push(`--nsc-unread-dot-bg: ${dotPresetMap[dotMode].bg};`);
         decls.push(`--nsc-unread-dot-glow: ${dotPresetMap[dotMode].glow};`);
@@ -2637,14 +3105,6 @@
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
       const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const parseRgbTuple = (col, fb = [0, 122, 255]) => {
-        const s = String(col || "").trim();
-        if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-        if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
-        const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
-        if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
-        return fb;
-      };
       const relLum = (rgb) => {
         const [r, g, b] = rgb.map((v) => {
           const x = v / 255;
@@ -2930,6 +3390,8 @@
     }
   }
 
+  const _STRICT_EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+
   function decodeCfEmailsInRoot(rootEl) {
     if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
     const nodes = rootEl.querySelectorAll('[data-cfemail], .__cf_email__, a[href*="/cdn-cgi/l/email-protection"]');
@@ -2944,6 +3406,7 @@
       const decoded = decodeCfEmailHex(hex);
       if (!decoded) continue;
       const safeEmail = decoded.trim();
+      if (!_STRICT_EMAIL_RE.test(safeEmail)) continue;
       if (el.tagName === "A") {
         el.textContent = safeEmail;
         el.classList.remove("__cf_email__");
@@ -3317,37 +3780,45 @@
     return "";
   }
 
+  const _rulingSessionCoalescer = createKeyedInFlight();
+
   async function ensureRulingsWebSession(forceRefresh = false) {
     if (!forceRefresh && _rulingsWebSession.csrfToken && Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000) {
       return _rulingsWebSession;
     }
-    const res = await gmHttpRequest({
-      method: "POST",
-      url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
-      headers: {
-        Accept: "application/json",
-        "X-Requested-With": "NodeSeek-Rulings-Web",
-        Origin: "https://nodeseek-rulings.898252.xyz",
-        Referer: "https://nodeseek-rulings.898252.xyz/",
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-      },
+    return _rulingSessionCoalescer.run(forceRefresh ? "force" : "cur", async () => {
+      if (!forceRefresh && _rulingsWebSession.csrfToken && Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000) {
+        return _rulingsWebSession;
+      }
+      const res = await gmHttpRequest({
+        method: "POST",
+        url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
+        headers: {
+          Accept: "application/json",
+          "X-Requested-With": "NodeSeek-Rulings-Web",
+          Origin: "https://nodeseek-rulings.898252.xyz",
+          Referer: "https://nodeseek-rulings.898252.xyz/",
+          "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Dest": "empty",
+        },
+        timeout: 12000,
+      });
+      if (res.status === 429) {
+        throw Object.assign(new Error("rate_limited"), { retryAfter: 60 });
+      }
+      const json = safeJsonParse(res.responseText || "", null);
+      if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.csrfToken) {
+        throw new Error((json && json.message) || `HTTP ${res.status}`);
+      }
+      const cookiePair = extractCookiePairFromHeaders(res.responseHeaders, "ns_search_session");
+      _rulingsWebSession = {
+        csrfToken: String(json.csrfToken),
+        cookiePair,
+        ts: Date.now(),
+      };
+      return _rulingsWebSession;
     });
-    if (res.status === 429) {
-      throw Object.assign(new Error("rate_limited"), { retryAfter: 60 });
-    }
-    const json = JSON.parse(res.responseText || "{}");
-    if (res.status < 200 || res.status >= 300 || !json.success || !json.csrfToken) {
-      throw new Error(json.message || `HTTP ${res.status}`);
-    }
-    const cookiePair = extractCookiePairFromHeaders(res.responseHeaders, "ns_search_session");
-    _rulingsWebSession = {
-      csrfToken: String(json.csrfToken),
-      cookiePair,
-      ts: Date.now(),
-    };
-    return _rulingsWebSession;
   }
 
   async function fetchFromRulingsWeb(username) {
@@ -3377,6 +3848,7 @@
         url: "https://nodeseek-rulings.898252.xyz/api/v1/search",
         headers,
         data: JSON.stringify({ target: username }),
+        timeout: 12000,
       });
     };
 
@@ -3390,9 +3862,9 @@
       _rulingsWebCooldownUntil = Date.now() + retryAfter * 1000;
       return { ok: false, error: "rate_limited", retryAfter };
     }
-    const json = JSON.parse(res.responseText || "{}");
-    if (res.status < 200 || res.status >= 300 || !json.success || !json.data) {
-      throw new Error(json.message || `HTTP ${res.status}`);
+    const json = safeJsonParse(res.responseText || "", null);
+    if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.data) {
+      throw new Error((json && json.message) || `HTTP ${res.status}`);
     }
     const list = Array.isArray(json.data.records) ? json.data.records : [];
     return { ok: true, rows: list.map(normalizeRulingsWebRecord), source: "rulings-web" };
@@ -3409,11 +3881,11 @@
     const url = `https://api.xxboxx.de/api/seek?username=${encodeURIComponent(username)}&limit=100000`;
     let data = null;
     try {
-      const resp = await fetch(url, { cache: "no-store", credentials: "omit" });
-      data = await resp.json();
+      const resp = await fetchWithTimeout(url, { cache: "no-store", credentials: "omit", timeoutMs: 12000 });
+      data = safeJsonParse(await resp.text().catch(() => ""), null);
     } catch (_) {
-      const res = await gmHttpRequest({ method: "GET", url, headers: { Accept: "application/json" }, anonymous: true });
-      data = JSON.parse(res.responseText || "{}");
+      const res = await gmHttpRequest({ method: "GET", url, headers: { Accept: "application/json" }, anonymous: true, timeout: 12000 });
+      data = safeJsonParse(res.responseText || "", null);
     }
     if (!data || !data.ok) {
       if (data && data.error === "rate_limited") {
@@ -3519,6 +3991,87 @@
     if (end < total - 1) items.push({ type: "ellipsis", key: "right" });
     items.push({ type: "page", page: total });
     return items;
+  }
+
+  const _authResetHooks = new Map();
+  const _authLoginHooks = new Map();
+
+  function registerAuthResetHook(id, fn) {
+    if (!id || typeof fn !== "function") return;
+    _authResetHooks.set(String(id), fn);
+  }
+
+  function runAuthResetHooks(prevUid, nextUid) {
+    for (const fn of _authResetHooks.values()) {
+      try { fn(prevUid, nextUid); } catch (_) {}
+    }
+  }
+
+  function registerAuthLoginHook(id, fn) {
+    if (!id || typeof fn !== "function") return;
+    _authLoginHooks.set(String(id), fn);
+  }
+
+  function runAuthLoginHooks(nextUid, prevUid) {
+    for (const fn of _authLoginHooks.values()) {
+      try { fn(nextUid, prevUid); } catch (_) {}
+    }
+  }
+
+  registerAuthResetHook("core-utils", () => {
+    state.collectedSet = new Set();
+    state.collectionsLoaded = false;
+    safeRemoveLs(LS.COLLECTIONS);
+    state.blockListState = { items: [], loading: false, loaded: false, error: null };
+    state.blacklist = [];
+    rebuildBlacklistSet();
+    safeRemoveLs(LS.BLACKLIST);
+    safeRemoveLs(LS.BLACKLIST_TS);
+    state.friends = [];
+    state.removedFriends = new Set();
+    state.removedFans = new Set();
+    safeRemoveLs(LS.FRIENDS);
+    safeRemoveLs(LS.REMOVED_FRIENDS);
+    state.seekViewerCache = { username: "", uid: "" };
+    safeRemoveLs(LS.SEEK_VIEWER_CACHE);
+    _rulingInFlight.clear();
+  });
+
+  function abortAllPostPageRequests() {
+    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl"]) {
+      if (state[key]) {
+        try { state[key].abort(); } catch (_) {}
+        state[key] = null;
+      }
+    }
+  }
+
+  function mergeIndexedPagesOrdered(existingItems, pageBuckets, startContigPage, keyFn, { prependNewer = false } = {}) {
+    const seen = new Set();
+    const outExisting = [];
+    for (const item of existingItems || []) {
+      const k = keyFn ? keyFn(item) : "";
+      if (k) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
+      outExisting.push(item);
+    }
+    const orderedPages = Array.from(pageBuckets.keys())
+      .filter((p) => p <= startContigPage)
+      .sort((a, b) => a - b);
+    const newlyCollected = [];
+    for (const p of orderedPages) {
+      for (const item of pageBuckets.get(p) || []) {
+        const k = keyFn ? keyFn(item) : "";
+        if (k) {
+          if (seen.has(k)) continue;
+          seen.add(k);
+        }
+        newlyCollected.push(item);
+      }
+    }
+    return prependNewer ? [...newlyCollected, ...outExisting] : [...outExisting, ...newlyCollected];
   }
 
   function computeRailAnchors(totalPages, maxSlots = 11) {

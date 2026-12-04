@@ -1,4 +1,5 @@
   let _lastAuthUid = Number(state.currentUserId) || 0;
+  let _spaRouteHooked = false;
 
   function checkAuthStateChange() {
     const hasUserEl = Boolean(document.querySelector('#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*="/space/"]'));
@@ -12,18 +13,28 @@
       detectCurrentUser();
     }
     const nextUid = Number(state.currentUserId) || 0;
-    if (_lastAuthUid !== 0 && nextUid !== _lastAuthUid) {
-      if (typeof state._resetAgentSession === "function") state._resetAgentSession();
-      if (typeof state._closeRestockStream === "function") state._closeRestockStream();
+    if (_lastAuthUid !== nextUid) {
+      const prevUid = _lastAuthUid;
+      _lastAuthUid = nextUid;
+      if (prevUid !== 0) {
+        if (typeof runAuthResetHooks === "function") runAuthResetHooks(prevUid, nextUid);
+      }
+      if (nextUid !== 0) {
+        if (typeof runAuthLoginHooks === "function") runAuthLoginHooks(nextUid, prevUid);
+      }
     }
-    _lastAuthUid = nextUid;
   }
 
   function hookSpaRouteDetection() {
+    if (_spaRouteHooked) return;
+    _spaRouteHooked = true;
     const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     let lastPath = location.pathname;
+    let routeTimer = 0;
     const onRouteCheck = () => {
-      setTimeout(() => {
+      if (routeTimer) clearTimeout(routeTimer);
+      routeTimer = setTimeout(() => {
+        routeTimer = 0;
         ensureHeaderSwitch();
         if (location.pathname !== lastPath) {
           lastPath = location.pathname;

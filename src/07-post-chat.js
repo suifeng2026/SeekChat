@@ -37,16 +37,41 @@
       if (Array.isArray(outAdded)) outAdded.push(obj);
       added++;
     }
-    state.loadedPages.add(pageNum);
     for (const np of parsePagesFromDoc(doc, room.pid)) {
       if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
     }
     room.pages.sort((a, b) => a.num - b.num);
+    if (state.loadedPages.size === 0 || state.loadedPages.has(pageNum)) {
+      state.loadedPages.add(pageNum);
+    } else {
+      const minL = Math.min(...Array.from(state.loadedPages));
+      const maxL = Math.max(...Array.from(state.loadedPages));
+      if (pageNum === maxL + 1 || pageNum === minL - 1) {
+        state.loadedPages.add(pageNum);
+      }
+    }
     return added;
   }
 
   function appendRoomCommentsIncrementally(room, doc, pageNum) {
     if (!room || !doc || state.activePmPeer || state.currentRoom !== room) return 0;
+    const loadedArr = Array.from(state.loadedPages);
+    const isContiguous =
+      loadedArr.length === 0 ||
+      state.loadedPages.has(pageNum) ||
+      pageNum === Math.max(...loadedArr) + 1 ||
+      pageNum === Math.min(...loadedArr) - 1;
+    if (!isContiguous) {
+      // 后台刷新若落在未连续加载的远端尾页，仅更新总页数元数据，避免 {1, 10} 断层锁死中间页瀑布流
+      for (const np of parsePagesFromDoc(doc, room.pid)) {
+        if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+      }
+      room.pages.sort((a, b) => a.num - b.num);
+      syncChatSubtitleStats(room);
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      return 0;
+    }
     const newObjs = [];
     const added = mergePostPageComments(room, doc, pageNum, newObjs);
     if (added <= 0) return 0;
@@ -569,14 +594,7 @@
 
   async function openPostInChat(itemMeta) {
     saveCurrentRoomToCache();
-    if (state._nextPageAbortCtrl) {
-      try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-      state._nextPageAbortCtrl = null;
-    }
-    if (state._prevPageAbortCtrl) {
-      try { state._prevPageAbortCtrl.abort(); } catch (_) {}
-      state._prevPageAbortCtrl = null;
-    }
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     const prevPid = state.currentPostId;
     const reqSeq = ++state.chatViewSeq;
     state.activePmPeer = null;
@@ -877,14 +895,7 @@
   function renderPostDocument(doc, url, isNativePage, itemHint = null, opts = {}) {
     if (opts.bumpSeq !== false) {
       ++state.chatViewSeq;
-      if (state._nextPageAbortCtrl) {
-        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-        state._nextPageAbortCtrl = null;
-      }
-      if (state._prevPageAbortCtrl) {
-        try { state._prevPageAbortCtrl.abort(); } catch (_) {}
-        state._prevPageAbortCtrl = null;
-      }
+      if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     }
     state.activePmPeer = null;
     const pid = getPostIdFromPath(url);
@@ -978,7 +989,7 @@
       if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const added = appendRoomCommentsIncrementally(room, doc, nextPageObj.num);
       if (added === 0 && footerTip) {
-        footerTip.textContent = `已加载第 ${Array.from(state.loadedPages).join("/")} 页`;
+        footerTip.textContent = `已加载第 ${Array.from(state.loadedPages).sort((a, b) => a - b).join("/")} 页`;
       }
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -1080,34 +1091,81 @@
     if (!target && state.currentRoom) {
       const room = state.currentRoom;
       const jumpSeq = state.chatViewSeq;
+      if (state._crossPageAbortCtrl) {
+        try { state._crossPageAbortCtrl.abort(); } catch (_) {}
+      }
+      const jumpCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._crossPageAbortCtrl = jumpCtrl;
       const expectedPage = Number(targetId) < 100000 ? Math.max(1, Math.ceil(Number(targetId) / 10)) : 0;
       let foundDuringLoad = false;
+      let foundPageNum = 0;
 
-      if (expectedPage > 0 && !state.loadedPages.has(expectedPage)) {
-        try {
-          const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`);
-          if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-          mergePostPageComments(room, doc, expectedPage);
-          foundDuringLoad =
-            (targetId === "0" && Boolean(room.opObj)) ||
-            room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
-        } catch (_) {}
-      }
+      const isTargetPresent = () =>
+        (targetId === "0" && Boolean(room.opObj)) ||
+        room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
 
-      if (!foundDuringLoad && room.pages.length > 1) {
-        for (const p of room.pages) {
-          if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-          if (state.loadedPages.has(p.num)) continue;
+      try {
+        if (expectedPage > 0 && !state.loadedPages.has(expectedPage)) {
           try {
-            const doc = await fetchPostPageDoc(p.href);
+            const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
             if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-            mergePostPageComments(room, doc, p.num);
-            if (room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId)) break;
-          } catch (_) {}
+            const prevLoaded = new Set(state.loadedPages);
+            const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
+            const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
+            const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
+            if (!isContig) {
+              // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
+              room.flatComments = [];
+              if (expectedPage !== 1) room.opObj = null;
+              state.loadedPages = new Set([expectedPage]);
+              room.currentPageNum = expectedPage;
+            }
+            mergePostPageComments(room, doc, expectedPage);
+            foundDuringLoad = isTargetPresent();
+            if (foundDuringLoad) foundPageNum = expectedPage;
+          } catch (err) {
+            if (err && err.name === "AbortError") return;
+          }
         }
+
+        if (!foundDuringLoad && room.pages.length > 1) {
+          const MAX_JUMP_SCAN_PAGES = 15;
+          let scanned = 0;
+          for (const p of room.pages) {
+            if (scanned >= MAX_JUMP_SCAN_PAGES) break;
+            if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+            if (state.loadedPages.has(p.num)) continue;
+            scanned++;
+            try {
+              const doc = await fetchPostPageDoc(p.href, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
+              if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+              const prevLoaded = new Set(state.loadedPages);
+              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : p.num;
+              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : p.num;
+              const isContig = prevLoaded.size === 0 || prevLoaded.has(p.num) || p.num === minL - 1 || p.num === maxL + 1;
+              if (!isContig) {
+                room.flatComments = [];
+                if (p.num !== 1) room.opObj = null;
+                state.loadedPages = new Set([p.num]);
+                room.currentPageNum = p.num;
+              }
+              mergePostPageComments(room, doc, p.num);
+              if (isTargetPresent()) {
+                foundPageNum = p.num;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 120));
+            } catch (err) {
+              if (err && err.name === "AbortError") return;
+            }
+          }
+        }
+      } finally {
+        if (state._crossPageAbortCtrl === jumpCtrl) state._crossPageAbortCtrl = null;
       }
 
       if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      if (foundPageNum > 0) room.currentPageNum = foundPageNum;
       room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
       await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq);
       if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
@@ -1624,13 +1682,17 @@
     }
   }
 
-  function enrichVisibleMemberBadges() {
+  function disconnectBadgeObserver() {
     if (_badgeIo) {
-      _badgeIo.disconnect();
+      try { _badgeIo.disconnect(); } catch (_) {}
       _badgeIo = null;
     }
     _badgeQueue = [];
     _badgeQueuedSet.clear();
+  }
+
+  function enrichVisibleMemberBadges() {
+    disconnectBadgeObserver();
 
     const room = state.currentRoom;
     const seq = state.chatViewSeq;
@@ -1891,12 +1953,8 @@
             if (cleanCls) node.setAttribute("class", cleanCls);
             else node.removeAttribute(attr.name);
           } else if (nm === "id") {
-            const trimId = val.trim();
-            if (/^[a-zA-Z_][a-zA-Z0-9_:-]*$/.test(trimId) && !/^on/i.test(trimId) && !/^nsc-/i.test(trimId)) {
-              node.setAttribute("id", trimId);
-            } else {
-              node.removeAttribute(attr.name);
-            }
+            // 剥离不可信内容中的裸 id，防止 DOM Clobbering 劫持 #temp-script / #nsk-frame / #nsc-* 查询
+            node.removeAttribute(attr.name);
           } else if (nm === "data-ansicode") {
             if (/^\d+$/.test(val.trim())) node.setAttribute("data-ansicode", val.trim());
             else node.removeAttribute(attr.name);
@@ -2241,9 +2299,9 @@
           for (let i = 0; i < count; i++) {
             const tTxt = titles[i] ? (titles[i].textContent || "").replace(/[\r\n]+/g, " ").trim() : `Tab ${i + 1}`;
             const bMd = bodies[i] ? Array.from(bodies[i].childNodes).map(walk).join("").trim() : "";
-            blocks.push(`=== ${tTxt}\n${bMd}`);
+            blocks.push(`::: tab-item ${tTxt}\n${bMd}\n:::`);
           }
-          return `\n:::tabs\n${blocks.join("\n")}\n:::\n\n`;
+          return `\n:::: tabs\n${blocks.join("\n")}\n::::\n\n`;
         }
       }
       if (tag === "details") {
@@ -2346,24 +2404,12 @@
     const rawMd = Array.from(tpl.content.childNodes).map(walk).join("");
     const lines = rawMd.split("\n");
     const out = [];
-    let inFence = false;
-    let fenceChar = "";
-    let fenceLen = 0;
-    for (const line of lines) {
-      const fm = line.match(/^\s*(`{3,}|~{3,})/);
-      if (fm) {
-        const marker = fm[1];
-        if (!inFence) {
-          inFence = true;
-          fenceChar = marker[0];
-          fenceLen = marker.length;
-        } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(?:`{3,}|~{3,})\s*$/.test(line)) {
-          inFence = false;
-        }
-        out.push(line.replace(/[ \t]+$/, ""));
-        continue;
-      }
-      out.push(inFence ? line : line.replace(/[ \t]+$/, ""));
+    if (typeof scanMarkdownFences === "function") {
+      scanMarkdownFences(lines, (line, info) => {
+        out.push(info.inFence && !info.isFenceEdge ? line : line.replace(/[ \t]+$/, ""));
+      });
+    } else {
+      for (const line of lines) out.push(line.replace(/[ \t]+$/, ""));
     }
     return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
@@ -3149,9 +3195,20 @@
     return `> @${obj.author} #${obj.floorId}\n${quotedLines}\n\n`;
   }
 
+  const _voteActionLock = typeof createActionLock === "function" ? createActionLock() : null;
+
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl) {
     const syncBarCnt = () => {
       if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
+      const floorNode = obj.floorId !== undefined ? document.getElementById(`nsc-floor-${obj.floorId}`) : null;
+      if (floorNode) {
+        const hoverLike = floorNode.querySelector('.nsc-hover-bar .nsc-hover-btn[data-act="like"]');
+        const hoverLeg = floorNode.querySelector('.nsc-hover-bar .nsc-hover-btn[data-act="leg"]');
+        const hoverDislike = floorNode.querySelector('.nsc-hover-bar .nsc-hover-btn[data-act="dislike"]');
+        if (hoverLike) hoverLike.classList.toggle("is-voted", Boolean(obj.upvoted));
+        if (hoverLeg) hoverLeg.classList.toggle("is-voted", Boolean(obj.liked));
+        if (hoverDislike) hoverDislike.classList.toggle("is-voted", Boolean(obj.disliked));
+      }
     };
 
     if (actionTitle === "引用" || actionTitle === "回复") {
@@ -3211,15 +3268,10 @@
           : actionTitle === "加鸡腿"
             ? "/api/statistics/like"
             : "/api/statistics/dislike";
-      try {
-        const resp = await fetch(apiPath, {
-          method: "POST",
-          credentials: "include",
-          headers: getNodeSeekPostHeaders(),
-          body: JSON.stringify({ commentId: Number(obj.commentId), action: "add" }),
-        });
-        const resJson = await resp.json().catch(() => ({}));
-        if (resp.ok && resJson.success !== false) {
+      const lockKey = `${obj.commentId}:${actionTitle}`;
+      const runVote = async () => {
+        try {
+          const resJson = await apiPostJson(apiPath, { commentId: Number(obj.commentId), action: "add" }, { timeoutMs: 12000 });
           if (actionTitle === "点赞") {
             obj.upvoted = true;
             obj.likes = Number.isFinite(Number(resJson.current)) ? Number(resJson.current) : obj.likes + 1;
@@ -3231,8 +3283,20 @@
             obj.dislikes = Number.isFinite(Number(resJson.current)) ? Number(resJson.current) : obj.dislikes + 1;
           }
           syncBarCnt();
+        } catch (err) {
+          const tipTarget = (obj.floorId !== undefined && document.getElementById(`nsc-floor-${obj.floorId}`)) || reactionsEl;
+          if (tipTarget) {
+            const msg = (err && err.message) || "操作失败";
+            const badge = document.createElement("span");
+            badge.style.cssText = "font-size:11px;color:#ff3b30;margin-left:6px;";
+            badge.textContent = `${actionTitle}失败: ${msg}`;
+            tipTarget.appendChild(badge);
+            setTimeout(() => badge.remove(), 2400);
+          }
         }
-      } catch (_) {}
+      };
+      if (_voteActionLock) await _voteActionLock.run(lockKey, runVote);
+      else await runVote();
       return;
     }
 

@@ -321,3 +321,30 @@ test("Critical Tampermonkey runtime invariants: global helpers, no duplicate reg
   assert.match(postChatSrc, /\bconst\s+onBadgeDone\s*=\s*\(\)\s*=>/);
   assert.match(postChatSrc, /\bconst\s+targetId\s*=\s*curId;/);
 });
+
+test("Single-Authority architectural lint: every LS.* key is declared in 01-config-icons.js", () => {
+  const cfgSrc = fs.readFileSync(CFG_SRC, "utf8");
+  const lsBlockMatch = cfgSrc.match(/const\s+LS\s*=\s*\{([\s\S]*?)\n  \};/);
+  assert.ok(lsBlockMatch, "LS dictionary must exist in src/01-config-icons.js");
+  const declaredKeys = new Set(
+    Array.from(lsBlockMatch[1].matchAll(/^\s*([A-Z0-9_]+)\s*:/gm), (m) => m[1])
+  );
+  for (const file of collectSrcFiles()) {
+    const src = fs.readFileSync(file, "utf8");
+    const rel = path.relative(ROOT, file);
+    for (const m of src.matchAll(/\bLS\.([A-Z0-9_]+)\b/g)) {
+      assert.ok(declaredKeys.has(m[1]), `${rel} references undeclared LS.${m[1]}`);
+    }
+    if (path.basename(file) !== "01-config-icons.js") {
+      const rawLsHits = src.match(/["'`]nsc_v7_[a-z0-9_]+["'`]/gi) || [];
+      assert.deepEqual(rawLsHits, [], `${rel} must reference LS.* instead of raw "nsc_v7_*" strings`);
+    }
+    if (path.basename(file) !== "02-utils-api.js") {
+      assert.equal(
+        /\bfunction\s+(?:safeUrl|sanitizeExternalHttpUrl|parseFlexibleDate|resolveUidViaSpaceIframe)\s*\(/.test(src),
+        false,
+        `${rel} must reuse single-authority helpers from 02-utils-api.js`
+      );
+    }
+  }
+});

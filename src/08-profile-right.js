@@ -229,7 +229,7 @@
       let timestampMs = 0;
 
       if (first.created_at || first.createdAt) {
-        const ms = new Date(first.created_at || first.createdAt).getTime();
+        const ms = parseFlexibleDate(first.created_at || first.createdAt);
         if (!Number.isNaN(ms) && ms > 0) {
           timestampMs = ms;
           timeStr = formatRelativeFromMs(ms);
@@ -245,7 +245,7 @@
           if (timeEl) {
             const dt = timeEl.getAttribute("datetime") || "";
             const ttl = timeEl.getAttribute("title") || "";
-            const ms = dt ? new Date(dt).getTime() : ttl ? new Date(ttl.replace(/\//g, "-")).getTime() : 0;
+            const ms = dt ? parseFlexibleDate(dt) : ttl ? parseFlexibleDate(ttl) : 0;
             if (ms > 0 && !Number.isNaN(ms)) timestampMs = ms;
             timeStr = formatChineseTime(timeEl.textContent, dt, ttl) || "近期发言";
           }
@@ -471,15 +471,20 @@
           st.noMore = false;
           st.fullIndexed = false;
         }
+        const baseItemsSnapshot = mode === "full" ? [] : [...st.items];
         let nextPage = Math.max(1, (st.page || 0) + 1);
         let contiguousPage = st.page || 0;
         const completedPages = new Set();
+        const pageBuckets = new Map();
         let done = false;
         let hasError = false;
-        const seen = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
-        const hadInitialItems = seen.size > 0;
-        let prependOffset = 0;
-        let hitExistingOnEarly = false;
+        const seen = new Set(baseItemsSnapshot.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        const flushOrderedPages = () => {
+          const ordered = typeof mergeIndexedPagesOrdered === "function"
+            ? mergeIndexedPagesOrdered(baseItemsSnapshot, pageBuckets, contiguousPage, (x) => getContentItemKey(x, kind))
+            : st.items;
+          st.items = ordered;
+        };
 
         const worker = async () => {
           while (!done && !isStale()) {
@@ -494,21 +499,12 @@
               const pageNew = [];
               for (const r of rows) {
                 const k = getContentItemKey(r, kind);
-                if (!k) continue;
-                if (seen.has(k)) {
-                  hitExistingOnEarly = true;
-                } else {
-                  seen.add(k);
-                  pageNew.push(r);
-                }
+                if (!k || seen.has(k)) continue;
+                seen.add(k);
+                pageNew.push(r);
               }
+              pageBuckets.set(curPage, pageNew);
               if (pageNew.length > 0) {
-                if (hadInitialItems && !hitExistingOnEarly && curPage <= 3) {
-                  st.items.splice(prependOffset, 0, ...pageNew);
-                  prependOffset += pageNew.length;
-                } else {
-                  st.items.push(...pageNew);
-                }
                 syncCollectionsCacheIfNeeded(kind, pageNew);
                 idbDirty = true;
               }
@@ -516,6 +512,7 @@
               while (completedPages.has(contiguousPage + 1)) {
                 contiguousPage++;
               }
+              flushOrderedPages();
               const nextContig = Math.max(st.page || 0, contiguousPage);
               if (nextContig !== st.page) idbDirty = true;
               st.page = nextContig;
@@ -541,6 +538,12 @@
         };
 
         await Promise.all([worker(), worker()]);
+        // 尾部未连续完成的页面也按页码升序收尾归并
+        if (completedPages.size > 0) {
+          const maxCompleted = Math.max(...Array.from(completedPages));
+          contiguousPage = Math.max(contiguousPage, maxCompleted);
+          flushOrderedPages();
+        }
         if (!hasError && done && !isStale()) {
           st.noMore = true;
           st.fullIndexed = true;
@@ -1523,8 +1526,18 @@
         renderModal(info, false);
       });
       modal.querySelector("#nsc-p-black").addEventListener("click", async (e) => {
-        e.target.disabled = true;
-        await toggleBlacklist(info);
+        const btn = e.currentTarget;
+        const clickSeq = modalSeq;
+        btn.disabled = true;
+        const res = await toggleBlacklist(info);
+        if (clickSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
+        if (!res || !res.ok) {
+          btn.disabled = false;
+          const prevTxt = btn.textContent;
+          btn.textContent = (res && res.message) ? `失败: ${res.message.slice(0, 12)}` : "操作失败";
+          setTimeout(() => { if (btn.isConnected && clickSeq === _profileModalSeq) btn.textContent = prevTxt; }, 2200);
+          return;
+        }
         renderModal(info, false);
       });
       modal.querySelector("#nsc-p-only").addEventListener("click", () => {
@@ -1535,8 +1548,12 @@
       });
       modal.querySelector("#nsc-p-last").addEventListener("click", async (e) => {
         if (!info.uid) return;
-        e.target.textContent = "查询中...";
+        const btn = e.currentTarget;
+        const clickSeq = modalSeq;
+        btn.disabled = true;
+        btn.textContent = "查询中...";
         await fetchUserLastSpeak(info.uid);
+        if (clickSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
         renderModal(info, false, { scrollToLastSpeak: true });
         renderRightBody();
       });
@@ -1619,10 +1636,6 @@
     }
   }
 
-  if (typeof LS === "object" && LS && !LS.BATCH_QUERY_DELAY) {
-    LS.BATCH_QUERY_DELAY = "nsc_v7_batch_query_delay";
-  }
-
   const BATCH_DELAY_PRESETS = [
     { ms: 350, label: "温和 350ms" },
     { ms: 650, label: "稳妥 650ms" },
@@ -1654,7 +1667,12 @@
   }
 
   let _batchRatePopoverEl = null;
+  let _batchRateOutsideHandler = null;
   function closeBatchRatePopover() {
+    if (_batchRateOutsideHandler) {
+      document.removeEventListener("mousedown", _batchRateOutsideHandler, true);
+      _batchRateOutsideHandler = null;
+    }
     if (_batchRatePopoverEl) {
       try { _batchRatePopoverEl.remove(); } catch (_) {}
       _batchRatePopoverEl = null;
@@ -1720,14 +1738,14 @@
 
       const onOutside = (ev) => {
         if (!_batchRatePopoverEl) {
-          document.removeEventListener("mousedown", onOutside, true);
+          closeBatchRatePopover();
           return;
         }
         if (!_batchRatePopoverEl.contains(ev.target) && ev.target !== btn && !btn.contains(ev.target)) {
           closeBatchRatePopover();
-          document.removeEventListener("mousedown", onOutside, true);
         }
       };
+      _batchRateOutsideHandler = onOutside;
       setTimeout(() => document.addEventListener("mousedown", onOutside, true), 0);
     });
     return btn;
@@ -1939,35 +1957,6 @@
         </div>
       </div>
     `;
-  }
-
-  function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
-    const ctrlRe = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]+`, "g");
-    const raw = String(rawUrl || "").replace(ctrlRe, "").trim();
-    if (!raw) return "";
-    if (/^(?:javascript|data|vbscript):/i.test(raw)) return "";
-    if (raw.startsWith("//") || raw.startsWith("/\\")) return "";
-    if (allowRelative && raw.startsWith("/")) {
-      try {
-        const relUrl = new URL(raw, location.origin);
-        if (relUrl.origin === location.origin) return raw;
-      } catch (_) {}
-      return "";
-    }
-    // 自动去重连续重复协议前缀（如 https://https://example.com -> https://example.com）
-    const deduped = raw.replace(/^(?:https?:\/\/)+/i, (matched) => {
-      const m = matched.match(/(https?:\/\/)$/i);
-      return m ? m[1].toLowerCase() : "https://";
-    });
-    const withProto = /^https?:\/\//i.test(deduped) ? deduped : `https://${deduped}`;
-    try {
-      const u = new URL(withProto);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
-      if (!u.hostname || (!u.hostname.includes(".") && u.hostname !== "localhost")) return "";
-      return u.toString();
-    } catch (_) {
-      return "";
-    }
   }
 
   function normalizeBookmarkUrl(rawUrl) {
@@ -3117,12 +3106,22 @@
     return null;
   }
 
+  function getScopedCheckinDateKey(uid, today) {
+    return uid ? `${uid}:${today}` : today;
+  }
+
+  function isCheckinDoneForUidToday(uid, today) {
+    const val = String(state.autoCheckinDate || "");
+    if (!val) return false;
+    return val === getScopedCheckinDateKey(uid, today) || (!uid && val === today);
+  }
+
   async function maybeRunAutoCheckin() {
     if (!state.autoCheckin || state._autoCheckinAttempted) return;
     detectCurrentUser();
     if (!state.currentUserId) return;
     const today = getBeijingDateStr();
-    if (state.autoCheckinDate === today) return;
+    if (isCheckinDoneForUidToday(state.currentUserId, today)) return;
     state._autoCheckinAttempted = true;
     await performAttendance(state.autoCheckinMode === "random", true);
   }
@@ -3132,21 +3131,18 @@
     state.hubData.checkinLoading = true;
     if (!silent) renderUserHubIfOpen();
     try {
-      const resp = await fetch(`/api/attendance?random=${randomMode ? "true" : "false"}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { Accept: "application/json, text/plain, */*", "Content-Type": "application/json" },
-      });
-      const json = await resp.json().catch(() => ({}));
-      const msg = (json && json.message) || (resp.ok ? "签到请求已处理" : `HTTP ${resp.status}`);
-      const ok = Boolean(resp.ok && json && json.success !== false);
+      const json = await apiPostJson(`/api/attendance?random=${randomMode ? "true" : "false"}`, {}, { timeoutMs: 12000 }).catch((e) => ({ success: false, message: e.message }));
+      const msg = (json && json.message) || "签到请求已处理";
+      const ok = Boolean(json && json.success !== false);
       const alreadyDone = /已完成|已经签到|重复/.test(msg);
       if (ok || alreadyDone) {
         const today = getBeijingDateStr();
-        state.autoCheckinDate = today;
-        safeSetLs(LS.AUTO_CHECKIN_DATE, today);
+        const scopedDate = getScopedCheckinDateKey(state.currentUserId, today);
+        state.autoCheckinDate = scopedDate;
+        safeSetLs(LS.AUTO_CHECKIN_DATE, scopedDate);
         if (ok && json && json.gain !== undefined) {
           state.checkinToday = {
+            uid: state.currentUserId || 0,
             date: today,
             gain: Number(json.gain),
             current: json.current !== undefined ? Number(json.current) : null,
@@ -4748,8 +4744,9 @@
       });
       ckCard.querySelectorAll("[data-ckmode]").forEach((b) => {
         b.addEventListener("click", () => {
-          const curMode = state.autoCheckinMode === "random" ? "random" : "fixed";
-          state.autoCheckinMode = curMode === "random" ? "fixed" : "random";
+          const nextMode = b.dataset.ckmode === "random" ? "random" : "fixed";
+          if (state.autoCheckinMode === nextMode) return;
+          state.autoCheckinMode = nextMode;
           safeSetLs(LS.AUTO_CHECKIN_MODE, state.autoCheckinMode);
           renderUserHub();
         });
@@ -5036,4 +5033,38 @@
     }
 
     renderUserHub();
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("profile-right", () => {
+      state.followData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
+      state.fansData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
+      state._autoCheckinAttempted = false;
+      state.autoCheckinDate = "";
+      state.checkinToday = { date: "", gain: null, current: null, mode: "" };
+      safeRemoveLs(LS.CHECKIN_TODAY);
+      state.hubData = {
+        posts: { items: [], page: 0, loading: false, noMore: false, error: null },
+        comments: { items: [], page: 0, loading: false, noMore: false, error: null },
+        collections: { items: [], page: 0, loading: false, noMore: false, error: null },
+        credit: { items: [], page: 0, loading: false, noMore: false, error: null },
+        stardust: { items: [], cursor: null, mode: "recv", loading: false, noMore: false, error: null },
+        progress: { data: null, loading: false, error: null },
+        board: { items: [], page: 0, loading: false, noMore: false, error: null },
+        checkinResult: null,
+        checkinLoading: false,
+      };
+      if (typeof _userSpaceCache !== "undefined" && _userSpaceCache && typeof _userSpaceCache.clear === "function") {
+        _userSpaceCache.clear();
+      }
+      renderRightBody();
+      renderUserHubIfOpen();
+    });
+  }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("profile-right", () => {
+      state._autoCheckinAttempted = false;
+      maybeRunAutoCheckin();
+      renderRightBody();
+    });
   }
