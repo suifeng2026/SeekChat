@@ -341,7 +341,7 @@ test("Single-Authority architectural lint: every LS.* key is declared in 01-conf
     }
     if (path.basename(file) !== "02-utils-api.js") {
       assert.equal(
-        /\bfunction\s+(?:safeUrl|sanitizeExternalHttpUrl|parseFlexibleDate|resolveUidViaSpaceIframe)\s*\(/.test(src),
+        /\bfunction\s+(?:safeUrl|sanitizeExternalHttpUrl|parseFlexibleDate|resolveUidViaSpaceIframe|parseSearchTerms|highlightSearchMatch|matchSpaceOrHubItem)\s*\(/.test(src),
         false,
         `${rel} must reuse single-authority helpers from 02-utils-api.js`
       );

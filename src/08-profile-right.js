@@ -271,46 +271,6 @@
     }
   }
 
-  function highlightSearchMatch(text, terms) {
-    const raw = String(text || "");
-    if (!raw) return "";
-    const cleanTerms = Array.isArray(terms)
-      ? terms.map((t) => String(t || "").trim()).filter(Boolean)
-      : [];
-    if (cleanTerms.length === 0) return escHtml(raw);
-    const uniqueTerms = Array.from(new Set(cleanTerms)).sort((a, b) => b.length - a.length);
-    const escaped = uniqueTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const re = new RegExp(`(${escaped.join("|")})`, "gi");
-    let out = "";
-    let last = 0;
-    let m;
-    while ((m = re.exec(raw)) !== null) {
-      if (m[0].length === 0) {
-        re.lastIndex++;
-        continue;
-      }
-      if (m.index > last) out += escHtml(raw.slice(last, m.index));
-      out += `<mark class="nsc-hl">${escHtml(m[0])}</mark>`;
-      last = m.index + m[0].length;
-    }
-    if (last < raw.length) out += escHtml(raw.slice(last));
-    return out;
-  }
-
-  function parseSearchTerms(query) {
-    return String(query || "")
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
-  }
-
-  function matchSpaceOrHubItem(it, terms) {
-    if (!terms || terms.length === 0) return true;
-    const hay = `${it.title || ""} ${it.text || ""} ${it.category || ""} ${it.author || it.member_name || ""}`.toLowerCase();
-    return terms.every((t) => hay.includes(t));
-  }
-
   function getContentItemKey(it, kind) {
     if (!it) return "";
     if (kind === "comments") {

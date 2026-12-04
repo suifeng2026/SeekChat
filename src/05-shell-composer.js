@@ -408,7 +408,7 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, #nsc-head-collapse-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
         if (target.closest(excludedSel)) return;
         const a = target.closest("a[href]");
         if (!a || !head.contains(a) || a.closest(excludedSel)) return;
@@ -432,10 +432,52 @@
       }, true);
     }
 
+    if (head.dataset.nscSearchBound !== "1") {
+      head.dataset.nscSearchBound = "1";
+      const searchForm = head.querySelector("form.search-box");
+      const searchInp = head.querySelector("#search-site2");
+      const runHeadSearch = (kind = "post") => {
+        const kw = searchInp ? searchInp.value.trim() : "";
+        if (!kw) {
+          if (searchInp) searchInp.focus();
+          return;
+        }
+        const hint = head.querySelector(".search-hint");
+        if (hint) hint.style.display = "none";
+        if (searchInp) searchInp.blur();
+        if (typeof triggerHeaderGlobalSearch === "function") {
+          triggerHeaderGlobalSearch(kw, kind);
+        }
+      };
+      if (searchForm) {
+        searchForm.addEventListener("submit", (e) => {
+          if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          runHeadSearch(state.listSearchMode === "user" ? "user" : "post");
+        }, true);
+      }
+      head.addEventListener("click", (e) => {
+        if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
+        const postBtn = e.target && e.target.closest ? e.target.closest(".search-hint a.search4post") : null;
+        const peopleBtn = e.target && e.target.closest ? e.target.closest(".search-hint a.search4people") : null;
+        if (postBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          runHeadSearch("post");
+        } else if (peopleBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          runHeadSearch("user");
+        }
+      }, true);
+    }
+
     const existingBtn = document.getElementById("nsc-mode-switch-btn");
     if (existingBtn) {
       if (typeof existingBtn._nscSyncLabel === "function") existingBtn._nscSyncLabel();
       syncHeaderNativePostBtn();
+      syncHeadCollapseUi();
       return;
     }
 
@@ -481,15 +523,47 @@
       if (state.currentPostId) triggerNativePostView(state.currentPostId);
     });
 
+    const collapseBtn = document.createElement("button");
+    collapseBtn.id = "nsc-head-collapse-btn";
+    collapseBtn.type = "button";
+    collapseBtn.title = "收起顶部导航栏（提升沉浸式阅读空间）";
+    collapseBtn.setAttribute("aria-label", "收起顶部导航栏");
+    collapseBtn.innerHTML = ICONS.chevronUp;
+    collapseBtn.addEventListener("click", () => {
+      toggleHeadCollapsed(true);
+    });
+
     const colorBtn = head.querySelector(".color-theme-switcher");
     if (colorBtn && colorBtn.parentNode) {
       colorBtn.parentNode.insertBefore(btn, colorBtn);
       colorBtn.parentNode.insertBefore(nativeBtn, colorBtn);
+      colorBtn.parentNode.insertBefore(collapseBtn, colorBtn);
     } else {
       head.appendChild(btn);
       head.appendChild(nativeBtn);
+      head.appendChild(collapseBtn);
     }
     syncHeaderNativePostBtn();
+    syncHeadCollapseUi();
+  }
+
+  function syncHeadCollapseUi() {
+    const collapsed = Boolean(state.headCollapsed);
+    const active = Boolean(state.enabled && document.body.classList.contains("nsc-app-active"));
+    document.body.classList.toggle("nsc-head-collapsed", active && collapsed);
+    const expandBtn = document.getElementById("nsc-head-expand-btn");
+    if (expandBtn) expandBtn.title = "展开顶部导航栏";
+  }
+
+  function toggleHeadCollapsed(nextVal) {
+    const target = typeof nextVal === "boolean" ? nextVal : !Boolean(state.headCollapsed);
+    state.headCollapsed = target;
+    if (typeof safeSetLs === "function") safeSetLs(LS.HEAD_COLLAPSED, target ? "1" : "0");
+    else try { localStorage.setItem(LS.HEAD_COLLAPSED, target ? "1" : "0"); } catch (_) {}
+    syncHeadCollapseUi();
+    try {
+      window.dispatchEvent(new CustomEvent("seekchat:head-toggled", { detail: { collapsed: target } }));
+    } catch (_) {}
   }
 
   function getEffectiveThemeMode() {
@@ -596,10 +670,13 @@
             <span class="nsc-mac-dot yellow"></span>
             <span class="nsc-mac-dot green"></span>
           </div>
-          <div class="nsc-theme-seg" id="nsc-theme-seg" title="切换外观模式">
-            <button type="button" class="nsc-theme-btn" data-theme="light" title="浅色模式">${ICONS.sun}</button>
-            <button type="button" class="nsc-theme-btn" data-theme="dusk" title="黄昏护眼模式">${ICONS.dusk}</button>
-            <button type="button" class="nsc-theme-btn" data-theme="dark" title="macOS 暗黑模式">${ICONS.moon}</button>
+          <div style="display:inline-flex;align-items:center;gap:4px;">
+            <button type="button" id="nsc-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}</button>
+            <div class="nsc-theme-seg" id="nsc-theme-seg" title="切换外观模式">
+              <button type="button" class="nsc-theme-btn" data-theme="light" title="浅色模式">${ICONS.sun}</button>
+              <button type="button" class="nsc-theme-btn" data-theme="dusk" title="黄昏护眼模式">${ICONS.dusk}</button>
+              <button type="button" class="nsc-theme-btn" data-theme="dark" title="macOS 暗黑模式">${ICONS.moon}</button>
+            </div>
           </div>
         </div>
         <div id="nsc-pane-nav" class="nsc-nav-main"></div>
@@ -625,15 +702,20 @@
         <div class="nsc-list-head">
           <div class="nsc-list-title-row">
             <span id="nsc-channel-title">首页</span>
-            <div style="display:inline-flex;align-items:center;gap:6px;">
+            <div class="nsc-list-title-right">
               <span id="nsc-channel-sub" style="font-size:11px;color:var(--nsc-muted);font-weight:500;"></span>
+              <div class="nsc-ns-switch nsc-list-mode-switch" id="nsc-list-mode-switch" role="group" aria-label="搜索模式">
+                <button type="button" class="nsc-ns-switch-item is-active" data-lmode="post" title="搜索帖子">${ICONS.search}<span>搜索</span></button>
+                <button type="button" class="nsc-ns-switch-item" data-lmode="user" title="搜索用户">${ICONS.opOnly}<span>用户</span></button>
+              </div>
               <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="点击在帖子区上方展开精选版规">${ICONS.ruling}<span>版规</span></button>
             </div>
           </div>
           <div class="nsc-search-wrap">
-            <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="搜索当前列表标题或作者..." />
+            <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="过滤列表，回车搜全站帖子..." />
             <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索">${ICONS.eraser}</button>
           </div>
+          <div class="nsc-search-history-bar" id="nsc-search-history-bar"></div>
           <div class="nsc-list-toolbar" id="nsc-list-toolbar"></div>
         </div>
         <div class="nsc-topic-scroll" id="nsc-topic-scroll"></div>
@@ -644,7 +726,10 @@
         <div class="nsc-chat-header">
           <div class="nsc-chat-title-row">
             <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
-            <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            <div style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;">
+              <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+              <button type="button" id="nsc-chat-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}<span>顶栏</span></button>
+            </div>
           </div>
           <div class="nsc-chat-meta-bar">
             <div class="nsc-chat-sub-group">
@@ -1532,20 +1617,80 @@
 
     initNodeImageUi(npBackdrop);
 
+    const headExpandBtn = shell.querySelector("#nsc-head-expand-btn");
+    if (headExpandBtn) headExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
+    const chatHeadExpandBtn = shell.querySelector("#nsc-chat-head-expand-btn");
+    if (chatHeadExpandBtn) chatHeadExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
+    syncHeadCollapseUi();
+
+    const listModeSwitch = shell.querySelector("#nsc-list-mode-switch");
+    if (listModeSwitch) {
+      listModeSwitch.querySelectorAll("[data-lmode]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const nextMode = b.dataset.lmode === "user" ? "user" : "post";
+          if (state.listSearchMode === nextMode) return;
+          state.listSearchMode = nextMode;
+          if (typeof getSearchDispatcher === "function") {
+            const sd = getSearchDispatcher();
+            if (state.searchSession.active && state.searchSession.kind !== nextMode) {
+              sd.resetSession();
+            }
+          }
+          if (typeof syncListSearchHeaderUi === "function") syncListSearchHeaderUi();
+          if (typeof renderListToolbar === "function") renderListToolbar();
+          if (typeof renderTopicList === "function") renderTopicList();
+          const inp = document.getElementById("nsc-feed-search");
+          if (inp) inp.focus();
+          if (nextMode === "user" && state.searchKeyword.trim() && typeof triggerListRemoteSearch === "function") {
+            triggerListRemoteSearch(state.searchKeyword, "user");
+          }
+        });
+      });
+    }
+
     let searchTimer = null;
     const feedSearchInput = shell.querySelector("#nsc-feed-search");
     const feedSearchClearBtn = shell.querySelector("#nsc-feed-search-clear");
     if (feedSearchInput) {
+      feedSearchInput.addEventListener("focus", () => {
+        state._searchInputFocused = true;
+        if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
+      });
+      feedSearchInput.addEventListener("blur", () => {
+        setTimeout(() => {
+          state._searchInputFocused = false;
+          if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
+        }, 160);
+      });
       feedSearchInput.addEventListener("input", (e) => {
         if (feedSearchClearBtn) {
           feedSearchClearBtn.classList.toggle("is-visible", Boolean(feedSearchInput.value));
         }
-        const val = e.target.value.trim().toLowerCase();
+        const rawVal = e.target.value;
+        const val = rawVal.trim().toLowerCase();
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
           state.searchKeyword = val;
+          if (!val && typeof getSearchDispatcher === "function" && state.searchSession.active) {
+            getSearchDispatcher().resetSession();
+          }
+          if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
+          if (typeof renderListToolbar === "function") renderListToolbar();
           renderTopicList();
         }, 140);
+      });
+      feedSearchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          clearTimeout(searchTimer);
+          const q = feedSearchInput.value.trim();
+          state.searchKeyword = q.toLowerCase();
+          if (q && typeof triggerListRemoteSearch === "function") {
+            triggerListRemoteSearch(q, state.listSearchMode);
+          } else {
+            renderTopicList();
+          }
+        }
       });
     }
     if (feedSearchClearBtn && feedSearchInput) {
@@ -1554,6 +1699,9 @@
         feedSearchClearBtn.classList.remove("is-visible");
         clearTimeout(searchTimer);
         state.searchKeyword = "";
+        if (typeof getSearchDispatcher === "function") getSearchDispatcher().resetSession();
+        if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
+        if (typeof renderListToolbar === "function") renderListToolbar();
         renderTopicList();
         feedSearchInput.focus();
       });
@@ -1695,6 +1843,7 @@
     }
 
     renderLeftNav();
+    if (typeof syncListSearchHeaderUi === "function") syncListSearchHeaderUi();
   }
 
   let _activeComposerCtxKey = "";

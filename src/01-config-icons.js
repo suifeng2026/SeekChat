@@ -53,6 +53,8 @@
     NODEIMAGE_PAGE_SIZE: "nsc_v7_nodeimage_page_size",
     HOME_SWR: "nsc_v7_home_swr",
     MV_STRATEGY_PREFIX: "nsc_v7_mv_strategy_",
+    HEAD_COLLAPSED: "nsc_v7_head_collapsed",
+    SEARCH_HISTORY: "nsc_v7_search_history",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -209,6 +211,7 @@
     puzzle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
     bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
     heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
+    search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   });
 
   const STICKER_GROUPS = [
@@ -304,6 +307,24 @@
     batchQueryDelayMs: (function () { const n = Number(safeGetLs(LS.BATCH_QUERY_DELAY, "350")); return [180, 350, 650].includes(n) ? n : 350; })(),
     removedFans: new Set(),
     searchKeyword: "",
+    listSearchMode: "post",
+    searchScope: "board",
+    searchHistory: loadJson(LS.SEARCH_HISTORY, []),
+    searchSession: {
+      active: false,
+      kind: "post",
+      scope: "all",
+      query: "",
+      sortBy: "reply",
+      items: [],
+      userItems: [],
+      page: 0,
+      noMore: false,
+      loading: false,
+      error: null,
+      fromCache: false,
+    },
+    headCollapsed: safeGetLs(LS.HEAD_COLLAPSED) === "1",
     readFilterMode: "all",
     boardUnreadTopChannel: "",
     _unreadBtnRefreshing: "",

@@ -13,6 +13,8 @@ function loadUtilsContext() {
     RegExp,
     JSON,
     URL,
+    URLSearchParams,
+    CustomEvent: typeof CustomEvent === "function" ? CustomEvent : function CustomEvent(t, o) { this.type = t; this.detail = o && o.detail; },
     Set,
     Map,
     Array,
@@ -58,8 +60,14 @@ function loadUtilsContext() {
       DISABLED_ENHANCERS: "nsc_v7_disabled_enhancers",
       DISABLED_PLUGINS: "nsc_v7_disabled_plugins",
       UPDATE_CHECK: "nsc_v7_update_check",
+      SEARCH_HISTORY: "nsc_v7_search_history",
+      HEAD_COLLAPSED: "nsc_v7_head_collapsed",
     },
-    CHANNELS: [{ id: "home", name: "首页", path: "/" }],
+    CHANNELS: [
+      { id: "home", name: "首页", path: "/" },
+      { id: "daily", name: "日常", path: "/categories/daily" },
+      { id: "tech", name: "技术", path: "/categories/tech" },
+    ],
     state: {
       readMap: {},
       friends: [],
@@ -68,6 +76,8 @@ function loadUtilsContext() {
       blacklistNameSet: new Set(),
       rulePosts: [],
       userCache: {},
+      searchHistory: [],
+      searchSession: { active: false, kind: "post", scope: "all", query: "", sortBy: "reply", items: [], userItems: [], page: 0, noMore: false, loading: false, error: null },
       userPlugins: [],
       runtimeUserPlugins: [],
       disabledEnhancers: new Set(),
@@ -764,4 +774,114 @@ test("syncUiPresetsToDom converts 3-digit hex custom unread dot color to valid r
   assert.ok(ntStyle.textContent.includes("--nsc-unread-dot-bg: #38b;"));
   assert.ok(ntStyle.textContent.includes("--nsc-unread-dot-glow: rgba(51, 136, 187, 0.40);"));
   assert.equal(ntStyle.textContent.includes("#38b66"), false);
+});
+
+test("SearchDispatcher primitives: parseSearchTerms, highlightSearchMatch, history, local hits & scope routing", () => {
+  const terms = ctx.parseSearchTerms("  Gemini   Pro ");
+  assert.deepEqual(Array.from(terms), ["gemini", "pro"]);
+  assert.equal(
+    ctx.highlightSearchMatch("Use Gemini <pro>!", terms),
+    `Use <mark class="nsc-hl">Gemini</mark> &lt;<mark class="nsc-hl">pro</mark>&gt;!`
+  );
+
+  const sd = ctx.getSearchDispatcher();
+  assert.equal(sd.resolveScope("home", "board"), "all");
+  assert.equal(sd.resolveScope("daily", "board"), "daily");
+  assert.equal(sd.resolveScope("daily", "all"), "all");
+  assert.equal(
+    sd.buildPostSearchUrl({ query: "Gemini", scope: "daily", page: 2, sortBy: "post" }),
+    "/search?q=Gemini&page=2&sortBy=postTime&category=daily"
+  );
+
+  ctx.clearSearchHistory();
+  ctx.addSearchHistoryEntry("Gemini", "post", "all");
+  ctx.addSearchHistoryEntry("gemini", "post", "daily");
+  assert.equal(ctx.state.searchHistory.length, 1);
+  assert.equal(ctx.state.searchHistory[0].scope, "daily");
+
+  ctx.state.channelData = {
+    daily: { items: [{ postId: "101", title: "Gemini 拼车", author: "Alice", category: "日常" }] },
+    tech: { items: [{ postId: "102", title: "Gemini API 指南", author: "Bob", category: "技术" }] },
+  };
+  const boardHits = ctx.collectLocalSearchHits({ query: "gemini", channelId: "daily", kind: "post", scope: "board" });
+  assert.deepEqual(Array.from(boardHits, (x) => x.postId), ["101"]);
+  const allHits = ctx.collectLocalSearchHits({ query: "gemini", channelId: "daily", kind: "post", scope: "all" });
+  assert.deepEqual(Array.from(allHits, (x) => x.postId), ["101", "102"]);
+
+  // parseUserCardsFromDoc 校验（模拟 /member?q= 渲染的 .user-card）
+  const fakeCard = {
+    querySelector(sel) {
+      if (sel.includes("Username")) return { getAttribute: () => "/space/15403", textContent: "gemini" };
+      if (sel.includes("img")) return { getAttribute: () => "/avatar/15403.png" };
+      if (sel === ".user-stat") return { textContent: "等级 Lv 1 鸡腿 105 星辰 0 主题帖 1 评论数 11 粉丝 0" };
+      if (sel === ".user-head .menu > div") return { textContent: "Joined 941days ago" };
+      return null;
+    },
+  };
+  const users = ctx.parseUserCardsFromDoc({ querySelectorAll: () => [fakeCard] });
+  assert.equal(users.length, 1);
+  assert.equal(users[0].uid, "15403");
+  assert.equal(users[0].name, "gemini");
+  assert.equal(users[0].legs, "105");
+  assert.equal(users[0].level, "Lv 1");
+});
+
+test("SearchDispatcher.searchPostsRemote deduplicates, filters by category, caches, and aborts stale queries", async () => {
+  let fetchCalls = 0;
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
+    TextDecoder, TextEncoder, setTimeout, clearTimeout,
+    CustomEvent: typeof CustomEvent === "function" ? CustomEvent : function CustomEvent(t, o) { this.type = t; this.detail = o && o.detail; },
+    DOMParser: class {
+      parseFromString(html) { return { _html: html }; }
+    },
+    fetch: async (url, opts) => {
+      fetchCalls++;
+      const delay = url.includes("slow") ? 35 : 5;
+      await new Promise((r) => setTimeout(r, delay));
+      if (opts && opts.signal && opts.signal.aborted) {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => url,
+      };
+    },
+    localStorage: { _m: new Map(), getItem(k) { return this._m.get(k) || null; }, setItem(k, v) { this._m.set(k, String(v)); }, removeItem(k) { this._m.delete(k); } },
+    location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
+    window: {},
+    document: ctx.document,
+    LS: { ...ctx.LS },
+    CHANNELS: ctx.CHANNELS,
+    state: {
+      ...ctx.state,
+      searchHistory: [],
+      searchSession: { active: false, kind: "post", scope: "all", query: "", sortBy: "reply", items: [], userItems: [], page: 0, noMore: false, loading: false, error: null, fromCache: false },
+    },
+  };
+  sbox.window = sbox;
+  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+  const sd = sbox.getSearchDispatcher();
+
+  const parseDocFn = () => [
+    { postId: "1", title: "Daily Gemini", category: "日常" },
+    { postId: "2", title: "Tech Gemini", category: "技术" },
+  ];
+
+  // 并发竞态：slow 先发，fast 后发，最终只保留 fast 结果
+  const pSlow = sd.searchPostsRemote({ query: "slow", scope: "all", page: 1, parseDocFn });
+  const pFast = sd.searchPostsRemote({ query: "fast", scope: "daily", page: 1, parseDocFn });
+  await Promise.all([pSlow, pFast]);
+  assert.equal(sbox.state.searchSession.query, "fast");
+  assert.deepEqual(Array.from(sbox.state.searchSession.items, (x) => x.postId), ["1"]);
+
+  // 命中缓存不再触发网络请求
+  const beforeCalls = fetchCalls;
+  await sd.searchPostsRemote({ query: "fast", scope: "daily", page: 1, parseDocFn });
+  assert.equal(fetchCalls, beforeCalls);
+  assert.equal(sbox.state.searchSession.fromCache, true);
 });

@@ -314,7 +314,7 @@
 
   function restoreNativeWidgets() {
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
-    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on");
+    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed");
     delete document.body.dataset.nscTheme;
     const ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ctStyle) ctStyle.remove();
@@ -436,6 +436,7 @@
     const wasActive = document.body.classList.contains("nsc-app-active");
     document.body.classList.toggle("nsc-app-active", canShowApp);
     document.documentElement.classList.remove("nsc-prehide");
+    if (typeof syncHeadCollapseUi === "function") syncHeadCollapseUi();
 
     if (canShowApp) {
       try {
@@ -511,7 +512,207 @@
     return null;
   }
 
-  function switchChannel(channelId, forceRefresh = false) {
+  function isMessageChannelId(chId) {
+    return ["at-me", "reply-me", "pm", "sys-notice"].includes(String(chId || ""));
+  }
+
+  function syncListSearchHeaderUi() {
+    const chId = state.activeChannel;
+    const isMsg = isMessageChannelId(chId);
+    const modeSw = document.getElementById("nsc-list-mode-switch");
+    const subEl = document.getElementById("nsc-channel-sub");
+    const inp = document.getElementById("nsc-feed-search");
+    if (modeSw) {
+      modeSw.style.display = isMsg ? "none" : "";
+      const curMode = state.listSearchMode === "user" ? "user" : "post";
+      modeSw.querySelectorAll("[data-lmode]").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.lmode === curMode);
+      });
+    }
+    if (subEl) {
+      subEl.style.display = isMsg ? "" : "none";
+    }
+    if (inp) {
+      if (isMsg) {
+        inp.placeholder = "过滤当前消息标题或发信人...";
+      } else if (state.listSearchMode === "user") {
+        inp.placeholder = "搜用户名或 UID（回车查全站用户）...";
+      } else {
+        const chObj = CHANNELS.find((c) => c.id === chId);
+        const effScope = typeof resolveSearchScope === "function" ? resolveSearchScope(chId, state.searchScope) : "all";
+        inp.placeholder = effScope === "all"
+          ? "过滤列表，回车搜全站帖子..."
+          : `过滤「${(chObj && chObj.name) || chId}」，回车搜本版...`;
+      }
+    }
+  }
+
+  function renderSearchHistoryBar() {
+    const bar = document.getElementById("nsc-search-history-bar");
+    if (!bar) return;
+    const chId = state.activeChannel;
+    const isMsg = isMessageChannelId(chId);
+    const shouldOpen = !isMsg && Boolean(state._searchInputFocused || state.searchSession.active || state.searchKeyword);
+    bar.classList.toggle("is-open", shouldOpen);
+    if (!shouldOpen) {
+      bar.innerHTML = "";
+      return;
+    }
+
+    bar.innerHTML = "";
+    const chObj = CHANNELS.find((c) => c.id === chId);
+    const isBoardCh = Boolean(chObj && !chObj.path.startsWith("__") && !["home", "award"].includes(chId));
+    const isPostMode = state.listSearchMode !== "user";
+
+    const topRow = document.createElement("div");
+    topRow.className = "nsc-search-hist-top";
+
+    if (isBoardCh && isPostMode) {
+      const scopeSeg = document.createElement("div");
+      scopeSeg.className = "nsc-ns-switch";
+      scopeSeg.setAttribute("role", "group");
+      scopeSeg.setAttribute("aria-label", "搜索作用域");
+      [
+        { id: "board", label: chObj.name },
+        { id: "all", label: "全站" },
+      ].forEach((opt) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "nsc-ns-switch-item" + ((state.searchScope !== "all" ? "board" : "all") === opt.id ? " is-active" : "");
+        b.style.padding = "1px 6px";
+        b.style.fontSize = "10.5px";
+        b.textContent = opt.label;
+        b.addEventListener("mousedown", (e) => e.preventDefault());
+        b.addEventListener("click", () => {
+          state.searchScope = opt.id;
+          syncListSearchHeaderUi();
+          renderSearchHistoryBar();
+          if (state.searchSession.active && state.searchSession.query) {
+            triggerListRemoteSearch(state.searchSession.query, "post", 1);
+          } else {
+            renderTopicList();
+          }
+        });
+        scopeSeg.appendChild(b);
+      });
+      topRow.appendChild(scopeSeg);
+    } else {
+      const lbl = document.createElement("span");
+      lbl.textContent = isPostMode ? "全站/本地混合搜索" : "站内用户检索";
+      topRow.appendChild(lbl);
+    }
+
+    const historyList = Array.isArray(state.searchHistory) ? state.searchHistory : [];
+    const rightOp = document.createElement("div");
+    rightOp.style.cssText = "display:inline-flex;align-items:center;gap:6px;";
+    if (historyList.length > 0) {
+      const clrBtn = document.createElement("button");
+      clrBtn.type = "button";
+      clrBtn.className = "nsc-mini-btn";
+      clrBtn.style.cssText = "padding:1px 6px;font-size:10px;";
+      clrBtn.textContent = "清空历史";
+      clrBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      clrBtn.addEventListener("click", () => {
+        if (typeof clearSearchHistory === "function") clearSearchHistory();
+        renderSearchHistoryBar();
+      });
+      rightOp.appendChild(clrBtn);
+    }
+    topRow.appendChild(rightOp);
+    bar.appendChild(topRow);
+
+    if (historyList.length > 0) {
+      const chips = document.createElement("div");
+      chips.className = "nsc-search-hist-chips";
+      historyList.slice(0, 8).forEach((entry) => {
+        if (!entry || !entry.q) return;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "nsc-search-hist-chip";
+        const tagLabel = entry.kind === "user"
+          ? "用户"
+          : (entry.scope && entry.scope !== "all" ? ((CHANNELS.find((c) => c.id === entry.scope) || {}).name || entry.scope) : "全站");
+        chip.innerHTML = `<span>${escHtml(entry.q)}</span><span class="nsc-hist-tag">${escHtml(tagLabel)}</span>`;
+        chip.addEventListener("mousedown", (e) => e.preventDefault());
+        chip.addEventListener("click", () => {
+          state.listSearchMode = entry.kind === "user" ? "user" : "post";
+          if (entry.kind !== "user") {
+            state.searchScope = entry.scope && entry.scope !== "all" ? "board" : "all";
+          }
+          const inp = document.getElementById("nsc-feed-search");
+          const clr = document.getElementById("nsc-feed-search-clear");
+          if (inp) inp.value = entry.q;
+          if (clr) clr.classList.add("is-visible");
+          state.searchKeyword = entry.q.trim().toLowerCase();
+          syncListSearchHeaderUi();
+          triggerListRemoteSearch(entry.q, state.listSearchMode, 1);
+        });
+        chips.appendChild(chip);
+      });
+      bar.appendChild(chips);
+    }
+  }
+
+  async function triggerListRemoteSearch(rawQuery, kind = state.listSearchMode, page = 1) {
+    const cleanQ = String(rawQuery || "").trim();
+    if (!cleanQ || typeof getSearchDispatcher !== "function") return;
+    const sd = getSearchDispatcher();
+    const effKind = kind === "user" ? "user" : "post";
+    const onUpdate = () => {
+      renderSearchHistoryBar();
+      renderListToolbar();
+      renderTopicList();
+    };
+    if (effKind === "user") {
+      await sd.searchUsersRemote({ query: cleanQ, onUpdate });
+    } else {
+      const scope = sd.resolveScope(state.activeChannel, state.searchScope);
+      await sd.searchPostsRemote({
+        query: cleanQ,
+        scope,
+        page,
+        sortBy: state.sortMode === "post" ? "post" : "reply",
+        parseDocFn: parsePostListFromDoc,
+        onUpdate,
+      });
+    }
+  }
+
+  function triggerHeaderGlobalSearch(rawQuery, kind = "post") {
+    const cleanQ = String(rawQuery || "").trim();
+    if (!cleanQ) return;
+    if (state.paneCollapsed && state.paneCollapsed.list) {
+      state.paneCollapsed = { ...state.paneCollapsed, list: false };
+      saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
+      const shell = document.getElementById("nsc-app-shell");
+      if (shell) shell.classList.remove("is-list-collapsed");
+      const listBtn = document.getElementById("nsc-pane-toggle-list");
+      if (listBtn) {
+        listBtn.classList.remove("is-collapsed");
+        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">‹</span>`;
+      }
+    }
+    if (isMessageChannelId(state.activeChannel)) {
+      switchChannel("home", false, { keepSearch: true });
+    }
+    const effKind = kind === "user" ? "user" : "post";
+    state.listSearchMode = effKind;
+    if (effKind === "post") {
+      state.searchScope = (typeof resolveSearchScope === "function" && resolveSearchScope(state.activeChannel, "board") !== "all")
+        ? "board"
+        : "all";
+    }
+    const inp = document.getElementById("nsc-feed-search");
+    const clr = document.getElementById("nsc-feed-search-clear");
+    if (inp) inp.value = cleanQ;
+    if (clr) clr.classList.add("is-visible");
+    state.searchKeyword = cleanQ.toLowerCase();
+    syncListSearchHeaderUi();
+    renderSearchHistoryBar();
+    triggerListRemoteSearch(cleanQ, effKind, 1);
+  }
+
+  function switchChannel(channelId, forceRefresh = false, opts = {}) {
     if (channelId !== "history") {
       state.lastBrowseChannel = channelId;
     }
@@ -519,6 +720,9 @@
       state.readFilterMode = "all";
       state.boardUnreadTopChannel = "";
       state._unreadBtnRefreshing = "";
+      if (!opts.keepSearch && typeof getSearchDispatcher === "function" && state.searchSession.active) {
+        getSearchDispatcher().resetSession();
+      }
       for (const [cid, data] of Object.entries(state.channelData || {})) {
         if (cid !== channelId && data && data._abortCtrl) {
           try { data._abortCtrl.abort(); } catch (_) {}
@@ -530,6 +734,8 @@
     state.activeChannel = channelId;
     if (typeof safeSetLs === "function") safeSetLs(LS.ACTIVE_CHANNEL, channelId);
     else try { localStorage.setItem(LS.ACTIVE_CHANNEL, channelId); } catch (_) {}
+    syncListSearchHeaderUi();
+    renderSearchHistoryBar();
     renderLeftNav();
     renderListToolbar();
 
@@ -1704,6 +1910,60 @@
     if (!bar) return;
     bar.innerHTML = "";
 
+    if (state.searchSession && state.searchSession.active && !isMessageChannelId(state.activeChannel)) {
+      const sess = state.searchSession;
+      const exitBtn = document.createElement("button");
+      exitBtn.type = "button";
+      exitBtn.className = "nsc-mini-btn";
+      exitBtn.textContent = "← 返回列表";
+      exitBtn.addEventListener("click", () => {
+        if (typeof getSearchDispatcher === "function") getSearchDispatcher().resetSession();
+        const inp = document.getElementById("nsc-feed-search");
+        const clr = document.getElementById("nsc-feed-search-clear");
+        if (inp) inp.value = "";
+        if (clr) clr.classList.remove("is-visible");
+        state.searchKeyword = "";
+        renderSearchHistoryBar();
+        renderListToolbar();
+        renderTopicList();
+      });
+      bar.appendChild(exitBtn);
+
+      if (sess.kind === "post") {
+        const sortSeg = document.createElement("div");
+        sortSeg.className = "nsc-ns-switch";
+        [
+          { id: "reply", label: "新评论" },
+          { id: "post", label: "新帖子" },
+        ].forEach((opt) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
+          b.textContent = opt.label;
+          b.addEventListener("click", () => {
+            state.sortMode = opt.id;
+            if (typeof safeSetLs === "function") safeSetLs(LS.SORT, opt.id);
+            renderListToolbar();
+            triggerListRemoteSearch(sess.query, "post", 1);
+          });
+          sortSeg.appendChild(b);
+        });
+        bar.appendChild(sortSeg);
+      }
+
+      const extA = document.createElement("a");
+      extA.className = "nsc-mini-btn";
+      extA.style.textDecoration = "none";
+      extA.target = "_blank";
+      extA.rel = "noopener noreferrer";
+      extA.href = sess.kind === "user"
+        ? `/member?q=${encodeURIComponent(sess.query)}`
+        : (typeof getSearchDispatcher === "function" ? getSearchDispatcher().buildPostSearchUrl(sess) : `/search?q=${encodeURIComponent(sess.query)}`);
+      extA.innerHTML = `<span>原版</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+      bar.appendChild(extA);
+      return;
+    }
+
     if (state.activeChannel === "history") {
       const backChId = state.lastBrowseChannel && state.lastBrowseChannel !== "history" ? state.lastBrowseChannel : "home";
       const backCh = CHANNELS.find((c) => c.id === backChId) || CHANNELS[0];
@@ -2103,6 +2363,13 @@
 
   function tryAutoLoadNextTopicPage() {
     if (state.readFilterMode === "read") return;
+    if (state.searchSession && state.searchSession.active && !isMessageChannelId(state.activeChannel)) {
+      const sess = state.searchSession;
+      if (sess.kind === "post" && !sess.loading && !sess.noMore && sess.query) {
+        triggerListRemoteSearch(sess.query, "post", (sess.page || 1) + 1);
+      }
+      return;
+    }
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -2578,6 +2845,173 @@
       return;
     }
 
+    const terms = typeof parseSearchTerms === "function" ? parseSearchTerms(kw) : (kw ? [kw] : []);
+
+    if (!isMessageChannelId(state.activeChannel) && state.listSearchMode === "user") {
+      const sess = state.searchSession;
+      const remoteActive = Boolean(sess && sess.active && sess.kind === "user" && sess.query.toLowerCase() === kw);
+      const localUsers = kw && typeof collectLocalSearchHits === "function"
+        ? collectLocalSearchHits({ query: kw, kind: "user" })
+        : [
+            ...(state.friends || []),
+            ...((state.followData && state.followData.items) || []),
+          ].slice(0, 30);
+      const userMap = new Map();
+      const pushU = (u, src) => {
+        if (!u) return;
+        const uid = String(u.uid || "").trim();
+        const nm = String(u.name || "").trim();
+        if (!uid && !nm) return;
+        const k = uid || nm.toLowerCase();
+        const prev = userMap.get(k) || {};
+        userMap.set(k, { ...prev, ...u, uid: uid || prev.uid || "", name: nm || prev.name || `用户 #${uid}`, _source: prev._source || src });
+      };
+      if (remoteActive) {
+        for (const u of sess.userItems || []) pushU(u, u._source || "remote");
+      }
+      for (const u of localUsers) pushU(u, u._source || "local");
+      const userList = Array.from(userMap.values()).filter((u) => !isMemberHidden(u.name));
+
+      scrollEl.innerHTML = "";
+      if (kw) {
+        const barBtnWrap = document.createElement("div");
+        barBtnWrap.style.cssText = "padding:4px 2px 8px;display:flex;align-items:center;justify-content:space-between;gap:6px;";
+        barBtnWrap.innerHTML = `
+          <span style="font-size:11px;color:var(--nsc-muted);">${remoteActive && sess.loading ? "正在全站查找用户..." : `命中 ${userList.length} 位用户`}</span>
+          <button type="button" class="nsc-mini-btn" id="nsc-remote-user-btn" ${remoteActive && sess.loading ? "disabled" : ""}>${remoteActive ? "刷新全站用户" : "全站搜索用户 ↵"}</button>
+        `;
+        barBtnWrap.querySelector("#nsc-remote-user-btn")?.addEventListener("click", () => {
+          const inp = document.getElementById("nsc-feed-search");
+          triggerListRemoteSearch((inp && inp.value.trim()) || kw, "user", 1);
+        });
+        scrollEl.appendChild(barBtnWrap);
+      }
+
+      if (userList.length === 0) {
+        const emp = document.createElement("div");
+        emp.className = "nsc-empty-state";
+        emp.textContent = kw
+          ? (remoteActive && sess.loading ? "正在搜索全站用户..." : "未在本地缓存命中，点击上方「全站搜索用户」或按回车")
+          : "输入用户名或数字 UID（支持回车全站查人）";
+        scrollEl.appendChild(emp);
+        restoreScroll();
+        return;
+      }
+
+      userList.forEach((u) => {
+        const row = document.createElement("div");
+        row.className = "nsc-topic-item";
+        const rawAv = u.avatar || (u.uid ? `/avatar/${u.uid}.png` : "");
+        const safeAv = rawAv && typeof safeUrl === "function" ? safeUrl(rawAv, true) : rawAv;
+        const nameHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(u.name, terms) : escHtml(u.name);
+        const srcBadge = u._source === "remote" || u._source === "exact"
+          ? `<span class="nsc-search-source-badge">全站</span>`
+          : `<span class="nsc-search-source-badge is-local">缓存</span>`;
+        const metaParts = [];
+        if (u.uid) metaParts.push(`UID ${u.uid}`);
+        if (u.level && u.level !== "--") metaParts.push(u.level);
+        if (u.legs && u.legs !== "--") metaParts.push(`鸡腿 ${u.legs}`);
+        if (u.stars && u.stars !== "--") metaParts.push(`星辰 ${u.stars}`);
+        if (u.bio) metaParts.push(u.bio);
+        row.innerHTML = `
+          ${safeAv ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />` : `<div class="nsc-topic-avatar-fb">${escHtml((u.name || "S").slice(0, 1).toUpperCase())}</div>`}
+          <div class="nsc-topic-body">
+            <div class="nsc-topic-top">
+              <div class="nsc-topic-title" style="-webkit-line-clamp:1;">${nameHtml}</div>
+              ${srcBadge}
+            </div>
+            <div class="nsc-search-user-meta">${escHtml(metaParts.join(" · ") || "点击查看名片与历史发言")}</div>
+          </div>
+        `;
+        row.addEventListener("click", () => {
+          if (typeof openUserProfileModal === "function") {
+            openUserProfileModal({ uid: u.uid, name: u.name, avatar: safeAv });
+          }
+        });
+        scrollEl.appendChild(row);
+      });
+      restoreScroll();
+      return;
+    }
+
+    const remotePostSearchActive = Boolean(
+      !isMessageChannelId(state.activeChannel) &&
+      state.searchSession &&
+      state.searchSession.active &&
+      state.searchSession.kind === "post" &&
+      kw &&
+      state.searchSession.query.toLowerCase() === kw
+    );
+
+    if (remotePostSearchActive) {
+      const sess = state.searchSession;
+      const localHits = typeof collectLocalSearchHits === "function"
+        ? collectLocalSearchHits({ query: sess.query, channelId: state.activeChannel, kind: "post", scope: sess.scope === "all" ? "all" : "board" })
+        : [];
+      const mergedMap = new Map();
+      for (const it of localHits) {
+        if (!it || !it.postId || isMemberHidden(it.author)) continue;
+        mergedMap.set(String(it.postId), { ...it, _source: it._source || "local" });
+      }
+      for (const it of sess.items || []) {
+        if (!it || !it.postId || isMemberHidden(it.author)) continue;
+        const pid = String(it.postId);
+        if (!mergedMap.has(pid)) mergedMap.set(pid, { ...it, _source: "remote" });
+      }
+      const list = Array.from(mergedMap.values());
+      scrollEl.innerHTML = "";
+      if (sess.loading && list.length === 0) {
+        scrollEl.innerHTML = `<div class="nsc-empty-state">正在搜索官方站点...</div>`;
+        return;
+      }
+      if (sess.error && list.length === 0) {
+        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">搜索失败: ${escHtml(sess.error)}</div>`;
+        return;
+      }
+      if (list.length === 0) {
+        scrollEl.innerHTML = `<div class="nsc-empty-state">未找到「${escHtml(sess.query)}」相关帖子</div>`;
+        return;
+      }
+
+      list.forEach((it) => {
+        const rs = getReadStatus(it.postId, it.replies);
+        const row = document.createElement("div");
+        row.dataset.postId = it.postId;
+        row.className = "nsc-topic-item" + (rs.status === "read" ? " is-read" : "") + (state.currentPostId === it.postId ? " is-selected" : "");
+        const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
+        const avatarHtml = safeAv
+          ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
+          : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
+        const srcBadge = it._source === "remote"
+          ? `<span class="nsc-search-source-badge">${escHtml(it.category || (sess.scope === "all" ? "全站" : "分区"))}</span>`
+          : `<span class="nsc-search-source-badge is-local">本地</span>`;
+        const titleHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.title, terms) : escHtml(it.title);
+        const authorHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.author || "Seeker", terms) : escHtml(it.author || "Seeker");
+        row.innerHTML = `
+          ${avatarHtml}
+          <div class="nsc-topic-body">
+            <div class="nsc-topic-top">
+              <div class="nsc-topic-title">${titleHtml}</div>
+              ${srcBadge}
+            </div>
+            <div class="nsc-topic-meta">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;">${authorHtml}${it.category ? " · " + escHtml(it.category) : ""}</span>
+              <span>${escHtml(`回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`)}</span>
+            </div>
+          </div>
+        `;
+        row.addEventListener("click", () => openPostInChat(it));
+        scrollEl.appendChild(row);
+      });
+
+      const wf = document.createElement("div");
+      wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
+      wf.textContent = sess.noMore ? "已显示全部搜索结果" : (sess.loading ? `正在加载第 ${sess.page + 1} 页...` : `下滑加载第 ${sess.page + 1} 页`);
+      scrollEl.appendChild(wf);
+      restoreScroll();
+      return;
+    }
+
     let items = [];
     let isLoading = false;
     let error = null;
@@ -2650,6 +3084,9 @@
     items = items.filter((it) => {
       if (isMemberHidden(it.author)) return false;
       if (!kw) return true;
+      if (typeof matchSearchTarget === "function") {
+        return matchSearchTarget([it.title, it.author, it.category], terms);
+      }
       return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
     });
 
@@ -2664,13 +3101,31 @@
     if (subEl) subEl.textContent = `${items.length} 条`;
 
     if (items.length === 0) {
-      scrollEl.innerHTML = `<div class="nsc-empty-state">${
-        isHistoryChannel
-          ? "暂无已读足迹，点击打开任意帖子后会记录在这里"
-          : isBoardReadView
-            ? "当前版块暂无已读记录，点击「已读」或打开任意帖子后可在此回溯"
-            : "暂无匹配帖子"
-      }</div>`;
+      scrollEl.innerHTML = "";
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "nsc-empty-state";
+      emptyEl.textContent = isHistoryChannel
+        ? (kw ? "本地足迹未命中，可按回车或点击下方搜索全站" : "暂无已读足迹，点击打开任意帖子后会记录在这里")
+        : isBoardReadView
+          ? "当前版块暂无已读记录，点击「已读」或打开任意帖子后可在此回溯"
+          : (kw ? "当前已加载列表未命中，按回车或点击下方搜索官方全站" : "暂无匹配帖子");
+      scrollEl.appendChild(emptyEl);
+      if (kw) {
+        const upBtnWrap = document.createElement("div");
+        upBtnWrap.style.cssText = "text-align:center;padding:4px 0 12px;";
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "nsc-mac-btn primary";
+        upBtn.textContent = state.searchScope === "all" || state.activeChannel === "home" || isHistoryChannel
+          ? `搜索全站「${kw}」`
+          : `搜索本版「${kw}」`;
+        upBtn.addEventListener("click", () => {
+          const inp = document.getElementById("nsc-feed-search");
+          triggerListRemoteSearch((inp && inp.value.trim()) || kw, "post", 1);
+        });
+        upBtnWrap.appendChild(upBtn);
+        scrollEl.appendChild(upBtnWrap);
+      }
       return;
     }
 
@@ -2715,13 +3170,36 @@
           </div>
         </div>
       `;
-      row.querySelector(".nsc-topic-title").textContent = it.title;
-      row.querySelector(".nsc-topic-meta span:first-child").textContent =
-        `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
+      const titleNode = row.querySelector(".nsc-topic-title");
+      const metaAuthorNode = row.querySelector(".nsc-topic-meta span:first-child");
+      if (kw && typeof highlightSearchMatch === "function") {
+        titleNode.innerHTML = highlightSearchMatch(it.title, terms);
+        metaAuthorNode.innerHTML = `${highlightSearchMatch(it.author || "Seeker", terms)}${it.category ? " · " + escHtml(it.category) : ""}`;
+      } else {
+        titleNode.textContent = it.title;
+        metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
+      }
 
       row.addEventListener("click", () => openPostInChat(it));
       scrollEl.appendChild(row);
     });
+
+    if (kw && !isBoardReadView) {
+      const remoteHint = document.createElement("div");
+      remoteHint.style.cssText = "text-align:center;padding:6px 4px;";
+      const remoteBtn = document.createElement("button");
+      remoteBtn.type = "button";
+      remoteBtn.className = "nsc-mini-btn";
+      remoteBtn.textContent = state.searchScope === "all" || state.activeChannel === "home" || isHistoryChannel
+        ? `按回车或点此搜索全站「${kw}」`
+        : `按回车或点此搜索本版「${kw}」`;
+      remoteBtn.addEventListener("click", () => {
+        const inp = document.getElementById("nsc-feed-search");
+        triggerListRemoteSearch((inp && inp.value.trim()) || kw, "post", 1);
+      });
+      remoteHint.appendChild(remoteBtn);
+      scrollEl.appendChild(remoteHint);
+    }
 
     if (!isHistoryChannel && !isBoardReadView) {
       const chData = state.channelData[state.activeChannel];

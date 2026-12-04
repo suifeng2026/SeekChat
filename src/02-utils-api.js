@@ -4018,7 +4018,552 @@
     }
   }
 
+  function parseSearchTerms(query) {
+    return String(query || "")
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+  }
+
+  function matchSearchTarget(fields, terms) {
+    if (!terms || terms.length === 0) return true;
+    const hay = Array.isArray(fields)
+      ? fields.filter(Boolean).join(" ").toLowerCase()
+      : String(fields || "").toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  }
+
+  function matchSpaceOrHubItem(it, terms) {
+    if (!it) return false;
+    return matchSearchTarget([it.title, it.text, it.category, it.author || it.member_name], terms);
+  }
+
+  function highlightSearchMatch(text, terms) {
+    const raw = String(text || "");
+    if (!raw) return "";
+    const cleanTerms = Array.isArray(terms)
+      ? terms.map((t) => String(t || "").trim()).filter(Boolean)
+      : [];
+    if (cleanTerms.length === 0) return escHtml(raw);
+    const uniqueTerms = Array.from(new Set(cleanTerms)).sort((a, b) => b.length - a.length);
+    const escaped = uniqueTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const re = new RegExp(`(${escaped.join("|")})`, "gi");
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      if (m[0].length === 0) {
+        re.lastIndex++;
+        continue;
+      }
+      if (m.index > last) out += escHtml(raw.slice(last, m.index));
+      out += `<mark class="nsc-hl">${escHtml(m[0])}</mark>`;
+      last = m.index + m[0].length;
+    }
+    if (last < raw.length) out += escHtml(raw.slice(last));
+    return out;
+  }
+
+  function addSearchHistoryEntry(query, kind = "post", scope = "all") {
+    const q = String(query || "").trim();
+    if (!q) return [];
+    const k = kind === "user" ? "user" : "post";
+    const sc = scope && scope !== "all" ? String(scope) : "all";
+    const list = Array.isArray(state.searchHistory) ? [...state.searchHistory] : [];
+    const lowerQ = q.toLowerCase();
+    const filtered = list.filter((x) => !(x && String(x.q || "").toLowerCase() === lowerQ && (x.kind || "post") === k));
+    filtered.unshift({ q, kind: k, scope: sc, ts: Date.now() });
+    if (filtered.length > 12) filtered.length = 12;
+    state.searchHistory = filtered;
+    saveJson(LS.SEARCH_HISTORY, filtered);
+    return filtered;
+  }
+
+  function clearSearchHistory() {
+    state.searchHistory = [];
+    saveJson(LS.SEARCH_HISTORY, []);
+  }
+
+  function parseUserCardsFromDoc(doc) {
+    if (!doc || typeof doc.querySelectorAll !== "function") return [];
+    const cards = doc.querySelectorAll(".member-list .user-card, .user-card-wrapper .user-card");
+    const out = [];
+    const seen = new Set();
+    for (const card of cards) {
+      const linkEl = card.querySelector('.user-head a.Username[href*="/space/"], .user-head a[href*="/space/"]');
+      const href = linkEl ? (linkEl.getAttribute("href") || "") : "";
+      const uidMatch = href.match(/\/space\/(\d+)/);
+      const imgEl = card.querySelector('.user-head img[src*="/avatar/"]');
+      const avSrc = imgEl ? (imgEl.getAttribute("src") || "") : "";
+      const avMatch = avSrc.match(/\/avatar\/(\d+)\.png/);
+      const uid = (uidMatch && uidMatch[1]) || (avMatch && avMatch[1]) || "";
+      const nameEl = card.querySelector(".user-head .Username");
+      const name = ((nameEl && nameEl.textContent) || (linkEl && linkEl.getAttribute("title")) || "").trim();
+      if (!uid && !name) continue;
+      const key = uid || name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const statText = (card.querySelector(".user-stat")?.textContent || "").replace(/\s+/g, " ").trim();
+      const lvM = statText.match(/等级\s*(Lv\.?\s*\d+)/i) || statText.match(/(Lv\.?\s*\d+)/i);
+      const legM = statText.match(/鸡腿\s*(\d+)/);
+      const starM = statText.match(/星辰\s*(\d+)/);
+      const postM = statText.match(/主题帖?\s*(\d+)/);
+      const comM = statText.match(/评论数?\s*(\d+)/);
+      const fanM = statText.match(/粉丝\s*(\d+)/);
+      const subEl = card.querySelector(".user-head .menu > div");
+      const subText = (subEl && subEl.textContent) ? subEl.textContent.replace(/\s+/g, " ").trim() : "";
+
+      const item = {
+        uid,
+        name: name || `用户 #${uid}`,
+        avatar: avSrc || (uid ? `/avatar/${uid}.png` : ""),
+        level: lvM ? lvM[1].replace(/\s+/g, " ") : "--",
+        legs: legM ? legM[1] : "--",
+        stars: starM ? starM[1] : "--",
+        posts: postM ? postM[1] : "--",
+        comments: comM ? comM[1] : "--",
+        fans: fanM ? fanM[1] : "--",
+        bio: subText,
+        _source: "remote",
+      };
+      out.push(item);
+      if (uid && state.userCache && typeof state.userCache === "object") {
+        const prev = state.userCache[uid] || {};
+        state.userCache[uid] = {
+          ...prev,
+          v: prev.v || 1,
+          uid,
+          name: item.name,
+          avatar: item.avatar || prev.avatar,
+          ...(item.level !== "--" ? { level: item.level } : {}),
+          ...(item.legs !== "--" ? { legs: item.legs } : {}),
+          ...(item.stars !== "--" ? { stars: item.stars } : {}),
+          ts: Date.now(),
+        };
+      }
+    }
+    if (out.length > 0 && state.userCache) {
+      pruneTimedCache(state.userCache, 400, 300);
+      scheduleSaveJson(LS.USER_CACHE, state.userCache);
+    }
+    return out;
+  }
+
+  function collectLocalSearchHits({ query, channelId = "home", kind = "post", scope = "board" } = {}) {
+    const terms = parseSearchTerms(query);
+    if (terms.length === 0) return [];
+    if (kind === "user") {
+      const pool = new Map();
+      const addCandidate = (u, srcTag) => {
+        if (!u) return;
+        const uid = String(u.uid || "").trim();
+        const name = String(u.name || u.author || "").trim();
+        if (!uid && !name) return;
+        if (name === "Seeker" && !uid) return;
+        const key = uid ? `u:${uid}` : `n:${name.toLowerCase()}`;
+        const prev = pool.get(key) || {};
+        pool.set(key, {
+          ...prev,
+          uid: uid || prev.uid || "",
+          name: name || prev.name || `用户 #${uid}`,
+          avatar: u.avatar || prev.avatar || (uid ? `/avatar/${uid}.png` : ""),
+          level: (u.level && u.level !== "--" ? u.level : prev.level) || "--",
+          legs: (u.legs && u.legs !== "--" ? u.legs : prev.legs) || "--",
+          stars: (u.stars && u.stars !== "--" ? u.stars : prev.stars) || "--",
+          bio: u.bio || prev.bio || "",
+          _source: prev._source || srcTag || "local",
+        });
+      };
+      for (const [uidKey, rec] of Object.entries(state.userCache || {})) {
+        if (rec) addCandidate({ ...rec, uid: rec.uid || uidKey }, "cache");
+      }
+      for (const f of state.friends || []) addCandidate(f, "friend");
+      for (const f of (state.followData && state.followData.items) || []) addCandidate(f, "follow");
+      for (const f of (state.fansData && state.fansData.items) || []) addCandidate(f, "fans");
+      for (const m of state.members || []) addCandidate(m, "room");
+
+      const rawLower = String(query || "").trim().toLowerCase();
+      return Array.from(pool.values())
+        .filter((u) => matchSearchTarget([u.name, u.uid, u.bio], terms))
+        .sort((a, b) => {
+          const aExact = a.uid === rawLower || (a.name || "").toLowerCase() === rawLower ? 1 : 0;
+          const bExact = b.uid === rawLower || (b.name || "").toLowerCase() === rawLower ? 1 : 0;
+          if (aExact !== bExact) return bExact - aExact;
+          const aPref = (a.name || "").toLowerCase().startsWith(rawLower) ? 1 : 0;
+          const bPref = (b.name || "").toLowerCase().startsWith(rawLower) ? 1 : 0;
+          return bPref - aPref;
+        });
+    }
+
+    const effScope = resolveSearchScope(channelId, scope);
+    const chObj = Array.isArray(CHANNELS) ? CHANNELS.find((c) => c.id === effScope) : null;
+    const targetCatName = chObj ? String(chObj.name || "").trim().toLowerCase() : "";
+    const out = [];
+    const seenPids = new Set();
+    const pushItem = (it, sourceTag) => {
+      if (!it || !it.postId) return;
+      const pid = String(it.postId);
+      if (seenPids.has(pid)) return;
+      if (effScope !== "all" && targetCatName) {
+        const itemCat = String(it.category || "").trim().toLowerCase();
+        if (itemCat && itemCat !== targetCatName) return;
+      }
+      if (!matchSearchTarget([it.title, it.author, it.category], terms)) return;
+      seenPids.add(pid);
+      out.push({ ...it, _source: sourceTag });
+    };
+
+    const primaryStore = state.channelData && state.channelData[channelId];
+    if (primaryStore && Array.isArray(primaryStore.items)) {
+      primaryStore.items.forEach((it) => pushItem(it, "channel"));
+    }
+    if (effScope === "all") {
+      for (const [cid, st] of Object.entries(state.channelData || {})) {
+        if (cid === channelId || !st || !Array.isArray(st.items)) continue;
+        st.items.forEach((it) => pushItem(it, "channel"));
+      }
+    }
+    const readRecs = Object.values(state.readMap || {}).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    for (const rec of readRecs) {
+      pushItem(rec, "readMap");
+    }
+    return out;
+  }
+
+  function resolveSearchScope(channelId, preferredScope = "board") {
+    const cid = String(channelId || "home");
+    if (preferredScope === "all") return "all";
+    if (["home", "history", "award", "at-me", "reply-me", "pm", "sys-notice"].includes(cid)) {
+      return "all";
+    }
+    return cid;
+  }
+
+  function createSearchDispatcher() {
+    const guard = createLatestGuard();
+    const cache = new Map();
+    const CACHE_MAX = 30;
+    const CACHE_TTL_MS = 2 * 60 * 1000;
+
+    const getCached = (key) => {
+      const hit = cache.get(key);
+      if (!hit) return null;
+      if (Date.now() - hit.ts > CACHE_TTL_MS) {
+        cache.delete(key);
+        return null;
+      }
+      cache.delete(key);
+      cache.set(key, hit);
+      return hit.val;
+    };
+
+    const setCached = (key, val) => {
+      if (cache.has(key)) cache.delete(key);
+      cache.set(key, { ts: Date.now(), val });
+      while (cache.size > CACHE_MAX) {
+        const oldest = cache.keys().next().value;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
+      }
+    };
+
+    const buildPostSearchUrl = ({ query, scope = "all", page = 1, sortBy = "reply" }) => {
+      const p = Math.max(1, Math.floor(Number(page) || 1));
+      const params = new URLSearchParams();
+      params.set("q", String(query || "").trim());
+      if (p > 1) params.set("page", String(p));
+      if (sortBy === "post") params.set("sortBy", "postTime");
+      if (scope && scope !== "all") params.set("category", String(scope));
+      return `/search?${params.toString()}`;
+    };
+
+    const emitUpdated = () => {
+      try {
+        window.dispatchEvent(new CustomEvent("seekchat:search-updated", { detail: { ...state.searchSession } }));
+      } catch (_) {}
+    };
+
+    const resetSession = () => {
+      guard.abort();
+      state.searchSession = {
+        active: false,
+        kind: state.listSearchMode === "user" ? "user" : "post",
+        scope: resolveSearchScope(state.activeChannel, state.searchScope),
+        query: "",
+        sortBy: state.sortMode === "post" ? "post" : "reply",
+        items: [],
+        userItems: [],
+        page: 0,
+        noMore: false,
+        loading: false,
+        error: null,
+        fromCache: false,
+      };
+      emitUpdated();
+    };
+
+    const searchPostsRemote = async ({ query, scope = "all", page = 1, sortBy = "reply", parseDocFn, onUpdate } = {}) => {
+      const cleanQ = String(query || "").trim();
+      if (!cleanQ) {
+        resetSession();
+        return state.searchSession;
+      }
+      const effScope = resolveSearchScope(scope === "all" ? "home" : scope, scope);
+      const targetPage = Math.max(1, Math.floor(Number(page) || 1));
+      const sess = state.searchSession;
+      const isNewQuery =
+        !sess.active ||
+        sess.kind !== "post" ||
+        sess.query !== cleanQ ||
+        sess.scope !== effScope ||
+        sess.sortBy !== sortBy ||
+        targetPage === 1;
+
+      if (targetPage === 1) {
+        addSearchHistoryEntry(cleanQ, "post", effScope);
+      }
+
+      const cacheKey = `post:${effScope}:${sortBy}:${cleanQ.toLowerCase()}:${targetPage}`;
+      const cached = getCached(cacheKey);
+      if (cached) {
+        guard.next();
+        if (isNewQuery) {
+          sess.items = [...cached.items];
+        } else {
+          const seen = new Set(sess.items.map((x) => String(x.postId)));
+          for (const it of cached.items) {
+            if (!seen.has(String(it.postId))) {
+              seen.add(String(it.postId));
+              sess.items.push(it);
+            }
+          }
+        }
+        sess.active = true;
+        sess.kind = "post";
+        sess.scope = effScope;
+        sess.query = cleanQ;
+        sess.sortBy = sortBy;
+        sess.page = targetPage;
+        sess.noMore = cached.noMore;
+        sess.loading = false;
+        sess.error = null;
+        sess.fromCache = true;
+        emitUpdated();
+        if (typeof onUpdate === "function") onUpdate(sess);
+        return sess;
+      }
+
+      const tok = guard.next();
+      if (isNewQuery) {
+        sess.items = [];
+        sess.page = 0;
+        sess.noMore = false;
+      }
+      sess.active = true;
+      sess.kind = "post";
+      sess.scope = effScope;
+      sess.query = cleanQ;
+      sess.sortBy = sortBy;
+      sess.loading = true;
+      sess.error = null;
+      sess.fromCache = false;
+      emitUpdated();
+      if (typeof onUpdate === "function") onUpdate(sess);
+
+      try {
+        const url = buildPostSearchUrl({ query: cleanQ, scope: effScope, page: targetPage, sortBy });
+        const resp = await fetchWithTimeout(url, { credentials: "include", timeoutMs: 12000, signal: tok.signal });
+        if (!guard.isCurrent(tok.seq)) return sess;
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const html = await resp.text();
+        if (!guard.isCurrent(tok.seq)) return sess;
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const rawRows = typeof parseDocFn === "function" ? parseDocFn(doc) : [];
+        const chObj = effScope !== "all" && Array.isArray(CHANNELS) ? CHANNELS.find((c) => c.id === effScope) : null;
+        const targetCatLower = chObj ? String(chObj.name || "").trim().toLowerCase() : "";
+        const filteredRows = targetCatLower
+          ? rawRows.filter((r) => !r.category || String(r.category).trim().toLowerCase() === targetCatLower)
+          : rawRows;
+        const rowsWithTag = filteredRows.map((r) => ({ ...r, _source: "remote" }));
+        setCached(cacheKey, { items: rowsWithTag, noMore: rawRows.length === 0 || rawRows.length < 15 });
+
+        if (isNewQuery) {
+          sess.items = rowsWithTag;
+        } else {
+          const seen = new Set(sess.items.map((x) => String(x.postId)));
+          for (const it of rowsWithTag) {
+            if (!seen.has(String(it.postId))) {
+              seen.add(String(it.postId));
+              sess.items.push(it);
+            }
+          }
+        }
+        sess.page = targetPage;
+        sess.noMore = rawRows.length === 0 || rawRows.length < 15;
+      } catch (err) {
+        if (!guard.isCurrent(tok.seq) || (err && err.name === "AbortError")) return sess;
+        sess.error = (err && err.message) || "搜索请求失败";
+      } finally {
+        if (guard.isCurrent(tok.seq)) {
+          sess.loading = false;
+          emitUpdated();
+          if (typeof onUpdate === "function") onUpdate(sess);
+        }
+      }
+      return sess;
+    };
+
+    const searchUsersRemote = async ({ query, onUpdate } = {}) => {
+      const cleanQ = String(query || "").trim().replace(/^@+/, "");
+      if (!cleanQ) {
+        resetSession();
+        return state.searchSession;
+      }
+      addSearchHistoryEntry(cleanQ, "user", "all");
+      const cacheKey = `user:${cleanQ.toLowerCase()}`;
+      const localHits = collectLocalSearchHits({ query: cleanQ, kind: "user" });
+      const sess = state.searchSession;
+      sess.active = true;
+      sess.kind = "user";
+      sess.scope = "all";
+      sess.query = cleanQ;
+      sess.userItems = localHits;
+      sess.error = null;
+
+      const cached = getCached(cacheKey);
+      if (cached) {
+        guard.next();
+        const merged = mergeUserLists(localHits, cached);
+        sess.userItems = merged;
+        sess.loading = false;
+        sess.fromCache = true;
+        emitUpdated();
+        if (typeof onUpdate === "function") onUpdate(sess);
+        return sess;
+      }
+
+      const tok = guard.next();
+      sess.loading = true;
+      sess.fromCache = false;
+      emitUpdated();
+      if (typeof onUpdate === "function") onUpdate(sess);
+
+      try {
+        const [exactUid, memberCards] = await Promise.all([
+          resolveUidByUsername(cleanQ).catch(() => ""),
+          (async () => {
+            try {
+              const resp = await fetchWithTimeout(`/member?q=${encodeURIComponent(cleanQ)}`, {
+                credentials: "include",
+                timeoutMs: 10000,
+                signal: tok.signal,
+              });
+              if (resp.ok) {
+                const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+                const directCards = parseUserCardsFromDoc(doc);
+                if (directCards.length > 0) return directCards;
+              }
+            } catch (err) {
+              if (err && err.name === "AbortError") throw err;
+            }
+            if (typeof withHiddenIframe === "function" && typeof document !== "undefined" && document.body) {
+              const iframeCards = await withHiddenIframe(`/member?q=${encodeURIComponent(cleanQ)}`, {
+                pollMs: 240,
+                timeoutMs: 5500,
+                onPoll(idoc, attempts, finish) {
+                  if (!guard.isCurrent(tok.seq)) {
+                    finish([]);
+                    return;
+                  }
+                  const cards = parseUserCardsFromDoc(idoc);
+                  const emptyHint = idoc.querySelector(".member-list .empty, .member-list h1");
+                  if (cards.length > 0 || (emptyHint && attempts > 8) || attempts > 18) {
+                    finish(cards);
+                  }
+                },
+              });
+              return Array.isArray(iframeCards) ? iframeCards : [];
+            }
+            return [];
+          })(),
+        ]);
+
+        if (!guard.isCurrent(tok.seq)) return sess;
+        const remoteList = [...memberCards];
+        if (exactUid) {
+          const rec = (state.userCache && state.userCache[exactUid]) || {};
+          remoteList.unshift({
+            uid: String(exactUid),
+            name: rec.name || cleanQ,
+            avatar: rec.avatar || `/avatar/${exactUid}.png`,
+            level: rec.level || "--",
+            legs: rec.legs || "--",
+            stars: rec.stars || "--",
+            _source: "exact",
+          });
+        }
+        setCached(cacheKey, remoteList);
+        sess.userItems = mergeUserLists(localHits, remoteList);
+      } catch (err) {
+        if (!guard.isCurrent(tok.seq) || (err && err.name === "AbortError")) return sess;
+        sess.error = (err && err.message) || "用户搜索失败";
+      } finally {
+        if (guard.isCurrent(tok.seq)) {
+          sess.loading = false;
+          emitUpdated();
+          if (typeof onUpdate === "function") onUpdate(sess);
+        }
+      }
+      return sess;
+    };
+
+    const mergeUserLists = (localList, remoteList) => {
+      const map = new Map();
+      const ingest = (u) => {
+        if (!u) return;
+        const uid = String(u.uid || "").trim();
+        const name = String(u.name || "").trim();
+        if (!uid && !name) return;
+        const k = uid || name.toLowerCase();
+        const prev = map.get(k) || {};
+        map.set(k, {
+          ...prev,
+          ...u,
+          uid: uid || prev.uid || "",
+          name: name || prev.name || `用户 #${uid}`,
+          avatar: u.avatar || prev.avatar || (uid ? `/avatar/${uid}.png` : ""),
+          level: (u.level && u.level !== "--" ? u.level : prev.level) || "--",
+          legs: (u.legs && u.legs !== "--" ? u.legs : prev.legs) || "--",
+          stars: (u.stars && u.stars !== "--" ? u.stars : prev.stars) || "--",
+        });
+      };
+      for (const u of remoteList || []) ingest(u);
+      for (const u of localList || []) ingest(u);
+      return Array.from(map.values());
+    };
+
+    const clearCache = () => cache.clear();
+
+    return {
+      resolveScope: resolveSearchScope,
+      buildPostSearchUrl,
+      searchPostsRemote,
+      searchUsersRemote,
+      resetSession,
+      clearCache,
+    };
+  }
+
+  const searchDispatcher = createSearchDispatcher();
+  function getSearchDispatcher() {
+    return searchDispatcher;
+  }
+
   registerAuthResetHook("core-utils", () => {
+    searchDispatcher.resetSession();
+    searchDispatcher.clearCache();
     state.collectedSet = new Set();
     state.collectionsLoaded = false;
     safeRemoveLs(LS.COLLECTIONS);
