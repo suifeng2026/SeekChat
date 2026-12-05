@@ -40,8 +40,8 @@
   function screenSegButtonsHtml() {
     return [
       `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸" aria-label="默认尺寸">${ICONS.screenDefault}</button>`,
-      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏（原地增高）" aria-label="切换中屏">${ICONS.screenMedium}</button>`,
-      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（原地宽屏展开，适合对照）" aria-label="切换宽屏">${ICONS.screenWide}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="增高编辑器（中屏）" aria-label="切换中屏">${ICONS.screenMedium}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="展开宽屏（可对照）" aria-label="切换宽屏">${ICONS.screenWide}</button>`,
     ].join("");
   }
 
@@ -367,34 +367,91 @@
     });
   }
 
-  function triggerNativePostView(pid) {
+  function triggerNativePostView(pid, { page, floorId } = {}) {
     const safePid = String(pid || "").trim();
-    if (!safePid) return;
+    if (!/^\d+$/.test(safePid)) return;
+    const targetPage = /^[1-9]\d*$/.test(String(page)) ? String(page) : "";
+    const targetFloor = /^\d+$/.test(String(floorId)) ? String(floorId) : "";
     try {
       sessionStorage.setItem(LS.TEMP_NATIVE_PID, safePid);
     } catch (_) {}
     const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
-    if (curPostId && String(curPostId) === safePid) {
+    if (curPostId && String(curPostId) === safePid && (!targetPage || location.pathname === `/post-${safePid}-${targetPage}`)) {
       toggleAppMode(false);
       ensureHeaderSwitch();
+      if (targetFloor) {
+        if (location.hash !== `#${targetFloor}`) location.hash = targetFloor;
+        else document.getElementById(targetFloor)?.scrollIntoView({ block: "nearest" });
+      }
       return;
     }
-    location.href = `/post-${encodeURIComponent(safePid)}-1`;
+    location.href = `/post-${safePid}-${targetPage || 1}${targetFloor ? `#${targetFloor}` : ""}`;
   }
   if (typeof window !== "undefined") {
     window.nscTriggerNativePostView = triggerNativePostView;
   }
 
-  function syncHeaderNativePostBtn() {
-    const nativeBtn = document.getElementById("nsc-head-native-post-btn");
-    if (!nativeBtn) return;
-    const show = Boolean(
+  function canViewCurrentPostInNative() {
+    return Boolean(
       state.enabled &&
       document.body.classList.contains("nsc-app-active") &&
       state.currentPostId &&
       !state.activePmPeer
     );
-    nativeBtn.style.display = show ? "inline-flex" : "none";
+  }
+
+  function syncHeaderNativePostBtn() {
+    const show = canViewCurrentPostInNative();
+    for (const id of ["nsc-head-native-post-btn", "nsc-chat-native-post-btn"]) {
+      const btn = document.getElementById(id);
+      if (btn) btn.hidden = !show;
+    }
+    document.getElementById("nsc-app-shell")?._nscSyncMobileReading?.();
+  }
+
+  function openCurrentPostInNative() {
+    if (!canViewCurrentPostInNative()) return;
+    const pid = state.currentPostId;
+    const room = state.currentRoom;
+    const page = room && String(room.pid) === String(pid) ? room.currentPageNum : undefined;
+    triggerNativePostView(pid, { page });
+  }
+
+  function setModeSwitchLabel(btn, active) {
+    const label = active ? "切回原版" : "回到 SeekChat";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    const icon = active ? ICONS.doorOut : ICONS.doorIn;
+    if (btn._nscModeIcon !== icon) {
+      btn._nscModeIcon = icon;
+      btn.innerHTML = icon;
+    }
+  }
+
+  function switchHeaderMode() {
+    if (!isForumBrowseRoute()) {
+      state.enabled = true;
+      if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "1");
+      else try { localStorage.setItem(LS.ENABLED, "1"); } catch (_) {}
+      location.href = "/";
+      return;
+    }
+    state.enabled = !document.body.classList.contains("nsc-app-active");
+    if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, state.enabled ? "1" : "0");
+    else try { localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0"); } catch (_) {}
+    toggleAppMode(state.enabled);
+    const modeBtn = document.getElementById("nsc-mode-switch-btn");
+    const active = document.body.classList.contains("nsc-app-active");
+    const fallbackId = active && window.matchMedia("(max-width: 768px)").matches
+      ? "nsc-mobile-native-fallback-btn" : active && state.headCollapsed ? "nsc-head-native-fallback-btn" : "";
+    (fallbackId ? document.getElementById(fallbackId) : modeBtn)?.focus();
+  }
+
+  function switchHeaderModeFromShell() {
+    // Reuse the native button's click path, including the temporary original-post hook.
+    const btn = document.getElementById("nsc-mode-switch-btn");
+    if (btn) btn.click();
+    else switchHeaderMode();
   }
 
   function ensureHeaderSwitch() {
@@ -408,7 +465,7 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, #nsc-head-collapse-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
         if (target.closest(excludedSel)) return;
         const a = target.closest("a[href]");
         if (!a || !head.contains(a) || a.closest(excludedSel)) return;
@@ -428,122 +485,41 @@
         try {
           history.pushState(null, "", url.pathname);
         } catch (_) {}
+        document.getElementById("nsc-app-shell")?._nscShowMobileList?.();
         if (typeof switchChannel === "function") switchChannel(ch.id, false);
       }, true);
     }
 
-    if (head.dataset.nscSearchBound !== "1") {
-      head.dataset.nscSearchBound = "1";
-      const searchForm = head.querySelector("form.search-box");
-      const searchInp = head.querySelector("#search-site2");
-      const runHeadSearch = (kind = "post") => {
-        const kw = searchInp ? searchInp.value.trim() : "";
-        if (!kw) {
-          if (searchInp) searchInp.focus();
-          return;
-        }
-        const hint = head.querySelector(".search-hint");
-        if (hint) hint.style.display = "none";
-        if (searchInp) searchInp.blur();
-        if (typeof triggerHeaderGlobalSearch === "function") {
-          triggerHeaderGlobalSearch(kw, kind);
-        }
-      };
-      if (searchForm) {
-        searchForm.addEventListener("submit", (e) => {
-          if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
-          e.preventDefault();
-          e.stopPropagation();
-          runHeadSearch(state.listSearchMode === "user" ? "user" : "post");
-        }, true);
-      }
-      head.addEventListener("click", (e) => {
-        if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
-        const postBtn = e.target && e.target.closest ? e.target.closest(".search-hint a.search4post") : null;
-        const peopleBtn = e.target && e.target.closest ? e.target.closest(".search-hint a.search4people") : null;
-        if (postBtn) {
-          e.preventDefault();
-          e.stopPropagation();
-          runHeadSearch("post");
-        } else if (peopleBtn) {
-          e.preventDefault();
-          e.stopPropagation();
-          runHeadSearch("user");
-        }
-      }, true);
-    }
-
-    const existingBtn = document.getElementById("nsc-mode-switch-btn");
-    if (existingBtn) {
-      if (typeof existingBtn._nscSyncLabel === "function") existingBtn._nscSyncLabel();
-      syncHeaderNativePostBtn();
+    if (head.querySelector("#nsc-mode-switch-btn")) {
       syncHeadCollapseUi();
       return;
     }
 
     const btn = document.createElement("button");
     btn.id = "nsc-mode-switch-btn";
+    btn.className = "nsc-chrome-btn nsc-chrome-icon";
     btn.type = "button";
-    const syncLabel = () => {
-      if (!isForumBrowseRoute()) {
-        btn.textContent = "返回群聊";
-      } else {
-        const active = state.enabled && document.body.classList.contains("nsc-app-active");
-        btn.textContent = active ? "群聊模式" : "原版论坛";
-      }
-    };
-    btn._nscSyncLabel = syncLabel;
-    syncLabel();
-
-    btn.addEventListener("click", () => {
-      if (!isForumBrowseRoute()) {
-        state.enabled = true;
-        if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "1");
-        else try { localStorage.setItem(LS.ENABLED, "1"); } catch (_) {}
-        location.href = "/";
-        return;
-      }
-      const isAppActive = document.body.classList.contains("nsc-app-active");
-      state.enabled = !isAppActive;
-      if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, state.enabled ? "1" : "0");
-      else try { localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0"); } catch (_) {}
-      toggleAppMode(state.enabled);
-      syncLabel();
-      syncHeaderNativePostBtn();
-    });
+    btn.addEventListener("click", switchHeaderMode);
 
     const nativeBtn = document.createElement("button");
     nativeBtn.id = "nsc-head-native-post-btn";
+    nativeBtn.className = "nsc-chrome-btn";
     nativeBtn.type = "button";
-    nativeBtn.title = "在原版论坛打开当前帖子";
-    nativeBtn.style.cssText =
-      "font-family:var(--mac-font);display:none;align-items:center;gap:4px;height:24px;padding:0 9px;margin-left:6px;border-radius:7px;border:1px solid var(--nsc-border);background:var(--nsc-hover);color:var(--nsc-text);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;";
-    nativeBtn.innerHTML = `<span style="display:inline-flex;width:12px;height:12px;">${ICONS.external}</span><span>原帖</span>`;
-    nativeBtn.addEventListener("click", () => {
-      if (state.currentPostId) triggerNativePostView(state.currentPostId);
-    });
+    nativeBtn.hidden = true;
+    nativeBtn.title = "打开原帖";
+    nativeBtn.innerHTML = `${ICONS.external}<span>原帖</span>`;
+    nativeBtn.addEventListener("click", openCurrentPostInNative);
 
     const collapseBtn = document.createElement("button");
     collapseBtn.id = "nsc-head-collapse-btn";
+    collapseBtn.className = "nsc-chrome-btn nsc-chrome-icon nsc-head-chevron";
     collapseBtn.type = "button";
-    collapseBtn.title = "收起顶部导航栏（提升沉浸式阅读空间）";
-    collapseBtn.setAttribute("aria-label", "收起顶部导航栏");
-    collapseBtn.innerHTML = ICONS.chevronUp;
-    collapseBtn.addEventListener("click", () => {
-      toggleHeadCollapsed(true);
-    });
+    collapseBtn.setAttribute("aria-controls", "nsk-head");
+    bindHeadCollapseButton(collapseBtn);
 
     const colorBtn = head.querySelector(".color-theme-switcher");
-    if (colorBtn && colorBtn.parentNode) {
-      colorBtn.parentNode.insertBefore(btn, colorBtn);
-      colorBtn.parentNode.insertBefore(nativeBtn, colorBtn);
-      colorBtn.parentNode.insertBefore(collapseBtn, colorBtn);
-    } else {
-      head.appendChild(btn);
-      head.appendChild(nativeBtn);
-      head.appendChild(collapseBtn);
-    }
-    syncHeaderNativePostBtn();
+    const host = colorBtn?.parentNode || head;
+    for (const action of [btn, nativeBtn, collapseBtn]) host.insertBefore(action, colorBtn?.parentNode ? colorBtn : null);
     syncHeadCollapseUi();
   }
 
@@ -551,8 +527,39 @@
     const collapsed = Boolean(state.headCollapsed);
     const active = Boolean(state.enabled && document.body.classList.contains("nsc-app-active"));
     document.body.classList.toggle("nsc-head-collapsed", active && collapsed);
-    const expandBtn = document.getElementById("nsc-head-expand-btn");
-    if (expandBtn) expandBtn.title = "展开顶部导航栏";
+    const modeBtn = document.getElementById("nsc-mode-switch-btn");
+    if (modeBtn) setModeSwitchLabel(modeBtn, active);
+    const nativeCollapse = document.getElementById("nsc-head-collapse-btn");
+    const chatExpand = document.getElementById("nsc-chat-head-expand-btn");
+    const mobileToggle = document.getElementById("nsc-mobile-head-toggle-btn");
+    const desktopFallback = document.getElementById("nsc-head-native-fallback-btn");
+    if (nativeCollapse) nativeCollapse.hidden = !active || collapsed;
+    if (chatExpand) chatExpand.hidden = !active || !collapsed;
+    if (desktopFallback) desktopFallback.hidden = !active || !collapsed;
+    for (const btn of [nativeCollapse, chatExpand, mobileToggle]) {
+      if (!btn) continue;
+      const expanded = !active || !collapsed;
+      const label = expanded ? "收起顶栏" : "展开顶栏";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("aria-expanded", String(expanded));
+      const icon = expanded ? ICONS.chevronUp : ICONS.chevronDown;
+      if (btn._nscHeadIcon !== icon) {
+        btn._nscHeadIcon = icon;
+        btn.innerHTML = icon;
+      }
+    }
+    document.getElementById("nsc-app-shell")?._nscSyncMobileLayout?.(active);
+    syncHeaderNativePostBtn();
+  }
+
+  function bindHeadCollapseButton(btn) {
+    btn.addEventListener("click", () => {
+      toggleHeadCollapsed();
+      const id = window.matchMedia("(max-width: 768px)").matches
+        ? "nsc-mobile-head-toggle-btn" : state.headCollapsed ? "nsc-chat-head-expand-btn" : "nsc-head-collapse-btn";
+      document.getElementById(id)?.focus();
+    });
   }
 
   function toggleHeadCollapsed(nextVal) {
@@ -656,6 +663,90 @@
     });
   }
 
+  function bindMobileShell(shell) {
+    const mobile = window.matchMedia("(max-width: 768px)");
+    const nav = shell.querySelector("#nsc-shell-nav");
+    const navBtn = shell.querySelector("#nsc-mobile-nav-btn");
+    const backdrop = shell.querySelector("#nsc-mobile-nav-backdrop");
+    const list = shell.querySelector("#nsc-shell-list");
+    const chat = shell.querySelector("#nsc-shell-chat");
+    const backBtn = shell.querySelector("#nsc-mobile-back-btn");
+    const isActive = () => document.body.classList.contains("nsc-app-active");
+    const readingKey = () => state.activePmPeer ? `pm:${state.activePmPeer.uid}` : state.currentPostId ? `post:${state.currentPostId}` : "";
+    let lastReading = "";
+    let drawerOpen = false;
+
+    const setDrawer = (open) => {
+      drawerOpen = open;
+      shell.classList.toggle("is-mobile-nav-open", open);
+      navBtn.setAttribute("aria-expanded", String(open));
+      list.inert = chat.inert = open;
+    };
+    const showReading = (show) => shell.classList.toggle("is-mobile-reading", show);
+    const showList = () => {
+      setDrawer(false);
+      showReading(false);
+    };
+    shell._nscShowMobileList = showList;
+    shell._nscIsReadingVisible = () => !mobile.matches || shell.classList.contains("is-mobile-reading");
+    shell._nscSyncMobileReading = () => {
+      if (!isActive()) return;
+      const key = readingKey();
+      if (key === lastReading) return;
+      lastReading = key;
+      if (key) setDrawer(false);
+      showReading(Boolean(key));
+    };
+    shell._nscSyncMobileLayout = (active) => {
+      if (!active) {
+        lastReading = readingKey();
+        showList();
+      } else if (!mobile.matches) {
+        setDrawer(false);
+      }
+    };
+
+    mobile.addEventListener("change", () => setDrawer(false));
+    navBtn.addEventListener("click", () => {
+      if (!mobile.matches || !isActive()) return;
+      setDrawer(!drawerOpen);
+      if (drawerOpen) nav.querySelector(".nsc-nav-item.is-active, .nsc-nav-item")?.focus();
+    });
+    const closeDrawer = () => {
+      setDrawer(false);
+      navBtn.focus();
+    };
+    backdrop.addEventListener("click", closeDrawer);
+    shell.addEventListener("keydown", (e) => {
+      if (!drawerOpen || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawer();
+    });
+    nav.addEventListener("click", (e) => {
+      if (!drawerOpen || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
+      showList();
+      navBtn.focus();
+    }, true);
+    backBtn.addEventListener("click", () => {
+      showList();
+      list.focus({ preventScroll: true });
+    });
+    // Selection handlers run synchronously up to their first fetch. Capture also sees
+    // system-notice links that stop propagation and reading views without a composer.
+    list.addEventListener("click", () => {
+      if (!mobile.matches || !isActive()) return;
+      const seq = state.chatViewSeq;
+      queueMicrotask(() => {
+        if (!mobile.matches || !isActive() || seq === state.chatViewSeq) return;
+        lastReading = readingKey();
+        showReading(true);
+        backBtn.focus({ preventScroll: true });
+      });
+    }, true);
+    shell._nscSyncMobileReading();
+  }
+
   function buildShellIfNeeded() {
     if (state.shellBuilt) return;
     state.shellBuilt = true;
@@ -663,20 +754,30 @@
     const shell = document.createElement("div");
     shell.id = "nsc-app-shell";
     shell.innerHTML = `
-      <nav class="nsc-pane-nav">
+      <div class="nsc-mobile-bar" role="group" aria-label="工作台操作">
+        <div class="nsc-mobile-actions">
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false" aria-label="板块与导航" title="板块与导航">${ICONS.sidebarNav}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-back-btn" aria-controls="nsc-shell-list" aria-label="返回列表" title="返回列表">${ICONS.chevronLeft}</button>
+        </div>
+        <div class="nsc-mobile-actions">
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-mobile-head-toggle-btn" aria-controls="nsk-head"></button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-native-fallback-btn" aria-label="切回原版" title="切回原版">${ICONS.doorOut}</button>
+          <button type="button" class="nsc-chrome-btn" id="nsc-mobile-post-btn" title="发布主题">+ 发帖</button>
+        </div>
+      </div>
+      <div class="nsc-shell-panes">
+      <button type="button" id="nsc-mobile-nav-backdrop" tabindex="-1" aria-label="关闭导航"></button>
+      <nav class="nsc-pane-nav" id="nsc-shell-nav" aria-label="板块与导航">
         <div class="nsc-mac-traffic">
           <div class="nsc-mac-dots" aria-hidden="true">
             <span class="nsc-mac-dot red"></span>
             <span class="nsc-mac-dot yellow"></span>
             <span class="nsc-mac-dot green"></span>
           </div>
-          <div style="display:inline-flex;align-items:center;gap:4px;">
-            <button type="button" id="nsc-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}</button>
-            <div class="nsc-theme-seg" id="nsc-theme-seg" title="切换外观模式">
-              <button type="button" class="nsc-theme-btn" data-theme="light" title="浅色模式">${ICONS.sun}</button>
-              <button type="button" class="nsc-theme-btn" data-theme="dusk" title="黄昏护眼模式">${ICONS.dusk}</button>
-              <button type="button" class="nsc-theme-btn" data-theme="dark" title="macOS 暗黑模式">${ICONS.moon}</button>
-            </div>
+          <div class="nsc-theme-seg" id="nsc-theme-seg" title="切换外观模式">
+            <button type="button" class="nsc-theme-btn" data-theme="light" title="浅色模式">${ICONS.sun}</button>
+            <button type="button" class="nsc-theme-btn" data-theme="dusk" title="黄昏护眼模式">${ICONS.dusk}</button>
+            <button type="button" class="nsc-theme-btn" data-theme="dark" title="macOS 暗黑模式">${ICONS.moon}</button>
           </div>
         </div>
         <div id="nsc-pane-nav" class="nsc-nav-main"></div>
@@ -698,7 +799,7 @@
       </nav>
       <div class="nsc-pane-divider for-nav"><button type="button" class="nsc-pane-toggle" id="nsc-pane-toggle-nav" title="收缩/展开左侧导航">‹</button></div>
 
-      <aside class="nsc-pane-list">
+      <aside class="nsc-pane-list" id="nsc-shell-list" aria-label="帖子与消息列表" tabindex="-1">
         <div class="nsc-list-head">
           <div class="nsc-list-title-row">
             <span id="nsc-channel-title">首页</span>
@@ -708,7 +809,7 @@
                 <button type="button" class="nsc-ns-switch-item is-active" data-lmode="post" title="搜索帖子">${ICONS.search}<span>搜索</span></button>
                 <button type="button" class="nsc-ns-switch-item" data-lmode="user" title="搜索用户">${ICONS.opOnly}<span>用户</span></button>
               </div>
-              <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="点击在帖子区上方展开精选版规">${ICONS.ruling}<span>版规</span></button>
+              <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="显示版规">${ICONS.ruling}<span>版规</span></button>
             </div>
           </div>
           <div class="nsc-search-wrap">
@@ -722,15 +823,14 @@
       </aside>
       <div class="nsc-pane-divider for-list"><button type="button" class="nsc-pane-toggle" id="nsc-pane-toggle-list" title="收缩/展开帖子列表">‹</button></div>
 
-      <main class="nsc-pane-chat">
+      <main class="nsc-pane-chat" id="nsc-shell-chat">
         <div class="nsc-chat-header">
           <div class="nsc-chat-title-row">
             <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
-            <div style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;">
-              <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
-              <button type="button" id="nsc-chat-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}<span>顶栏</span></button>
-              <button type="button" id="nsc-head-native-fallback-btn" title="切回原版论坛界面">原版论坛</button>
-            </div>
+            <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            <button type="button" class="nsc-chrome-btn" id="nsc-chat-native-post-btn" title="打开原帖" hidden>${ICONS.external}<span>原帖</span></button>
+            <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-head-native-fallback-btn" aria-label="切回原版" title="切回原版" hidden>${ICONS.doorOut}</button>
+            <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden></button>
           </div>
           <div class="nsc-chat-meta-bar">
             <div class="nsc-chat-sub-group">
@@ -742,7 +842,7 @@
         </div>
         <div class="nsc-chat-stage" id="nsc-chat-stage">
           <div class="nsc-chat-messages" id="nsc-chat-messages">
-            <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
+            <div class="nsc-empty-state">选择帖子开始阅读</div>
           </div>
           <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
@@ -755,7 +855,7 @@
       <aside class="nsc-pane-right">
         <div class="nsc-right-user" id="nsc-right-user"></div>
         <div class="nsc-right-quickbar" id="nsc-right-quickbar" style="grid-template-columns: 1.15fr 1fr 1fr 1fr;">
-          <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布新主题帖">+ 发帖</button>
+          <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布主题">+ 发帖</button>
           <button type="button" class="nsc-quick-btn" id="nsc-qb-agent" title="NodeSeek 官方中介交易助手">中介</button>
           <a class="nsc-quick-btn" id="nsc-qb-lucky" href="/lucky" target="_blank" rel="noopener noreferrer" title="幸运抽奖">抽奖</a>
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
@@ -771,6 +871,7 @@
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
         <div class="nsc-right-scroll" id="nsc-right-scroll"></div>
       </aside>
+      </div>
     `;
 
     const frame = document.getElementById("nsk-frame");
@@ -864,11 +965,11 @@
     lightbox.innerHTML = `
       <div id="nsc-lb-top-badge" class="nsc-lb-top-badge"></div>
       <div id="nsc-lb-topbar">
-        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-icon-btn" title="当前缩放比例（点击重置适应窗口）">100%</button>
-        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-icon-btn" title="切换原图 1:1 / 适应窗口">1:1</button>
+        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-icon-btn" title="重置缩放（适应窗口）">100%</button>
+        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-icon-btn" title="切换 1:1 / 适应窗口">1:1</button>
         <button type="button" id="nsc-lb-reset" class="nsc-lightbox-icon-btn" title="重置适应窗口">${ICONS.refresh}</button>
         <button type="button" id="nsc-lb-copy" class="nsc-lightbox-icon-btn" title="复制图片链接">${ICONS.copy}</button>
-        <a id="nsc-lightbox-raw" class="nsc-lightbox-icon-btn" href="" target="_blank" rel="noopener noreferrer" title="新窗口打开原图">${ICONS.external}</a>
+        <a id="nsc-lightbox-raw" class="nsc-lightbox-icon-btn" href="" target="_blank" rel="noopener noreferrer" title="打开原图（新窗口）">${ICONS.external}</a>
         <button type="button" id="nsc-lightbox-close" class="nsc-lightbox-icon-btn is-close" title="关闭 (Esc)">${ICONS.close}</button>
       </div>
       <div class="nsc-lightbox-stage" id="nsc-lb-stage">
@@ -1091,7 +1192,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeLightbox();
-        backdrop.classList.remove("is-open");
+        closeProfileBackdrop();
         if (npBackdrop.classList.contains("is-open")) closeNp();
         const editBd = document.getElementById("nsc-edit-backdrop");
         if (editBd) {
@@ -1127,7 +1228,7 @@
           const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
           if (btn) {
             delete btn.dataset.nscScreen;
-            btn.title = "屏幕尺寸：默认（点击切换中屏）";
+            btn.title = "切换中屏（当前默认）";
             btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
           }
         });
@@ -1150,7 +1251,10 @@
     const backdrop = document.createElement("div");
     backdrop.id = "nsc-profile-backdrop";
     backdrop.innerHTML = `<div class="nsc-profile-modal" id="nsc-profile-modal"></div>`;
-    const closeProfileBackdrop = () => backdrop.classList.remove("is-open");
+    const closeProfileBackdrop = () => {
+      if (typeof closeUserProfileModal === "function") closeUserProfileModal();
+      else backdrop.classList.remove("is-open");
+    };
     if (typeof bindBackdropSafeClose === "function") {
       bindBackdropSafeClose(backdrop, closeProfileBackdrop);
     } else {
@@ -1293,7 +1397,7 @@
           <div class="nsc-np-editor-host" id="nsc-np-editor-host"></div>
         </div>
         <div class="nsc-newpost-foot">
-          <span id="nsc-np-status" style="font-size:11.5px;color:var(--nsc-muted);">无刷新直发社区，支持完整 Markdown / 表情 / 图床</span>
+          <span id="nsc-np-status" style="font-size:11.5px;color:var(--nsc-muted);">支持 Markdown、表情和图片</span>
           <div style="display:flex;gap:8px;">
             <button type="button" class="nsc-mac-btn" id="nsc-np-cancel">取消</button>
             <button type="button" class="nsc-send-btn" id="nsc-np-submit">发布帖子</button>
@@ -1445,7 +1549,7 @@
         const sBtn = nat.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
         if (sBtn) {
           delete sBtn.dataset.nscScreen;
-          sBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+          sBtn.title = "切换中屏（当前默认）";
           sBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
         }
         _composerDrafts.set("newpost", getNativeEditorValue(nat));
@@ -1558,7 +1662,7 @@
       npCat.value = defCat;
       syncNpRankOptions(0);
       npNativeLink.href = `/new-discussion?category=${encodeURIComponent(defCat)}`;
-      npStatus.textContent = "无刷新直发社区，支持完整 Markdown / 表情 / 图床";
+      npStatus.textContent = "支持 Markdown、表情和图片";
       const modal = npBackdrop.querySelector(".nsc-newpost-modal");
       if (modal) delete modal.dataset.nscScreen;
       npBackdrop.classList.add("is-open");
@@ -1572,8 +1676,9 @@
       if (!rBtn) return;
       const open = Boolean(state.ruleBannerOpen);
       rBtn.classList.toggle("is-active", open);
-      rBtn.innerHTML = `${ICONS.ruling}<span>${open ? "隐藏" : "版规"}</span>`;
-      rBtn.title = open ? "点击隐藏版规列表" : "点击在帖子区上方展示精选版规";
+      rBtn.querySelector("span").textContent = open ? "隐藏" : "版规";
+      rBtn.setAttribute("aria-expanded", String(open));
+      rBtn.title = open ? "隐藏版规" : "显示版规";
     };
     state._syncRulesToggleBtn = syncRulesToggleBtn;
     const rulesToggleBtn = shell.querySelector("#nsc-rules-toggle-btn");
@@ -1589,7 +1694,9 @@
       syncRulesToggleBtn();
     }
 
-    shell.querySelector("#nsc-qb-post").addEventListener("click", openNewPostModal);
+    for (const id of ["#nsc-qb-post", "#nsc-mobile-post-btn"]) {
+      shell.querySelector(id).addEventListener("click", openNewPostModal);
+    }
     const qbAgent = shell.querySelector("#nsc-qb-agent");
     if (qbAgent) {
       qbAgent.addEventListener("click", () => {
@@ -1618,20 +1725,15 @@
 
     initNodeImageUi(npBackdrop);
 
-    const headExpandBtn = shell.querySelector("#nsc-head-expand-btn");
-    if (headExpandBtn) headExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
-    const chatHeadExpandBtn = shell.querySelector("#nsc-chat-head-expand-btn");
-    if (chatHeadExpandBtn) chatHeadExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
-    const headNativeFallbackBtn = shell.querySelector("#nsc-head-native-fallback-btn");
-    if (headNativeFallbackBtn) {
-      headNativeFallbackBtn.addEventListener("click", () => {
-        state.enabled = false;
-        if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "0");
-        if (typeof toggleAppMode === "function") toggleAppMode(false);
-        const topBtn = document.getElementById("nsc-mode-switch-btn");
-        if (topBtn && typeof topBtn._nscSyncLabel === "function") topBtn._nscSyncLabel();
-      });
+    const chatNativePostBtn = shell.querySelector("#nsc-chat-native-post-btn");
+    if (chatNativePostBtn) chatNativePostBtn.addEventListener("click", openCurrentPostInNative);
+    for (const id of ["#nsc-chat-head-expand-btn", "#nsc-mobile-head-toggle-btn"]) {
+      bindHeadCollapseButton(shell.querySelector(id));
     }
+    for (const id of ["#nsc-head-native-fallback-btn", "#nsc-mobile-native-fallback-btn"]) {
+      shell.querySelector(id).addEventListener("click", switchHeaderModeFromShell);
+    }
+    bindMobileShell(shell);
     syncHeadCollapseUi();
 
     const listModeSwitch = shell.querySelector("#nsc-list-mode-switch");
@@ -1663,45 +1765,30 @@
     const feedSearchInput = shell.querySelector("#nsc-feed-search");
     const feedSearchClearBtn = shell.querySelector("#nsc-feed-search-clear");
     if (feedSearchInput) {
-      feedSearchInput.addEventListener("focus", () => {
-        state._searchInputFocused = true;
-        if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-      });
-      feedSearchInput.addEventListener("blur", () => {
-        setTimeout(() => {
-          state._searchInputFocused = false;
-          if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-        }, 160);
-      });
+      if (typeof bindListSearchHistory === "function") bindListSearchHistory(feedSearchInput);
       feedSearchInput.addEventListener("input", (e) => {
         if (feedSearchClearBtn) {
           feedSearchClearBtn.classList.toggle("is-visible", Boolean(feedSearchInput.value));
         }
         const rawVal = e.target.value;
-        const val = rawVal.trim().toLowerCase();
         clearTimeout(searchTimer);
+        if (e.isComposing) return;
+        if (typeof invalidateListSearchSession === "function") invalidateListSearchSession(rawVal);
         searchTimer = setTimeout(() => {
-          state.searchKeyword = val;
-          if (!val && typeof getSearchDispatcher === "function" && state.searchSession.active) {
-            getSearchDispatcher().resetSession();
-          }
-          if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-          if (typeof renderListToolbar === "function") renderListToolbar();
-          renderTopicList();
+          if (typeof applyListSearchInput === "function") applyListSearchInput(rawVal);
         }, 140);
       });
       feedSearchInput._nscCancelDebounce = () => clearTimeout(searchTimer);
       feedSearchInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          clearTimeout(searchTimer);
-          const q = feedSearchInput.value.trim();
-          state.searchKeyword = q.toLowerCase();
-          if (q && typeof triggerListRemoteSearch === "function") {
-            triggerListRemoteSearch(q, state.listSearchMode);
-          } else {
-            renderTopicList();
-          }
+        if (e.key !== "Enter" || e.isComposing) return;
+        e.preventDefault();
+        clearTimeout(searchTimer);
+        const q = feedSearchInput.value.trim();
+        if (q && typeof triggerListRemoteSearch === "function" &&
+            typeof isMessageChannelId === "function" && !isMessageChannelId(state.activeChannel)) {
+          triggerListRemoteSearch(q, state.listSearchMode);
+        } else if (typeof applyListSearchInput === "function") {
+          applyListSearchInput(q);
         }
       });
     }
@@ -1710,12 +1797,8 @@
         feedSearchInput.value = "";
         feedSearchClearBtn.classList.remove("is-visible");
         clearTimeout(searchTimer);
-        state.searchKeyword = "";
-        if (typeof getSearchDispatcher === "function") getSearchDispatcher().resetSession();
-        if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-        if (typeof renderListToolbar === "function") renderListToolbar();
-        renderTopicList();
-        feedSearchInput.focus();
+        if (typeof applyListSearchInput === "function") applyListSearchInput("");
+        feedSearchInput.focus({ preventScroll: true });
       });
     }
 
@@ -1915,7 +1998,7 @@
         if (b.dataset.nscPinState !== nextPinState) {
           b.dataset.nscPinState = nextPinState;
           b.innerHTML = pinned ? ICONS.pinSolid : ICONS.pin;
-          b.title = pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）";
+          b.title = pinned ? "取消固定（恢复自动收起）" : "固定展开高度（不自动收起）";
         }
       });
       const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
@@ -1933,7 +2016,7 @@
     wrap.innerHTML = `
       <button type="button" class="nsc-ch-btn nsc-ch-dec" title="减小高度">${ICONS.minus}</button>
       <button type="button" class="nsc-ch-btn nsc-ch-inc" title="增大高度">${ICONS.plus}</button>
-      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" data-nsc-pin-state="${pinned ? "true" : "false"}" title="${pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
+      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" data-nsc-pin-state="${pinned ? "true" : "false"}" title="${pinned ? "取消固定（恢复自动收起）" : "固定展开高度（不自动收起）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
     `;
     wrap.addEventListener("mousedown", (e) => e.preventDefault());
     const stepSize = (delta) => {
@@ -2122,6 +2205,10 @@
   }
 
   let _composerSubmitSeq = 0;
+  let _composerAuthSeq = 0;
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("composer-submit", () => { ++_composerAuthSeq; });
+  }
 
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
     const content = typeof sanitizeMarkdownBeforeSubmit === "function"
@@ -2165,84 +2252,82 @@
 
     const pid = state.currentPostId;
     if (!pid) return;
+    const authSeq = _composerAuthSeq;
+    const uid = state.currentUserId;
+    const sameAccount = () => authSeq === _composerAuthSeq && state.currentUserId === uid;
+    const canUpdateComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
     const room = state.currentRoom;
+    const viewSeq = state.chatViewSeq;
+    const route = location.pathname;
+    const shell = document.getElementById("nsc-app-shell");
+    const currentView = () => canUpdateComposer() && state.chatViewSeq === viewSeq && state.currentRoom === room &&
+      location.pathname === route && shell?._nscIsReadingVisible?.() !== false;
+    const refreshPost = room && String(room.pid) === String(pid) && typeof preparePostedCommentRefresh === "function"
+      ? preparePostedCommentRefresh(room, content, uid, currentView)
+      : null;
     if (setBusyFn) setBusyFn(true, "发送中...");
-    if (setStatusFn) setStatusFn("正在发布评论...");
+    if (setStatusFn) setStatusFn("发布中…");
+    let published = false;
     try {
       await apiPostJson("/api/content/new-comment", {
         content,
         mode: "new-comment",
         postId: Number(pid),
       });
-      _composerDrafts.delete(`post:${pid}`);
-      if (isSameCtx()) {
+      published = true;
+      if (canUpdateComposer()) {
+        _composerDrafts.delete(`post:${pid}`);
         if (clearFn) clearFn();
         _composerEngaged = false;
         syncComposerCompactState(false);
-        if (setStatusFn) setStatusFn("评论已发布，正在同步楼层...");
+        if (setStatusFn) setStatusFn("已发布 · 同步中");
+      } else if (sameAccount() && !isSameCtx() && _composerDrafts.get(`post:${pid}`) === rawContent) {
+        _composerDrafts.delete(`post:${pid}`);
       }
-      if (!state.activePmPeer && room && room.pid === pid && state.currentPostId === pid) {
-        const lastPage = Math.max(1, (room.pages && room.pages.length) || 1);
-        let pDoc = await fetchPostPageDoc(`/post-${pid}-${lastPage}`);
-        if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
-          const isContigPage = (pg) => {
-            if (!state.loadedPages || state.loadedPages.size === 0) return true;
-            if (state.loadedPages.has(pg)) return true;
-            const maxL = Math.max(...Array.from(state.loadedPages));
-            const minL = Math.min(...Array.from(state.loadedPages));
-            return pg === maxL + 1 || pg === minL - 1;
-          };
-          if (isContigPage(lastPage)) {
-            let added = typeof appendRoomCommentsIncrementally === "function"
-              ? appendRoomCommentsIncrementally(room, pDoc, lastPage)
-              : 0;
-            const totalAfter = room.pages.length || 1;
-            if (added === 0 && totalAfter > lastPage) {
-              pDoc = await fetchPostPageDoc(`/post-${pid}-${totalAfter}`);
-              if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
-                if (isContigPage(totalAfter) && typeof appendRoomCommentsIncrementally === "function") {
-                  added = appendRoomCommentsIncrementally(room, pDoc, totalAfter);
-                } else if (typeof navigateToRoomPage === "function") {
-                  await navigateToRoomPage(room, totalAfter);
-                }
-              }
-            }
-            if (added === 0 && typeof appendRoomCommentsIncrementally !== "function") {
-              mergePostPageComments(room, pDoc, lastPage);
-              renderChatRoom(room, true);
-            }
-          } else if (typeof navigateToRoomPage === "function") {
-            for (const np of parsePagesFromDoc(pDoc, room.pid)) {
-              if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
-            }
-            room.pages.sort((a, b) => a.num - b.num);
-            const targetPg = Math.max(lastPage, room.pages.length || 1);
-            await navigateToRoomPage(room, targetPg);
-          }
-          const msgsEl = document.getElementById("nsc-chat-messages");
-          if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
-        }
-      }
-      if (isSameCtx() && setStatusFn) setStatusFn("发布成功");
+      if (refreshPost && currentView()) await refreshPost();
+      if (canUpdateComposer() && setStatusFn) setStatusFn("发布成功");
     } catch (err) {
-      if (isSameCtx() && setStatusFn) setStatusFn("发送失败: " + err.message);
+      if (canUpdateComposer() && setStatusFn) {
+        setStatusFn(published ? "已发布，楼层同步失败" : "发布失败：" + err.message);
+      }
     } finally {
       if (isLatestSubmit() && setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
     }
   }
 
-  function renderUnifiedPreviewHtml(md) {
-    const raw = String(md || "").trim();
-    if (!raw) return `<span style="color:var(--nsc-muted);">（暂无预览内容）</span>`;
-    let html = renderSimpleMarkdown(raw);
-    html = html.replace(/:(ac|yct|xhj|emoji)(\d{2,3}):/gi, (full, grp, num) => {
-      const g = STICKER_GROUPS.find((x) => x.id === grp.toLowerCase());
-      if (!g) return full;
-      const hit = (g.files || []).find((f) => f.replace(/\.[^.]+$/, "") === num);
-      if (!hit) return full;
-      return `<img class="sticker" src="/static/image/sticker/${g.id}/${hit}" alt="${escHtml(full)}" />`;
-    });
-    return html;
+  function renderUnifiedPreview(host, markdown) {
+    if (!String(markdown || "").trim()) {
+      host.innerHTML = `<span style="color:var(--nsc-muted);">（暂无预览内容）</span>`;
+      return;
+    }
+    host.innerHTML = renderSimpleMarkdown(markdown);
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement?.closest("pre, code") && /:(?:ac|yct|xhj|emoji)\d{2,3}:/i.test(node.nodeValue)) nodes.push(node);
+    }
+    for (const node of nodes) {
+      const text = node.nodeValue;
+      const frag = document.createDocumentFragment();
+      let offset = 0;
+      for (const match of text.matchAll(/:(ac|yct|xhj|emoji)(\d{2,3}):/gi)) {
+        const group = STICKER_GROUPS.find((g) => g.id === match[1].toLowerCase());
+        const file = group?.files?.find((f) => f.replace(/\.[^.]+$/, "") === match[2]);
+        if (!file) continue;
+        const img = document.createElement("img");
+        img.className = "sticker";
+        img.src = `/static/image/sticker/${group.id}/${file}`;
+        img.alt = match[0];
+        frag.append(text.slice(offset, match.index), img);
+        offset = match.index + match[0].length;
+      }
+      if (offset) {
+        frag.append(text.slice(offset));
+        node.replaceWith(frag);
+      }
+    }
+    runBubbleEnhancers(host, { preview: true });
   }
 
   const _APP_VOTE_ICON_HTML = `<img src="/static/image/sticker/app/vote.png" alt="发起投票" loading="lazy" decoding="async" draggable="false" />`;
@@ -2569,13 +2654,13 @@
         setErr("");
         if (voteMode === "existing") {
           const raw = (existingInp.value || "").trim();
-          const m = raw.match(/^(?:nsapp:\/\/vote\?id=)?(\d+)$/i) || raw.match(/nsapp:\/\/vote\?id=(\d+)/i);
-          if (!m) {
+          const voteId = parseVoteId(raw) || parseVoteUrl(raw);
+          if (!voteId) {
             setErr("请输入有效的数字投票 ID 或 nsapp://vote?id=... 链接");
             existingInp.focus();
             return;
           }
-          const voteUrl = `nsapp://vote?id=${m[1]}`;
+          const voteUrl = formatVoteUrl(voteId);
           closeVote();
           if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
           return;
@@ -2616,7 +2701,7 @@
           if (!voteId) {
             throw new Error("未返回有效的投票 ID");
           }
-          const voteUrl = `nsapp://vote?id=${voteId}`;
+          const voteUrl = formatVoteUrl(voteId);
           closeVote();
           if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
         } catch (err) {
@@ -2675,7 +2760,7 @@
         <span class="nsc-mde-sep"></span>
         <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
         <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
-        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
+        <button type="button" class="nsc-mde-btn" data-action="img-link" title="插入可点击图片">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
@@ -2686,7 +2771,7 @@
         <button type="button" class="nsc-mde-btn" data-role="undo" title="撤销">${ICONS.undo}</button>
         <button type="button" class="nsc-mde-btn" data-role="redo" title="重做">${ICONS.redo}</button>
         <button type="button" class="nsc-mde-btn" data-role="clear" title="清空内容">${ICONS.eraser}</button>
-        <button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-role="ni-btn" title="NodeImage 图床上传与管理" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>
+        <button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-role="ni-btn" title="上传 / 管理图片（NodeImage）" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>
       </div>
       <div class="nsc-u-body">
         <textarea class="nsc-fallback-textarea" id="${prefix}-unified-ta" placeholder="${escHtml(opts.placeholder || "支持完整 Markdown 语法、Ctrl+V 粘贴图片 · Ctrl+Enter 发送")}"></textarea>
@@ -2695,7 +2780,7 @@
       <div class="exp-container cur-sticker-group-null"></div>
       <div class="topic-select nsc-composer-footer">
         <div style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
-          <span id="${prefix}-unified-status" class="nsc-ni-status" style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">支持完整 Markdown · Ctrl+V 贴图 · 工具栏右上角可打开图床</span>
+          <span id="${prefix}-unified-status" class="nsc-ni-status" style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Markdown · Ctrl+V 贴图</span>
         </div>
         <button type="button" class="submit btn nsc-send-btn" id="${prefix}-unified-send" ${opts.hideFooterSubmit ? 'style="display:none;"' : ""}>发布评论</button>
       </div>
@@ -2727,10 +2812,12 @@
       lastSnap = v;
     };
 
+    let previewValue;
     const syncPreview = () => {
-      if (bodyEl.classList.contains("is-preview-only") || bodyEl.classList.contains("is-split")) {
-        previewEl.innerHTML = renderUnifiedPreviewHtml(ta.value);
-      }
+      if (!(bodyEl.classList.contains("is-preview-only") || bodyEl.classList.contains("is-split"))) return;
+      if (previewValue === ta.value) return;
+      renderUnifiedPreview(previewEl, ta.value);
+      previewValue = ta.value;
     };
 
     let snapTimer = 0;
@@ -2775,6 +2862,7 @@
 
     let tbHiddenByUser = false;
     const setMode = (mode) => {
+      if (mode === "preview") closePopovers();
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));
       bodyEl.classList.toggle("is-preview-only", mode === "preview");
       bodyEl.classList.toggle("is-split", mode === "split");
@@ -2953,8 +3041,7 @@
           const end = ta.selectionEnd || 0;
           ta.setRangeText(item.ins, s, end, "end");
           ta.dispatchEvent(new Event("input", { bubbles: true }));
-          closePopovers();
-          ta.focus({ preventScroll: true });
+          // 保持表情面板打开以便连续点选多个表情，直到焦点回到编辑器或点击外部
         });
         stickerPop.appendChild(b);
       }
@@ -2978,6 +3065,10 @@
         closePopovers();
       }
     };
+
+    ta.addEventListener("focus", () => {
+      if (activeStickerGroup) closePopovers();
+    });
 
     const onDocPointerDown = (e) => {
       if (!box.isConnected) {
@@ -3043,7 +3134,7 @@
     if (state.activePmPeer) {
       if (submitBtn && !submitBtn.disabled) submitBtn.textContent = "发送私信";
       if (statusEl) {
-        statusEl.textContent = `私信 ${state.activePmPeer.name} · 支持完整 Markdown / 贴图 / 对照 · Ctrl+Enter 发送`;
+        statusEl.textContent = `私信 ${state.activePmPeer.name} · Ctrl+Enter 发送`;
       }
     } else {
       if (submitBtn && !submitBtn.disabled) submitBtn.textContent = "发布评论";
@@ -3120,10 +3211,10 @@
     const uTa = unified.querySelector("#nsc-unified-ta");
     if (state.activePmPeer) {
       if (uSend && !uSend.disabled) uSend.textContent = "发送私信";
-      if (uStatus) uStatus.textContent = `私信 ${state.activePmPeer.name} · 支持完整 Markdown / 贴图 / 对照 · Ctrl+Enter 发送`;
+      if (uStatus) uStatus.textContent = `私信 ${state.activePmPeer.name} · Ctrl+Enter 发送`;
     } else {
       if (uSend && !uSend.disabled) uSend.textContent = "发布评论";
-      if (uStatus) uStatus.textContent = "支持完整 Markdown · Ctrl+V 贴图 · Ctrl+Enter 发送";
+      if (uStatus) uStatus.textContent = "Ctrl+V 贴图 · Ctrl+Enter 发送";
     }
     if (ctxChanged && uTa) {
       uTa.value = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
@@ -3390,7 +3481,7 @@
         const imgLinkBtn = document.createElement("span");
         imgLinkBtn.className = "toolbar-item nsc-mde-extra-btn";
         imgLinkBtn.dataset.action = "img-link";
-        imgLinkBtn.title = "图片按钮超链接";
+        imgLinkBtn.title = "插入可点击图片";
         imgLinkBtn.innerHTML = ICONS.imgLink;
         imgLinkBtn.addEventListener("mousedown", (e) => e.preventDefault());
         imgLinkBtn.addEventListener("click", (e) => {
@@ -3452,7 +3543,7 @@
 
         const niBtn = document.createElement("span");
         niBtn.className = "toolbar-item nsc-mde-ni-btn";
-        niBtn.title = "NodeImage 图床上传与管理";
+        niBtn.title = "上传 / 管理图片（NodeImage）";
         niBtn.style.marginLeft = "auto";
         niBtn.innerHTML = `${ICONS.imgHost}<span class="nsc-ni-dot"></span>`;
         niBtn.addEventListener("mousedown", (e) => e.preventDefault());
@@ -3549,12 +3640,15 @@
       if (editor._nscDocPointerDown) {
         document.removeEventListener("pointerdown", editor._nscDocPointerDown, true);
       }
+      const closeNativeExpressions = () => {
+        if (!document.body.classList.contains("nsc-app-active") || !editor.isConnected || editor.style.display === "none") return;
+        const group = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i)?.[1];
+        if (!group || group === "null") return;
+        const activeTab = editor.querySelector(`.expression .exp-item.sticker-group-${group}`)
+          || editor.querySelector(".expression .exp-item.active");
+        activeTab?.click();
+      };
       const onDocPointerDown = (e) => {
-        if (!document.body.classList.contains("nsc-app-active")) return;
-        if (!editor.isConnected || editor.style.display === "none") return;
-        const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
-        const grp = m ? m[1] : "";
-        if (!grp || grp === "null") return;
         const t = e.target;
         if (t && t.closest && (
           t.closest(".expression") ||
@@ -3564,11 +3658,25 @@
         )) {
           return;
         }
-        const activeTab =
-          editor.querySelector(`.expression .exp-item.sticker-group-${grp}`) ||
-          editor.querySelector(".expression .exp-item.active");
-        if (activeTab) activeTab.click();
+        closeNativeExpressions();
       };
+      let stickerClickFrame = 0;
+      const onNativeEditorFocus = (e) => {
+        if (!stickerClickFrame && e.target.closest?.(".CodeMirror, #cm-editor-wrapper, textarea")) closeNativeExpressions();
+      };
+      const onStickerClickCapture = () => {
+        if (expContainer.classList.contains("cur-sticker-group-app")) return;
+        // 原生插入表情可能顺带 focus CodeMirror；这不算用户主动回到编辑器。
+        if (stickerClickFrame) cancelAnimationFrame(stickerClickFrame);
+        stickerClickFrame = requestAnimationFrame(() => { stickerClickFrame = 0; });
+      };
+      expContainer.addEventListener("click", onStickerClickCapture, true);
+      cleanups.push(() => {
+        expContainer.removeEventListener("click", onStickerClickCapture, true);
+        if (stickerClickFrame) cancelAnimationFrame(stickerClickFrame);
+      });
+      editor.addEventListener("focusin", onNativeEditorFocus);
+      cleanups.push(() => editor.removeEventListener("focusin", onNativeEditorFocus));
       editor._nscDocPointerDown = onDocPointerDown;
       document.addEventListener("pointerdown", onDocPointerDown, true);
 
@@ -3629,31 +3737,6 @@
       expContainer.addEventListener("click", onNativeAppItemClick, true);
       cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick, true));
 
-      const onNativeStickerClick = (e) => {
-        if (!document.body.classList.contains("nsc-app-active")) return;
-        if (expContainer.classList.contains("cur-sticker-group-app")) return;
-        const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
-        const grp = m ? m[1] : "";
-        if (!grp || grp === "null") return;
-        const t = e.target;
-        if (!t || t === expContainer || !expContainer.contains(t)) return;
-        const cell = t.closest ? t.closest(".exp-container > *") : null;
-        if (!cell) return;
-        setTimeout(() => {
-          if (!document.body.classList.contains("nsc-app-active")) return;
-          const curM = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
-          const curGrp = curM ? curM[1] : "";
-          if (!curGrp || curGrp === "null" || curGrp === "app") return;
-          const activeTab =
-            editor.querySelector(`.expression .exp-item.sticker-group-${curGrp}`) ||
-            editor.querySelector(".expression .exp-item.active");
-          if (activeTab) activeTab.click();
-          const cm = getNativeCodeMirror(editor);
-          if (cm && typeof cm.focus === "function") cm.focus();
-        }, 30);
-      };
-      expContainer.addEventListener("click", onNativeStickerClick);
-      cleanups.push(() => expContainer.removeEventListener("click", onNativeStickerClick));
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
@@ -3720,6 +3803,38 @@
     const dock = document.getElementById("nsc-composer-dock");
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
     const cmInst = getNativeCodeMirror(editor);
+    const nativePreview = editor.querySelector(".markHtml-wrapper");
+    let refreshPreview;
+    if (nativePreview && cmInst) {
+      const preview = document.createElement("div");
+      preview.className = "nsc-u-preview nsc-native-preview";
+      let rendered;
+      let frame = 0;
+      refreshPreview = () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (!editor.isConnected || !document.body.classList.contains("nsc-app-active") || !nativePreview.getClientRects().length) return;
+          const markdown = cmInst.getValue();
+          if (rendered !== markdown) {
+            renderUnifiedPreview(preview, markdown);
+            rendered = markdown;
+          }
+          if (preview.parentNode !== nativePreview) nativePreview.appendChild(preview);
+        });
+      };
+      // 只监听原生预览容器本身，不遍历 CodeMirror 行节点，也不调用 cm.refresh()。
+      const observer = new MutationObserver(refreshPreview);
+      observer.observe(nativePreview, { childList: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
+      editor.addEventListener("click", refreshPreview);
+      refreshPreview();
+      cleanups.push(() => {
+        observer.disconnect();
+        editor.removeEventListener("click", refreshPreview);
+        if (frame) cancelAnimationFrame(frame);
+        preview.remove();
+      });
+    }
     if (cmInst && typeof cmInst.on === "function") {
       const onCmFocus = () => {
         if (editor.closest("#nsc-composer-dock")) {
@@ -3728,6 +3843,7 @@
         }
       };
       const onCmChange = () => {
+        refreshPreview?.();
         if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
@@ -3918,9 +4034,9 @@
       img.classList.add("nsc-zoomable-img");
       if (isNonImageLink) {
         img.dataset.nscLinkedImg = "1";
-        img.title = anchor.getAttribute("title") || `点击打开链接：${href}`;
+        img.title = anchor.getAttribute("title") || `打开链接：${href}`;
       } else {
-        img.title = "点击打开画廊（支持 ←/→ 切换与滚轮缩放）";
+        img.title = "打开画廊（←/→ 切换，滚轮缩放）";
       }
       if (img.closest(".nsk-magic-tab-body")) {
         const markFullTabImg = () => {
@@ -4381,6 +4497,14 @@
   }
 
   const _NS_APP_CACHE_MAX = 200;
+  const _nsVoteCache = new Map();
+  const _nsStardustCache = new Map();
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("nsapp-cards", () => {
+      _nsVoteCache.clear();
+      _nsStardustCache.clear();
+    });
+  }
   function setBoundedAppCache(cacheMap, key, val) {
     if (cacheMap.has(key)) cacheMap.delete(key);
     cacheMap.set(key, val);
@@ -4388,6 +4512,21 @@
       const oldest = cacheMap.keys().next().value;
       if (oldest === undefined) break;
       cacheMap.delete(oldest);
+    }
+  }
+
+  async function loadNsAppData(cache, key, ttl, force, load) {
+    const existing = cache.get(key);
+    if (existing?.promise) return existing.promise;
+    if (!force && existing?.data && Date.now() - existing.ts < ttl) return existing.data;
+    const pending = { promise: Promise.resolve().then(load) };
+    setBoundedAppCache(cache, key, pending);
+    try {
+      const data = await pending.promise;
+      if (cache.get(key) === pending) setBoundedAppCache(cache, key, { ts: Date.now(), data });
+      return data;
+    } finally {
+      if (cache.get(key) === pending) cache.delete(key);
     }
   }
 
@@ -4420,23 +4559,43 @@
     }
   }
 
+  function parseVoteId(value) {
+    const text = String(value ?? "");
+    if (!/^\d+$/.test(text)) return null;
+    const id = Number(text);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
   function parseVoteUrl(rawUrl) {
-    try {
-      const s = String(rawUrl || "").trim();
-      const m = s.match(/^nsapp:\/\/vote\?id=(\d+)/i);
-      if (!m) return null;
-      const id = Number(m[1]);
-      return Number.isSafeInteger(id) && id > 0 ? id : null;
-    } catch (_) {
-      return null;
+    const raw = String(rawUrl || "").trim();
+    const match = /^nsapp:\/\/vote(?:\/(\d+)|\/?\?([^#\s]+))$/i.exec(raw);
+    if (!match) return null;
+    if (match[1]) return parseVoteId(match[1]);
+    const params = new URLSearchParams(match[2]);
+    const ids = [...params].filter(([key]) => /^(?:id|vote_id|voteid)$/i.test(key));
+    return ids.length === 1 ? parseVoteId(ids[0][1]) : null;
+  }
+
+  function formatVoteUrl(id) {
+    return `nsapp://vote?id=${id}`;
+  }
+
+  function parseNsAppLink(anchor) {
+    const href = anchor.getAttribute("href");
+    for (const url of [anchor.getAttribute("data-href"), href, (!href || href === "#") ? anchor.textContent : ""]) {
+      const voteId = parseVoteUrl(url);
+      if (voteId) return { voteId, rawUrl: formatVoteUrl(voteId) };
+      const receipt = parseStardustReceiveUrl(url);
+      if (receipt) return { receipt, rawUrl: receipt.rawUrl };
     }
+    return null;
   }
 
   function extractStardustFromNativePanel(panelEl) {
     if (!panelEl) return null;
     const link = panelEl.querySelector('a[href^="nsapp://stardust-receive"], a[data-href^="nsapp://stardust-receive"]');
     if (link) {
-      const parsed = parseStardustReceiveUrl(link.getAttribute("data-href") || link.getAttribute("href"));
+      const parsed = parseNsAppLink(link)?.receipt;
       if (parsed) return parsed;
     }
     const svg = panelEl.querySelector("svg.stardust-pay-abstract");
@@ -4453,47 +4612,60 @@
       const rm = t.match(/^Ref\s*ID\s*(\d+)$/i);
       if (rm) { refId = rm[1]; continue; }
       if (/^Onetime$/i.test(t)) { onetime = true; continue; }
-      if (diff === null && /^\d+$/.test(t)) { diff = Number(t); continue; }
+      const amount = t.match(/^(\d+)\s*🌌$/u);
+      if (diff === null && amount) { diff = Number(amount[1]); continue; }
       descParts.push(t);
     }
     if (!mm || !refId) return null;
-    return {
-      memberId: mm[1],
-      refId,
-      diff: diff && diff > 0 && diff <= 1000 ? diff : null,
-      rawDiff: diff ? String(diff) : "",
-      description: descParts.join(" ").trim(),
-      onetime,
-      rawUrl: `nsapp://stardust-receive?member_id=${mm[1]}&ref_id=${refId}&description=${encodeURIComponent(descParts.join(" ").trim())}&diff=${diff || 1}&onetime=${onetime}`,
-    };
+    const params = new URLSearchParams({ member_id: mm[1], ref_id: refId, description: descParts.join(" ").trim(), diff: diff ?? "", onetime });
+    return parseStardustReceiveUrl(`nsapp://stardust-receive?${params}`);
   }
 
   function extractVoteIdFromNativePanel(panelEl) {
     if (!panelEl) return null;
-    const rawId = panelEl.dataset.xnsVoteId || panelEl.dataset.voteId || "";
-    if (/^\d+$/.test(rawId)) return Number(rawId);
-    const link = panelEl.querySelector('a[href^="nsapp://vote"], a[data-href^="nsapp://vote"]');
-    if (link) {
-      const id = parseVoteUrl(link.getAttribute("data-href") || link.getAttribute("href"));
+    const panelId = parseVoteId(panelEl.dataset.xnsVoteId) || parseVoteId(panelEl.dataset.voteId);
+    if (panelId) return panelId;
+    for (const link of panelEl.querySelectorAll('a[href], a[data-href]')) {
+      const id = parseNsAppLink(link)?.voteId;
       if (id) return id;
     }
-    const textMatch = (panelEl.textContent || "").match(/nsapp:\/\/vote\?id=(\d+)/i);
-    if (textMatch) return Number(textMatch[1]);
+    const textId = parseVoteUrl(panelEl.textContent);
+    if (textId) return textId;
     for (const inp of panelEl.querySelectorAll("input[id]")) {
       const m = (inp.id || "").match(/^vote-item-(\d+)-(\d+)$/);
-      if (m) return Number(m[1]);
+      const id = m && parseVoteId(m[1]);
+      if (id) return id;
     }
     return null;
   }
 
+  function openStardustPayment(receipt) {
+    const payUrl = new URL("/stardust/payment", location.origin);
+    payUrl.search = new URLSearchParams({
+      member_id: receipt.memberId, ref_id: receipt.refId, diff: String(receipt.diff),
+      onetime: String(receipt.onetime), description: receipt.description || "Pay with Stardust",
+      "callback-origin": location.origin,
+    }).toString();
+    const w = 500, h = 640;
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+    return window.open(payUrl.toString(), "nsc_stardust_pay",
+      `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+  }
+
+  function parseProfileStardustReceipt(uid, input) {
+    const receipt = parseStardustReceiveUrl(String(input || "").trim());
+    if (!receipt || receipt.diff === null) return null;
+    return receipt.memberId === String(uid) && state.currentUserId && String(state.currentUserId) !== receipt.memberId ? receipt : null;
+  }
+
+  function readStardustReceiptRecords(json) {
+    if (json?.success === false || !Array.isArray(json?.records)) throw new Error("无法确认星辰收款记录");
+    return json.records;
+  }
+
   async function fetchStardustReceiptStatus(memberId, refId, force = false) {
-    const key = `${memberId}:${refId}`;
-    const existing = _nsStardustCache.get(key);
-    if (!force && existing) {
-      if (existing.promise) return existing.promise;
-      if (existing.data && Date.now() - existing.ts < 20000) return existing.data;
-    }
-    const work = (async () => {
+    return loadNsAppData(_nsStardustCache, `${memberId}:${refId}`, 20000, force, async () => {
       detectCurrentUser();
       const myUid = Number(state.currentUserId) || 0;
       let count = 0;
@@ -4504,7 +4676,7 @@
         const qs = new URLSearchParams({ member_id: memberId, ref_id: refId, count: "100" });
         if (cursor) qs.set("before_id", cursor);
         const json = await apiGetJson(`/api/stardust/list?${qs.toString()}`);
-        const rows = Array.isArray(json.records) ? json.records : [];
+        const rows = readStardustReceiptRecords(json);
         for (const r of rows) {
           const amt = Number(r.diff ?? r.amount ?? r.stardust ?? 0);
           if (amt > 0) {
@@ -4522,17 +4694,8 @@
           if (Array.isArray(pJson.records) && pJson.records.length > 0) paid = true;
         } catch (_) {}
       }
-      const res = { count, total, paid, guest: !myUid };
-      setBoundedAppCache(_nsStardustCache, key, { ts: Date.now(), data: res });
-      return res;
-    })();
-    setBoundedAppCache(_nsStardustCache, key, { ts: Date.now(), promise: work });
-    try {
-      return await work;
-    } catch (err) {
-      _nsStardustCache.delete(key);
-      throw err;
-    }
+      return { count, total, paid, guest: !myUid };
+    });
   }
 
   function createStardustCardElement(receipt) {
@@ -4572,7 +4735,7 @@
           <a class="nsc-sd-link" href="${ledgerHref}" target="_blank" rel="noopener noreferrer" title="查看此 Ref ID 星辰流水" style="display:inline-flex;align-items:center;">明细<span class="nsc-ext-ico">${ICONS.external}</span></a>
           <button type="button" class="nsc-sd-refresh" title="刷新收款状态">${ICONS.refresh}</button>
         </div>
-        <button type="button" class="nsc-sd-pay-btn"${validAmount ? "" : " disabled"}>
+        <button type="button" class="nsc-sd-pay-btn" disabled>
           ${validAmount ? `打赏 ${receipt.diff} 星辰` : "暂不可付"}
         </button>
       </div>
@@ -4612,7 +4775,10 @@
           statusTextEl.innerHTML = `<span class="nsc-sd-dot is-pending"></span><span class="nsc-sd-state">未付款</span> · ${st.count} 人共 ${st.total} 星辰`;
         }
         if (validAmount) {
-          if (receipt.onetime && st.count > 0) {
+          if (st.guest) {
+            payBtn.textContent = "登录后可打赏";
+            payBtn.disabled = true;
+          } else if (receipt.onetime && st.count > 0) {
             payBtn.textContent = st.paid ? "已付款 (一次性)" : "已被支付";
             payBtn.classList.add("is-done");
             payBtn.disabled = true;
@@ -4632,6 +4798,7 @@
         }
       } catch (_) {
         if (!card.isConnected) return;
+        payBtn.disabled = true;
         statusTextEl.textContent = "状态读取失败，点击刷新重试";
       } finally {
         if (refreshBtn) refreshBtn.classList.remove("is-spinning");
@@ -4646,32 +4813,18 @@
     payBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!validAmount || payBtn.disabled) return;
-      const payUrl = new URL("/stardust/payment", location.origin);
-      payUrl.searchParams.set("member_id", receipt.memberId);
-      payUrl.searchParams.set("ref_id", receipt.refId);
-      payUrl.searchParams.set("diff", String(receipt.diff));
-      payUrl.searchParams.set("onetime", String(receipt.onetime));
-      payUrl.searchParams.set("description", receipt.description || "Pay with Stardust");
-      payUrl.searchParams.set("callback-origin", location.origin);
-
-      const w = 500;
-      const h = 640;
-      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
-      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
-      const popup = window.open(
-        payUrl.toString(),
-        "nsc_stardust_pay",
-        `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
-      );
-      if (popup) {
-        const startedAt = Date.now();
-        const timer = setInterval(() => {
-          if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
-            clearInterval(timer);
-            if (card.isConnected && popup.closed) loadStatus(true);
-          }
-        }, 550);
+      const popup = openStardustPayment(receipt);
+      if (!popup) {
+        statusTextEl.textContent = "付款窗口被浏览器拦截，请允许弹出窗口";
+        return;
       }
+      const startedAt = Date.now();
+      const timer = setInterval(() => {
+        if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
+          clearInterval(timer);
+          if (card.isConnected && popup.closed) loadStatus(true);
+        }
+      }, 550);
     });
 
     loadStatus(false);
@@ -4679,26 +4832,13 @@
   }
 
   async function fetchVoteDetail(voteId, force = false) {
-    const existing = _nsVoteCache.get(voteId);
-    if (!force && existing) {
-      if (existing.promise) return existing.promise;
-      if (existing.data && Date.now() - existing.ts < 30000) return existing.data;
-    }
-    const work = (async () => {
+    return loadNsAppData(_nsVoteCache, voteId, 30000, force, async () => {
       const json = await signedApiFetchJson(`/api/vote/info/${voteId}`, { method: "GET" });
       if (!json || !json.vote || !Array.isArray(json.vote.items)) {
         throw new Error((json && json.message) || "投票数据格式异常");
       }
-      setBoundedAppCache(_nsVoteCache, voteId, { ts: Date.now(), data: json.vote });
       return json.vote;
-    })();
-    setBoundedAppCache(_nsVoteCache, voteId, { ts: Date.now(), promise: work });
-    try {
-      return await work;
-    } catch (err) {
-      _nsVoteCache.delete(voteId);
-      throw err;
-    }
+    });
   }
 
   function createVoteCardElement(voteId) {
@@ -4928,23 +5068,16 @@
       }
     };
 
-    for (const a of Array.from(containerEl.querySelectorAll('a[href^="nsapp://"], a[data-href^="nsapp://"]'))) {
+    for (const a of Array.from(containerEl.querySelectorAll('a[href^="nsapp://" i], a[data-href^="nsapp://" i], a[href="#"], a:not([href])'))) {
       if (a.closest("pre, code, script, style, textarea, .nsc-sd-card, .nsc-vote-card")) continue;
-      const rawUrl = a.getAttribute("data-href") || a.getAttribute("href") || "";
-      const receipt = parseStardustReceiveUrl(rawUrl);
-      if (receipt) {
-        replaceLinkWithCard(a, createStardustCardElement(receipt));
-        continue;
-      }
-      const voteId = parseVoteUrl(rawUrl);
-      if (voteId) {
-        replaceLinkWithCard(a, createVoteCardElement(voteId));
-      }
+      const app = parseNsAppLink(a);
+      if (!app) continue;
+      replaceLinkWithCard(a, app.receipt ? createStardustCardElement(app.receipt) : createVoteCardElement(app.voteId));
     }
 
     const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        if (!node.nodeValue || !/nsapp:\/\/(?:stardust-receive|vote)\?/i.test(node.nodeValue)) {
+        if (!node.nodeValue || !/nsapp:\/\/(?:stardust-receive\?|vote(?:\/|\?))/i.test(node.nodeValue)) {
           return NodeFilter.FILTER_REJECT;
         }
         if (
@@ -4961,15 +5094,15 @@
 
     for (const tn of textNodes) {
       const text = tn.nodeValue;
-      const re = /(nsapp:\/\/(?:stardust-receive|vote)\?[^\s<>"'`\u3000]+)/gi;
+      const re = /nsapp:\/\/(?:stardust-receive\?|vote(?:\/?\?|\/))[^\s<>"'`\u3000]+/gi;
       let m;
       let lastIdx = 0;
       const frag = document.createDocumentFragment();
       let replacedAny = false;
       while ((m = re.exec(text)) !== null) {
-        const rawMatch = m[1];
-        const receipt = parseStardustReceiveUrl(rawMatch);
-        const voteId = !receipt ? parseVoteUrl(rawMatch.replace(/[),.;!?。，；！？]+$/, "")) : null;
+        const receipt = parseStardustReceiveUrl(m[0]);
+        const rawMatch = receipt ? m[0] : m[0].replace(/[),.;!?。，；！？]+$/, "");
+        const voteId = !receipt ? parseVoteUrl(rawMatch) : null;
         if (!receipt && !voteId) continue;
         replacedAny = true;
         if (m.index > lastIdx) {
@@ -4997,9 +5130,9 @@
 
   registerBubbleEnhancer({ id: "cf-email", priority: 5, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
-  registerBubbleEnhancer({ id: "magic-tabs", priority: 30, run: enhanceMagicTabs });
-  registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, run: enhanceAnsiBlocks });
-  registerBubbleEnhancer({ id: "tables", priority: 38, run: enhanceTables });
-  registerBubbleEnhancer({ id: "code-blocks", priority: 40, run: enhanceCodeBlocks });
+  registerBubbleEnhancer({ id: "magic-tabs", priority: 30, preview: true, run: enhanceMagicTabs });
+  registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, preview: true, run: enhanceAnsiBlocks });
+  registerBubbleEnhancer({ id: "tables", priority: 38, preview: true, run: enhanceTables });
+  registerBubbleEnhancer({ id: "code-blocks", priority: 40, preview: true, run: enhanceCodeBlocks });
   registerBubbleEnhancer({ id: "videos", priority: 45, run: enhanceVideos });
   registerBubbleEnhancer({ id: "images", priority: 50, run: processBubbleImages });

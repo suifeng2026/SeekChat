@@ -1,9 +1,99 @@
   async function fetchPostPageDoc(url, opts = {}) {
     const fetchOpts = { credentials: "include" };
-    if (opts && opts.signal) fetchOpts.signal = opts.signal;
-    const resp = await fetch(url, fetchOpts);
+    if (opts.signal) fetchOpts.signal = opts.signal;
+    if (opts.cache) fetchOpts.cache = opts.cache;
+    const resp = await fetchWithTimeout(url, fetchOpts);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return new DOMParser().parseFromString(await resp.text(), "text/html");
+  }
+
+  function preparePostedCommentRefresh(room, content, uid, current) {
+    // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
+    const ref = content.match(/^(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|$)/)?.[1];
+    const knownFloors = ref ? new Set(getRoomThreadComments(room).map((c) => String(c.floorId))) : null;
+    const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
+    const firstTail = getRoomTotalPages(room);
+    const startedAt = Date.now();
+    const submittedFrom = _activeJumpTarget;
+    const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
+    const matches = new Map();
+    const fetchPage = async (page) => {
+      const doc = await fetchPostPageDoc(`/post-${room.pid}-${page}`, { cache: "no-store" });
+      if (!canRefresh()) return null;
+      // 登录页不代表刷新成功。
+      if (!doc.querySelector(".nsk-post .content-item")) throw new Error("帖子刷新无效");
+      if (ref && /^[1-9]\d*$/.test(String(uid))) {
+        const meta = extractPostMetaFromTempScript(doc);
+        for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
+          if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
+          const time = el.querySelector(".date-created time");
+          const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
+          if (!Number.isFinite(createdAt) || createdAt < Math.floor(startedAt / 1000) * 1000) continue;
+          const md = meta.get(el.id)?.rawMarkdown;
+          if (md) {
+            if (md.replace(/\r\n?/g, "\n").trim() !== content) continue;
+          } else {
+            // Without source Markdown only match a plain one-paragraph reply verbatim.
+            const p = plainReply && el.querySelector("article.post-content > p:only-child");
+            if (!p || p.querySelector(":not(a)") || p.textContent.trim() !== content) continue;
+          }
+          const obj = extractCommentObject(el, false, page, meta);
+          if (obj.uid === String(uid) && obj.replyToFloor === ref) matches.set(obj.floorId, obj);
+        }
+      }
+      return doc;
+    };
+    return async () => {
+      if (!canRefresh()) return;
+      let refreshError;
+      try {
+        const doc = await fetchPage(firstTail);
+        if (!doc || !canRefresh()) return;
+        const tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
+        const tailDoc = tail === firstTail ? doc : await fetchPage(tail);
+        if (!tailDoc || !canRefresh()) return;
+        appendRoomCommentsIncrementally(room, doc, firstTail);
+        if (tail !== firstTail) appendRoomCommentsIncrementally(room, tailDoc, tail);
+        if (!ref) {
+          if (!state.loadedPages.has(tail)) {
+            await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+          } else if (current()) {
+            const msgsEl = document.getElementById("nsc-chat-messages");
+            if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+          }
+          return;
+        }
+      } catch (err) {
+        refreshError = err;
+      }
+      if (ref && canRefresh()) {
+        const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
+        if (match) {
+          // A verified remote reply can appear in its thread without claiming its page is loaded.
+          if (ref !== "0" && room.flatComments.some((c) => c.floorId === ref)) {
+            if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
+              room.threadReplyCache ??= new Map();
+              match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
+              room.threadReplyCache.set(match.floorId, match);
+              renderChatRoom(room, true);
+            }
+            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          }
+        }
+        if (current() && !await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
+          refreshError ||= new Error("引用楼层未找到");
+        }
+      }
+      if (refreshError) throw refreshError;
+    };
+  }
+
+  function getRoomThreadComments(room) {
+    if (!room.threadReplyCache?.size) return room.flatComments;
+    const loaded = new Set(room.flatComments.map((comment) => comment.floorId));
+    return room.flatComments.concat([...room.threadReplyCache.values()].filter(
+      (comment) => loaded.has(comment.replyToFloor) && !loaded.has(comment.floorId)
+    ));
   }
 
   function getRoomTotalPages(room) {
@@ -34,6 +124,7 @@
       if (obj.floorId) seenFloors.add(obj.floorId);
       if (state.opAuthor && obj.author === state.opAuthor) obj.isOp = true;
       room.flatComments.push(obj);
+      room.threadReplyCache?.delete(obj.floorId);
       if (Array.isArray(outAdded)) outAdded.push(obj);
       added++;
     }
@@ -83,7 +174,7 @@
     }
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-    const roots = buildThreadedComments(room.flatComments);
+    const roots = buildThreadedComments(getRoomThreadComments(room));
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
     const insertBeforeEl = msgsEl.querySelector("#nsc-waterfall-status") || null;
@@ -406,7 +497,7 @@
     }
   }
 
-  async function navigateToRoomPage(room, targetPage) {
+  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false } = {}) {
     if (!room || state.activePmPeer) return;
     const totalPages = getRoomTotalPages(room);
     const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
@@ -468,11 +559,8 @@
     const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
-      if (state.loadingNextPage) return;
-      const reqSeq = state.chatViewSeq;
-      if (state._nextPageAbortCtrl) {
-        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-      }
+      const reqSeq = ++state.chatViewSeq;
+      abortInFlightPageLoads();
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       state._nextPageAbortCtrl = ctrl;
       state.loadingNextPage = true;
@@ -505,7 +593,7 @@
     state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
-      const doc = await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
+      const doc = pageDoc || await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
       if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
@@ -515,6 +603,7 @@
         { title: room.title, category: room.catName, author: state.opAuthor },
         { bumpSeq: false, preservePages: preservedPages }
       );
+      if (toBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
       saveCurrentRoomToCache();
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -560,7 +649,7 @@
     return Boolean(state.threadsCollapsed && !_expandedThreadFloors.has(String(floorId)));
   }
 
-  async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq) {
+  async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq, current = () => true) {
     if (!room || !targetFloorId) return;
     let curId = String(targetFloorId);
     for (let hop = 0; hop < 3; hop++) {
@@ -577,7 +666,7 @@
       if (state.loadedPages.has(pPage)) break;
       try {
         const pDoc = await fetchPostPageDoc(`/post-${room.pid}-${pPage}`);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
+        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
         mergePostPageComments(room, pDoc, pPage);
         room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
         curId = parentId;
@@ -749,11 +838,11 @@
         }
       }
       for (const vPanel of artClone.querySelectorAll(".vote-panel")) {
-        if (!vPanel.querySelector('a[href^="nsapp://"], a[data-href^="nsapp://"]') && typeof extractVoteIdFromNativePanel === "function") {
+        if (typeof extractVoteIdFromNativePanel === "function") {
           const vid = extractVoteIdFromNativePanel(vPanel);
           if (vid) {
             const a = document.createElement("a");
-            const vUrl = `nsapp://vote?id=${vid}`;
+            const vUrl = formatVoteUrl(vid);
             a.setAttribute("href", vUrl);
             a.textContent = vUrl;
             vPanel.innerHTML = "";
@@ -783,9 +872,7 @@
     let domUpvoted = false;
     let domLiked = false;
     let domDisliked = false;
-    let domPinned = Boolean(
-      meta && meta.querySelector('.pined-comment-badge, .floor-link-wrapper use[href="#pin"]')
-    );
+    const domPinned = readNativePinState(el);
     if (menu) {
       const likeMenu = menu.querySelector('.menu-item[title="点赞"]');
       const legMenu = menu.querySelector('.menu-item[title="加鸡腿"]');
@@ -799,11 +886,6 @@
       if (likeMenu && likeMenu.classList.contains("clicked")) domUpvoted = true;
       if (legMenu && legMenu.classList.contains("clicked")) domLiked = true;
       if (dislikeMenu && dislikeMenu.classList.contains("clicked")) domDisliked = true;
-      if (!domPinned) {
-        domPinned = Array.from(menu.querySelectorAll(".menu-item")).some(
-          (m) => (m.textContent || "").trim() === "取消置顶"
-        );
-      }
     }
     const likes = Math.max(domLikes, (tempMeta && tempMeta.likes) || 0);
     const legs = Math.max(domLegs, (tempMeta && tempMeta.legs) || 0);
@@ -811,7 +893,7 @@
     const upvoted = domUpvoted || Boolean(tempMeta && tempMeta.upvoted);
     const liked = domLiked || Boolean(tempMeta && tempMeta.liked);
     const disliked = domDisliked || Boolean(tempMeta && tempMeta.disliked);
-    const pinned = domPinned || Boolean(tempMeta && tempMeta.pinned);
+    const pinned = domPinned ?? Boolean(tempMeta && tempMeta.pinned);
 
     let replyToFloor = null;
     if (!isOpFloor && article) {
@@ -1063,8 +1145,8 @@
         const prevTop = msgsEl ? msgsEl.scrollTop : 0;
         renderChatRoom(room, true);
         if (msgsEl) {
-          if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000) {
-            jumpToFloor(_activeJumpTarget.floorId, { instant: true });
+          if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
+            jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
           } else {
             const anchorEl = anchorFloorId ? document.getElementById(`nsc-floor-${anchorFloorId}`) : null;
             if (anchorEl) {
@@ -1090,12 +1172,14 @@
     }
   }
 
-  async function jumpToFloor(floorNumStr, { instant = false } = {}) {
+  async function jumpToFloor(floorNumStr, { instant = false, current, expandThread = false } = {}) {
     const targetId = String(floorNumStr || "").replace(/[^\d]/g, "");
-    if (!targetId || state.activePmPeer) return;
+    if (!targetId || state.activePmPeer || (current && !current())) return;
 
     state._suppressWaterfallUntil = Date.now() + 900;
-    _activeJumpTarget = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now() };
+    const jump = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now(), current, expandThread };
+    _activeJumpTarget = jump;
+    const isCurrent = () => _activeJumpTarget === jump && (!current || current());
 
     const msgsEl = document.getElementById("nsc-chat-messages");
     const escTargetId = CSS.escape(targetId);
@@ -1106,6 +1190,7 @@
     if (!target && state.currentRoom) {
       const room = state.currentRoom;
       const jumpSeq = state.chatViewSeq;
+      const onJumpView = () => isCurrent() && jumpSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && state.currentPostId === room.pid;
       if (state._crossPageAbortCtrl) {
         try { state._crossPageAbortCtrl.abort(); } catch (_) {}
       }
@@ -1117,27 +1202,33 @@
 
       const isTargetPresent = () =>
         (targetId === "0" && Boolean(room.opObj)) ||
-        room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+        getRoomThreadComments(room).some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+      // A missing reply reference must not leave the reader on a random scanned page.
+      const hasReference = (doc) => targetId === "0"
+        ? doc.querySelector(".nsk-post .content-item")
+        : doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`);
 
       try {
         if (expectedPage > 0 && !state.loadedPages.has(expectedPage)) {
           try {
             const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-            if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-            const prevLoaded = new Set(state.loadedPages);
-            const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
-            const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
-            const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
-            if (!isContig) {
-              // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
-              room.flatComments = [];
-              if (expectedPage !== 1) room.opObj = null;
-              state.loadedPages = new Set([expectedPage]);
-              room.currentPageNum = expectedPage;
+            if (!onJumpView()) return;
+            if (!expandThread || hasReference(doc)) {
+              const prevLoaded = new Set(state.loadedPages);
+              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
+              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
+              const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
+              if (!isContig) {
+                // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
+                room.flatComments = [];
+                if (expectedPage !== 1) room.opObj = null;
+                state.loadedPages = new Set([expectedPage]);
+                room.currentPageNum = expectedPage;
+              }
+              mergePostPageComments(room, doc, expectedPage);
+              foundDuringLoad = isTargetPresent();
+              if (foundDuringLoad) foundPageNum = expectedPage;
             }
-            mergePostPageComments(room, doc, expectedPage);
-            foundDuringLoad = isTargetPresent();
-            if (foundDuringLoad) foundPageNum = expectedPage;
           } catch (err) {
             if (err && err.name === "AbortError") return;
           }
@@ -1148,12 +1239,16 @@
           let scanned = 0;
           for (const p of room.pages) {
             if (scanned >= MAX_JUMP_SCAN_PAGES) break;
-            if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+            if (!onJumpView()) return;
             if (state.loadedPages.has(p.num)) continue;
             scanned++;
             try {
               const doc = await fetchPostPageDoc(p.href, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-              if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+              if (!onJumpView()) return;
+              if (expandThread && !hasReference(doc)) {
+                await new Promise((r) => setTimeout(r, 120));
+                continue;
+              }
               const prevLoaded = new Set(state.loadedPages);
               const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : p.num;
               const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : p.num;
@@ -1179,19 +1274,21 @@
         if (state._crossPageAbortCtrl === jumpCtrl) state._crossPageAbortCtrl = null;
       }
 
-      if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      if (!onJumpView()) return;
+      if (expandThread && !isTargetPresent()) return false;
       if (foundPageNum > 0) room.currentPageNum = foundPageNum;
       room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-      await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq);
-      if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq, onJumpView);
+      if (!onJumpView()) return;
       renderChatRoom(room, true);
       target =
         (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
         document.getElementById(`nsc-floor-${targetId}`);
     }
 
-    if (!target) return;
-    const hiddenThread = target.closest(".nsc-thread-wrap.is-collapsed");
+    if (!target || !isCurrent()) return false;
+    const hiddenThread = target.closest(".nsc-thread-wrap.is-collapsed") ||
+      (expandThread ? target.querySelector(".nsc-thread-wrap.is-collapsed") : null);
     if (hiddenThread) {
       hiddenThread.classList.remove("is-collapsed");
       const parentMsg = hiddenThread.closest(".nsc-msg");
@@ -1209,7 +1306,7 @@
       applyMessageFilters();
     }
     const scrollToTarget = (behaviorMode) => {
-      if (!msgsEl || !target.isConnected) return;
+      if (!isCurrent() || !msgsEl || !target.isConnected) return;
       const cRect = msgsEl.getBoundingClientRect();
       const tRect = target.getBoundingClientRect();
       const targetTop = msgsEl.scrollTop + (tRect.top - cRect.top) - Math.max(24, (msgsEl.clientHeight - tRect.height) / 2);
@@ -1223,6 +1320,7 @@
     target.classList.remove("nsc-flash");
     void target.offsetWidth;
     target.classList.add("nsc-flash");
+    return true;
   }
 
   function collectFloorRefsFromHtml(html) {
@@ -1411,7 +1509,7 @@
         const link = document.createElement("a");
         link.href = `#${num}`;
         link.textContent = token;
-        link.title = `点击直达 #${num}`;
+        link.title = `直达 #${num}`;
         applyFloorRefMeta(link, num, floorColorMap);
         link.dataset.nscFloorBound = "1";
         link.addEventListener("click", (e) => {
@@ -1478,7 +1576,7 @@
 
     titleEl.textContent = room.title;
     titleEl.classList.add("is-copyable");
-    titleEl.title = `点击复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
+    titleEl.title = `复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
     const copyTipEl = document.getElementById("nsc-chat-copy-tip");
     if (copyTipEl) copyTipEl.classList.remove("is-show");
     const totalPages = getRoomTotalPages(room);
@@ -1488,7 +1586,7 @@
 
     const jumpBox = document.createElement("div");
     jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层号直达（留空默认直达 0 楼主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达指定楼层（留空默认直达主楼）">直达</button>`;
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层，回车直达（留空到主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达楼层（留空到主楼）">直达</button>`;
     const jInput = jumpBox.querySelector("input");
     const jBtn = jumpBox.querySelector("button");
     const runJump = () => {
@@ -1502,13 +1600,13 @@
     actionsEl.appendChild(jumpBox);
 
     const actionGroup = document.createElement("div");
-    actionGroup.className = "nsc-chat-action-group";
+    actionGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
     actionsEl.appendChild(actionGroup);
 
     const addBtn = (text, active, onClick, iconHtml = "") => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "nsc-pill-btn" + (active ? " is-active" : "");
+      b.className = "nsc-chat-action-btn" + (active ? " is-active" : "");
       b.innerHTML = `${iconHtml}<span>${escHtml(text)}</span>`;
       b.addEventListener("click", () => onClick(b));
       actionGroup.appendChild(b);
@@ -1565,9 +1663,9 @@
     const colBtn = document.createElement("button");
     colBtn.type = "button";
     colBtn.id = "nsc-collect-post-btn";
-    colBtn.className = "nsc-pill-btn is-collect" + (isCollected ? " is-active" : "");
+    colBtn.className = "nsc-chat-action-btn is-collect" + (isCollected ? " is-active" : "");
     colBtn.innerHTML = `${ICONS.bookmark}<span>${isCollected ? "已收藏" : "收藏"}</span>`;
-    colBtn.title = isCollected ? "点击取消收藏该帖子" : "点击收藏该帖子";
+    colBtn.title = isCollected ? "取消收藏" : "收藏帖子";
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
     actionGroup.appendChild(colBtn);
 
@@ -1575,9 +1673,9 @@
     const shareBtn = document.createElement("button");
     shareBtn.type = "button";
     shareBtn.id = "nsc-share-post-btn";
-    shareBtn.className = "nsc-pill-btn";
+    shareBtn.className = "nsc-chat-action-btn";
     shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
-    shareBtn.title = "复制 Markdown 链接：[标题](帖子URL)";
+    shareBtn.title = "复制帖子 Markdown 链接";
     let shareTimer = 0;
     shareBtn.addEventListener("click", async () => {
       const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
@@ -1634,7 +1732,7 @@
     }
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-    const roots = buildThreadedComments(room.flatComments);
+    const roots = buildThreadedComments(getRoomThreadComments(room));
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     let lastPageShown = room.opObj ? 1 : 0;
     for (const r of roots) {
@@ -1835,7 +1933,7 @@
       }
       return "";
     }
-    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|$)/i.test(compact)) {
+    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|\/|$)/i.test(compact)) {
       return cleanVal;
     }
     if (/^https?:/i.test(compact)) {
@@ -1961,6 +2059,8 @@
           continue;
         }
 
+        // 已识别的协议卡片目标仅作数据保留，不交给浏览器导航。
+        const nsApp = tag === "A" ? parseNsAppLink(node) : null;
         for (const attr of Array.from(node.attributes)) {
           const nm = attr.name.toLowerCase();
           const val = attr.value || "";
@@ -2001,7 +2101,7 @@
           } else if (nm === "open" && tag === "DETAILS") {
             node.setAttribute("open", "");
           } else if (nm === "href" && tag === "A") {
-            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowNsapp: true, allowHash: true });
+            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowHash: true });
             if (safeHref) node.setAttribute("href", safeHref);
             else node.removeAttribute(attr.name);
           } else if (nm === "src" && tag === "IMG") {
@@ -2014,6 +2114,7 @@
         }
 
         if (tag === "A") {
+          if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
           const finalHref = node.getAttribute("href") || "";
           if (finalHref && !finalHref.startsWith("#")) {
             node.setAttribute("target", "_blank");
@@ -2040,31 +2141,261 @@
   }
 
   let _nscMdParser = null;
+  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
+  const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
+
+  function _renderPreviewInline(raw, depth = 0, allowLink = true) {
+    if (depth >= 8) return escHtml(raw);
+    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
+    const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
+    let out = "";
+    let end = 0;
+    for (const match of raw.matchAll(tokens)) {
+      out += escHtml(raw.slice(end, match.index));
+      end = match.index + match[0].length;
+      const { code, img, label, url, strong, em, del } = match.groups;
+      if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
+      else if (img) {
+        const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
+        out += src ? `<img src="${escHtml(src)}" alt="${escHtml(label)}" loading="lazy">` : escHtml(match[0]);
+      } else if (url) {
+        const href = allowLink && _sanitizeHtmlUrl(url, { allowMailto: true, allowNsapp: true, allowHash: true });
+        out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
+      } else if (strong) out += `<strong>${inline(strong)}</strong>`;
+      else if (em) out += `<em>${inline(em)}</em>`;
+      else out += `<del>${inline(del)}</del>`;
+    }
+    return out + escHtml(raw.slice(end));
+  }
+
+  function _previewFenceInfo(lines) {
+    const fences = [];
+    scanMarkdownFences(lines, (_, info) => { fences.push(info); });
+    return fences;
+  }
+
+  function _renderFallbackMarkdown(lines, depth = 0) {
+    if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
+    const fences = _previewFenceInfo(lines);
+    const heading = /^(#{1,6})\s+(.+)$/;
+    const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+    const quote = /^\s*>[ \t]?/;
+    const list = /^\s*(?:(\d+)\.|[-*+])\s+/;
+    const hasPipe = (line) => /(?<!\\)\|/.test(line);
+    const splitRow = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "")
+      .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+    const tableAt = (i) => {
+      if (!lines[i + 1] || !hasPipe(lines[i])) return null;
+      const cols = splitRow(lines[i + 1]);
+      if (!cols.every((col) => /^:?-{2,}:?$/.test(col))) return null;
+      const headers = splitRow(lines[i]);
+      return headers.length === cols.length ? { cols, headers } : null;
+    };
+    const startsBlock = (i) => fences[i].isOpening || heading.test(lines[i]) || rule.test(lines[i])
+      || quote.test(lines[i]) || list.test(lines[i]) || tableAt(i);
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i++]; // 每个分支至少消费当前行，段落也不例外。
+      if (!line.trim()) continue;
+      const fence = fences[i - 1];
+      const h = line.match(heading);
+      const item = line.match(list);
+      if (fence.isOpening) {
+        const lang = line.trimStart().slice(fence.fenceLen).trim().split(/\s/, 1)[0].replace(/[^a-zA-Z0-9_+-]/g, "");
+        const start = i;
+        while (i < lines.length && !fences[i].isClosing) i++;
+        blocks.push(`<pre><code${lang ? ` class="language-${lang}"` : ""}>${escHtml(lines.slice(start, i).join("\n"))}</code></pre>`);
+        if (i < lines.length) i++;
+      } else if (h) {
+        const level = h[1].length;
+        blocks.push(`<h${level}>${_renderPreviewInline(h[2].trim())}</h${level}>`);
+      } else if (rule.test(line)) {
+        blocks.push("<hr>");
+      } else if (quote.test(line)) {
+        const body = [line.replace(quote, "")];
+        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
+        const marker = body[0].match(_PREVIEW_ALERT);
+        if (marker) {
+          const type = marker[1].toUpperCase();
+          body[0] = body[0].slice(marker[0].length);
+          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
+        } else {
+          blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
+        }
+      } else if (item) {
+        const tag = item[1] ? "ol" : "ul";
+        const listItem = (text) => {
+          const task = text.match(_PREVIEW_TASK);
+          const check = task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>` : "";
+          return `<li>${check}${_renderPreviewInline(task ? text.slice(task[0].length) : text)}</li>`;
+        };
+        const items = [listItem(line.slice(item[0].length))];
+        while (i < lines.length && !rule.test(lines[i])) {
+          const next = lines[i].match(list);
+          if (!next || Boolean(next[1]) !== Boolean(item[1])) break;
+          items.push(listItem(lines[i++].slice(next[0].length)));
+        }
+        blocks.push(`<${tag}>${items.join("")}</${tag}>`);
+      } else {
+        const table = tableAt(i - 1);
+        if (table) {
+          const { cols, headers } = table;
+          const cells = (row, tag) => `<tr>${cols.map((col, k) => {
+            const align = col.endsWith(":") ? (col.startsWith(":") ? "center" : "right") : (col.startsWith(":") ? "left" : "");
+            return `<${tag}${align ? ` align="${align}"` : ""}>${_renderPreviewInline(row[k] || "")}</${tag}>`;
+          }).join("")}</tr>`;
+          const rows = [];
+          i++;
+          while (i < lines.length && !fences[i].isOpening && !heading.test(lines[i]) && !quote.test(lines[i])
+            && !list.test(lines[i]) && hasPipe(lines[i])) rows.push(cells(splitRow(lines[i++]), "td"));
+          blocks.push(`<table><thead>${cells(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`);
+        } else {
+          const paragraph = [line];
+          while (i < lines.length && lines[i].trim() && !startsBlock(i)) paragraph.push(lines[i++]);
+          blocks.push(`<p>${paragraph.map((text) => _renderPreviewInline(text)).join("<br>")}</p>`);
+        }
+      }
+    }
+    return blocks.join("\n");
+  }
+
+  function _postProcessRenderedPreviewHtml(rawHtml) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = rawHtml;
+    const firstText = (el) => {
+      const first = el.firstChild;
+      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
+      const text = node?.nodeName === "P" ? node.firstChild : node;
+      return text?.nodeType === 3 ? text : null;
+    };
+    for (const bq of tpl.content.querySelectorAll("blockquote")) {
+      const text = firstText(bq);
+      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
+      if (!marker) continue;
+      const next = text.nextSibling;
+      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
+      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
+      const type = marker[1].toUpperCase();
+      const div = document.createElement("div");
+      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
+      const title = document.createElement("p");
+      title.className = "markdown-alert-title";
+      title.textContent = type;
+      div.appendChild(title);
+      while (bq.firstChild) div.appendChild(bq.firstChild);
+      bq.replaceWith(div);
+    }
+    for (const li of tpl.content.querySelectorAll("li")) {
+      const text = firstText(li);
+      const task = text?.nodeValue.match(_PREVIEW_TASK);
+      if (!task) continue;
+      text.nodeValue = text.nodeValue.slice(task[0].length);
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.disabled = true;
+      if (task[1] !== " ") check.setAttribute("checked", "");
+      text.parentNode.insertBefore(check, text);
+    }
+    return tpl.innerHTML;
+  }
+
+  function _renderPreviewBlocks(lines, renderCore, depth = 0) {
+    if (depth >= 24) return renderCore(lines);
+    const fences = _previewFenceInfo(lines);
+    const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
+    const details = new Map();
+    const stack = [];
+    // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
+    const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
+    const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
+    const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
+    for (let i = 0; i < lines.length; i++) {
+      if (protectedLine(i)) continue;
+      const opening = lines[i].match(detailsOpen);
+      if (opening) {
+        const [, attributes, rest] = opening;
+        const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
+        const attrNames = attributes.matchAll(/\s+([^\s=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s]+))?/g);
+        const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
+        if (inline) details.set(i, { end: i, open, rest: inline[1] });
+        else stack.push({ start: i, open, rest });
+      } else if (/^\s*<\/details\s*>\s*$/i.test(lines[i]) && stack.length) {
+        const { start, open, rest } = stack.pop();
+        details.set(start, { end: i, open, rest });
+      }
+    }
+
+    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
+    const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
+    const chunks = [];
+    let start = 0;
+    const flush = (end) => { if (start < end) chunks.push(renderCore(lines.slice(start, end))); };
+    for (let i = 0; i < lines.length; i++) {
+      if (protectedLine(i)) continue;
+      const fold = details.get(i);
+      if (fold) {
+        const body = [fold.rest, ...(fold.end === i ? [] : lines.slice(i + 1, fold.end))].join("\n");
+        const title = body.match(summary);
+        const label = title ? _renderPreviewInline(title[2].trim()) : "点击展开";
+        const content = (title ? body.slice(title[0].length) : body).split("\n");
+        flush(i);
+        chunks.push(`<details${fold.open ? " open" : ""}><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
+        i = fold.end;
+        start = i + 1;
+        continue;
+      }
+      const tabs = lines[i].match(tabsOpen);
+      if (!tabs) continue;
+      const cols = tabs[1].length;
+      const items = [];
+      let item = null;
+      let closed = false;
+      let j = i + 1;
+      for (; j < lines.length; j++) {
+        if (protectedLine(j)) continue;
+        if (details.has(j)) { j = details.get(j).end; continue; }
+        const line = lines[j];
+        if (tabsOpen.test(line)) break;
+        const next = line.match(tabsItem);
+        const close = /^\s*:{3,4}\s*$/.test(line) ? line.trim().length : 0;
+        if (next || close) {
+          if (item) items.push({ ...item, end: j });
+          item = next ? { title: next[1], start: j + 1 } : null;
+          if (close >= cols) { closed = true; break; }
+        }
+      }
+      if (!closed || !items.length) continue;
+      flush(i);
+      const rendered = items.map((tab) => `<div class="nsk-magic-tab-title">${escHtml(tab.title)}</div><div class="nsk-magic-tab-body">${_renderPreviewBlocks(lines.slice(tab.start, tab.end), renderCore, depth + 1)}</div>`);
+      chunks.push(`<div class="nsk-magic-tabs">${rendered.join("")}</div>`);
+      i = j;
+      start = i + 1;
+    }
+    flush(lines.length);
+    return chunks.join("\n");
+  }
+
   function renderSimpleMarkdown(md) {
     if (!md) return "";
-    const src = String(md);
-    try {
-      const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-      const mdCtor = pageWin.markdownit || window.markdownit;
-      if (typeof mdCtor === "function") {
-        if (!_nscMdParser) _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
-        return sanitizeSignatureHtml(_nscMdParser.render(src));
-      }
-    } catch (_) {}
-    let s = src
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-    s = s.replace(/```([\s\S]*?)```/g, (_, code) => `<pre><code>${code.replace(/^\n+|\n+$/g, "")}</code></pre>`);
-    s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-    s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" />');
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-    s = s.replace(/^&gt;\s?(.*)$/gm, "<blockquote>$1</blockquote>");
-    s = s.replace(/\n/g, "<br>");
-    return sanitizeSignatureHtml(s);
+    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
+    const renderCore = (chunk) => {
+      try {
+        const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+        const mdCtor = pageWin.markdownit || window.markdownit;
+        if (typeof mdCtor === "function") {
+          if (!_nscMdParser) {
+            _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
+            if (typeof _nscMdParser.enable === "function") {
+              try { _nscMdParser.enable(["table", "strikethrough"]); } catch (_) {}
+            }
+          }
+          return _postProcessRenderedPreviewHtml(_nscMdParser.render(chunk.join("\n")));
+        }
+      } catch (_) {}
+      return _renderFallbackMarkdown(chunk);
+    };
+    return sanitizeSignatureHtml(_renderPreviewBlocks(lines, renderCore));
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -2074,7 +2405,7 @@
       const p = document.createElement("button");
       p.type = "button";
       p.className = "nsc-react-pill is-like" + (obj.upvoted ? " is-voted" : "");
-      p.title = "点击点赞";
+      p.title = "点赞";
       p.innerHTML = `${ICONS.like}<span>${obj.likes}</span>`;
       p.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2086,7 +2417,7 @@
       const p = document.createElement("button");
       p.type = "button";
       p.className = "nsc-react-pill is-leg" + (obj.liked ? " is-voted" : "");
-      p.title = "点击加鸡腿";
+      p.title = "加鸡腿";
       p.innerHTML = `${ICONS.leg}<span>${obj.legs}</span>`;
       p.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2098,7 +2429,7 @@
       const p = document.createElement("button");
       p.type = "button";
       p.className = "nsc-react-pill is-dislike" + (obj.disliked ? " is-voted" : "");
-      p.title = "点击踩（反对）";
+      p.title = "反对";
       p.innerHTML = `${ICONS.dislike}<span>${obj.dislikes}</span>`;
       p.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2117,7 +2448,7 @@
         p.dataset.threadToggle = "1";
         p.dataset.count = String(replyCnt);
       }
-      p.title = isOpCard ? `共 ${replyCnt} 条评论` : `${replyCnt} 条楼中楼回复（点击展开/收起）`;
+      p.title = isOpCard ? `跳到已加载的首条评论（${replyCnt} 条）` : `展开 / 收起楼中楼（${replyCnt} 条）`;
       p.innerHTML = isOpCard
         ? `${ICONS.reply}<span>${replyCnt}</span>`
         : `${ICONS.reply}<span>${replyCnt} 条回复 ${isThreadCollapsedForFloor(obj.floorId) ? "▸" : "▾"}</span>`;
@@ -2727,12 +3058,13 @@
 
   function findNativePinMenuItem(nativeLi) {
     if (!nativeLi) return null;
-    return Array.from(nativeLi.querySelectorAll(".comment-menu .menu-item")).find((m) => {
+    const items = Array.from(nativeLi.querySelectorAll(":scope > .comment-menu > .menu-item")).filter((m) => {
       const txt = (m.textContent || "").trim();
       const ttl = (m.getAttribute("title") || "").trim();
       const hasPushpin = Boolean(m.querySelector('use[href*="pushpin"], use[xlink\\:href*="pushpin"], use[href="#pin"], use[xlink\\:href="#pin"]'));
       return hasPushpin || txt === "置顶" || txt === "取消置顶" || ttl.includes("置顶");
-    }) || null;
+    });
+    return items.length === 1 ? items[0] : null;
   }
 
   function syncPinBadgeInDom(floorId, isPinned) {
@@ -2752,60 +3084,116 @@
         pill.remove();
       }
     }
-    const barBtn = node.querySelector(".nsc-hover-bar .nsc-hb-btn.is-pin");
-    if (barBtn) {
-      barBtn.classList.toggle("is-active", isPinned);
-      barBtn.title = isPinned ? `取消置顶 #${floorId}` : `置顶 #${floorId}`;
-    }
+    const barBtn = meta?.querySelector(".nsc-hover-bar .nsc-hb-btn.is-pin");
+    if (barBtn) syncPinButton(barBtn, floorId, isPinned);
   }
 
-  function triggerPinViaHiddenIframe(postId, pageNum, floorId) {
-    return withHiddenIframe(`/post-${postId}-${pageNum || 1}`, {
-      pollMs: 220,
-      timeoutMs: 7000,
-      onPoll(idoc, attempts, finish) {
-        const li = floorId ? idoc.querySelector(`[id="${CSS.escape(String(floorId))}"].content-item`) : null;
-        const pinItem = findNativePinMenuItem(li);
-        if (pinItem) {
-          const wasPinned = (pinItem.textContent || "").trim() === "取消置顶";
-          pinItem.click();
-          setTimeout(() => finish({ ok: true, nextPinned: !wasPinned }), 750);
-        } else if (attempts > 16) {
-          finish({ ok: false, nextPinned: null });
-        }
-      },
-    }).then((res) => res || { ok: false, nextPinned: null });
+  function readNativePinState(li) {
+    if (!li) return null;
+    if (li.querySelector(':scope > .nsk-content-meta-info :is(.pined-comment-badge, .floor-link-wrapper use[href="#pin"]), :scope > .pined-comment-badge')) return true;
+    const item = findNativePinMenuItem(li);
+    if (!item) return null;
+    const labels = [item.textContent, item.title, item.getAttribute("title"), item.querySelector("svg[title]")?.getAttribute?.("title")].map(label => (label || "").trim());
+    if (item.classList.contains("clicked") || labels.includes("取消置顶")) return true;
+    return labels.includes("置顶") ? false : null;
   }
 
-  async function togglePinComment(obj, isNativePage, pinBtn) {
-    if (!obj || !obj.floorId || obj.floorId === "0") return;
-    if (isNativePage) {
-      const nativeLi = document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
-      const pinItem = findNativePinMenuItem(nativeLi);
-      if (pinItem) {
-        const wasPinned = (pinItem.textContent || "").trim() === "取消置顶" || obj.pinned;
-        pinItem.click();
-        setTimeout(() => {
-          const afterItem = findNativePinMenuItem(nativeLi);
-          const nowPinned = afterItem ? (afterItem.textContent || "").trim() === "取消置顶" : !wasPinned;
-          obj.pinned = nowPinned;
-          syncPinBadgeInDom(obj.floorId, obj.pinned);
-        }, 450);
-        return;
-      }
+  function syncPinBusy(button) {
+    const busy = Boolean(state._pinAbortCtrl && !state._pinAbortCtrl.signal.aborted);
+    button.disabled = busy;
+    if (busy) button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
+  }
+
+  function refreshPinBusy() {
+    for (const button of document.querySelectorAll("#nsc-chat-messages .nsc-hb-btn.is-pin")) syncPinBusy(button);
+  }
+
+  function syncPinButton(button, floorId, pinned) {
+    button.classList.toggle("is-active", Boolean(pinned));
+    button.title = pinned ? `取消置顶 #${floorId}` : `置顶 #${floorId}（消耗 5 鸡腿）`;
+    button.setAttribute("aria-label", button.title);
+    syncPinBusy(button);
+  }
+
+  function nativePinVisible(doc, el) {
+    if (!el.getClientRects().length) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const style = doc.defaultView.getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") return false;
     }
-    if (state.currentPostId && pinBtn) {
-      pinBtn.disabled = true;
-      pinBtn.style.opacity = "0.5";
-      const res = await triggerPinViaHiddenIframe(state.currentPostId, obj.pageNum || 1, obj.floorId);
-      pinBtn.disabled = false;
-      pinBtn.style.opacity = "";
-      if (res.ok && res.nextPinned !== null) {
-        obj.pinned = res.nextPinned;
-        syncPinBadgeInDom(obj.floorId, obj.pinned);
-      } else if (state.currentPostUrl) {
-        location.href = `/post-${state.currentPostId}-${obj.pageNum || 1}#${obj.floorId}`;
+    return true;
+  }
+
+  function visiblePinDialogs(doc) {
+    return Array.from(doc.querySelectorAll(".msc-confirm, .msc-dialog, .msc-alert, [role='dialog']"))
+      .filter((el) => nativePinVisible(doc, el));
+  }
+
+  function locateNativePin(doc, target) {
+    if (doc.location.pathname !== target.path) return null;
+    const floors = doc.querySelectorAll(`#nsk-frame ul.comments > li.content-item[id="${target.floorId}"]`);
+    if (floors.length !== 1) return null;
+    const item = findNativePinMenuItem(floors[0]);
+    if (!item) return null;
+    const active = readNativePinState(floors[0]);
+    if (active === null) return null;
+    return { active, control: visiblePinDialogs(doc).length ? null : item };
+  }
+
+  function confirmNativePin(doc, desired) {
+    if (!desired) return null; // 取消置顶的确认文案尚未验证。
+    const dialogs = visiblePinDialogs(doc);
+    if (dialogs.length !== 1 || !dialogs[0].classList.contains("msc-confirm")) return null;
+    const modal = dialogs[0];
+    const copy = modal.cloneNode(true);
+    for (const control of copy.querySelectorAll(".msc-ok, .msc-cancel, .msc-close")) control.remove();
+    if (copy.textContent.trim() !== "是否置顶评论，这将消耗你5个鸡腿") return null;
+    const buttons = Array.from(modal.querySelectorAll(".msc-ok")).filter((el) => nativePinVisible(doc, el));
+    return buttons.length === 1 && !buttons[0].disabled ? buttons[0] : null;
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("comment-pin-dialog", () => state._pinAbortCtrl?.abort());
+  }
+
+  async function toggleCommentPin(obj, button) {
+    const room = state.currentRoom;
+    const floorId = String(obj.floorId);
+    const pid = String(room?.pid ?? "");
+    const page = Number(obj.pageNum);
+    if (!room || state.activePmPeer || state.currentPostId !== room.pid || state._pinAbortCtrl || !/^\d+$/.test(pid) || !/^[1-9]\d*$/.test(floorId) || !Number.isSafeInteger(page) || page < 1) return;
+    const target = { path: `/post-${pid}-${page}`, floorId };
+    const desired = !obj.pinned;
+    const seq = state.chatViewSeq;
+    const ctrl = new AbortController();
+    state._pinAbortCtrl = ctrl;
+    const current = () => !ctrl.signal.aborted && state.currentRoom === room && state.currentPostId === room.pid && state.chatViewSeq === seq && !state.activePmPeer;
+    syncPinBusy(button);
+    refreshPinBusy();
+    try {
+      const result = await runNativeToggle(`${target.path}#${floorId}`, {
+        signal: ctrl.signal, current, desired,
+        locate: (doc) => locateNativePin(doc, target),
+        confirm: (doc) => confirmNativePin(doc, desired),
+      });
+      if (!current()) return;
+      if (result?.active === desired) {
+        obj.pinned = desired;
+        const activeObj = room.flatComments.find((comment) => String(comment.floorId) === floorId);
+        if (activeObj) activeObj.pinned = desired;
+        syncPinButton(button, floorId, desired);
+        syncPinBadgeInDom(floorId, desired);
+        saveCurrentRoomToCache();
+      } else {
+        alert("未能确认置顶操作结果，请重新打开帖子核对。未自动重试。");
       }
+    } catch (_) {
+      if (current()) alert("未能确认置顶操作结果，请重新打开帖子核对。未自动重试。");
+    } finally {
+      if (state._pinAbortCtrl === ctrl) state._pinAbortCtrl = null;
+      syncPinBusy(button);
+      refreshPinBusy();
     }
   }
 
@@ -2836,14 +3224,21 @@
     const btnDislike = document.createElement("button");
     btnDislike.type = "button";
     btnDislike.className = "nsc-hb-btn is-dislike" + (obj.disliked ? " is-active" : "");
-    btnDislike.title = "踩（反对）";
+    btnDislike.title = "反对";
     btnDislike.innerHTML = ICONS.dislike;
     btnDislike.addEventListener("click", (e) => {
       e.stopPropagation();
       triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl, bar);
     });
 
-    const isMyPost = Boolean(state.currentUser && state.opAuthor && state.currentUser === state.opAuthor && !isOpCard && obj.floorId !== "0");
+    if (!state.currentUser && typeof detectCurrentUser === "function") detectCurrentUser();
+    const isMyPost = Boolean(
+      state.currentUser &&
+      state.opAuthor &&
+      state.currentUser.trim().toLowerCase() === state.opAuthor.trim().toLowerCase() &&
+      !isOpCard &&
+      obj.floorId !== "0"
+    );
     let hasNativePin = false;
     if (isNativePage && !isOpCard && obj.floorId !== "0") {
       const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
@@ -2876,12 +3271,12 @@
     if (hasNativePin || isMyPost) {
       const btnPin = document.createElement("button");
       btnPin.type = "button";
-      btnPin.className = "nsc-hb-btn is-pin" + (obj.pinned ? " is-active" : "");
-      btnPin.title = obj.pinned ? `取消置顶 #${obj.floorId}` : `置顶 #${obj.floorId}`;
+      btnPin.className = "nsc-hb-btn is-pin";
+      syncPinButton(btnPin, obj.floorId, obj.pinned);
       btnPin.innerHTML = ICONS.pin;
       btnPin.addEventListener("click", (e) => {
         e.stopPropagation();
-        togglePinComment(obj, isNativePage, btnPin);
+        toggleCommentPin(obj, btnPin);
       });
       bar.appendChild(btnPin);
     }
@@ -2963,7 +3358,7 @@
     bubble.innerHTML = obj.bodyHtml;
     for (const bq of bubble.querySelectorAll("blockquote")) {
       if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
-      bq.title = "点击展开/收起引用内容";
+      bq.title = "展开 / 收起引用";
       bq.addEventListener("click", (e) => {
         if (e.target && e.target.closest("a")) return;
         bq.classList.toggle("is-expanded");
@@ -3061,11 +3456,7 @@
       const nextUpvoted = Boolean(likeMenu && likeMenu.classList.contains("clicked"));
       const nextLiked = Boolean(legMenu && legMenu.classList.contains("clicked"));
       const nextDisliked = Boolean(dislikeMenu && dislikeMenu.classList.contains("clicked"));
-      const pinItem = findNativePinMenuItem(el);
-      const nextPinned = Boolean(
-        el.querySelector('.pined-comment-badge, .floor-link-wrapper use[href="#pin"]') ||
-        (pinItem && (pinItem.textContent || "").trim() === "取消置顶")
-      );
+      const nextPinned = readNativePinState(el);
       if (
         nextLikes !== obj.likes ||
         nextLegs !== obj.legs ||
@@ -3084,7 +3475,7 @@
         const reactEl = floorNode && floorNode.querySelector(":scope > .nsc-msg-main > .nsc-reactions, :scope > .nsc-thread-body > .nsc-reactions");
         if (reactEl) renderReactionPills(reactEl, obj, room.isNativePage, obj.floorId === "0");
       }
-      if (nextPinned !== obj.pinned) {
+      if (nextPinned !== null && nextPinned !== obj.pinned) {
         obj.pinned = nextPinned;
         syncPinBadgeInDom(obj.floorId, obj.pinned);
       }
@@ -3213,7 +3604,30 @@
 
   const _voteActionLock = typeof createActionLock === "function" ? createActionLock() : null;
 
+  function showVoteTip(obj, reactionsEl, message) {
+    const floor = obj.floorId !== undefined && document.getElementById(`nsc-floor-${obj.floorId}`);
+    const target = floor?.querySelector(":scope > .nsc-msg-main > .nsc-msg-meta, :scope > .nsc-thread-body > .nsc-thread-meta") || reactionsEl;
+    if (!target) return;
+    let badge = target.querySelector(":scope > .nsc-vote-tip");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "nsc-vote-tip";
+      badge.setAttribute("role", "status");
+      target.appendChild(badge);
+    }
+    badge.textContent = message;
+    clearTimeout(badge._nscHide);
+    badge._nscHide = setTimeout(() => badge.remove(), 2400);
+  }
+
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl) {
+    const selfTip = actionTitle === "点赞" || actionTitle === "加鸡腿" ? `不能给自己${actionTitle}` : "";
+    const uid = String(state.currentUserId || "");
+    if (selfTip && /^[1-9]\d*$/.test(uid) && uid === String(obj.uid)) {
+      showVoteTip(obj, reactionsEl, selfTip);
+      return;
+    }
+
     const syncBarCnt = () => {
       if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
       const floorNode = obj.floorId !== undefined ? document.getElementById(`nsc-floor-${obj.floorId}`) : null;
@@ -3275,7 +3689,7 @@
     }
 
     if ((actionTitle === "点赞" || actionTitle === "加鸡腿" || actionTitle === "反对") && obj.commentId) {
-      if (actionTitle === "反对" && !window.confirm("确定要踩（反对）该楼层吗？NodeSeek 将消耗 2 个鸡腿")) {
+      if (actionTitle === "反对" && !window.confirm("反对需 2 个鸡腿。继续？")) {
         return;
       }
       const apiPath =
@@ -3300,15 +3714,10 @@
           }
           syncBarCnt();
         } catch (err) {
-          const tipTarget = (obj.floorId !== undefined && document.getElementById(`nsc-floor-${obj.floorId}`)) || reactionsEl;
-          if (tipTarget) {
-            const msg = (err && err.message) || "操作失败";
-            const badge = document.createElement("span");
-            badge.style.cssText = "font-size:11px;color:#ff3b30;margin-left:6px;";
-            badge.textContent = `${actionTitle}失败: ${msg}`;
-            tipTarget.appendChild(badge);
-            setTimeout(() => badge.remove(), 2400);
-          }
+          const msg = err?.message?.trim() || "操作失败";
+          const reason = msg.replace(/^(?:操作|点赞|加鸡腿)失败\s*[:：]\s*/, "");
+          const isSelfReason = /^(?:不能|无法|不允许)(?:给自己的(?:评论|帖子)(?:点赞|加鸡腿)|给自己(?:点赞|加鸡腿)|(?:点赞|加鸡腿)自己的(?:评论|帖子))[。！!]*$/.test(reason);
+          showVoteTip(obj, reactionsEl, selfTip && isSelfReason ? selfTip : reason || "操作失败");
         }
       };
       if (_voteActionLock) await _voteActionLock.run(lockKey, runVote);

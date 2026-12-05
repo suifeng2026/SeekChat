@@ -64,21 +64,15 @@
     });
   }
 
-  async function fetchUnreadCounts() {
+  async function fetchUnreadCounts(skipKind) {
     detectCurrentUser();
     if (!state.currentUserId) return;
     _lastUnreadTriggerAt = Date.now();
     const seq = ++_unreadFetchSeq;
     try {
-      const resp = await fetch("/api/notification/unread-count", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!resp.ok || seq !== _unreadFetchSeq) return;
-      const data = await resp.json().catch(() => null);
+      const counts = await loadUnreadCounts();
       if (seq !== _unreadFetchSeq) return;
-      if (data && data.unreadCount) {
+      if (counts) {
         const wasLoaded = state.unreadLoaded;
         const prev = {
           atMe: Number(state.unreadCounts.atMe) || 0,
@@ -87,23 +81,14 @@
           sysNotice: Number(state.unreadCounts.sysNotice) || 0,
           totalMsg: Number(state.totalMessageUnread) || 0,
         };
-        const totalMsg = Number(data.unreadCount.message) || 0;
+        const sysMarking = state.sysNoticeList.marking;
+        const totalMsg = sysMarking ? prev.totalMsg : (parseUnreadCount(counts, "message") ?? prev.totalMsg);
         state.totalMessageUnread = totalMsg;
-        const sysUnread = state.sysNoticeList.loaded ? Number(state.unreadCounts.sysNotice) || 0 : 0;
-        const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
-        const msgCount = pmKnownEmpty
-          ? 0
-          : state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)
-            ? state.pmList.unreadMsgIds.length
-            : Math.max(0, totalMsg - sysUnread);
-        const sysCount = state.sysNoticeList.loaded
-          ? (pmKnownEmpty ? Math.max(sysUnread, totalMsg) : sysUnread)
-          : 0;
+        const messageCounts = sysMarking ? { message: prev.message, sysNotice: prev.sysNotice } : splitMessageUnread(totalMsg);
         const nextCounts = {
-          atMe: Number(data.unreadCount.atMe) || 0,
-          reply: Number(data.unreadCount.reply) || 0,
-          message: msgCount,
-          sysNotice: sysCount,
+          atMe: state.notifData["at-me"].marking ? prev.atMe : parseUnreadCount(counts, "atMe") ?? prev.atMe,
+          reply: state.notifData["reply-me"].marking ? prev.reply : parseUnreadCount(counts, "reply") ?? prev.reply,
+          ...messageCounts,
         };
         state.unreadCounts = nextCounts;
         state.unreadLoaded = true;
@@ -112,8 +97,8 @@
         if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
 
         if (wasLoaded && document.visibilityState === "visible") {
-          if (nextCounts.atMe > prev.atMe) fetchNotifications("at-me", true);
-          if (nextCounts.reply > prev.reply) fetchNotifications("reply-me", true);
+          if (skipKind !== "at-me" && nextCounts.atMe !== prev.atMe && state.notifData["at-me"].loaded) fetchNotifications("at-me", true);
+          if (skipKind !== "reply-me" && nextCounts.reply !== prev.reply && state.notifData["reply-me"].loaded) fetchNotifications("reply-me", true);
           if (nextCounts.message > prev.message || totalMsg > prev.totalMsg) {
             fetchPmList(true);
             fetchSysNotices(true);
@@ -536,6 +521,7 @@
       subEl.style.display = isMsg ? "" : "none";
     }
     if (inp) {
+      syncListSearchScopeUi(inp);
       if (isMsg) {
         inp.placeholder = "过滤当前消息标题或发信人...";
       } else if (state.listSearchMode === "user") {
@@ -550,172 +536,228 @@
     }
   }
 
+  function syncListSearchScopeUi(input) {
+    const wrap = input.parentElement;
+    if (!wrap) return;
+    let group = wrap.querySelector(".nsc-list-search-scope");
+    if (!group) {
+      group = document.createElement("div");
+      group.className = "nsc-ns-switch nsc-list-search-scope";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "帖子搜索作用域");
+      for (const [scope, label] of [["board", "本版"], ["all", "全站"]]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-ns-switch-item";
+        btn.style.paddingInline = "5px";
+        btn.textContent = label;
+        btn.addEventListener("click", () => {
+          if (state.searchScope === scope) return;
+          const active = getListSearchSession(input.value, "post");
+          state.searchScope = scope;
+          syncListSearchHeaderUi();
+          if (active) triggerListRemoteSearch(input.value, "post");
+          else applyListSearchInput(input.value, { resetScroll: true });
+        });
+        group.appendChild(btn);
+      }
+      wrap.insertBefore(group, input);
+    }
+    const showScope = state.listSearchMode !== "user" && resolveSearchScope(state.activeChannel) !== "all";
+    group.style.display = showScope ? "" : "none";
+    group.style.marginInlineEnd = "5px";
+    input.style.minWidth = "0";
+    Array.from(group.children).forEach((btn, i) => {
+      const selected = (state.searchScope === "all") === (i === 1);
+      btn.classList.toggle("is-active", selected);
+      btn.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
+  function bindListSearchHistory(input) {
+    const bar = document.getElementById("nsc-search-history-bar");
+    const wrap = input.parentElement;
+    if (!bar || !wrap || bar.dataset.bound) return;
+    bar.dataset.bound = "1";
+    bar.tabIndex = -1;
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "最近搜索");
+    const inGroup = (node) => node && (wrap.contains(node) || bar.contains(node));
+    const open = () => {
+      bar.dataset.engaged = "1";
+      renderSearchHistoryBar();
+    };
+    const close = () => {
+      delete bar.dataset.engaged;
+      renderSearchHistoryBar();
+    };
+    input.setAttribute("aria-controls", bar.id);
+    input.addEventListener("focus", open);
+    input.addEventListener("click", open);
+    for (const el of [wrap, bar]) {
+      el.addEventListener("focusout", (e) => {
+        if (!inGroup(e.relatedTarget)) close();
+      });
+      el.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.isComposing || !bar.classList.contains("is-open")) return;
+        e.preventDefault();
+        input.focus({ preventScroll: true });
+        close();
+      });
+      // Keep native click/Tab behavior; Safari doesn't focus clicked buttons by default.
+      el.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        const target = e.target.closest("button") || (el === bar ? bar : null);
+        target?.focus({ preventScroll: true });
+      });
+    }
+    renderSearchHistoryBar();
+  }
+
   function renderSearchHistoryBar() {
     const bar = document.getElementById("nsc-search-history-bar");
     if (!bar) return;
-    const chId = state.activeChannel;
-    const isMsg = isMessageChannelId(chId);
-    const shouldOpen = !isMsg && Boolean(state._searchInputFocused || state.searchSession.active || state.searchKeyword);
-    bar.classList.toggle("is-open", shouldOpen);
+    const input = document.getElementById("nsc-feed-search");
+    const shouldOpen = !isMessageChannelId(state.activeChannel) && bar.dataset.engaged === "1";
     if (!shouldOpen) {
-      bar.innerHTML = "";
+      bar.classList.toggle("is-open", false);
       return;
     }
 
-    bar.innerHTML = "";
-    const chObj = CHANNELS.find((c) => c.id === chId);
-    const isBoardCh = Boolean(chObj && !chObj.path.startsWith("__") && !["home", "award"].includes(chId));
-    const isPostMode = state.listSearchMode !== "user";
-
-    const topRow = document.createElement("div");
-    topRow.className = "nsc-search-hist-top";
-
-    if (isBoardCh && isPostMode) {
-      const scopeSeg = document.createElement("div");
-      scopeSeg.className = "nsc-ns-switch";
-      scopeSeg.setAttribute("role", "group");
-      scopeSeg.setAttribute("aria-label", "搜索作用域");
-      [
-        { id: "board", label: chObj.name },
-        { id: "all", label: "全站" },
-      ].forEach((opt) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "nsc-ns-switch-item" + ((state.searchScope !== "all" ? "board" : "all") === opt.id ? " is-active" : "");
-        b.style.padding = "1px 6px";
-        b.style.fontSize = "10.5px";
-        b.textContent = opt.label;
-        b.addEventListener("mousedown", (e) => e.preventDefault());
-        b.addEventListener("click", () => {
-          state.searchScope = opt.id;
-          syncListSearchHeaderUi();
-          renderSearchHistoryBar();
-          if (state.searchSession.active && state.searchSession.query) {
-            triggerListRemoteSearch(state.searchSession.query, "post", 1);
-          } else {
-            renderTopicList();
-          }
-        });
-        scopeSeg.appendChild(b);
-      });
-      topRow.appendChild(scopeSeg);
-    } else {
-      const lbl = document.createElement("span");
-      lbl.textContent = isPostMode ? "全站/本地混合搜索" : "站内用户检索";
-      topRow.appendChild(lbl);
+    const entries = getSearchHistory();
+    const signature = JSON.stringify(entries.map(({ q, kind, scope }) => [q, kind, scope]));
+    if (bar._nscHistorySignature === signature) {
+      bar.classList.toggle("is-open", entries.length > 0);
+      return;
     }
+    bar._nscHistorySignature = signature;
+    const oldButtons = Array.from(bar.querySelectorAll("button"));
+    const focused = document.activeElement;
+    const focusIndex = oldButtons.indexOf(focused);
+    const oldScroll = bar.querySelector(".nsc-search-hist-chips")?.scrollLeft || 0;
+    // Transfer focus before removing its node, so focusout does not close the panel.
+    if (focusIndex !== -1) input?.focus({ preventScroll: true });
+    bar.replaceChildren();
+    bar.classList.toggle("is-open", entries.length > 0);
+    if (!entries.length) return;
 
-    const historyList = Array.isArray(state.searchHistory) ? state.searchHistory : [];
-    const rightOp = document.createElement("div");
-    rightOp.style.cssText = "display:inline-flex;align-items:center;gap:6px;";
-    if (historyList.length > 0) {
-      const clrBtn = document.createElement("button");
-      clrBtn.type = "button";
-      clrBtn.className = "nsc-mini-btn";
-      clrBtn.style.cssText = "padding:1px 6px;font-size:10px;";
-      clrBtn.textContent = "清空历史";
-      clrBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      clrBtn.addEventListener("click", () => {
-        if (typeof clearSearchHistory === "function") clearSearchHistory();
+    const makeButton = (className, key, name, click) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.dataset.historyAction = key;
+      button.title = name;
+      button.setAttribute("aria-label", name);
+      button.addEventListener("click", click);
+      return button;
+    };
+
+    const chips = document.createElement("div");
+    chips.className = "nsc-search-hist-chips";
+    for (const entry of entries) {
+      const key = searchHistoryKey(entry.q, entry.kind);
+      const wrap = document.createElement("div");
+      wrap.className = "nsc-search-hist-chip-wrap";
+      const tag = entry.kind === "user" ? "用户" : CHANNELS.find((c) => c.id === entry.scope)?.name || "全站";
+      const chip = makeButton("nsc-search-hist-chip", `search:${key}`, `搜索「${entry.q}」（${tag}）`, () => {
+        if (entry.kind === "post" && entry.scope !== "all" && entry.scope !== state.activeChannel) {
+          switchChannel(entry.scope);
+        }
+        state.listSearchMode = entry.kind;
+        if (entry.kind === "post") state.searchScope = entry.scope === "all" ? "all" : "board";
+        if (input) {
+          input.value = entry.q;
+          input.focus({ preventScroll: true });
+        }
+        delete bar.dataset.engaged;
+        syncListSearchHeaderUi();
+        renderSearchHistoryBar();
+        triggerListRemoteSearch(entry.q, entry.kind);
+      });
+      chip.textContent = entry.q;
+      const del = makeButton("nsc-search-hist-act", `delete:${key}`, `删除「${entry.q}」`, () => {
+        removeSearchHistoryEntry(entry.q, entry.kind);
         renderSearchHistoryBar();
       });
-      rightOp.appendChild(clrBtn);
+      del.textContent = "✕";
+      wrap.append(chip, del);
+      chips.appendChild(wrap);
     }
-    topRow.appendChild(rightOp);
-    bar.appendChild(topRow);
-
-    if (historyList.length > 0) {
-      const chips = document.createElement("div");
-      chips.className = "nsc-search-hist-chips";
-      historyList.slice(0, 8).forEach((entry) => {
-        if (!entry || !entry.q) return;
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "nsc-search-hist-chip";
-        const tagLabel = entry.kind === "user"
-          ? "用户"
-          : (entry.scope && entry.scope !== "all" ? ((CHANNELS.find((c) => c.id === entry.scope) || {}).name || entry.scope) : "全站");
-        chip.innerHTML = `<span>${escHtml(entry.q)}</span><span class="nsc-hist-tag">${escHtml(tagLabel)}</span>`;
-        chip.addEventListener("mousedown", (e) => e.preventDefault());
-        chip.addEventListener("click", () => {
-          state.listSearchMode = entry.kind === "user" ? "user" : "post";
-          if (entry.kind !== "user") {
-            state.searchScope = entry.scope && entry.scope !== "all" ? "board" : "all";
-          }
-          const inp = document.getElementById("nsc-feed-search");
-          const clr = document.getElementById("nsc-feed-search-clear");
-          if (inp) inp.value = entry.q;
-          if (clr) clr.classList.add("is-visible");
-          state.searchKeyword = entry.q.trim().toLowerCase();
-          syncListSearchHeaderUi();
-          triggerListRemoteSearch(entry.q, state.listSearchMode, 1);
-        });
-        chips.appendChild(chip);
-      });
-      bar.appendChild(chips);
+    bar.appendChild(chips);
+    chips.scrollLeft = oldScroll;
+    if (focusIndex !== -1) {
+      const buttons = Array.from(bar.querySelectorAll("button"));
+      const next = buttons.find((btn) => btn.dataset.historyAction === focused.dataset.historyAction)
+        || buttons[Math.min(focusIndex, buttons.length - 1)];
+      // Scroll only the chips, never the results list or its containing pane.
+      if (next && chips.contains(next)) {
+        const bounds = next.getBoundingClientRect();
+        const viewport = chips.getBoundingClientRect();
+        if (bounds.left < viewport.left) chips.scrollLeft += bounds.left - viewport.left;
+        else if (bounds.right > viewport.right) chips.scrollLeft += bounds.right - viewport.right;
+      }
+      next?.focus({ preventScroll: true });
     }
   }
 
+  function getListSearchSession(query = state.searchKeyword, kind = state.listSearchMode) {
+    const sess = state.searchSession;
+    if (!sess?.active || isMessageChannelId(state.activeChannel) || sess.kind !== kind) return null;
+    return normalizeSearchQuery(query, kind).toLowerCase() === sess.query.toLowerCase() ? sess : null;
+  }
+
+  function invalidateListSearchSession(rawQuery) {
+    if (state.searchSession?.active && !getListSearchSession(rawQuery)) getSearchDispatcher().resetSession();
+  }
+
+  function applyListSearchInput(rawQuery, { resetScroll = false } = {}) {
+    const kind = isMessageChannelId(state.activeChannel) ? "post" : state.listSearchMode;
+    const keyword = normalizeSearchQuery(rawQuery, kind).toLowerCase();
+    invalidateListSearchSession(rawQuery);
+    resetScroll ||= keyword !== state.searchKeyword;
+    state.searchKeyword = keyword;
+    renderSearchHistoryBar();
+    renderListToolbar();
+    renderTopicList({ resetScroll });
+  }
+
   async function triggerListRemoteSearch(rawQuery, kind = state.listSearchMode, page = 1) {
-    const cleanQ = String(rawQuery || "").trim();
-    if (!cleanQ || typeof getSearchDispatcher !== "function") return;
-    const sd = getSearchDispatcher();
     const effKind = kind === "user" ? "user" : "post";
-    const onUpdate = () => {
+    const cleanQ = normalizeSearchQuery(rawQuery, effKind);
+    if (!cleanQ || isMessageChannelId(state.activeChannel)) return;
+    const sd = getSearchDispatcher();
+    const sortBy = state.sortMode === "post" ? "post" : "reply";
+    const previous = getListSearchSession(undefined, effKind);
+    if (page > 1 && (!previous || effKind !== "post")) return;
+    const scope = page > 1 ? previous.scope : sd.resolveScope(state.activeChannel, state.searchScope);
+    let resetScroll = false;
+    if (page === 1) {
+      const input = document.getElementById("nsc-feed-search");
+      input?._nscCancelDebounce?.();
+      state.searchKeyword = cleanQ.toLowerCase();
+      document.getElementById("nsc-feed-search-clear")?.classList.add("is-visible");
+      resetScroll = !previous || previous.query.toLowerCase() !== state.searchKeyword ||
+        (effKind === "post" && (previous.scope !== scope || previous.sortBy !== sortBy));
+    }
+    const onUpdate = (sess) => {
+      if (page > 1 && sess.loading && updatePostSearchFooter(sess)) return;
       renderSearchHistoryBar();
       renderListToolbar();
-      renderTopicList();
+      renderTopicList({ resetScroll });
+      resetScroll = false;
     };
     if (effKind === "user") {
       await sd.searchUsersRemote({ query: cleanQ, onUpdate });
     } else {
-      const scope = sd.resolveScope(state.activeChannel, state.searchScope);
       await sd.searchPostsRemote({
         query: cleanQ,
         scope,
         page,
-        sortBy: state.sortMode === "post" ? "post" : "reply",
+        sortBy: page > 1 ? previous.sortBy : sortBy,
         parseDocFn: parsePostListFromDoc,
         onUpdate,
       });
     }
-  }
-
-  function triggerHeaderGlobalSearch(rawQuery, kind = "post") {
-    const cleanQ = String(rawQuery || "").trim();
-    if (!cleanQ) return;
-    if (state.paneCollapsed && state.paneCollapsed.list) {
-      state.paneCollapsed = { ...state.paneCollapsed, list: false };
-      saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
-      const shell = document.getElementById("nsc-app-shell");
-      if (shell) shell.classList.remove("is-list-collapsed");
-      const listBtn = document.getElementById("nsc-pane-toggle-list");
-      if (listBtn) {
-        listBtn.classList.remove("is-collapsed");
-        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">‹</span>`;
-      }
-    }
-    if (isMessageChannelId(state.activeChannel)) {
-      switchChannel("home", false, { keepSearch: true });
-    }
-    const effKind = kind === "user" ? "user" : "post";
-    state.listSearchMode = effKind;
-    if (effKind === "post") {
-      state.searchScope = (typeof resolveSearchScope === "function" && resolveSearchScope(state.activeChannel, "board") !== "all")
-        ? "board"
-        : "all";
-    }
-    const inp = document.getElementById("nsc-feed-search");
-    const clr = document.getElementById("nsc-feed-search-clear");
-    if (inp) {
-      if (typeof inp._nscCancelDebounce === "function") inp._nscCancelDebounce();
-      inp.value = cleanQ;
-    }
-    if (clr) clr.classList.add("is-visible");
-    state.searchKeyword = cleanQ.toLowerCase();
-    syncListSearchHeaderUi();
-    renderSearchHistoryBar();
-    triggerListRemoteSearch(cleanQ, effKind, 1);
   }
 
   function switchChannel(channelId, forceRefresh = false, opts = {}) {
@@ -759,22 +801,12 @@
 
     if (channelId === "at-me" || channelId === "reply-me") {
       const st = state.notifData[channelId];
-      const countKey = channelId === "at-me" ? "atMe" : "reply";
-      const markInflight = state._markingNotif[channelId];
-      const syncThenCheck = async () => {
-        if (markInflight) {
-          try { await markInflight; } catch (_) {}
-        }
-        await fetchUnreadCounts();
-        const srvCnt = Number(state.unreadCounts[countKey]) || 0;
-        const localCnt = st.items.filter((x) => !x.viewed).length;
-        if (forceRefresh || !st.loaded || (srvCnt > 0 && localCnt === 0)) {
-          fetchNotifications(channelId);
-        }
-      };
-      if (forceRefresh || !st.loaded) fetchNotifications(channelId);
-      else renderTopicList();
-      syncThenCheck();
+      if (forceRefresh || !st.loaded) {
+        fetchNotifications(channelId);
+      } else {
+        renderTopicList();
+        fetchUnreadCounts();
+      }
       return;
     }
 
@@ -836,281 +868,207 @@
   }
 
   const _notifGuards = {
-    "at-me": typeof createLatestGuard === "function" ? createLatestGuard() : null,
-    "reply-me": typeof createLatestGuard === "function" ? createLatestGuard() : null,
+    "at-me": createLatestGuard(),
+    "reply-me": createLatestGuard(),
   };
   const _pmListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
-  const _sysNoticeGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _sysNoticeGuard = createLatestGuard();
   const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
 
-  async function fetchNotifications(kind, silent = false) {
-    const store = state.notifData[kind];
-    if (!store) return;
-    const guard = _notifGuards[kind];
-    const tok = guard ? guard.next() : { seq: 0, signal: undefined };
-    store.loading = true;
-    store.error = null;
-    if (!silent && state.activeChannel === kind) renderTopicList();
+  const _notificationChannels = {
+    "at-me": { path: "at-me", countKey: "atMe", idsKey: "atMe" },
+    "reply-me": { path: "reply-to-me", countKey: "reply", idsKey: "replyToMe" },
+  };
 
-    const endpointBase = kind === "at-me" ? "/api/notification/at-me/list" : "/api/notification/reply-to-me/list";
-    const countKey = kind === "at-me" ? "atMe" : "reply";
-    if (!state.unreadLoaded) {
-      await fetchUnreadCounts();
-      if (guard && !guard.isCurrent(tok.seq)) return;
+  function updateNotificationViews(kind) {
+    renderLeftNav();
+    syncUserCardNotifyBadge();
+    if (state.activeChannel === kind) {
+      renderListToolbar();
+      renderTopicList();
     }
-    const mapItems = (raw) =>
-      raw.map((it) => {
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
+  function parseUnreadCount(counts, key) {
+    const value = counts?.[key];
+    if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return null;
+    const count = Number(value);
+    return Number.isSafeInteger(count) && count >= 0 ? count : null;
+  }
+
+  function splitMessageUnread(total) {
+    const visibleSys = state.sysNoticeList.items.filter((row) => row.unread).length;
+    if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
+      const message = state.pmList.unreadMsgIds.length;
+      return state.sysNoticeList.loaded
+        ? { message, sysNotice: Math.max(visibleSys, total - message) }
+        : { message: Math.max(message, total), sysNotice: 0 };
+    }
+    return { message: Math.max(0, total - visibleSys), sysNotice: visibleSys };
+  }
+
+  async function loadUnreadCounts(signal) {
+    const json = await fetchJsonWithTimeout("/api/notification/unread-count", {
+      headers: { Accept: "application/json, text/plain, */*" },
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
+    return json?.unreadCount;
+  }
+
+  async function loadNotificationItems(kind, unreadCount, signal, targetKey) {
+    const endpoint = `/api/notification/${_notificationChannels[kind].path}/list`;
+    const items = new Map();
+    let unread = 0;
+    for (let page = 1; page <= 8; page++) {
+      const json = await fetchJsonWithTimeout(`${endpoint}${page > 1 ? `?page=${page}` : ""}`, {
+        headers: { Accept: "application/json, text/plain, */*" },
+        credentials: "include",
+        cache: "no-store",
+        timeoutMs: 12000,
+        signal,
+      });
+      const raw = Array.isArray(json?.data) ? json.data : json?.notifications;
+      if (!Array.isArray(raw)) throw new Error("通知列表响应无效");
+      let added = 0;
+      for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
         const postId = String(it.post_id || it.postId || "");
         const floorId = Number(it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor ?? 0) || 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
-        const rawId = Number(
-          it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId || 0
-        ) || 0;
-        const srvViewed = it.viewed === 1 || it.viewed === "1" || it.viewed === true || it.viewed === "true";
-        const localKey = `${kind}:${rawId}:${postId}:${floorId}`;
-        if (srvViewed && state.readNotifs[localKey]) {
-          delete state.readNotifs[localKey];
-        }
-        return {
-          id: rawId,
-          commentId: Number(it.comment_id || it.commentId || 0) || 0,
-          postId,
-          floorId,
-          localKey,
+        const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
+        const rowKey = `${kind}:${id}:${postId}:${floorId}`;
+        if (items.has(rowKey)) continue;
+        const viewed = it.viewed === 1 || it.viewed === "1" || it.viewed === true || it.viewed === "true";
+        items.set(rowKey, {
+          id, rowKey, postId, floorId, uid, viewed,
+          // Only the original list id is used for writes, never the display fallbacks.
+          writeId: Number(it.id) || 0,
+          commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
           author: it.commenter_name || it.member_name || "Seeker",
-          uid,
           avatar: uid ? `/avatar/${uid}.png` : "",
           timeText: formatChineseTime("", it.created_at, ""),
-          viewed: srvViewed || Boolean(state.readNotifs[localKey]),
-          serverViewed: srvViewed,
-        };
-      });
-
-    try {
-      const merged = [];
-      const seenKeys = new Set();
-      for (let page = 1; page <= 8; page++) {
-        const json = await fetchJsonWithTimeout(`${endpointBase}${page > 1 ? `?page=${page}` : ""}`, {
-          headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-          signal: tok.signal,
-        }).catch((e) => {
-          if (e && e.name === "AbortError") throw e;
-          if (page === 1) throw e;
-          return null;
+          ts: parseFlexibleDate(it.created_at) || 0,
         });
-        if (guard && !guard.isCurrent(tok.seq)) return;
-        if (!json) break;
-        const raw = Array.isArray(json.data) ? json.data : Array.isArray(json.notifications) ? json.notifications : [];
-        if (raw.length === 0) break;
-        const pageItems = mapItems(raw);
-        let added = 0;
-        for (const it of pageItems) {
-          const k = `${it.id}:${it.postId}:${it.floorId}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            merged.push(it);
-            added++;
-          }
-        }
-        const localUnread = merged.filter((x) => !x.viewed).length;
-        const serverUnread = Number(state.unreadCounts[countKey]) || 0;
-        if (added === 0 || serverUnread === 0 || localUnread >= serverUnread || raw.length < 20) break;
+        added++;
+        if (!viewed) unread++;
       }
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.items = merged;
+      if (targetKey ? items.has(targetKey) : unreadCount !== null && unread >= unreadCount) break;
+      if (!added || raw.length < 20) break;
+    }
+    return items;
+  }
+
+  async function fetchNotifications(kind, silent = false) {
+    const store = state.notifData[kind];
+    const config = _notificationChannels[kind];
+    if (!store || !config) return;
+    while (store.marking) await store.marking;
+    if (store !== state.notifData[kind]) return;
+    const guard = _notifGuards[kind];
+    const tok = guard.next();
+    store.loading = true;
+    store.error = null;
+    if (!silent && state.activeChannel === kind) renderTopicList();
+    try {
+      if (!silent || !state.unreadLoaded) await fetchUnreadCounts(kind);
+      if (!guard.isCurrent(tok.seq)) return;
+      const count = state.unreadLoaded ? state.unreadCounts[config.countKey] : null;
+      const items = await loadNotificationItems(kind, count, tok.signal);
+      if (!guard.isCurrent(tok.seq)) return;
+      store.items = [...items.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
       store.loaded = true;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.error = err.message;
+      if (err?.name !== "AbortError" && guard.isCurrent(tok.seq)) store.error = err.message;
     } finally {
-      if (!guard || guard.isCurrent(tok.seq)) {
+      if (guard.isCurrent(tok.seq)) {
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
-        if (state.activeChannel === kind) {
-          renderListToolbar();
-          renderTopicList();
-        }
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        updateNotificationViews(kind);
       }
     }
   }
 
-  async function readServerUnreadCountFor(countKey) {
-    try {
-      const resp = await fetch("/api/notification/unread-count", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!resp.ok) return null;
-      const data = await resp.json().catch(() => null);
-      if (data && data.unreadCount) {
-        return Number(data.unreadCount[countKey]) || 0;
-      }
-    } catch (_) {}
-    return null;
+  async function postNotificationViewed(url, body, signal) {
+    const resp = await fetchWithTimeout(url, {
+      method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(),
+      body: JSON.stringify(body), timeoutMs: 10000, signal,
+    });
+    const result = await resp.json().catch(() => null);
+    if (!resp.ok || result?.success === false) throw new Error("标记已读失败，请重试");
   }
 
-  async function markNotificationViewed(kind, itemOrId, all = false) {
-    const api = kind === "at-me" ? "/api/notification/at-me/markViewed" : "/api/notification/reply-to-me/markViewed";
-    const countKey = kind === "at-me" ? "atMe" : "reply";
+  function runNotificationMark(kind, store, guard, isCurrentStore, mark) {
+    const tok = guard.next();
+    store.loading = false;
+    store.markError = "";
+    if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+    const current = () => isCurrentStore() && guard.isCurrent(tok.seq);
+    // Suppress counts from polls already in flight or started during the write.
+    ++_unreadFetchSeq;
+    store.marking = Promise.resolve().then(async () => {
+      if (current()) await mark(tok.signal, current);
+    }).catch((err) => {
+      if (current()) store.markError = err.message;
+    }).finally(() => {
+      if (!current()) return;
+      ++_unreadFetchSeq;
+      store.marking = null;
+      updateNotificationViews(kind);
+    });
+    updateNotificationViews(kind);
+    return store.marking;
+  }
+
+  function markNotificationViewed(kind, item) {
+    if (!item?.rowKey) return;
+    return applyNotificationMark(kind, item);
+  }
+
+  function markAllNotificationsViewed(kind) {
+    return applyNotificationMark(kind, null);
+  }
+
+  async function applyNotificationMark(kind, item) {
+    const all = item === null;
     const store = state.notifData[kind];
-    const item = typeof itemOrId === "object" && itemOrId !== null ? itemOrId : null;
-    const numId = item ? (Number(item.id) || 0) : (Number(itemOrId) || 0);
-    const postIdNum = item ? (Number(item.postId) || 0) : 0;
-    const floorIdNum = item ? (Number(item.floorId) || 0) : 0;
-    const commentIdNum = item ? (Number(item.commentId) || 0) : 0;
-
-    if (store) {
-      if (all) {
-        store.items.forEach((x) => {
-          x.viewed = true;
-          if (x.localKey) delete state.readNotifs[x.localKey];
-        });
-        saveJson(LS.READ_NOTIFS, state.readNotifs);
-        state.unreadCounts[countKey] = 0;
+    const config = _notificationChannels[kind];
+    if (!store || !config) return;
+    while (store.marking) await store.marking;
+    if (store !== state.notifData[kind]) return;
+    const target = all ? null : store.items.find((row) => row.rowKey === item?.rowKey && !row.viewed);
+    if (!all && !target) return;
+    return runNotificationMark(kind, store, _notifGuards[kind], () => state.notifData[kind] === store, async (signal, current) => {
+      if (target && (!Number.isSafeInteger(target.writeId) || target.writeId <= 0)) {
+        throw new Error("这条通知缺少可用编号，未标记已读");
+      }
+      const api = `/api/notification/${config.path}/markViewed`;
+      // Existing fixed requests from 3956b25; no payload probing or single-to-all fallback.
+      await postNotificationViewed(all ? `${api}?all=true` : api, all ? {} : { [config.idsKey]: [target.writeId] }, signal);
+      if (!current()) return;
+      const refreshed = await loadNotificationItems(kind, null, signal, target?.rowKey);
+      if (!current()) return;
+      if (target && !refreshed.get(target.rowKey)?.viewed) throw new Error("未确认该通知已读，请重试");
+      const count = parseUnreadCount(await loadUnreadCounts(signal).catch(() => null), config.countKey);
+      if (!current()) return;
+      if (target) {
+        target.viewed = true;
       } else {
-        const hit = item || (numId > 0 ? store.items.find((x) => x.id === numId) : null);
-        if (hit && !hit.viewed) {
-          hit.viewed = true;
-          if (hit.localKey) {
-            state.readNotifs[hit.localKey] = Date.now();
-            const rk = Object.keys(state.readNotifs);
-            if (rk.length > 300) {
-              rk.sort((a, b) => state.readNotifs[a] - state.readNotifs[b]).slice(0, rk.length - 200).forEach((k) => delete state.readNotifs[k]);
-            }
-            saveJson(LS.READ_NOTIFS, state.readNotifs);
-          }
-          state.unreadCounts[countKey] = Math.max(0, (Number(state.unreadCounts[countKey]) || 0) - 1);
+        // Only update rows confirmed by the list; a partial result cannot clear the badge.
+        for (const row of store.items) {
+          if (refreshed.get(row.rowKey)?.viewed) row.viewed = true;
         }
       }
-      renderLeftNav();
-      syncUserCardNotifyBadge();
-      if (state.activeChannel === kind) renderTopicList();
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-    }
-
-    const prevPromise = state._markingNotif[kind];
-    const workPromise = (async () => {
-      if (prevPromise) {
-        try { await prevPromise; } catch (_) {}
+      if (count !== null) state.unreadCounts[config.countKey] = count;
+      else if (target) state.unreadCounts[config.countKey] = Math.max(0, state.unreadCounts[config.countKey] - 1);
+      if (all && (count !== 0 || store.items.some((row) => !row.viewed))) {
+        throw new Error("未确认全部已读，请刷新或重试");
       }
-      try {
-        const serverBefore = await readServerUnreadCountFor(countKey);
-        const beforeCount = serverBefore !== null ? serverBefore : (Number(state.unreadCounts[countKey]) || 0);
-        let ok = false;
-
-        if (all) {
-          const attempts = [
-            () => fetch(`${api}?all=true`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: "{}" }),
-            () => fetch(`${api}?all=true`, { method: "POST", credentials: "include", headers: { Accept: "application/json, text/plain, */*" } }),
-            () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ all: true }) }),
-            () => fetch(`${api}?all=true`, { method: "GET", credentials: "include", headers: { Accept: "application/json, text/plain, */*" } }),
-          ];
-          for (const run of attempts) {
-            try {
-              const resp = await run();
-              const resJson = await resp.json().catch(() => null);
-              if (!resp.ok || (resJson && resJson.success === false)) continue;
-              const after = await readServerUnreadCountFor(countKey);
-              if (after === 0 || after === null) {
-                ok = true;
-                break;
-              }
-            } catch (_) {}
-          }
-        } else {
-          const strategyKey = `${LS.MV_STRATEGY_PREFIX}${kind}`;
-          const candidates = [];
-          if (numId > 0) {
-            if (kind === "at-me") {
-              candidates.push({ name: "atMeArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ atMe: [numId] }), timeoutMs: 10000 }) });
-            } else {
-              candidates.push({ name: "replyToMeArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ replyToMe: [numId] }), timeoutMs: 10000 }) });
-            }
-            candidates.push({ name: "notificationsArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ notifications: [numId] }), timeoutMs: 10000 }) });
-            candidates.push({ name: "idsArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ ids: [numId] }), timeoutMs: 10000 }) });
-            candidates.push({ name: "idScalar", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ id: numId }), timeoutMs: 10000 }) });
-            candidates.push({ name: "idQueryPost", run: () => fetchWithTimeout(`${api}?id=${numId}`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), timeoutMs: 10000 }) });
-          }
-          if (commentIdNum > 0 && commentIdNum !== numId) {
-            candidates.push({ name: "commentId", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ commentId: commentIdNum }), timeoutMs: 10000 }) });
-          }
-          if (postIdNum > 0) {
-            candidates.push({ name: "postFloorCamel", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ postId: postIdNum, floorId: floorIdNum }), timeoutMs: 10000 }) });
-          }
-
-          const cachedName = typeof safeGetLs === "function" ? safeGetLs(strategyKey, "") : "";
-          if (cachedName) {
-            const hitCand = candidates.find((c) => c.name === cachedName);
-            if (hitCand) {
-              try {
-                const resp = await hitCand.run();
-                const resJson = safeJsonParse(await resp.text().catch(() => ""), null);
-                if (resp.ok && (!resJson || resJson.success !== false)) {
-                  ok = true;
-                } else if (resp.status >= 400 || (resJson && resJson.success === false)) {
-                  if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
-                }
-              } catch (_) {}
-            }
-          }
-
-          if (!ok && beforeCount > 0) {
-            for (const cand of candidates) {
-              if (cand.name === cachedName) continue;
-              try {
-                const resp = await cand.run();
-                const resJson = safeJsonParse(await resp.text().catch(() => ""), null);
-                if (!resp.ok || (resJson && resJson.success === false)) continue;
-                const after = await readServerUnreadCountFor(countKey);
-                if (after !== null && after < beforeCount) {
-                  if (typeof safeSetLs === "function") safeSetLs(strategyKey, cand.name);
-                  ok = true;
-                  break;
-                }
-              } catch (_) {}
-            }
-          }
-        }
-
-        if (!ok && !all && store && store.items.length > 0) {
-          const allLocallyRead = store.items.every((x) => x.viewed);
-          const freshBeforeAll = await readServerUnreadCountFor(countKey);
-          if (allLocallyRead && freshBeforeAll !== null && freshBeforeAll > 0 && freshBeforeAll <= beforeCount && freshBeforeAll <= store.items.length) {
-            const attempts = [
-              () => fetchWithTimeout(`${api}?all=true`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: "{}", timeoutMs: 10000 }),
-              () => fetchWithTimeout(`${api}?all=true`, { method: "POST", credentials: "include", headers: { Accept: "application/json, text/plain, */*" }, timeoutMs: 10000 }),
-            ];
-            for (const run of attempts) {
-              try {
-                const r = await run();
-                if (r && r.ok) {
-                  const after = await readServerUnreadCountFor(countKey);
-                  if (after === 0) { ok = true; break; }
-                }
-              } catch (_) {}
-            }
-          }
-        }
-
-        await fetchUnreadCounts();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      } catch (_) {}
-    })();
-
-    state._markingNotif[kind] = workPromise;
-    try {
-      await workPromise;
-    } finally {
-      if (state._markingNotif[kind] === workPromise) delete state._markingNotif[kind];
-    }
+    });
   }
 
   async function fetchPmList(silent = false) {
@@ -1176,11 +1134,7 @@
       state.pmList.items = Array.from(map.values()).sort((a, b) => b.ts - a.ts);
       state.pmList.unreadMsgIds = unreadMsgIds;
       state.pmList.loaded = true;
-      state.unreadCounts.message = unreadMsgIds.length;
-      if (state.totalMessageUnread > unreadMsgIds.length && state.sysNoticeList.loaded) {
-        const rawSys = state.sysNoticeList.items.filter((x) => x.unread).length;
-        state.unreadCounts.sysNotice = Math.max(rawSys, state.totalMessageUnread - unreadMsgIds.length);
-      }
+      if (!state.sysNoticeList.marking) Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
       renderLeftNav();
       syncUserCardNotifyBadge();
     } catch (err) {
@@ -1293,17 +1247,17 @@
       if (actionsEl) {
         actionsEl.innerHTML = "";
         const grp = document.createElement("div");
-        grp.className = "nsc-chat-action-group";
+        grp.className = "nsc-mac-toolbar-group nsc-chat-action-group";
         const refBtn = document.createElement("button");
         refBtn.type = "button";
-        refBtn.className = "nsc-pill-btn";
+        refBtn.className = "nsc-chat-action-btn";
         refBtn.innerHTML = `${ICONS.refresh}<span>刷新记录</span>`;
         refBtn.addEventListener("click", () => {
           if (state.activePmPeer) openPmConversation(state.activePmPeer);
         });
         const profBtn = document.createElement("button");
         profBtn.type = "button";
-        profBtn.className = "nsc-pill-btn";
+        profBtn.className = "nsc-chat-action-btn";
         profBtn.innerHTML = `${ICONS.opOnly}<span>TA的名片</span>`;
         profBtn.addEventListener("click", () => {
           if (state.activePmPeer) openUserProfileModal(state.activePmPeer);
@@ -1747,43 +1701,52 @@
     }
   }
 
+  async function loadSysNoticeRows(signal, targetIds) {
+    const seenIds = new Set();
+    const rows = [];
+    for (let page = 1; page <= 5; page++) {
+      const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
+      const json = await fetchJsonWithTimeout(url, {
+        headers: { Accept: "application/json, text/plain, */*" },
+        credentials: "include",
+        timeoutMs: 12000,
+        signal,
+      }).catch((e) => {
+        if (e && e.name === "AbortError") throw e;
+        if (page === 1) throw e;
+        return null;
+      });
+      if (!json) break;
+      const pageRows = json.msgArray;
+      if (!Array.isArray(pageRows)) throw new Error("系统通知列表响应无效");
+      if (pageRows.length === 0) break;
+      let added = 0;
+      for (const r of pageRows) {
+        const idKey = r.id ? String(r.id) : `${r.created_at}:${r.content}`;
+        if (seenIds.has(idKey)) continue;
+        seenIds.add(idKey);
+        rows.push(r);
+        added++;
+      }
+      if (targetIds && [...targetIds].every((id) => seenIds.has(String(id)))) break;
+      if (added === 0 || pageRows.length < 20) break;
+    }
+    return rows;
+  }
+
   async function fetchSysNotices(silent = false) {
-    const tok = _sysNoticeGuard ? _sysNoticeGuard.next() : { seq: 0, signal: undefined };
-    state.sysNoticeList.loading = true;
-    state.sysNoticeList.error = null;
+    const store = state.sysNoticeList;
+    while (store.marking) await store.marking;
+    if (store !== state.sysNoticeList) return;
+    const tok = _sysNoticeGuard.next();
+    store.loading = true;
+    store.error = null;
     if (!silent && state.activeChannel === "sys-notice") renderTopicList();
 
     detectCurrentUser();
     try {
-      const seenIds = new Set();
-      const rows = [];
-      for (let page = 1; page <= 5; page++) {
-        const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
-        const json = await fetchJsonWithTimeout(url, {
-          headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-          signal: tok.signal,
-        }).catch((e) => {
-          if (e && e.name === "AbortError") throw e;
-          if (page === 1) throw e;
-          return null;
-        });
-        if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
-        if (!json) break;
-        const pageRows = Array.isArray(json.msgArray) ? json.msgArray : [];
-        if (pageRows.length === 0) break;
-        let added = 0;
-        for (const r of pageRows) {
-          const idKey = r.id ? String(r.id) : `${r.created_at}:${r.content}`;
-          if (seenIds.has(idKey)) continue;
-          seenIds.add(idKey);
-          rows.push(r);
-          added++;
-        }
-        if (added === 0 || pageRows.length < 20) break;
-      }
-      if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
+      const rows = await loadSysNoticeRows(tok.signal);
+      if (!_sysNoticeGuard.isCurrent(tok.seq)) return;
       const myId = state.currentUserId;
       const items = rows.map((r) => {
         const parsed = formatSysNoticeHtml(r.content || "");
@@ -1803,21 +1766,14 @@
           floorId: parsed.floorId,
           summaryText: parsed.summaryText,
           timeText: formatChineseTime("", r.created_at, ""),
-          ts: (typeof parseFlexibleDate === "function" ? parseFlexibleDate(r.created_at) : new Date(r.created_at || 0).getTime()) || 0,
+          ts: parseFlexibleDate(r.created_at) || 0,
           unread: isUnread,
         };
       });
       items.sort((a, b) => b.ts - a.ts || b.id - a.id);
-      state.sysNoticeList.items = items;
-      state.sysNoticeList.loaded = true;
-      const sysCnt = items.filter((x) => x.unread).length;
-      const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
-      state.unreadCounts.sysNotice = pmKnownEmpty ? Math.max(sysCnt, state.totalMessageUnread) : sysCnt;
-      if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
-        state.unreadCounts.message = state.pmList.unreadMsgIds.length;
-      } else if (state.totalMessageUnread > 0) {
-        state.unreadCounts.message = Math.max(0, state.totalMessageUnread - sysCnt);
-      }
+      store.items = items;
+      store.loaded = true;
+      Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
       renderLeftNav();
       syncUserCardNotifyBadge();
       if (!silent && state.activeChannel === "sys-notice") {
@@ -1921,93 +1877,109 @@
   }
 
   async function markSysNoticesRead(ids) {
-    const validIds = (ids || []).filter((id) => Number(id) > 0).map(Number);
-    if (validIds.length === 0) return;
-    try {
-      await fetch("/api/notification/message/markViewed", {
-        method: "POST",
-        credentials: "include",
-        headers: getNodeSeekPostHeaders(),
-        body: JSON.stringify({ messages: validIds }),
-      });
-      const idSet = new Set(validIds);
-      state.sysNoticeList.items.forEach((x) => {
-        if (idSet.has(x.id)) x.unread = false;
-      });
-      const sysCnt = state.sysNoticeList.items.filter((x) => x.unread).length;
-      const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
-      state.unreadCounts.sysNotice = pmKnownEmpty ? Math.max(sysCnt, Math.max(0, state.totalMessageUnread - validIds.length)) : sysCnt;
-      if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
-        state.unreadCounts.message = state.pmList.unreadMsgIds.length;
-      } else if (state.totalMessageUnread > 0) {
-        state.unreadCounts.message = Math.max(0, state.totalMessageUnread - sysCnt);
+    const store = state.sysNoticeList;
+    const requested = new Set((ids || []).map(Number));
+    while (store.marking) await store.marking;
+    if (store !== state.sysNoticeList) return;
+    const targets = store.items.filter((row) => row.unread && requested.has(row.id) && Number.isSafeInteger(row.id) && row.id > 0);
+    if (!targets.length) return;
+    const targetIds = new Set(targets.map((row) => row.id));
+    return runNotificationMark("sys-notice", store, _sysNoticeGuard, () => state.sysNoticeList === store, async (signal, current) => {
+      await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
+      if (!current()) return;
+      const rows = await loadSysNoticeRows(signal, targetIds);
+      if (!current()) return;
+      const counts = await loadUnreadCounts(signal).catch(() => null);
+      if (!current()) return;
+      const confirmed = new Set(rows.filter((row) => row.viewed === true || row.viewed === "true" || row.viewed === 1 || row.viewed === "1").map((row) => Number(row.id)));
+      let marked = 0;
+      for (const row of targets) {
+        if (!confirmed.has(row.id)) continue;
+        row.unread = false;
+        marked++;
       }
-      renderLeftNav();
-      syncUserCardNotifyBadge();
-      if (state.activeChannel === "sys-notice") renderTopicList();
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      await fetchUnreadCounts();
-    } catch (_) {}
+      if (marked > 0) {
+        const count = parseUnreadCount(counts, "message");
+        state.totalMessageUnread = count ?? Math.max(0, state.totalMessageUnread - marked);
+        Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
+      }
+      if (marked !== targets.length) throw new Error("部分系统通知未确认已读，请重试");
+    });
   }
 
   function renderListToolbar() {
     const bar = document.getElementById("nsc-list-toolbar");
     if (!bar) return;
-    bar.innerHTML = "";
-
-    if (state.searchSession && state.searchSession.active && !isMessageChannelId(state.activeChannel)) {
-      const sess = state.searchSession;
+    const sess = getListSearchSession();
+    if (sess) {
+      const sort = state.sortMode === "post" ? "post" : "reply";
+      const signature = JSON.stringify([sess.kind, sess.query, sess.scope, sort]);
+      if (bar._nscSearchSignature === signature) return;
+      bar._nscSearchSignature = signature;
+      const focused = document.activeElement;
+      const focusedAction = bar.contains(focused) ? focused.dataset.searchAction : null;
+      bar.replaceChildren();
       const exitBtn = document.createElement("button");
       exitBtn.type = "button";
       exitBtn.className = "nsc-mini-btn";
       exitBtn.textContent = "← 返回列表";
+      exitBtn.dataset.searchAction = "exit";
       exitBtn.addEventListener("click", () => {
-        if (typeof getSearchDispatcher === "function") getSearchDispatcher().resetSession();
-        const inp = document.getElementById("nsc-feed-search");
-        const clr = document.getElementById("nsc-feed-search-clear");
-        if (inp) inp.value = "";
-        if (clr) clr.classList.remove("is-visible");
-        state.searchKeyword = "";
-        renderSearchHistoryBar();
-        renderListToolbar();
-        renderTopicList();
+        const input = document.getElementById("nsc-feed-search");
+        if (input) {
+          input._nscCancelDebounce?.();
+          input.value = "";
+        }
+        document.getElementById("nsc-feed-search-clear")?.classList.remove("is-visible");
+        applyListSearchInput("", { resetScroll: true });
+        // The return button is removed; keep keyboard focus in the list header.
+        input?.focus({ preventScroll: true });
       });
       bar.appendChild(exitBtn);
 
       if (sess.kind === "post") {
         const sortSeg = document.createElement("div");
         sortSeg.className = "nsc-ns-switch";
-        [
-          { id: "reply", label: "新评论" },
-          { id: "post", label: "新帖子" },
-        ].forEach((opt) => {
+        sortSeg.setAttribute("role", "group");
+        sortSeg.setAttribute("aria-label", "搜索结果排序");
+        for (const [id, label] of [["reply", "新评论"], ["post", "新帖子"]]) {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
-          b.textContent = opt.label;
+          b.className = "nsc-ns-switch-item" + (sort === id ? " is-active" : "");
+          b.dataset.searchAction = id;
+          b.setAttribute("aria-pressed", String(sort === id));
+          b.textContent = label;
           b.addEventListener("click", () => {
-            state.sortMode = opt.id;
-            if (typeof safeSetLs === "function") safeSetLs(LS.SORT, opt.id);
-            renderListToolbar();
-            triggerListRemoteSearch(sess.query, "post", 1);
+            const input = document.getElementById("nsc-feed-search");
+            const query = input?.value ?? state.searchKeyword;
+            if (!getListSearchSession(query, "post") || state.sortMode === id) return;
+            state.sortMode = id;
+            if (typeof safeSetLs === "function") safeSetLs(LS.SORT, id);
+            triggerListRemoteSearch(query, "post");
           });
           sortSeg.appendChild(b);
-        });
+        }
         bar.appendChild(sortSeg);
       }
 
       const extA = document.createElement("a");
       extA.className = "nsc-mini-btn";
+      extA.dataset.searchAction = "original";
       extA.style.textDecoration = "none";
       extA.target = "_blank";
       extA.rel = "noopener noreferrer";
       extA.href = sess.kind === "user"
         ? `/member?q=${encodeURIComponent(sess.query)}`
-        : (typeof getSearchDispatcher === "function" ? getSearchDispatcher().buildPostSearchUrl(sess) : `/search?q=${encodeURIComponent(sess.query)}`);
+        : getSearchDispatcher().buildPostSearchUrl({ ...sess, page: 1 });
       extA.innerHTML = `<span>原版</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
       bar.appendChild(extA);
+      if (focusedAction) {
+        bar.querySelector(`[data-search-action="${focusedAction}"]`)?.focus({ preventScroll: true });
+      }
       return;
     }
+    delete bar._nscSearchSignature;
+    bar.innerHTML = "";
 
     if (state.activeChannel === "history") {
       const backChId = state.lastBrowseChannel && state.lastBrowseChannel !== "history" ? state.lastBrowseChannel : "home";
@@ -2048,7 +2020,8 @@
       btnAll.type = "button";
       btnAll.className = "nsc-mini-btn";
       btnAll.textContent = "全部标为已读";
-      btnAll.addEventListener("click", () => markNotificationViewed(kind, 0, true));
+      btnAll.disabled = Boolean(state.notifData[kind].marking);
+      btnAll.addEventListener("click", () => markAllNotificationsViewed(kind));
 
       const sw = document.createElement("div");
       sw.className = "nsc-ns-switch";
@@ -2061,14 +2034,12 @@
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
       btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
-      btnLatest.title = "刷新通知并将未读与最新消息排在最前";
+      btnLatest.title = "刷新通知，按时间从新到旧排列";
       btnLatest.textContent = "最新";
       btnLatest.addEventListener("click", () => {
         state.notifFilterReadOnly = false;
-        state.notifSortUnreadFirst = true;
         state._latestBtnRefreshing = kind;
         renderListToolbar();
-        fetchUnreadCounts();
         Promise.resolve(fetchNotifications(kind)).finally(() => {
           if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
           if (state.activeChannel === kind) renderListToolbar();
@@ -2078,7 +2049,7 @@
       const btnRead = document.createElement("button");
       btnRead.type = "button";
       btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
-      btnRead.title = "仅看已读通知（再次点击返回）";
+      btnRead.title = state.notifFilterReadOnly ? "显示全部通知" : "只看已读通知";
       btnRead.textContent = "已读";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
@@ -2119,7 +2090,7 @@
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
       linkOrig.rel = "noopener noreferrer";
-      linkOrig.innerHTML = `<span class="nsc-mac-cmd">⌘</span><span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+      linkOrig.innerHTML = `<span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
 
       grp.appendChild(btnAllPm);
       grp.appendChild(btnRef);
@@ -2162,7 +2133,8 @@
       const btnAll = document.createElement("button");
       btnAll.type = "button";
       btnAll.className = "nsc-mini-btn";
-      btnAll.textContent = "全部标为已读";
+      btnAll.textContent = "已加载通知标为已读";
+      btnAll.disabled = Boolean(state.sysNoticeList.marking);
       btnAll.addEventListener("click", () => {
         const unreadIds = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
         markSysNoticesRead(unreadIds);
@@ -2181,7 +2153,7 @@
     seg.className = "nsc-ns-switch";
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "排序方式");
-    seg.title = "点击切换：新评论 / 新帖子";
+    seg.title = "帖子排序";
     [
       { id: "reply", label: "新评论" },
       { id: "post", label: "新帖子" },
@@ -2190,9 +2162,10 @@
       b.type = "button";
       b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
       b.textContent = opt.label;
-      b.title = "点击切换排序：新评论 / 新帖子";
+      b.title = opt.id === "post" ? "按发帖时间排序" : "按回复时间排序";
       b.addEventListener("click", () => {
-        const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
+        const nextMode = opt.id;
+        if (state.sortMode === nextMode) return;
         state.sortMode = nextMode;
         if (typeof safeSetLs === "function") safeSetLs(LS.SORT, nextMode);
         else try { localStorage.setItem(LS.SORT, nextMode); } catch (_) {}
@@ -2217,7 +2190,7 @@
     const btnUnread = document.createElement("button");
     btnUnread.type = "button";
     btnUnread.className = "nsc-ns-switch-item" + (isUnreadRefreshing ? " is-active" : "");
-    btnUnread.title = "刷新当前版块并将未读/有新回复帖子排在最前";
+    btnUnread.title = "刷新，未读和新回复优先";
     btnUnread.textContent = "未读";
     btnUnread.addEventListener("click", () => {
       const targetCh = state.activeChannel;
@@ -2234,7 +2207,7 @@
     const btnReadHistory = document.createElement("button");
     btnReadHistory.type = "button";
     btnReadHistory.className = "nsc-ns-switch-item" + (state.readFilterMode === "read" ? " is-active" : "");
-    btnReadHistory.title = "仅看当前版块已读帖子足迹（不离开当前版块，再次点击返回）";
+    btnReadHistory.title = "切换本版已读足迹";
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
       state.readFilterMode = state.readFilterMode === "read" ? "all" : "read";
@@ -2400,21 +2373,23 @@
         if (state.activeChannel === channelId) {
           renderListToolbar();
           renderTopicList();
-          if (topicScroll && page > 1) topicScroll.scrollTop = prevTop;
+          if (topicScroll && page > 1 && !getListSearchSession()) topicScroll.scrollTop = prevTop;
         }
       }
     }
   }
 
   function tryAutoLoadNextTopicPage() {
-    if (state.readFilterMode === "read") return;
-    if (state.searchSession && state.searchSession.active && !isMessageChannelId(state.activeChannel)) {
-      const sess = state.searchSession;
-      if (sess.kind === "post" && !sess.loading && !sess.noMore && sess.query) {
-        triggerListRemoteSearch(sess.query, "post", (sess.page || 1) + 1);
+    const input = document.getElementById("nsc-feed-search");
+    const sess = getListSearchSession(input?.value ?? state.searchKeyword);
+    if (sess) {
+      const scrolled = document.getElementById("nsc-topic-scroll")?.scrollTop > 0;
+      if (scrolled && sess.kind === "post" && !sess.loading && !sess.noMore && !sess.error && sess.page > 0) {
+        triggerListRemoteSearch(sess.query, "post", sess.page + 1);
       }
       return;
     }
+    if (state.readFilterMode === "read" || (state.listSearchMode === "user" && !isMessageChannelId(state.activeChannel))) return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -2509,6 +2484,8 @@
       if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
       if (_pmListGuard) _pmListGuard.abort();
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
+      ++_unreadFetchSeq;
+      state.totalMessageUnread = 0;
       state.unreadLoaded = false;
       state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
       state.notifData = {
@@ -2520,8 +2497,6 @@
       state.activePmPeer = null;
       state.pmMessages = [];
       state.selectedNotifKey = "";
-      state.readNotifs = {};
-      safeRemoveLs(LS.READ_NOTIFS);
       try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
       renderLeftNav();
       syncUserCardNotifyBadge();
@@ -2541,7 +2516,6 @@
     });
   }
 
-  const _autoClearedOlderNotifTs = {};
 
   function buildTopicRulesPanel() {
     if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
@@ -2551,10 +2525,7 @@
     panel.className = "nsc-topic-rules-panel";
     panel.innerHTML = `
       <div class="nsc-topic-rules-head">
-        <span style="display:inline-flex;align-items:center;gap:5px;">
-          <span style="display:inline-flex;width:13px;height:13px;color:var(--nsc-accent);">${ICONS.ruling}</span>
-          <span>精选版规 (${rules.length})</span>
-        </span>
+        <span class="nsc-rule-icon-label">${ICONS.ruling}<span>精选版规 (${rules.length})</span></span>
         <div class="nsc-mac-toolbar-group">
           <button type="button" id="nsc-tr-scan" title="扫描管理层重要帖" style="padding:2px 7px;min-height:21px;font-size:10.5px;">扫描</button>
           <button type="button" id="nsc-tr-manage" title="在工作台管理版规列表" style="padding:2px 7px;min-height:21px;font-size:10.5px;">管理</button>
@@ -2616,23 +2587,63 @@
     return panel;
   }
 
-  function renderTopicList() {
+  function renderTopicList({ resetScroll = false } = {}) {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
     if (!scrollEl) return;
 
+    if (resetScroll) scrollEl.scrollTop = 0;
     const prevScrollTop = scrollEl.scrollTop;
+    const activeSearch = getListSearchSession();
     const restoreScroll = () => {
       if (prevScrollTop > 0) scrollEl.scrollTop = prevScrollTop;
     };
 
-    renderTopicListInner(scrollEl, subEl, restoreScroll);
+    // Search results may add a rules banner above the rows; clamp only after it is inserted.
+    renderTopicListInner(scrollEl, subEl, activeSearch ? () => {} : restoreScroll);
 
     if (state.ruleBannerOpen) {
       const panel = buildTopicRulesPanel();
       if (panel) scrollEl.insertBefore(panel, scrollEl.firstChild);
     }
+    if (activeSearch) restoreScroll();
     if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
+  }
+
+  function updatePostSearchFooter(sess, footer = document.getElementById("nsc-post-search-footer")) {
+    if (!footer) return false;
+    footer.textContent = sess.loading ? `正在加载第 ${sess.page + 1} 页…`
+      : sess.error ? `加载失败：${sess.error}`
+      : sess.noMore ? "已显示全部搜索结果" : `下滑加载第 ${sess.page + 1} 页`;
+    if (sess.error && !sess.loading) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "nsc-mini-btn";
+      retry.textContent = "重试";
+      retry.addEventListener("click", () => {
+        const input = document.getElementById("nsc-feed-search");
+        if (getListSearchSession(input?.value ?? state.searchKeyword, "post") === sess) {
+          triggerListRemoteSearch(sess.query, "post", sess.page + 1);
+        }
+      });
+      footer.appendChild(retry);
+    }
+    return true;
+  }
+
+  function appendNotificationStatus(container, kind, list = []) {
+    const store = kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
+    const countKey = _notificationChannels[kind]?.countKey;
+    let message = store.markError || store.error;
+    if (!message && countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
+      message = "角标含当前列表未显示的未读通知";
+    }
+    if (!message) return;
+    const status = document.createElement("div");
+    status.className = "nsc-empty-state nsc-notification-status";
+    status.setAttribute("role", "status");
+    status.textContent = message;
+    container.appendChild(status);
   }
 
   function renderTopicListInner(scrollEl, subEl, restoreScroll) {
@@ -2656,26 +2667,16 @@
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
         });
-      if (state.notifSortUnreadFirst) {
-        list.sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
-      }
       if (subEl) subEl.textContent = `${list.length} 条`;
-      const srvUnread = Number(state.unreadCounts[kind === "at-me" ? "atMe" : "reply"]) || 0;
-      const visibleUnread = st.items.filter((x) => !x.viewed).length;
-      if (st.loaded && !st.loading && srvUnread > 0 && visibleUnread === 0) {
-        const now = Date.now();
-        if (!state._markingNotif[kind] && now - (_autoClearedOlderNotifTs[kind] || 0) >= 15000) {
-          _autoClearedOlderNotifTs[kind] = now;
-          setTimeout(() => markNotificationViewed(kind, 0, true), 0);
-        }
-      }
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
+        appendNotificationStatus(scrollEl, kind, list);
         return;
       }
       scrollEl.innerHTML = "";
+      appendNotificationStatus(scrollEl, kind, list);
       list.forEach((it) => {
-        const rowKey = `${kind}:${it.id}:${it.postId}:${it.floorId}`;
+        const rowKey = it.rowKey;
         const row = document.createElement("div");
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
@@ -2697,7 +2698,7 @@
         row.addEventListener("click", () => {
           state.selectedNotifKey = rowKey;
           if (!it.viewed) {
-            markNotificationViewed(kind, it, false);
+            markNotificationViewed(kind, it);
           }
           openPostInChat({
             postId: it.postId,
@@ -2780,14 +2781,15 @@
             (it.actorName || "").toLowerCase().includes(kw) ||
             (it.postTitle || "").toLowerCase().includes(kw)
           );
-        })
-        .sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0));
+        });
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">${st.items.length > 0 ? "暂无匹配的系统通知" : "暂无系统通知"}</div>`;
+        appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
       scrollEl.innerHTML = "";
+      appendNotificationStatus(scrollEl, "sys-notice");
       list.forEach((it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         const rowKey = `sys:${ids.join(",") || it.id}`;
@@ -2905,8 +2907,8 @@
     const terms = typeof parseSearchTerms === "function" ? parseSearchTerms(kw) : (kw ? [kw] : []);
 
     if (!isMessageChannelId(state.activeChannel) && state.listSearchMode === "user") {
-      const sess = state.searchSession;
-      const remoteActive = Boolean(sess && sess.active && sess.kind === "user" && sess.query.toLowerCase() === kw);
+      const sess = getListSearchSession();
+      const remoteActive = Boolean(sess);
       const localUsers = kw && typeof collectLocalSearchHits === "function"
         ? collectLocalSearchHits({ query: kw, kind: "user" })
         : [
@@ -2934,7 +2936,7 @@
         const barBtnWrap = document.createElement("div");
         barBtnWrap.style.cssText = "padding:4px 2px 8px;display:flex;align-items:center;justify-content:space-between;gap:6px;";
         barBtnWrap.innerHTML = `
-          <span style="font-size:11px;color:var(--nsc-muted);">${remoteActive && sess.loading ? "正在全站查找用户..." : `命中 ${userList.length} 位用户`}</span>
+          <span style="font-size:11px;color:var(--nsc-muted);">${sess?.loading ? "正在全站查找用户..." : sess?.error ? `搜索失败：${escHtml(sess.error)}` : `命中 ${userList.length} 位用户`}</span>
           <button type="button" class="nsc-mini-btn" id="nsc-remote-user-btn" ${remoteActive && sess.loading ? "disabled" : ""}>${remoteActive ? "刷新全站用户" : "全站搜索用户 ↵"}</button>
         `;
         barBtnWrap.querySelector("#nsc-remote-user-btn")?.addEventListener("click", () => {
@@ -2991,17 +2993,9 @@
       return;
     }
 
-    const remotePostSearchActive = Boolean(
-      !isMessageChannelId(state.activeChannel) &&
-      state.searchSession &&
-      state.searchSession.active &&
-      state.searchSession.kind === "post" &&
-      kw &&
-      state.searchSession.query.toLowerCase() === kw
-    );
-
-    if (remotePostSearchActive) {
-      const sess = state.searchSession;
+    const postSearch = getListSearchSession();
+    if (postSearch?.kind === "post") {
+      const sess = postSearch;
       const localHits = typeof collectLocalSearchHits === "function"
         ? collectLocalSearchHits({ query: sess.query, channelId: state.activeChannel, kind: "post", scope: sess.scope === "all" ? "all" : "board" })
         : [];
@@ -3062,8 +3056,10 @@
       });
 
       const wf = document.createElement("div");
+      wf.id = "nsc-post-search-footer";
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
-      wf.textContent = sess.noMore ? "已显示全部搜索结果" : (sess.loading ? `正在加载第 ${sess.page + 1} 页...` : `下滑加载第 ${sess.page + 1} 页`);
+      wf.setAttribute("aria-live", "polite");
+      updatePostSearchFooter(sess, wf);
       scrollEl.appendChild(wf);
       restoreScroll();
       return;

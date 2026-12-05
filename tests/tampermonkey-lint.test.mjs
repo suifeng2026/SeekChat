@@ -277,6 +277,10 @@ test("UserScript dist builds pass full JS syntax parse and metadata sync checks"
   assert.ok(distMeta.includes(`@version      ${ver}`), "dist meta.js version must match");
   assert.ok(distCode.includes(`// @version      ${ver}`), "dist user.js version must match");
   assert.ok(cfgSrc.includes(`"${ver}"`), "01-config-icons.js fallback version must match");
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const development = fs.readFileSync(path.join(ROOT, "DEVELOPMENT.md"), "utf8");
+  assert.equal(readme.match(/badge\/Version-v([\d.]+)-/)?.[1], ver, "README version badge must match");
+  assert.equal(development.match(/当前基线\*\*：`v([\d.]+)`/)?.[1], ver, "DEVELOPMENT baseline must match");
   assert.ok(distCode.includes("// ==UserScript==") && distCode.includes("// ==/UserScript=="));
 });
 

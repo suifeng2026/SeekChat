@@ -4,7 +4,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 ## Core Modes & Navigation
 
-- **群聊模式 (Chat Mode)**: SeekChat's four-column desktop workspace (`#nsc-app-shell`) overlaid on NodeSeek browse routes while keeping the native top bar (`#nsk-head`).
+- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面多栏，窄屏列表与阅读单栏切换。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
 - **原版模式 (Native Mode)**: NodeSeek's native forum layout (`#nsk-frame`), entered either via the mode switch button or via double-collapse header linkage when reading a post.
 - **双收缩联动 (Double-Collapse Linkage)**: Automatically or manually switching the active post view to Native Mode when both the left navigation pane and topic list pane are collapsed.
 
@@ -31,8 +31,12 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **Seek.li 邮箱联动 (Seek.li Mail Integration)**: Quick launch (`✉` icon in `.user-head .menu`) and isolated OpenAPI (`https://seek.li/openapi/v1`) multi-mailbox inbox with OTP auto-extraction.
 - **官方中介助手 (Official Agent Assistant)**: Lightweight modal (`#nsc-agent-backdrop`) integrating `https://agent-api.nodeseek.org` via HMAC-SHA256 request signing and `ns-connect` auth for browsing online agents, initiating trades/DMs, and checking user risk.
 - **UI 样式预设系统 (UI Preset System)**: Configurable level KPI presets (`minimal` / `card` / `glass` / `neon`, segmented cell progress bars), credit/stardust feed presets (`feedStyle` / `feedLayout`, defaulting to `minimal` + `grid`), leaderboard layout presets (`center` / `compact` / `grid`), left-nav section tuning (`navTuning`), and 6-axis contrast-checked custom theme color combinations (`light` / `dusk` / `dark` bases).
-- **页码快速索引条 (Page Index Rail)**: Floating macOS frosted index bar (`#nsc-page-rail`) displayed on the right edge of the reading stage only when `totalPages > 5`, synced with scroll viewport and `navigateToRoomPage`.
+- **页码快速索引条 (Page Index Rail)**: Floating macOS frosted index bar (`#nsc-page-rail`) displayed on the right edge of the desktop reading stage when `totalPages > 5`, synced with the scroll viewport and `navigateToRoomPage`. A narrow viewport keeps top pagination, not the side rail.
 - **三态编辑屏宽 (Three-State Editor Screen)**: Cycling composer width/height preset (`default` → `medium` → `wide`) across both native `.md-editor` and fallback `buildUnifiedComposer` for comfortable side-by-side split preview.
 - **全局搜索调度器 (`SearchDispatcher`) & `[搜索 | 用户]` 二联开关**: Centralized search coordinator in `02-utils-api.js` bridging instant local filtering (`channelData` + `readMap` + user cache) with official `/search` (all-site or category-scoped) and `/member` queries inside an isolated transient `state.searchSession`, paired with `#nsc-list-mode-switch` and `#nsc-search-history-bar`.
-- **顶栏全局折叠 (`nsc-head-collapsed`)**: Collapses the native `<header>` (`LS.HEAD_COLLAPSED`) to maximize vertical reading space while keeping `#nsc-head-expand-btn` / `#nsc-chat-head-expand-btn` and `#nsc-head-native-fallback-btn` accessible inside `#nsc-app-shell`.
+- **顶栏全局折叠 (`nsc-head-collapsed`)**: Collapses the native `<header>` (`LS.HEAD_COLLAPSED`) to maximize vertical reading space while using a chevron in the native toolbar to collapse; the existing reading header (desktop) or navigation row (mobile) keeps a recovery control and mode exit accessible.
+- **沉浸式操作 (Immersive Action)**: SeekChat initiates explicit user actions without opening the native UI, using verified API contracts first or the shared background `runNativeToggle` adapter; actual target state determines success, not a click or dialog dismissal.
+- **官方关注 (Official Follow)**: Server-side relationship reflected in `state.followData`, distinct from local friend management and local hiding preferences.
+- **名片动作栏 (Profile Action Bar)**: Fixed, compact icon toolbar separate from profile data. The recent-speech section loads automatically below the four metrics. The official follow and block states are distinct from local friends.
+- **空间时间列 (Space Time Column)**: The right column shows creation time only. Known comment floors are labeled below the title; topic IDs are hidden.
 - **十二栏工作台 (`12-Section Workbench`)**: Lazy-mounted configuration modal (`core-workbench-base.js`) organized into 12 four-character sections (`外观主题`..`社区鸣谢`).

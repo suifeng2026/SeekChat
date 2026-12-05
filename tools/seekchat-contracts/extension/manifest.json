@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "NodeSeek 接口样本",
+  "version": "1.0.0",
+  "devtools_page": "devtools.html",
+  "background": { "service_worker": "origin-worker.mjs", "type": "module" },
+  "host_permissions": ["https://www.nodeseek.com/*", "https://nodeseek.com/*"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

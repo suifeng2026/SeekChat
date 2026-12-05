@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.9
+// @version      7.29.10
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -243,7 +243,9 @@
     chevronUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
     share: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
     close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-    external: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+    doorOut: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6M10 12h10m-4-4 4 4-4 4"/></svg>`,
+    doorIn: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6M4 12h11m-4-4 4 4-4 4"/></svg>`,
+    external: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5m3-1h6v6m0-6-9 9"/></svg>`,
     server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
     creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
     shieldCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
@@ -508,7 +510,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.9",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.10",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -624,7 +626,7 @@
     const legacyMailKey = readLegacyLs(LS.SEEK_MAIL_KEY);
     if (legacyMailKey !== null) {
       const cleanMail = String(legacyMailKey || "").trim();
-      if (cleanMail && (!mailKey || cleanMail !== mailKey)) {
+      if (cleanMail && !mailKey) {
         mailKey = cleanMail;
         secureSet(LS.SEEK_MAIL_KEY, cleanMail);
       }
@@ -636,7 +638,7 @@
     const legacyNiKey = readLegacyLs("nsc_nodeimage_api_key");
     if (legacyNiKey !== null) {
       const cleanNi = String(legacyNiKey || "").trim();
-      if (cleanNi && (!niKey || cleanNi !== niKey)) {
+      if (cleanNi && !niKey) {
         niKey = cleanNi;
         secureSet("nsc_nodeimage_api_key", cleanNi);
       }
@@ -987,6 +989,10 @@
         return;
       }
       const iframe = document.createElement("iframe");
+      iframe.className = "nsc-background-frame";
+      iframe.title = "后台原站数据";
+      iframe.tabIndex = -1;
+      if (typeof iframe.setAttribute === "function") iframe.setAttribute("aria-hidden", "true");
       iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:900px;height:600px;opacity:0;pointer-events:none;border:0;";
       iframe.src = url;
       let done = false;
@@ -1035,6 +1041,48 @@
       iframe.addEventListener("load", onFrameLoad);
       document.body.appendChild(iframe);
     });
+  }
+
+  // 后台操作适配器：一次意图只触发一次，只有目标状态实际匹配才返回成功。
+  async function runNativeToggle(url, { signal, current, locate, desired, confirm, verify, onSubmitted, timeoutMs = 15000 }) {
+    let started = false;
+    let verification = null;
+    let confirmationSent = false;
+    const verifyState = (active, finish) => {
+      if (!verify) return finish({ active });
+      verification = new AbortController();
+      Promise.resolve().then(() => verify({ submitted: started, active, signal: verification.signal }))
+        .then(value => finish(current() && typeof value === "boolean" ? { active: value } : null), () => finish(null));
+    };
+    try {
+      return await withHiddenIframe(url, {
+        signal, timeoutMs,
+        onPoll(doc, _attempt, finish) {
+          if (!current()) return finish(null);
+          if (verification) return;
+          const target = locate(doc);
+          if (!target || typeof target.active !== "boolean") return;
+          if (target.active === desired) return verifyState(target.active, finish);
+          if (!started) {
+            if (!target.control) return;
+            started = true;
+            try {
+              target.control.click();
+              onSubmitted?.();
+              if (verify && !confirm) verifyState(target.active, finish);
+            } catch (_) { finish(null); }
+          } else if (confirm && !confirmationSent) {
+            const button = confirm(doc);
+            if (button) {
+              confirmationSent = true;
+              button.click();
+            }
+          }
+        },
+      });
+    } finally {
+      verification?.abort();
+    }
   }
 
   function createKeyedInFlight() {
@@ -1723,39 +1771,41 @@
     return isBlacklisted(name) || state.removedFans.has(name);
   }
 
-  function toggleFriend(member) {
+  function toggleFriend(member, { localOnly = false } = {}) {
     if (!member || !member.name) return;
-    if (isFriend(member.name)) {
+    if (localOnly ? state.friends.some((f) => f.name === member.name) : isFriend(member.name)) {
       state.friends = state.friends.filter((f) => f.name !== member.name);
-      state.removedFriends.add(member.name);
-      saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
+      if (!localOnly) state.removedFriends.add(member.name);
     } else {
-      state.removedFriends.delete(member.name);
-      saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
+      if (!localOnly) state.removedFriends.delete(member.name);
       if (!state.friends.some((f) => f.name === member.name)) {
         state.friends.unshift({ uid: member.uid || "", name: member.name, avatar: member.avatar || "" });
       }
-      state.blacklist = state.blacklist.filter((b) => b.name !== member.name);
-      rebuildBlacklistSet();
-      saveJson(LS.BLACKLIST, state.blacklist);
     }
+    // A local friend action must not silently undo an official block.
+    if (!localOnly) saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
     saveJson(LS.FRIENDS, state.friends);
     renderRightBody();
   }
 
   const _blockListCoalescer = createKeyedInFlight();
+  let _blockListRevision = 0;
 
-  async function fetchServerBlockList(silent = false, force = false) {
+  async function fetchServerBlockList(silent = false, force = false, verify = false) {
+    const store = state.blockListState;
+    const revision = verify ? ++_blockListRevision : _blockListRevision;
+    const current = () => store === state.blockListState && revision === _blockListRevision;
     let lastSyncTs = 0;
     try { lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0; } catch (_) {}
-    if (silent && !force && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
+    if (silent && !force && !verify && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
       state.blockListState.items = state.blacklist;
       state.blockListState.loaded = true;
       return state.blacklist;
     }
-    return _blockListCoalescer.run(force ? "force" : "sync", async () => {
-      state.blockListState.loading = true;
-      state.blockListState.error = null;
+    return _blockListCoalescer.run(revision, async () => {
+      if (!current()) return null;
+      store.loading = true;
+      store.error = null;
       if (!silent && state.rightTab === "blacklist") renderRightBody();
 
       try {
@@ -1763,18 +1813,22 @@
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
           timeoutMs: 12000,
+          cache: "no-store",
         });
-        const raw =
-          (json && Array.isArray(json.data) && json.data) ||
-          (json && Array.isArray(json.list) && json.list) ||
-          [];
+        if (!current()) return null;
+        const raw = Array.isArray(json?.data) ? json.data : json?.list;
+        if (json?.success === false || !Array.isArray(raw) || raw.some((row) => !row || typeof row !== "object")) {
+          throw new Error("无法验证官方屏蔽列表");
+        }
         const mapped = [];
         const seen = new Set();
         for (const it of raw) {
-          const uid = String(it.block_member_id || it.member_id || it.uid || "").trim();
-          const name = String(it.block_member_name || it.member_name || it.username || it.name || "").trim();
-          if (!name && !uid) continue;
-          const key = name || uid;
+          const rawUid = it.block_member_id ?? it.member_id ?? it.uid;
+          const rawName = it.block_member_name ?? it.member_name ?? it.username ?? it.name;
+          const uid = typeof rawUid === "string" || typeof rawUid === "number" ? String(rawUid).trim() : "";
+          const name = typeof rawName === "string" ? rawName.trim() : "";
+          if ((uid && !/^[1-9]\d*$/.test(uid)) || (!name && !uid)) throw new Error("无法验证官方屏蔽列表");
+          const key = uid ? `uid:${uid}` : `name:${name}`;
           if (seen.has(key)) continue;
           seen.add(key);
           mapped.push({
@@ -1783,80 +1837,75 @@
             avatar: uid ? `/avatar/${uid}.png` : "",
           });
         }
-        state.blockListState.items = mapped;
-        state.blockListState.loaded = true;
+        store.items = mapped;
+        store.loaded = true;
         state.blacklist = mapped;
         rebuildBlacklistSet();
         saveJson(LS.BLACKLIST, state.blacklist);
         safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
         renderTopicList();
         applyMessageFilters();
+        return mapped;
       } catch (err) {
-        state.blockListState.error = err.message;
+        if (current()) store.error = err.message;
+        return null;
       } finally {
-        state.blockListState.loading = false;
-        if (state.rightTab === "blacklist") renderRightBody();
+        if (current()) {
+          store.loading = false;
+          if (!silent && state.rightTab === "blacklist") renderRightBody();
+        }
       }
-      return state.blacklist;
     });
   }
 
-  async function toggleBlacklist(member) {
+  function isOfficiallyBlocked(member, list = state.blacklist) {
+    const name = String(member?.name || "").trim();
+    const uid = String(member?.uid || "");
+    return list.some((b) => uid && b.uid ? String(b.uid) === uid : Boolean(name && b.name === name));
+  }
+
+  const _blockAction = createActionLock();
+
+  async function setOfficialBlock(member, desired) {
+    const result = await _blockAction.run("official-block", () => applyOfficialBlock(member, desired));
+    return result?.locked ? { ok: false, message: "屏蔽操作进行中" } : result;
+  }
+
+  async function applyOfficialBlock(member, desired) {
     if (!member || (!member.name && !member.uid)) return { ok: false, message: "无效用户" };
     const name = String(member.name || "").trim();
-    const currentlyBlocked = isBlacklisted(name) || (member.uid && state.blacklist.some((b) => String(b.uid) === String(member.uid)));
+    const store = state.blockListState;
+    const before = await fetchServerBlockList(true, true);
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    if (!before) return { ok: false, message: "未能读取官方屏蔽列表，未提交" };
+    const action = desired ? "added" : "removed";
+    if (isOfficiallyBlocked(member, before) === desired) return { ok: true, action };
+    let targetUid = member.uid;
 
-    if (currentlyBlocked) {
-      let targetUid = member.uid;
-      if (!targetUid) {
-        const hit = state.blacklist.find((b) => b.name === name);
-        if (hit && hit.uid) targetUid = hit.uid;
-      }
-      if (!targetUid) {
-        await fetchServerBlockList(true, true);
-        const hit = state.blacklist.find((b) => b.name === name);
-        if (hit && hit.uid) targetUid = hit.uid;
-      }
+    if (!desired) {
+      if (!targetUid) targetUid = before.find((b) => b.name === name)?.uid;
       if (!targetUid && name) {
         targetUid = await resolveUidByUsername(name);
       }
-      if (!targetUid || !/^\d+$/.test(String(targetUid))) {
+      if (!/^[1-9]\d*$/.test(String(targetUid || "")) || !Number.isSafeInteger(Number(targetUid))) {
         return { ok: false, message: "未能获取该用户的 UID，无法从服务端移除黑名单" };
       }
-      try {
-        await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
-      } catch (err) {
-        return { ok: false, message: err.message };
-      }
-      state.blacklist = state.blacklist.filter((b) => b.name !== name && String(b.uid) !== String(targetUid));
-      rebuildBlacklistSet();
-      state.removedFans.delete(name);
-      saveJson(LS.BLACKLIST, state.blacklist);
-      renderRightBody();
-      renderTopicList();
-      applyMessageFilters();
-      return { ok: true, action: "removed" };
-    }
-
-    if (!name) return { ok: false, message: "请输入用户名" };
+    } else if (!name) return { ok: false, message: "请输入用户名" };
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
     try {
-      await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
+      if (!desired) await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
+      else await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
     } catch (err) {
       return { ok: false, message: err.message };
     }
-
-    state.friends = state.friends.filter((f) => f.name !== name);
-    saveJson(LS.FRIENDS, state.friends);
-    if (!state.blacklist.some((b) => b.name === name)) {
-      state.blacklist.unshift({ uid: member.uid || "", name, avatar: member.avatar || (member.uid ? `/avatar/${member.uid}.png` : "") });
-      rebuildBlacklistSet();
-      saveJson(LS.BLACKLIST, state.blacklist);
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    const list = await fetchServerBlockList(true, true, true);
+    if (store !== state.blockListState || !list) return { ok: false, message: "未能读取官方屏蔽状态，无法确认操作结果" };
+    if (isOfficiallyBlocked({ name, uid: targetUid }, list) !== desired) {
+      return { ok: false, message: "官方屏蔽列表未确认变更" };
     }
-    await fetchServerBlockList(true, true);
     renderRightBody();
-    renderTopicList();
-    applyMessageFilters();
-    return { ok: true, action: "added" };
+    return { ok: true, action };
   }
 
   const READ_MAP_IDB_KEY = "read_map_v1";
@@ -3261,6 +3310,7 @@
   function runBubbleEnhancers(containerEl, ctx = {}) {
     if (!containerEl) return;
     for (const enh of state.registry.bubbleEnhancers) {
+      if (ctx.preview && enh.preview !== true) continue;
       if (!isBubbleEnhancerEnabled(enh.id)) continue;
       try {
         enh.run(containerEl, ctx);
@@ -4650,24 +4700,67 @@
     return out;
   }
 
-  function addSearchHistoryEntry(query, kind = "post", scope = "all") {
-    const q = String(query || "").trim();
-    if (!q) return [];
+  const SEARCH_HISTORY_LIMIT = 8;
+
+  function normalizeSearchQuery(query, kind) {
+    const q = String(query ?? "").trim();
+    return kind === "user" ? q.replace(/^@+/, "").trim() : q;
+  }
+
+  function searchHistoryKey(query, kind = "post") {
     const k = kind === "user" ? "user" : "post";
-    const sc = scope && scope !== "all" ? String(scope) : "all";
-    const list = Array.isArray(state.searchHistory) ? [...state.searchHistory] : [];
-    const lowerQ = q.toLowerCase();
-    const filtered = list.filter((x) => !(x && String(x.q || "").toLowerCase() === lowerQ && (x.kind || "post") === k));
-    filtered.unshift({ q, kind: k, scope: sc, ts: Date.now() });
-    if (filtered.length > 12) filtered.length = 12;
-    state.searchHistory = filtered;
-    saveJson(LS.SEARCH_HISTORY, filtered);
-    return filtered;
+    return `${k}:${normalizeSearchQuery(query, k).toLowerCase()}`;
+  }
+
+  function getSearchHistory() {
+    const entries = [];
+    for (const raw of Array.isArray(state.searchHistory) ? state.searchHistory : []) {
+      const entry = typeof raw === "string" ? { q: raw } : raw;
+      if (typeof entry?.q !== "string") continue;
+      const kind = entry.kind === "user" ? "user" : "post";
+      const q = normalizeSearchQuery(entry.q, kind);
+      if (!q) continue;
+      const scope = kind === "user" ? "all" : resolveSearchScope(entry.scope, "board");
+      entries.push({ q, kind, scope, ts: Number(entry.ts) || 0 });
+    }
+    // Legacy storage could place older entries ahead of newer ones.
+    entries.sort((a, b) => b.ts - a.ts);
+    const seen = new Set();
+    const recent = [];
+    for (const entry of entries) {
+      const key = searchHistoryKey(entry.q, entry.kind);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      recent.push(entry);
+      if (recent.length === SEARCH_HISTORY_LIMIT) break;
+    }
+    return recent;
+  }
+
+  function saveSearchHistory(entries) {
+    const list = entries.slice(0, SEARCH_HISTORY_LIMIT);
+    state.searchHistory = list;
+    saveJson(LS.SEARCH_HISTORY, list);
+    return list;
+  }
+
+  function addSearchHistoryEntry(query, kind = "post", scope = "all") {
+    const k = kind === "user" ? "user" : "post";
+    const q = normalizeSearchQuery(query, k);
+    if (!q) return state.searchHistory;
+    const key = searchHistoryKey(q, k);
+    const recent = getSearchHistory().filter((item) => searchHistoryKey(item.q, item.kind) !== key);
+    const item = { q, kind: k, scope: k === "user" ? "all" : resolveSearchScope(scope, "board"), ts: Date.now() };
+    return saveSearchHistory([item, ...recent]);
+  }
+
+  function removeSearchHistoryEntry(query, kind = "post") {
+    const key = searchHistoryKey(query, kind);
+    return saveSearchHistory(getSearchHistory().filter((item) => searchHistoryKey(item.q, item.kind) !== key));
   }
 
   function clearSearchHistory() {
-    state.searchHistory = [];
-    saveJson(LS.SEARCH_HISTORY, []);
+    return saveSearchHistory([]);
   }
 
   function parseUserCardsFromDoc(doc) {
@@ -4818,12 +4911,10 @@
   }
 
   function resolveSearchScope(channelId, preferredScope = "board") {
-    const cid = String(channelId || "home");
     if (preferredScope === "all") return "all";
-    if (["home", "history", "award", "at-me", "reply-me", "pm", "sys-notice"].includes(cid)) {
-      return "all";
-    }
-    return cid;
+    const cid = String(channelId || "home");
+    const channel = CHANNELS.find((c) => c.id === cid);
+    return channel?.path.startsWith("/categories/") ? cid : "all";
   }
 
   function createSearchDispatcher() {
@@ -4890,21 +4981,19 @@
     };
 
     const searchPostsRemote = async ({ query, scope = "all", page = 1, sortBy = "reply", parseDocFn, onUpdate } = {}) => {
-      const cleanQ = String(query || "").trim();
+      const cleanQ = normalizeSearchQuery(query, "post");
       if (!cleanQ) {
         resetSession();
         return state.searchSession;
       }
-      const effScope = resolveSearchScope(scope === "all" ? "home" : scope, scope);
+      const effScope = resolveSearchScope(scope);
       const targetPage = Math.max(1, Math.floor(Number(page) || 1));
       const sess = state.searchSession;
-      const isNewQuery =
-        !sess.active ||
-        sess.kind !== "post" ||
-        sess.query !== cleanQ ||
-        sess.scope !== effScope ||
-        sess.sortBy !== sortBy ||
-        targetPage === 1;
+      const sameSearch = sess.active && sess.kind === "post" &&
+        sess.query.toLowerCase() === cleanQ.toLowerCase() && sess.scope === effScope && sess.sortBy === sortBy;
+      if (targetPage > 1 && (!sameSearch || sess.loading || sess.noMore || sess.page !== targetPage - 1)) return sess;
+      if (targetPage === 1 && sameSearch && sess.loading && sess.page === 0) return sess;
+      const isNewQuery = targetPage === 1;
 
       if (targetPage === 1) {
         addSearchHistoryEntry(cleanQ, "post", effScope);
@@ -5001,15 +5090,16 @@
     };
 
     const searchUsersRemote = async ({ query, onUpdate } = {}) => {
-      const cleanQ = String(query || "").trim().replace(/^@+/, "");
+      const cleanQ = normalizeSearchQuery(query, "user");
       if (!cleanQ) {
         resetSession();
         return state.searchSession;
       }
+      const sess = state.searchSession;
+      if (sess.active && sess.kind === "user" && sess.loading && sess.query.toLowerCase() === cleanQ.toLowerCase()) return sess;
       addSearchHistoryEntry(cleanQ, "user", "all");
       const cacheKey = `user:${cleanQ.toLowerCase()}`;
       const localHits = collectLocalSearchHits({ query: cleanQ, kind: "user" });
-      const sess = state.searchSession;
       sess.active = true;
       sess.kind = "user";
       sess.scope = "all";
@@ -5046,14 +5136,16 @@
                 signal: tok.signal,
               });
               if (resp.ok) {
-                const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+                const html = await resp.text();
+                if (!guard.isCurrent(tok.seq)) return [];
+                const doc = new DOMParser().parseFromString(html, "text/html");
                 const directCards = parseUserCardsFromDoc(doc);
                 if (directCards.length > 0) return directCards;
               }
             } catch (err) {
               if (err && err.name === "AbortError") throw err;
             }
-            if (typeof withHiddenIframe === "function" && typeof document !== "undefined" && document.body) {
+            if (guard.isCurrent(tok.seq) && typeof document !== "undefined" && document.body) {
               const iframeCards = await withHiddenIframe(`/member?q=${encodeURIComponent(cleanQ)}`, {
                 pollMs: 240,
                 timeoutMs: 5500,
@@ -5280,6 +5372,7 @@
     state.collectedSet = new Set();
     state.collectionsLoaded = false;
     safeRemoveLs(LS.COLLECTIONS);
+    ++_blockListRevision;
     state.blockListState = { items: [], loading: false, loaded: false, error: null };
     state.blacklist = [];
     rebuildBlacklistSet();
@@ -5296,7 +5389,7 @@
   });
 
   function abortAllPostPageRequests() {
-    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl"]) {
+    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
       if (state[key]) {
         try { state[key].abort(); } catch (_) {}
         state[key] = null;
@@ -5358,6 +5451,7 @@
     style.textContent = `
       :root {
         --mac-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+        --nsc-control-radius: 6px;
         --nsc-bg: #ffffff;
         --nsc-bg-nav: rgba(242, 244, 247, 0.80);
         --nsc-bg-list: rgba(251, 252, 254, 0.88);
@@ -5510,17 +5604,7 @@
       body.nsc-app-active.nsc-theme-dusk #nsk-head .color-theme-switcher {
         color: #4a3d2f !important;
       }
-      body.nsc-app-active.nsc-theme-dusk #nsk-head .search-box input {
-        background: rgba(250, 244, 232, 0.85) !important;
-        border-color: rgba(115, 86, 52, 0.18) !important;
-        color: #3a3025 !important;
-      }
-      body.nsc-app-active.nsc-theme-dusk #nsk-head .search-hint,
-      body.nsc-app-active.dark-layout #nsk-head .search-hint {
-        background: var(--nsc-bg-card) !important;
-        border: 1px solid var(--nsc-border) !important;
-        color: var(--nsc-text) !important;
-      }
+      body.nsc-app-active #nsk-head :is(.search-box, #search-site2, .search-hint) { display: none !important; }
       body.nsc-app-active.nsc-theme-dusk .nsc-msg.is-self .nsc-bubble,
       body.nsc-app-active.nsc-theme-dusk .nsc-thread-item.is-self-thread .nsc-thread-content {
         background: var(--nsc-bubble-self);
@@ -5549,56 +5633,29 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: var(--nsc-nav-admin-fg, #9c4e12); }
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: transparent; color: #3d6094; }
 
-      #nsc-mode-switch-btn {
-        font-family: var(--mac-font);
-        display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; margin-left: 8px;
-        border-radius: 7px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-accent-soft); color: var(--nsc-accent);
-        font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      .nsc-chrome-btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        height: 24px; padding: 0 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius);
+        background: var(--nsc-bg-card); color: var(--nsc-text); font: 600 11.5px var(--mac-font);
+        cursor: pointer; white-space: nowrap; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
       }
-      #nsc-mode-switch-btn:hover { filter: brightness(1.06); }
+      .nsc-chrome-btn[hidden] { display: none; }
+      .nsc-chrome-btn:is(:hover, :focus-visible) { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-chrome-btn svg { width: 12px; height: 12px; flex: 0 0 12px; }
+      #nsk-head .nsc-chrome-btn { margin-inline-start: 6px; }
+      #nsc-mode-switch-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
       body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
+      .nsc-chrome-icon { width: 28px; padding: 0; }
+      .nsc-chrome-icon svg { width: 16px; height: 16px; flex-basis: 16px; }
+      .nsc-chrome-btn:active { background: var(--nsc-active-item); }
+      .nsc-chrome-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      .nsc-head-chevron:not(:is(:hover, :focus-visible, :active)) { background: transparent; border-color: transparent; }
 
-      #nsc-head-collapse-btn {
-        font-family: var(--mac-font);
-        display: none; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; margin-left: 6px;
-        border-radius: 7px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-hover); color: var(--nsc-muted);
-        cursor: pointer; flex: 0 0 auto; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-      }
-      body.nsc-app-active #nsc-head-collapse-btn { display: inline-flex; }
-      #nsc-head-collapse-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      #nsc-head-collapse-btn svg { width: 13px; height: 13px; }
-
-      body.nsc-app-active.nsc-head-collapsed header {
-        height: 0 !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important;
-        border-bottom: none !important; overflow: hidden !important; opacity: 0 !important; pointer-events: none !important;
-      }
-      body.nsc-app-active.nsc-head-collapsed #nsc-app-shell {
-        height: calc(100vh - 10px) !important; margin: 5px auto;
-      }
-      #nsc-head-expand-btn,
-      #nsc-chat-head-expand-btn,
-      #nsc-head-native-fallback-btn {
-        display: none; align-items: center; justify-content: center; gap: 3px;
-        height: 21px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); color: var(--nsc-accent); font-size: 11px; font-weight: 600;
-        cursor: pointer; flex: 0 0 auto; transition: background 0.14s ease, border-color 0.14s ease;
-      }
-      #nsc-head-native-fallback-btn { color: var(--nsc-text); }
-      #nsc-head-expand-btn svg,
-      #nsc-chat-head-expand-btn svg { width: 12px; height: 12px; }
-      #nsc-head-expand-btn:hover,
-      #nsc-chat-head-expand-btn:hover,
-      #nsc-head-native-fallback-btn:hover { background: var(--nsc-accent-soft); border-color: var(--nsc-accent); color: var(--nsc-accent); }
-      body.nsc-app-active.nsc-head-collapsed #nsc-head-expand-btn { display: inline-flex; }
-      body.nsc-app-active.nsc-head-collapsed #nsc-app-shell.is-nav-collapsed #nsc-chat-head-expand-btn { display: inline-flex; }
-      body.nsc-app-active.nsc-head-collapsed #nsc-head-native-fallback-btn { display: inline-flex; }
-      body.nsc-app-active.nsc-head-collapsed .nsc-mac-traffic { gap: 3px; padding: 1px 2px 6px 3px; }
-      body.nsc-app-active.nsc-head-collapsed .nsc-mac-dots { gap: 4px; }
-      body.nsc-app-active.nsc-head-collapsed .nsc-mac-dot { width: 8px; height: 8px; }
-      body.nsc-app-active.nsc-head-collapsed .nsc-theme-btn { width: 18px; }
-      body.nsc-app-active.nsc-head-collapsed #nsc-head-expand-btn { padding: 0 4px; height: 20px; }
+      body.nsc-app-active.nsc-head-collapsed :is(#nsk-head, header:has(#nsk-head)) { display: none !important; }
+      body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: calc(100vh - 8px); height: calc(100dvh - 8px); }
+      body.nsc-app-active:not(.nsc-head-collapsed) #nsc-chat-native-post-btn,
+      .nsc-mobile-bar, #nsc-mobile-nav-backdrop { display: none; }
+      .nsc-chat-title-row .nsc-chrome-btn { flex: 0 0 auto; }
 
       html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
       body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
@@ -5646,12 +5703,14 @@
       }
 
       #nsc-app-shell {
-        display: none; box-sizing: border-box; width: min(1600px, 98.5vw); height: calc(100vh - 48px);
+        display: none; flex-direction: column; box-sizing: border-box; width: min(1600px, 98.5vw);
+        height: calc(100vh - 48px); height: calc(100dvh - 48px);
         margin: 4px auto; border-radius: 16px;
         box-shadow: var(--nsc-shadow); overflow: hidden; overflow: clip; color: var(--nsc-text);
         font-family: var(--mac-font);
       }
       body.nsc-app-active #nsc-app-shell { display: flex; }
+      .nsc-shell-panes { position: relative; display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
 
       #nsc-app-shell ::-webkit-scrollbar { width: 6px; height: 6px; }
       #nsc-app-shell ::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.28); border-radius: 999px; }
@@ -5835,16 +5894,10 @@
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
       }
       body.dark-layout .nsc-sn-kw-post { color: #4ade80; background: rgba(48, 209, 88, 0.20); }
-      .nsc-sn-kw-comment {
-        color: #b45309; font-weight: 600; background: rgba(255, 149, 0, 0.16);
-        padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
+      .nsc-sn-kw-comment, .nsc-sn-kw-reward {
+        display: inline; flex: 0 0 auto; font-size: 11px;
       }
-      body.dark-layout .nsc-sn-kw-comment { color: #fbbf24; background: rgba(255, 159, 10, 0.22); }
-      .nsc-sn-kw-reward {
-        color: #be185d; font-weight: 600; background: rgba(255, 45, 85, 0.13);
-        padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
-      }
-      body.dark-layout .nsc-sn-kw-reward { color: #ff7aa8; background: rgba(255, 55, 95, 0.22); }
+      .nsc-notification-status { padding: 6px 8px; }
       .nsc-sn-kw-warn {
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
@@ -5876,7 +5929,7 @@
         width: 294px; flex: 0 0 294px; background: var(--nsc-bg-list); backdrop-filter: blur(22px);
         border-right: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
-      .nsc-list-head { padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); display: flex; flex-direction: column; gap: 7px; }
+      .nsc-list-head { position: relative; padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); display: flex; flex-direction: column; gap: 7px; z-index: 20; }
       .nsc-list-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px; font-weight: 700; min-width: 0; }
       #nsc-channel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       .nsc-list-title-right { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; min-width: 0; }
@@ -5885,26 +5938,36 @@
       }
       .nsc-list-mode-switch .nsc-ns-switch-item svg { width: 11px; height: 11px; flex: 0 0 auto; }
       .nsc-search-history-bar {
-        display: none; flex-direction: column; gap: 5px; padding: 6px 7px; border-radius: 8px;
-        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+        display: none; padding: 5px 9px; border-radius: 10px;
+        position: absolute; top: calc(100% + 4px); left: 8px; right: 8px; z-index: 45;
+        background: var(--nsc-bg-card); backdrop-filter: blur(20px);
+        border: 1px solid var(--nsc-border);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
       }
-      .nsc-search-history-bar.is-open { display: flex; }
-      .nsc-search-hist-top {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--nsc-muted);
-      }
+      .nsc-search-history-bar.is-open { display: block; }
       .nsc-search-hist-chips {
-        display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+        display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; overflow-x: auto; overflow-y: hidden;
       }
+      .nsc-search-hist-chip-wrap {
+        display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 100%; border-radius: 7px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
+        overflow: hidden; transition: border-color 0.12s ease, background 0.12s ease;
+      }
+      .nsc-search-hist-chip-wrap:is(:hover, :focus-within) { border-color: var(--nsc-accent); }
+      .nsc-search-hist-chip-wrap button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
       .nsc-search-hist-chip {
-        display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 7px;
-        border-radius: 6px; border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
-        color: var(--nsc-text); font-size: 11px; cursor: pointer;
-        transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+        display: block; min-width: 0; max-width: 185px; padding: 2px 6px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        border: none; background: transparent; color: var(--nsc-text); font-size: 11px; cursor: pointer;
       }
-      .nsc-search-hist-chip:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-search-hist-chip .nsc-hist-tag {
-        font-size: 9.5px; color: var(--nsc-muted); background: var(--nsc-hover); padding: 0 4px; border-radius: 4px;
+      .nsc-search-hist-chip:hover { color: var(--nsc-accent); }
+      .nsc-search-hist-act {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 18px; height: 20px; padding: 0; border: none; border-left: 1px solid var(--nsc-border);
+        background: transparent; color: var(--nsc-muted); font-size: 10.5px; cursor: pointer; flex: 0 0 auto;
+        transition: color 0.12s ease, background 0.12s ease;
       }
+      .nsc-search-hist-act:hover { color: #ff3b30; background: rgba(255, 59, 48, 0.12); }
       .nsc-search-source-badge {
         display: inline-flex; align-items: center; padding: 0 4px; border-radius: 4px;
         font-size: 9.5px; font-weight: 600; background: var(--nsc-accent-soft); color: var(--nsc-accent);
@@ -5979,13 +6042,13 @@
       .nsc-ext-ico svg { width: 100%; height: 100%; display: block; }
       .nsc-mini-btn {
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-muted);
-        font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+        font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: var(--nsc-control-radius); cursor: pointer; white-space: nowrap;
         display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
         transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
       .nsc-mini-btn:hover, .nsc-mini-btn.is-active { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
       .nsc-mac-toolbar-group {
-        display: inline-flex; align-items: stretch; border-radius: 6px; overflow: hidden;
+        display: inline-flex; align-items: stretch; border-radius: var(--nsc-control-radius); overflow: hidden;
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); flex-shrink: 0;
       }
@@ -6017,10 +6080,6 @@
       }
       .nsc-mac-toolbar-group > button svg,
       .nsc-mac-toolbar-group > a svg { width: 12.5px; height: 12.5px; flex: 0 0 12.5px; }
-      .nsc-mac-cmd {
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-        font-size: 11px; opacity: 0.72; line-height: 1;
-      }
 
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; }
       .nsc-topic-item {
@@ -6162,37 +6221,11 @@
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; }
-      .nsc-chat-action-group {
-        display: inline-flex; align-items: stretch; border-radius: 6px; overflow: hidden;
-        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); flex-wrap: nowrap;
+      .nsc-chat-action-group.nsc-mac-toolbar-group > .nsc-chat-action-btn {
+        min-height: 23px; padding: 2px 6px; font-size: 11px;
       }
-      .nsc-pill-btn {
-        height: 23px; padding: 0 6.5px; border-radius: 0; border: none;
-        background: transparent; color: var(--nsc-text); font-size: 11px; font-weight: 500; cursor: pointer;
-        display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
-        box-shadow: none;
-        transition: background 0.12s ease, color 0.12s ease;
-      }
-      .nsc-chat-action-group > .nsc-pill-btn + .nsc-pill-btn {
-        border-left: 1px solid var(--nsc-border);
-      }
-      button.nsc-pill-btn:not(.nsc-chat-action-group > .nsc-pill-btn) {
-        border: 1px solid var(--nsc-border); border-radius: 6px; background: var(--nsc-bg-card);
-      }
-      .nsc-pill-btn svg { width: 12px; height: 12px; flex: 0 0 12px; color: var(--nsc-muted); }
-      .nsc-pill-btn:hover { background: var(--nsc-hover); color: var(--nsc-accent); }
-      .nsc-pill-btn:hover svg { color: var(--nsc-accent); }
-      .nsc-pill-btn.is-active {
-        background: var(--nsc-accent-soft);
-        color: var(--nsc-accent); font-weight: 600;
-      }
-      .nsc-pill-btn.is-active svg { color: var(--nsc-accent); }
-      .nsc-pill-btn.is-collect.is-active {
-        background: rgba(245, 158, 11, 0.14);
-        color: #d97706; font-weight: 600;
-      }
-      .nsc-pill-btn.is-collect.is-active svg { color: #d97706; fill: currentColor; }
+      .nsc-chat-action-btn.is-collect.is-active svg { fill: currentColor; }
+      .nsc-vote-tip { align-self: center; font-size: 11px; line-height: 1.4; color: var(--nsc-text); }
 
       .nsc-floor-jump-box {
         display: inline-flex; align-items: center; height: 23px; box-sizing: border-box;
@@ -6592,8 +6625,7 @@
       }
 
       /* 测评帖魔术标签页 (.nsk-magic-tabs) 适配与交互样式（保持原生直系结构，避免触发站点校验提示） */
-      .nsc-bubble .nsk-magic-tabs,
-      .nsc-thread-content .nsk-magic-tabs {
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .nsk-magic-tabs {
         display: flex !important; flex-wrap: wrap !important; align-items: center; gap: 4px;
         width: 100%; box-sizing: border-box;
         margin: 4px 0; padding: 7px 9px 8px !important;
@@ -6601,8 +6633,7 @@
         background: var(--nsc-bg-card) !important; color: var(--nsc-text) !important;
         overflow: hidden;
       }
-      .nsc-bubble .nsk-magic-tab-title,
-      .nsc-thread-content .nsk-magic-tab-title {
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .nsk-magic-tab-title {
         display: inline-flex !important; align-items: center; order: 0 !important;
         padding: 4px 10px !important; margin: 0 !important;
         border-radius: 7px !important; border: 1px solid transparent !important;
@@ -6610,20 +6641,15 @@
         color: var(--nsc-muted) !important; background: transparent !important;
         cursor: pointer; user-select: none; transition: all 0.13s ease;
       }
-      .nsc-bubble .nsk-magic-tab-title:hover,
-      .nsc-thread-content .nsk-magic-tab-title:hover {
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .nsk-magic-tab-title:hover {
         color: var(--nsc-text) !important; background: var(--nsc-hover) !important;
       }
-      .nsc-bubble .nsk-magic-tab-title.is-active,
-      .nsc-bubble .nsk-magic-tab-title.active,
-      .nsc-thread-content .nsk-magic-tab-title.is-active,
-      .nsc-thread-content .nsk-magic-tab-title.active {
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .nsk-magic-tab-title:is(.is-active, .active) {
         color: var(--nsc-accent) !important; background: var(--nsc-accent-soft) !important;
         border-color: color-mix(in srgb, var(--nsc-accent) 30%, transparent) !important; font-weight: 600 !important;
         box-shadow: none !important;
       }
-      .nsc-bubble .nsk-magic-tab-body,
-      .nsc-thread-content .nsk-magic-tab-body {
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .nsk-magic-tab-body {
         order: 100 !important; flex: 0 0 100% !important; width: 100% !important;
         box-sizing: border-box !important; margin: 5px 0 0 !important;
         padding: 6px 0 0 !important;
@@ -6833,42 +6859,52 @@
         cursor: pointer; font-weight: 600; color: var(--nsc-text); user-select: none;
       }
       .nsc-bubble details[open] > summary,
-      .nsc-thread-content details[open] > summary { margin-bottom: 6px; }
+      .nsc-thread-content details[open] > summary,
+      .nsc-u-preview details[open] > summary { margin-bottom: 6px; }
       .nsc-bubble .markdown-alert,
-      .nsc-thread-content .markdown-alert {
+      .nsc-thread-content .markdown-alert,
+      .nsc-u-preview .markdown-alert {
         margin: 8px 0; padding: 8px 12px; border-radius: 8px;
         border-left: 3px solid var(--nsc-accent); background: var(--nsc-accent-soft);
         color: var(--nsc-text); font-size: 13px;
       }
       .nsc-bubble .markdown-alert.markdown-alert-tip,
-      .nsc-thread-content .markdown-alert.markdown-alert-tip { border-left-color: #16a34a; background: rgba(22, 163, 74, 0.10); }
+      .nsc-thread-content .markdown-alert.markdown-alert-tip,
+      .nsc-u-preview .markdown-alert.markdown-alert-tip { border-left-color: #16a34a; background: rgba(22, 163, 74, 0.10); }
       .nsc-bubble .markdown-alert.markdown-alert-warning,
-      .nsc-thread-content .markdown-alert.markdown-alert-warning { border-left-color: #ea580c; background: rgba(234, 88, 12, 0.11); }
+      .nsc-thread-content .markdown-alert.markdown-alert-warning,
+      .nsc-u-preview .markdown-alert.markdown-alert-warning { border-left-color: #ea580c; background: rgba(234, 88, 12, 0.11); }
       .nsc-bubble .markdown-alert.markdown-alert-caution,
-      .nsc-thread-content .markdown-alert.markdown-alert-caution { border-left-color: #dc2626; background: rgba(220, 38, 38, 0.10); }
+      .nsc-thread-content .markdown-alert.markdown-alert-caution,
+      .nsc-u-preview .markdown-alert.markdown-alert-caution { border-left-color: #dc2626; background: rgba(220, 38, 38, 0.10); }
       .nsc-bubble .markdown-alert.markdown-alert-important,
-      .nsc-thread-content .markdown-alert.markdown-alert-important { border-left-color: #7c3aed; background: rgba(124, 58, 237, 0.10); }
+      .nsc-thread-content .markdown-alert.markdown-alert-important,
+      .nsc-u-preview .markdown-alert.markdown-alert-important { border-left-color: #7c3aed; background: rgba(124, 58, 237, 0.10); }
       .nsc-bubble kbd,
-      .nsc-thread-content kbd {
+      .nsc-thread-content kbd,
+      .nsc-u-preview kbd {
         display: inline-block; padding: 1px 5px; font-size: 11px; font-weight: 600;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         border: 1px solid var(--nsc-border); border-bottom-width: 2px;
         border-radius: 5px; background: var(--nsc-bg-card); color: var(--nsc-text);
       }
       .nsc-bubble mark,
-      .nsc-thread-content mark {
+      .nsc-thread-content mark,
+      .nsc-u-preview mark {
         padding: 0 3px; border-radius: 3px;
         background: rgba(250, 204, 21, 0.38); color: inherit;
       }
       .nsc-bubble h1, .nsc-bubble h2, .nsc-bubble h3, .nsc-bubble h4, .nsc-bubble h5, .nsc-bubble h6,
-      .nsc-thread-content h1, .nsc-thread-content h2, .nsc-thread-content h3, .nsc-thread-content h4, .nsc-thread-content h5, .nsc-thread-content h6 {
-        margin: 10px 0 6px; font-weight: 700; line-height: 1.42;
+      .nsc-thread-content h1, .nsc-thread-content h2, .nsc-thread-content h3, .nsc-thread-content h4, .nsc-thread-content h5, .nsc-thread-content h6,
+      .nsc-u-preview h1, .nsc-u-preview h2, .nsc-u-preview h3, .nsc-u-preview h4, .nsc-u-preview h5, .nsc-u-preview h6 {
+        margin: 8px 0 5px; font-weight: 700; line-height: 1.42;
       }
-      .nsc-bubble h1, .nsc-thread-content h1 { font-size: 1.28em; padding-bottom: 4px; border-bottom: 1px solid var(--nsc-border); }
-      .nsc-bubble h2, .nsc-thread-content h2 { font-size: 1.15em; padding-bottom: 4px; border-bottom: 1px solid var(--nsc-border); }
-      .nsc-bubble h3, .nsc-thread-content h3 { font-size: 1.06em; }
+      .nsc-bubble h1, .nsc-thread-content h1, .nsc-u-preview h1 { font-size: 1.28em; padding-bottom: 4px; border-bottom: 1px solid var(--nsc-border); }
+      .nsc-bubble h2, .nsc-thread-content h2, .nsc-u-preview h2 { font-size: 1.15em; padding-bottom: 4px; border-bottom: 1px solid var(--nsc-border); }
+      .nsc-bubble h3, .nsc-thread-content h3, .nsc-u-preview h3 { font-size: 1.06em; }
       .nsc-bubble h4, .nsc-bubble h5, .nsc-bubble h6,
-      .nsc-thread-content h4, .nsc-thread-content h5, .nsc-thread-content h6 {
+      .nsc-thread-content h4, .nsc-thread-content h5, .nsc-thread-content h6,
+      .nsc-u-preview h4, .nsc-u-preview h5, .nsc-u-preview h6 {
         font-size: 1em; color: var(--nsc-text);
       }
       .nsc-bubble h1, .nsc-bubble h2, .nsc-bubble h3,
@@ -6907,7 +6943,7 @@
       .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2 {
         border-bottom-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.28));
       }
-      .nsc-bubble hr, .nsc-thread-content hr {
+      .nsc-bubble hr, .nsc-thread-content hr, .nsc-u-preview hr {
         border: none; border-top: 1px solid var(--nsc-border); margin: 10px 0;
       }
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) hr,
@@ -6929,17 +6965,23 @@
         display: list-item !important; margin: 3px 0;
       }
       .nsc-bubble li:has(> input[type="checkbox"]),
-      .nsc-thread-content li:has(> input[type="checkbox"]) {
+      .nsc-thread-content li:has(> input[type="checkbox"]),
+      .nsc-u-preview li:has(> input[type="checkbox"]) {
         list-style: none !important; margin-left: -14px;
       }
       .nsc-bubble li > input[type="checkbox"],
-      .nsc-thread-content li > input[type="checkbox"] {
+      .nsc-thread-content li > input[type="checkbox"],
+      .nsc-u-preview li > input[type="checkbox"] {
         accent-color: var(--nsc-accent); margin-right: 6px; vertical-align: -1px;
       }
       .nsc-bubble code:not(pre code),
-      .nsc-thread-content code:not(pre code) {
+      .nsc-thread-content code:not(pre code),
+      .nsc-u-preview code:not(pre code) {
         background: rgba(0, 0, 0, 0.055); color: #c7254e;
         padding: 1px 5px; border-radius: 5px; font-size: 0.9em;
+      }
+      body.dark-layout .nsc-u-preview code:not(pre code) {
+        background: rgba(255, 255, 255, 0.10); color: #e5e7eb;
       }
       body.nsc-app-active.nsc-theme-dusk .nsc-bubble code:not(pre code),
       body.nsc-app-active.nsc-theme-dusk .nsc-thread-content code:not(pre code) {
@@ -7052,7 +7094,7 @@
       .nsc-reactions:empty { display: none; }
       .nsc-react-pill {
         display: inline-flex; align-items: center; gap: 3.5px;
-        padding: 2px 7px; border-radius: 7px;
+        padding: 2px 7px; border-radius: var(--nsc-control-radius);
         border: 1px solid transparent; background: var(--nsc-hover);
         color: var(--nsc-muted); font-size: 11px; font-weight: 600; cursor: pointer;
         transition: all 0.14s ease;
@@ -7085,7 +7127,7 @@
       }
       .nsc-hb-btn {
         border: none; background: transparent; color: var(--nsc-muted);
-        height: 21px; width: 22px; padding: 0; border-radius: 6px;
+        height: 21px; width: 22px; padding: 0; border-radius: var(--nsc-control-radius);
         display: inline-flex; align-items: center; justify-content: center;
         cursor: pointer; line-height: 1; transition: background 0.12s ease, color 0.12s ease;
       }
@@ -7688,8 +7730,11 @@
       .nsc-u-preview img { max-width: 100%; max-height: 110px; object-fit: contain; border-radius: 6px; }
       .nsc-u-preview img.sticker { height: 30px; width: auto; vertical-align: middle; }
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
-      .nsc-u-preview table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      body.nsc-app-active .markHtml-wrapper:has(> .nsc-native-preview) > :not(.nsc-native-preview) { display: none !important; }
+      .nsc-u-preview .nsc-table-wrap { max-width: 100%; overflow-x: auto; }
+      .nsc-u-preview table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
       .nsc-u-preview th, .nsc-u-preview td { border: 1px solid var(--nsc-border); padding: 4px 7px; }
+      .nsc-u-preview th { background: var(--nsc-hover); font-weight: 600; }
       body.nsc-app-active #nsc-app-shell:has(.nsc-composer-dock .fullscreen, .nsc-composer-dock .is-fullscreen, .nsc-composer-dock [data-nsc-screen="wide"]) {
         overflow: visible !important;
       }
@@ -8208,7 +8253,7 @@
       }
       #nsc-profile-backdrop.is-open { display: flex; }
       .nsc-profile-modal {
-        width: min(440px, 92vw); max-height: 88vh;
+        width: min(460px, 94vw); height: min(560px, 92vh); height: min(560px, 92dvh);
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 14px;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); overflow: hidden;
@@ -8219,21 +8264,78 @@
         position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: 6px;
         border: none; background: rgba(0,0,0,0.28); color: #fff; cursor: pointer; font-size: 13px;
       }
-      .nsc-profile-body { padding: 0 18px 16px; margin-top: -24px; position: relative; overflow-y: auto; flex: 1; min-height: 0; }
+      .nsc-profile-body {
+        padding: 0 clamp(8px, 3vw, 18px) 20px; margin-top: -24px; position: relative;
+        overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px; flex: 1; min-height: 0;
+      }
       .nsc-profile-head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 10px; }
+      .nsc-profile-head > div { flex: 1; min-width: 0; }
+      .nsc-profile-actions {
+        display: flex; flex-wrap: wrap; gap: 2px;
+        padding: 3px; border-radius: 10px; background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+      }
+      .nsc-profile-actions > button {
+        position: relative; flex: 1 0 36px; min-width: 36px; height: 44px; padding: 0 2px; border: 0; box-shadow: none;
+        border-radius: 6px; background: transparent; color: var(--nsc-text); cursor: pointer;
+      }
+      .nsc-profile-actions > button > span { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+      .nsc-profile-actions button svg { display: block; width: 17px; height: 17px; stroke-width: 1.9; pointer-events: none; }
+      .nsc-profile-action-label { font-size: 11px; line-height: 1; white-space: nowrap; }
+      .nsc-profile-follow-check { display: none; position: absolute; inset: 4px 3px auto auto; font-size: 11px; }
+      #nsc-p-follow[aria-pressed="true"]:not([aria-busy="true"]) .nsc-profile-follow-check { display: block; }
+      .nsc-profile-actions button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--nsc-bg-card); }
+      .nsc-profile-actions button[aria-pressed="true"] {
+        background: var(--nsc-bg-card); color: var(--nsc-text); font-weight: 700;
+        box-shadow: inset 0 0 0 1px currentColor, 0 1px 3px rgba(0,0,0,.18);
+      }
+      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.65; cursor: default; }
+      .nsc-profile-actions button[aria-busy="true"] { cursor: progress; }
+      .nsc-profile-actions button[aria-busy="true"] > span::before {
+        content: ""; width: 17px; height: 17px; box-sizing: border-box;
+        border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      }
+      .nsc-profile-actions button[aria-busy="true"] svg { display: none; }
+      .nsc-profile-sr-status {
+        position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+        clip-path: inset(50%); white-space: nowrap;
+      }
+      .nsc-profile-actions button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      .nsc-profile-name { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+      .nsc-profile-identity { font-size: 12px; color: var(--nsc-muted); }
+      .nsc-profile-action-status { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
+      .nsc-profile-action-status:not(:empty) { margin-top: 6px; }
+      .nsc-profile-btns:empty { display: none; }
+      .nsc-profile-transfer-form:not([hidden]) { display: grid; gap: 6px; margin: 8px 0; }
+      .nsc-profile-transfer-form input { min-width: 0; padding: 6px 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius); background: var(--nsc-bg-card); color: var(--nsc-text); }
+      .nsc-profile-transfer-actions { display: flex; justify-content: flex-end; gap: 6px; }
+      .nsc-profile-recent-speech {
+        margin: 10px 0; padding: 8px 0; border-block: 1px solid var(--nsc-border);
+        font-size: 13px; line-height: 1.5; color: var(--nsc-text); overflow-wrap: anywhere;
+      }
+      .nsc-profile-recent-speech h3 { margin: 0 0 3px; font-size: 13px; font-weight: 700; }
+      .nsc-profile-recent-speech button {
+        max-width: 100%; min-height: 32px; padding: 3px 0; border: 0; background: none;
+        color: var(--nsc-accent); font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer;
+      }
+      .nsc-profile-recent-speech button:hover { text-decoration: underline; }
+      .nsc-profile-recent-speech button:focus-visible { outline: 2px solid var(--nsc-accent); }
       .nsc-profile-head img {
+        flex: 0 0 auto;
         width: 58px; height: 58px; border-radius: 50%; object-fit: cover;
         border: 3px solid var(--nsc-bg-card); background: var(--nsc-bg-card);
       }
       .nsc-profile-stats {
-        display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-        margin: 10px 0; padding: 9px 6px; border-radius: 10px; background: var(--nsc-hover); text-align: center;
+        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+        margin: 10px 0; padding: 5px; border-radius: 10px; background: var(--nsc-hover); text-align: center;
       }
-      .nsc-stat-clickable {
-        cursor: pointer; border-radius: 8px; padding: 3px 2px; transition: background 0.12s ease;
+      .nsc-profile-stats > * {
+        display: grid; align-content: center; gap: 2px; padding: 5px 2px; border-radius: 7px;
+        color: var(--nsc-text); font-size: 12px; overflow-wrap: anywhere;
       }
-      .nsc-stat-clickable:hover { background: var(--nsc-accent-soft); }
-      .nsc-stat-clickable:hover .nsc-stat-val { color: var(--nsc-accent); }
+      .nsc-profile-stats strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+      .nsc-profile-stats button { border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); }
+      .nsc-profile-stats button:not(:disabled) { cursor: pointer; }
+      .nsc-profile-stats button:hover:not(:disabled) { background: var(--nsc-accent-soft); }
       #nsc-space-backdrop {
         position: fixed; inset: 0; z-index: 9420;
         background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px);
@@ -8259,7 +8361,7 @@
         margin-bottom: 12px; padding: 9px 11px; border-radius: 10px;
         background: var(--nsc-hover); border: 1px solid var(--nsc-border);
         font-size: 12px; color: var(--nsc-text); line-height: 1.55;
-        max-height: 190px; overflow-y: auto; word-break: break-word;
+        overflow-wrap: anywhere;
       }
       .nsc-profile-sig-label { font-size: 10.5px; font-weight: 600; color: var(--nsc-muted); margin-bottom: 4px; }
       .nsc-profile-sig p { margin: 3px 0; }
@@ -8270,28 +8372,30 @@
       .nsc-profile-sig a:hover { text-decoration: underline; }
       .nsc-profile-btns { display: flex; flex-wrap: wrap; gap: 7px; }
       .nsc-profile-btns button, .nsc-profile-btns a {
-        flex: 1 1 44%; padding: 7px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+        flex: 1 1 44%; padding: 7px 10px; border-radius: var(--nsc-control-radius); font-size: 12px; font-weight: 600;
         text-align: center; text-decoration: none; cursor: pointer;
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
       }
       .nsc-profile-btns button.primary { background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent); }
       .nsc-profile-btns button.danger { color: #ff3b30; border-color: rgba(255,59,48,0.35); }
 
-      .nsc-rules-toggle-btn {
-        border: 1px solid var(--nsc-border); border-radius: 6px;
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        font-size: 11.5px; font-weight: 600; padding: 3px 9px; height: 24px;
-        cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+      .nsc-rule-icon-label, #nsc-rules-toggle-btn, #nsc-rule-add-btn { display: inline-flex; align-items: center; gap: 5px; }
+      .nsc-rule-icon-label > svg, #nsc-rules-toggle-btn > svg, #nsc-rule-add-btn > svg {
+        display: block; width: 13px; height: 13px; flex: 0 0 13px;
       }
-      .nsc-rules-toggle-btn svg { width: 12px; height: 12px; color: var(--nsc-accent); }
-      .nsc-rules-toggle-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-rules-toggle-btn.is-active {
-        background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent);
-        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.24);
+      #nsc-rules-toggle-btn, #nsc-rule-add-btn {
+        justify-content: center; white-space: nowrap; border: 1px solid var(--nsc-border); border-radius: 6px;
+        background: var(--nsc-bg-card); color: var(--nsc-text); font-size: 11.5px; font-weight: 600;
+        padding: 0 9px; min-height: 24px; box-shadow: none; cursor: pointer;
       }
-      .nsc-rules-toggle-btn.is-active svg { color: #fff; }
+      #nsc-rule-add-btn { min-height: 28px; }
+      #nsc-rules-toggle-btn:hover, #nsc-rules-toggle-btn.is-active, #nsc-rule-add-btn:hover:not(:disabled) {
+        border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      #nsc-rule-add-btn:disabled { color: var(--nsc-muted); cursor: progress; }
+      #nsc-rules-toggle-btn:focus-visible, #nsc-rule-add-btn:focus-visible {
+        outline: 2px solid var(--nsc-accent); outline-offset: -2px;
+      }
       @keyframes nscRulesReveal {
         from { opacity: 0; transform: translateY(-6px); }
         to { opacity: 1; transform: translateY(0); }
@@ -8688,6 +8792,11 @@
       .nsc-hub-row:hover { border-color: var(--nsc-accent); }
       .nsc-hub-row.is-read { opacity: 0.72; }
       .nsc-hub-row-main { flex: 1; min-width: 0; }
+      .nsc-space-content-time {
+        flex: 0 0 auto; max-width: 28%; text-align: right; white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+        font-size: 10.5px; color: var(--nsc-muted);
+      }
       .nsc-hub-row-title { font-size: 13px; font-weight: 600; color: var(--nsc-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .nsc-hub-row-sub { font-size: 11.5px; color: var(--nsc-muted); margin-top: 3px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .nsc-hub-delta {
@@ -8779,6 +8888,63 @@
         .nsc-pane-list { width: 224px; flex: 0 0 224px; }
         .nsc-pane-right { display: none; }
         .nsc-pane-divider.for-right { display: none; }
+      }
+      @media (max-width: 768px) {
+        body.nsc-app-active #nsc-app-shell {
+          width: 100%; margin: 0; border-radius: 0;
+          height: calc(100vh - 40px); height: calc(100dvh - 40px);
+        }
+        body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: 100vh; height: 100dvh; }
+        #nsc-app-shell :is(.nsc-pane-nav, .nsc-pane-right, .nsc-pane-divider, .nsc-pane-chat),
+        #nsc-app-shell.is-mobile-reading .nsc-pane-list { display: none; }
+        #nsc-app-shell.is-mobile-reading .nsc-pane-chat { display: flex; }
+        #nsc-app-shell .nsc-pane-list {
+          width: 100% !important; flex: 1 1 0% !important; min-width: 0;
+          opacity: 1; pointer-events: auto;
+        }
+        .nsc-mobile-bar {
+          display: flex; align-items: center; justify-content: space-between;
+          flex: 0 0 auto; min-height: 48px; padding: 0 6px; gap: 4px;
+          background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
+        }
+        .nsc-mobile-actions { display: flex; align-items: center; gap: 4px; }
+        #nsc-mobile-back-btn,
+        #nsc-app-shell :is(#nsc-chat-head-expand-btn, #nsc-head-native-fallback-btn),
+        body.nsc-app-active #nsk-head :is(#nsc-mode-switch-btn, #nsc-head-native-post-btn, #nsc-head-collapse-btn) { display: none; }
+        #nsc-app-shell.is-mobile-reading #nsc-mobile-back-btn { display: inline-flex; }
+        #nsc-mobile-post-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
+        .nsc-mobile-bar .nsc-chrome-btn, #nsk-head .nsc-chrome-icon { min-width: 44px; }
+        .nsc-mobile-bar .nsc-chrome-btn { height: 44px; }
+        #nsc-app-shell.is-mobile-nav-open #nsc-mobile-nav-backdrop {
+          display: block; position: absolute; inset: 0; z-index: 49;
+          border: 0; padding: 0; background: rgba(0, 0, 0, 0.35);
+        }
+        #nsc-app-shell.is-mobile-nav-open .nsc-pane-nav {
+          display: flex; position: absolute; inset: 0 auto 0 0; z-index: 50;
+          width: min(260px, 85%) !important; padding: 8px 7px 6px !important;
+          background: var(--nsc-bg-card); border-right: 1px solid var(--nsc-border) !important;
+          opacity: 1; pointer-events: auto; transition: none;
+        }
+        .nsc-chat-header { padding: 6px 8px; }
+        .nsc-chat-title { white-space: normal; overflow-wrap: anywhere; }
+        #nsc-app-shell .nsc-chat-messages { padding-inline: 8px; }
+        #nsc-app-shell .nsc-chat-stage .nsc-page-rail { display: none !important; }
+        #nsc-app-shell .nsc-chat-stage.has-page-rail .nsc-chat-messages { padding-right: 8px; }
+        body.nsc-app-active:not(.nsc-head-collapsed) #nsc-chat-native-post-btn:not([hidden]) { display: inline-flex; }
+        #nsc-newpost-backdrop { padding: 8px; box-sizing: border-box; }
+        #nsc-newpost-backdrop .nsc-newpost-modal { width: 100%; max-height: 100%; max-height: calc(100dvh - 16px); }
+        #nsc-newpost-backdrop :is(.nsc-newpost-head, .nsc-newpost-foot) { flex: 0 0 auto; padding: 8px; flex-wrap: wrap; }
+        #nsc-newpost-backdrop .nsc-newpost-body { min-height: 0; padding: 8px; overflow: auto; }
+        #nsc-newpost-backdrop .nsc-newpost-row { flex-wrap: wrap; }
+        #nsc-newpost-backdrop .nsc-newpost-title { flex: 1 0 100%; box-sizing: border-box; }
+        #nsc-np-submit, #nsc-composer-dock :is(.topic-select .submit.btn, .nsc-composer-footer .nsc-send-btn) {
+          flex: 0 0 auto; white-space: nowrap; min-height: 40px;
+        }
+        #nsc-newpost-backdrop .nsc-newpost-foot > :first-child { flex: 1 1 auto; min-width: 0; }
+        #nsc-composer-dock .topic-select { flex-wrap: wrap; }
+        body.nsc-app-active #nsc-composer-dock.is-compact :is(.topic-select, .nsc-composer-footer) { display: flex !important; }
+        #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
+        #nsc-composer-dock .topic-select > div:first-child { min-width: 0; }
       }
       @media (max-width: 720px) {
         .nsc-hub-kpi-strip { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
@@ -8881,6 +9047,7 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
         font-size: 12px; font-weight: 600; color: var(--nsc-text);
       }
+      .nsc-lv-progress-top > :last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
       .nsc-lv-progress-sub {
         display: flex; justify-content: space-between; align-items: center;
         font-size: 11px; color: var(--nsc-muted); margin-top: 6px;
@@ -9744,14 +9911,14 @@
       }
       .nsc-mac-btn.primary:hover { filter: brightness(1.06); background: var(--nsc-accent); }
 
-      /* 名片管理记录条（macOS 纯文字染色标签 + 悬停预览 + 展开详情，非胶囊） */
+      /* 管理记录使用 top layer，不受名片滚动边缘裁切。 */
       .nsc-ruling-strip {
         margin: 8px 0 4px; padding: 7px 10px; border-radius: 7px;
         background: var(--nsc-hover); border: 1px solid var(--nsc-border);
         position: relative;
       }
       .nsc-ruling-row {
-        display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: nowrap;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap;
       }
       .nsc-ruling-tags {
         display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; flex: 1 1 auto;
@@ -9762,7 +9929,7 @@
         font-size: 11.5px; font-weight: 600; line-height: 1.35; cursor: pointer;
         transition: background 0.12s ease;
       }
-      .nsc-ruling-tag:hover, .nsc-ruling-tag.is-active { background: rgba(128, 128, 128, 0.14); }
+      .nsc-ruling-tag:hover, .nsc-ruling-tag[aria-expanded="true"] { background: rgba(128, 128, 128, 0.14); }
       .nsc-ruling-tag.tone-danger { color: #d93025; }
       .nsc-ruling-tag.tone-warn { color: #c25900; }
       .nsc-ruling-tag.tone-indigo { color: #4f46e5; }
@@ -9799,32 +9966,30 @@
       }
       body.nsc-app-active.dark-layout .nsc-ruling-warn-text,
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-ruling-warn-text { color: #ff9f0a; }
-      .nsc-ruling-hover-tip {
-        position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border); border-radius: 8px;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
-        padding: 8px 10px; font-size: 11.5px; line-height: 1.5;
-        max-height: 258px; overflow-y: auto;
-        display: none;
+      .nsc-profile-ruling-dialog {
+        position: fixed; inset: 0; margin: auto; box-sizing: border-box; width: min(420px, 92vw);
+        max-height: 80vh; max-height: 80dvh; overflow: hidden;
+        padding: 0; border: 1px solid var(--nsc-border); border-radius: 12px;
+        background: var(--nsc-bg-card); color: var(--nsc-text); box-shadow: var(--nsc-shadow);
       }
-      .nsc-ruling-hover-tip::before {
-        content: ""; position: absolute; left: 0; right: 0; top: -6px; height: 6px;
+      .nsc-profile-ruling-dialog[open] { display: flex; flex-direction: column; }
+      .nsc-profile-ruling-dialog::backdrop { background: rgba(15, 23, 42, .38); }
+      .nsc-profile-ruling-dialog > header {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 8px 12px; border-bottom: 1px solid var(--nsc-border);
       }
-      .nsc-ruling-hover-tip.is-open { display: block; }
-      .nsc-ruling-hover-tip.is-pinned { border-color: var(--nsc-accent); }
-      .nsc-ruling-hover-item {
-        padding: 6px 0; border-bottom: 1px dashed var(--nsc-border);
+      .nsc-profile-ruling-dialog h3 { margin: 0; font-size: 14px; }
+      .nsc-profile-ruling-dialog [data-ruling-close] {
+        padding: 4px 8px; border: 1px solid var(--nsc-border); border-radius: 6px;
+        background: var(--nsc-hover); color: var(--nsc-text); cursor: pointer;
       }
-      .nsc-ruling-hover-item:last-child { border-bottom: none; padding-bottom: 0; }
-      .nsc-ruling-hover-item:first-child { padding-top: 0; }
-      .nsc-last-speak-inline {
-        margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--nsc-border);
-        color: var(--nsc-accent); border-radius: 4px; transition: background 0.25s ease;
+      .nsc-profile-ruling-detail {
+        min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+        padding: 8px 12px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
       }
-      .nsc-last-speak-inline.is-clickable { cursor: pointer; }
-      .nsc-last-speak-inline.is-clickable:hover { text-decoration: underline; }
-      .nsc-last-speak-inline.is-highlight { background: var(--nsc-accent-soft); padding: 6px; }
+      .nsc-profile-ruling-item { padding: 6px 0; border-bottom: 1px dashed var(--nsc-border); }
+      .nsc-profile-ruling-item:last-child { border-bottom: none; padding-bottom: 0; }
+      .nsc-profile-ruling-item:first-child { padding-top: 0; }
       .nsc-ruling-kind { font-weight: 700; }
       .nsc-ruling-kind.punish { color: #d93025; }
       .nsc-ruling-kind.reward { color: #15803d; }
@@ -10769,8 +10934,8 @@
   function screenSegButtonsHtml() {
     return [
       `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸" aria-label="默认尺寸">${ICONS.screenDefault}</button>`,
-      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏（原地增高）" aria-label="切换中屏">${ICONS.screenMedium}</button>`,
-      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏（原地宽屏展开，适合对照）" aria-label="切换宽屏">${ICONS.screenWide}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="增高编辑器（中屏）" aria-label="切换中屏">${ICONS.screenMedium}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="展开宽屏（可对照）" aria-label="切换宽屏">${ICONS.screenWide}</button>`,
     ].join("");
   }
 
@@ -11096,34 +11261,91 @@
     });
   }
 
-  function triggerNativePostView(pid) {
+  function triggerNativePostView(pid, { page, floorId } = {}) {
     const safePid = String(pid || "").trim();
-    if (!safePid) return;
+    if (!/^\d+$/.test(safePid)) return;
+    const targetPage = /^[1-9]\d*$/.test(String(page)) ? String(page) : "";
+    const targetFloor = /^\d+$/.test(String(floorId)) ? String(floorId) : "";
     try {
       sessionStorage.setItem(LS.TEMP_NATIVE_PID, safePid);
     } catch (_) {}
     const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
-    if (curPostId && String(curPostId) === safePid) {
+    if (curPostId && String(curPostId) === safePid && (!targetPage || location.pathname === `/post-${safePid}-${targetPage}`)) {
       toggleAppMode(false);
       ensureHeaderSwitch();
+      if (targetFloor) {
+        if (location.hash !== `#${targetFloor}`) location.hash = targetFloor;
+        else document.getElementById(targetFloor)?.scrollIntoView({ block: "nearest" });
+      }
       return;
     }
-    location.href = `/post-${encodeURIComponent(safePid)}-1`;
+    location.href = `/post-${safePid}-${targetPage || 1}${targetFloor ? `#${targetFloor}` : ""}`;
   }
   if (typeof window !== "undefined") {
     window.nscTriggerNativePostView = triggerNativePostView;
   }
 
-  function syncHeaderNativePostBtn() {
-    const nativeBtn = document.getElementById("nsc-head-native-post-btn");
-    if (!nativeBtn) return;
-    const show = Boolean(
+  function canViewCurrentPostInNative() {
+    return Boolean(
       state.enabled &&
       document.body.classList.contains("nsc-app-active") &&
       state.currentPostId &&
       !state.activePmPeer
     );
-    nativeBtn.style.display = show ? "inline-flex" : "none";
+  }
+
+  function syncHeaderNativePostBtn() {
+    const show = canViewCurrentPostInNative();
+    for (const id of ["nsc-head-native-post-btn", "nsc-chat-native-post-btn"]) {
+      const btn = document.getElementById(id);
+      if (btn) btn.hidden = !show;
+    }
+    document.getElementById("nsc-app-shell")?._nscSyncMobileReading?.();
+  }
+
+  function openCurrentPostInNative() {
+    if (!canViewCurrentPostInNative()) return;
+    const pid = state.currentPostId;
+    const room = state.currentRoom;
+    const page = room && String(room.pid) === String(pid) ? room.currentPageNum : undefined;
+    triggerNativePostView(pid, { page });
+  }
+
+  function setModeSwitchLabel(btn, active) {
+    const label = active ? "切回原版" : "回到 SeekChat";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    const icon = active ? ICONS.doorOut : ICONS.doorIn;
+    if (btn._nscModeIcon !== icon) {
+      btn._nscModeIcon = icon;
+      btn.innerHTML = icon;
+    }
+  }
+
+  function switchHeaderMode() {
+    if (!isForumBrowseRoute()) {
+      state.enabled = true;
+      if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "1");
+      else try { localStorage.setItem(LS.ENABLED, "1"); } catch (_) {}
+      location.href = "/";
+      return;
+    }
+    state.enabled = !document.body.classList.contains("nsc-app-active");
+    if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, state.enabled ? "1" : "0");
+    else try { localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0"); } catch (_) {}
+    toggleAppMode(state.enabled);
+    const modeBtn = document.getElementById("nsc-mode-switch-btn");
+    const active = document.body.classList.contains("nsc-app-active");
+    const fallbackId = active && window.matchMedia("(max-width: 768px)").matches
+      ? "nsc-mobile-native-fallback-btn" : active && state.headCollapsed ? "nsc-head-native-fallback-btn" : "";
+    (fallbackId ? document.getElementById(fallbackId) : modeBtn)?.focus();
+  }
+
+  function switchHeaderModeFromShell() {
+    // Reuse the native button's click path, including the temporary original-post hook.
+    const btn = document.getElementById("nsc-mode-switch-btn");
+    if (btn) btn.click();
+    else switchHeaderMode();
   }
 
   function ensureHeaderSwitch() {
@@ -11137,7 +11359,7 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, #nsc-head-collapse-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-native-post-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
         if (target.closest(excludedSel)) return;
         const a = target.closest("a[href]");
         if (!a || !head.contains(a) || a.closest(excludedSel)) return;
@@ -11157,122 +11379,41 @@
         try {
           history.pushState(null, "", url.pathname);
         } catch (_) {}
+        document.getElementById("nsc-app-shell")?._nscShowMobileList?.();
         if (typeof switchChannel === "function") switchChannel(ch.id, false);
       }, true);
     }
 
-    if (head.dataset.nscSearchBound !== "1") {
-      head.dataset.nscSearchBound = "1";
-      const searchForm = head.querySelector("form.search-box");
-      const searchInp = head.querySelector("#search-site2");
-      const runHeadSearch = (kind = "post") => {
-        const kw = searchInp ? searchInp.value.trim() : "";
-        if (!kw) {
-          if (searchInp) searchInp.focus();
-          return;
-        }
-        const hint = head.querySelector(".search-hint");
-        if (hint) hint.style.display = "none";
-        if (searchInp) searchInp.blur();
-        if (typeof triggerHeaderGlobalSearch === "function") {
-          triggerHeaderGlobalSearch(kw, kind);
-        }
-      };
-      if (searchForm) {
-        searchForm.addEventListener("submit", (e) => {
-          if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
-          e.preventDefault();
-          e.stopPropagation();
-          runHeadSearch(state.listSearchMode === "user" ? "user" : "post");
-        }, true);
-      }
-      head.addEventListener("click", (e) => {
-        if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
-        const postBtn = e.target && e.target.closest ? e.target.closest(".search-hint a.search4post") : null;
-        const peopleBtn = e.target && e.target.closest ? e.target.closest(".search-hint a.search4people") : null;
-        if (postBtn) {
-          e.preventDefault();
-          e.stopPropagation();
-          runHeadSearch("post");
-        } else if (peopleBtn) {
-          e.preventDefault();
-          e.stopPropagation();
-          runHeadSearch("user");
-        }
-      }, true);
-    }
-
-    const existingBtn = document.getElementById("nsc-mode-switch-btn");
-    if (existingBtn) {
-      if (typeof existingBtn._nscSyncLabel === "function") existingBtn._nscSyncLabel();
-      syncHeaderNativePostBtn();
+    if (head.querySelector("#nsc-mode-switch-btn")) {
       syncHeadCollapseUi();
       return;
     }
 
     const btn = document.createElement("button");
     btn.id = "nsc-mode-switch-btn";
+    btn.className = "nsc-chrome-btn nsc-chrome-icon";
     btn.type = "button";
-    const syncLabel = () => {
-      if (!isForumBrowseRoute()) {
-        btn.textContent = "返回群聊";
-      } else {
-        const active = state.enabled && document.body.classList.contains("nsc-app-active");
-        btn.textContent = active ? "群聊模式" : "原版论坛";
-      }
-    };
-    btn._nscSyncLabel = syncLabel;
-    syncLabel();
-
-    btn.addEventListener("click", () => {
-      if (!isForumBrowseRoute()) {
-        state.enabled = true;
-        if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "1");
-        else try { localStorage.setItem(LS.ENABLED, "1"); } catch (_) {}
-        location.href = "/";
-        return;
-      }
-      const isAppActive = document.body.classList.contains("nsc-app-active");
-      state.enabled = !isAppActive;
-      if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, state.enabled ? "1" : "0");
-      else try { localStorage.setItem(LS.ENABLED, state.enabled ? "1" : "0"); } catch (_) {}
-      toggleAppMode(state.enabled);
-      syncLabel();
-      syncHeaderNativePostBtn();
-    });
+    btn.addEventListener("click", switchHeaderMode);
 
     const nativeBtn = document.createElement("button");
     nativeBtn.id = "nsc-head-native-post-btn";
+    nativeBtn.className = "nsc-chrome-btn";
     nativeBtn.type = "button";
-    nativeBtn.title = "在原版论坛打开当前帖子";
-    nativeBtn.style.cssText =
-      "font-family:var(--mac-font);display:none;align-items:center;gap:4px;height:24px;padding:0 9px;margin-left:6px;border-radius:7px;border:1px solid var(--nsc-border);background:var(--nsc-hover);color:var(--nsc-text);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;";
-    nativeBtn.innerHTML = `<span style="display:inline-flex;width:12px;height:12px;">${ICONS.external}</span><span>原帖</span>`;
-    nativeBtn.addEventListener("click", () => {
-      if (state.currentPostId) triggerNativePostView(state.currentPostId);
-    });
+    nativeBtn.hidden = true;
+    nativeBtn.title = "打开原帖";
+    nativeBtn.innerHTML = `${ICONS.external}<span>原帖</span>`;
+    nativeBtn.addEventListener("click", openCurrentPostInNative);
 
     const collapseBtn = document.createElement("button");
     collapseBtn.id = "nsc-head-collapse-btn";
+    collapseBtn.className = "nsc-chrome-btn nsc-chrome-icon nsc-head-chevron";
     collapseBtn.type = "button";
-    collapseBtn.title = "收起顶部导航栏（提升沉浸式阅读空间）";
-    collapseBtn.setAttribute("aria-label", "收起顶部导航栏");
-    collapseBtn.innerHTML = ICONS.chevronUp;
-    collapseBtn.addEventListener("click", () => {
-      toggleHeadCollapsed(true);
-    });
+    collapseBtn.setAttribute("aria-controls", "nsk-head");
+    bindHeadCollapseButton(collapseBtn);
 
     const colorBtn = head.querySelector(".color-theme-switcher");
-    if (colorBtn && colorBtn.parentNode) {
-      colorBtn.parentNode.insertBefore(btn, colorBtn);
-      colorBtn.parentNode.insertBefore(nativeBtn, colorBtn);
-      colorBtn.parentNode.insertBefore(collapseBtn, colorBtn);
-    } else {
-      head.appendChild(btn);
-      head.appendChild(nativeBtn);
-      head.appendChild(collapseBtn);
-    }
-    syncHeaderNativePostBtn();
+    const host = colorBtn?.parentNode || head;
+    for (const action of [btn, nativeBtn, collapseBtn]) host.insertBefore(action, colorBtn?.parentNode ? colorBtn : null);
     syncHeadCollapseUi();
   }
 
@@ -11280,8 +11421,39 @@
     const collapsed = Boolean(state.headCollapsed);
     const active = Boolean(state.enabled && document.body.classList.contains("nsc-app-active"));
     document.body.classList.toggle("nsc-head-collapsed", active && collapsed);
-    const expandBtn = document.getElementById("nsc-head-expand-btn");
-    if (expandBtn) expandBtn.title = "展开顶部导航栏";
+    const modeBtn = document.getElementById("nsc-mode-switch-btn");
+    if (modeBtn) setModeSwitchLabel(modeBtn, active);
+    const nativeCollapse = document.getElementById("nsc-head-collapse-btn");
+    const chatExpand = document.getElementById("nsc-chat-head-expand-btn");
+    const mobileToggle = document.getElementById("nsc-mobile-head-toggle-btn");
+    const desktopFallback = document.getElementById("nsc-head-native-fallback-btn");
+    if (nativeCollapse) nativeCollapse.hidden = !active || collapsed;
+    if (chatExpand) chatExpand.hidden = !active || !collapsed;
+    if (desktopFallback) desktopFallback.hidden = !active || !collapsed;
+    for (const btn of [nativeCollapse, chatExpand, mobileToggle]) {
+      if (!btn) continue;
+      const expanded = !active || !collapsed;
+      const label = expanded ? "收起顶栏" : "展开顶栏";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("aria-expanded", String(expanded));
+      const icon = expanded ? ICONS.chevronUp : ICONS.chevronDown;
+      if (btn._nscHeadIcon !== icon) {
+        btn._nscHeadIcon = icon;
+        btn.innerHTML = icon;
+      }
+    }
+    document.getElementById("nsc-app-shell")?._nscSyncMobileLayout?.(active);
+    syncHeaderNativePostBtn();
+  }
+
+  function bindHeadCollapseButton(btn) {
+    btn.addEventListener("click", () => {
+      toggleHeadCollapsed();
+      const id = window.matchMedia("(max-width: 768px)").matches
+        ? "nsc-mobile-head-toggle-btn" : state.headCollapsed ? "nsc-chat-head-expand-btn" : "nsc-head-collapse-btn";
+      document.getElementById(id)?.focus();
+    });
   }
 
   function toggleHeadCollapsed(nextVal) {
@@ -11385,6 +11557,90 @@
     });
   }
 
+  function bindMobileShell(shell) {
+    const mobile = window.matchMedia("(max-width: 768px)");
+    const nav = shell.querySelector("#nsc-shell-nav");
+    const navBtn = shell.querySelector("#nsc-mobile-nav-btn");
+    const backdrop = shell.querySelector("#nsc-mobile-nav-backdrop");
+    const list = shell.querySelector("#nsc-shell-list");
+    const chat = shell.querySelector("#nsc-shell-chat");
+    const backBtn = shell.querySelector("#nsc-mobile-back-btn");
+    const isActive = () => document.body.classList.contains("nsc-app-active");
+    const readingKey = () => state.activePmPeer ? `pm:${state.activePmPeer.uid}` : state.currentPostId ? `post:${state.currentPostId}` : "";
+    let lastReading = "";
+    let drawerOpen = false;
+
+    const setDrawer = (open) => {
+      drawerOpen = open;
+      shell.classList.toggle("is-mobile-nav-open", open);
+      navBtn.setAttribute("aria-expanded", String(open));
+      list.inert = chat.inert = open;
+    };
+    const showReading = (show) => shell.classList.toggle("is-mobile-reading", show);
+    const showList = () => {
+      setDrawer(false);
+      showReading(false);
+    };
+    shell._nscShowMobileList = showList;
+    shell._nscIsReadingVisible = () => !mobile.matches || shell.classList.contains("is-mobile-reading");
+    shell._nscSyncMobileReading = () => {
+      if (!isActive()) return;
+      const key = readingKey();
+      if (key === lastReading) return;
+      lastReading = key;
+      if (key) setDrawer(false);
+      showReading(Boolean(key));
+    };
+    shell._nscSyncMobileLayout = (active) => {
+      if (!active) {
+        lastReading = readingKey();
+        showList();
+      } else if (!mobile.matches) {
+        setDrawer(false);
+      }
+    };
+
+    mobile.addEventListener("change", () => setDrawer(false));
+    navBtn.addEventListener("click", () => {
+      if (!mobile.matches || !isActive()) return;
+      setDrawer(!drawerOpen);
+      if (drawerOpen) nav.querySelector(".nsc-nav-item.is-active, .nsc-nav-item")?.focus();
+    });
+    const closeDrawer = () => {
+      setDrawer(false);
+      navBtn.focus();
+    };
+    backdrop.addEventListener("click", closeDrawer);
+    shell.addEventListener("keydown", (e) => {
+      if (!drawerOpen || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawer();
+    });
+    nav.addEventListener("click", (e) => {
+      if (!drawerOpen || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
+      showList();
+      navBtn.focus();
+    }, true);
+    backBtn.addEventListener("click", () => {
+      showList();
+      list.focus({ preventScroll: true });
+    });
+    // Selection handlers run synchronously up to their first fetch. Capture also sees
+    // system-notice links that stop propagation and reading views without a composer.
+    list.addEventListener("click", () => {
+      if (!mobile.matches || !isActive()) return;
+      const seq = state.chatViewSeq;
+      queueMicrotask(() => {
+        if (!mobile.matches || !isActive() || seq === state.chatViewSeq) return;
+        lastReading = readingKey();
+        showReading(true);
+        backBtn.focus({ preventScroll: true });
+      });
+    }, true);
+    shell._nscSyncMobileReading();
+  }
+
   function buildShellIfNeeded() {
     if (state.shellBuilt) return;
     state.shellBuilt = true;
@@ -11392,20 +11648,30 @@
     const shell = document.createElement("div");
     shell.id = "nsc-app-shell";
     shell.innerHTML = `
-      <nav class="nsc-pane-nav">
+      <div class="nsc-mobile-bar" role="group" aria-label="工作台操作">
+        <div class="nsc-mobile-actions">
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false" aria-label="板块与导航" title="板块与导航">${ICONS.sidebarNav}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-back-btn" aria-controls="nsc-shell-list" aria-label="返回列表" title="返回列表">${ICONS.chevronLeft}</button>
+        </div>
+        <div class="nsc-mobile-actions">
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-mobile-head-toggle-btn" aria-controls="nsk-head"></button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-native-fallback-btn" aria-label="切回原版" title="切回原版">${ICONS.doorOut}</button>
+          <button type="button" class="nsc-chrome-btn" id="nsc-mobile-post-btn" title="发布主题">+ 发帖</button>
+        </div>
+      </div>
+      <div class="nsc-shell-panes">
+      <button type="button" id="nsc-mobile-nav-backdrop" tabindex="-1" aria-label="关闭导航"></button>
+      <nav class="nsc-pane-nav" id="nsc-shell-nav" aria-label="板块与导航">
         <div class="nsc-mac-traffic">
           <div class="nsc-mac-dots" aria-hidden="true">
             <span class="nsc-mac-dot red"></span>
             <span class="nsc-mac-dot yellow"></span>
             <span class="nsc-mac-dot green"></span>
           </div>
-          <div style="display:inline-flex;align-items:center;gap:4px;">
-            <button type="button" id="nsc-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}</button>
-            <div class="nsc-theme-seg" id="nsc-theme-seg" title="切换外观模式">
-              <button type="button" class="nsc-theme-btn" data-theme="light" title="浅色模式">${ICONS.sun}</button>
-              <button type="button" class="nsc-theme-btn" data-theme="dusk" title="黄昏护眼模式">${ICONS.dusk}</button>
-              <button type="button" class="nsc-theme-btn" data-theme="dark" title="macOS 暗黑模式">${ICONS.moon}</button>
-            </div>
+          <div class="nsc-theme-seg" id="nsc-theme-seg" title="切换外观模式">
+            <button type="button" class="nsc-theme-btn" data-theme="light" title="浅色模式">${ICONS.sun}</button>
+            <button type="button" class="nsc-theme-btn" data-theme="dusk" title="黄昏护眼模式">${ICONS.dusk}</button>
+            <button type="button" class="nsc-theme-btn" data-theme="dark" title="macOS 暗黑模式">${ICONS.moon}</button>
           </div>
         </div>
         <div id="nsc-pane-nav" class="nsc-nav-main"></div>
@@ -11427,7 +11693,7 @@
       </nav>
       <div class="nsc-pane-divider for-nav"><button type="button" class="nsc-pane-toggle" id="nsc-pane-toggle-nav" title="收缩/展开左侧导航">‹</button></div>
 
-      <aside class="nsc-pane-list">
+      <aside class="nsc-pane-list" id="nsc-shell-list" aria-label="帖子与消息列表" tabindex="-1">
         <div class="nsc-list-head">
           <div class="nsc-list-title-row">
             <span id="nsc-channel-title">首页</span>
@@ -11437,7 +11703,7 @@
                 <button type="button" class="nsc-ns-switch-item is-active" data-lmode="post" title="搜索帖子">${ICONS.search}<span>搜索</span></button>
                 <button type="button" class="nsc-ns-switch-item" data-lmode="user" title="搜索用户">${ICONS.opOnly}<span>用户</span></button>
               </div>
-              <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="点击在帖子区上方展开精选版规">${ICONS.ruling}<span>版规</span></button>
+              <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="显示版规">${ICONS.ruling}<span>版规</span></button>
             </div>
           </div>
           <div class="nsc-search-wrap">
@@ -11451,15 +11717,14 @@
       </aside>
       <div class="nsc-pane-divider for-list"><button type="button" class="nsc-pane-toggle" id="nsc-pane-toggle-list" title="收缩/展开帖子列表">‹</button></div>
 
-      <main class="nsc-pane-chat">
+      <main class="nsc-pane-chat" id="nsc-shell-chat">
         <div class="nsc-chat-header">
           <div class="nsc-chat-title-row">
             <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
-            <div style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;">
-              <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
-              <button type="button" id="nsc-chat-head-expand-btn" title="展开顶部导航栏" aria-label="展开顶部导航栏">${ICONS.chevronDown}<span>顶栏</span></button>
-              <button type="button" id="nsc-head-native-fallback-btn" title="切回原版论坛界面">原版论坛</button>
-            </div>
+            <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            <button type="button" class="nsc-chrome-btn" id="nsc-chat-native-post-btn" title="打开原帖" hidden>${ICONS.external}<span>原帖</span></button>
+            <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-head-native-fallback-btn" aria-label="切回原版" title="切回原版" hidden>${ICONS.doorOut}</button>
+            <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden></button>
           </div>
           <div class="nsc-chat-meta-bar">
             <div class="nsc-chat-sub-group">
@@ -11471,7 +11736,7 @@
         </div>
         <div class="nsc-chat-stage" id="nsc-chat-stage">
           <div class="nsc-chat-messages" id="nsc-chat-messages">
-            <div class="nsc-empty-state">点击左侧任意版块与帖子主题，即可在中间窗口阅读与讨论</div>
+            <div class="nsc-empty-state">选择帖子开始阅读</div>
           </div>
           <div class="nsc-page-rail" id="nsc-page-rail" role="navigation" aria-label="右侧页码快速索引" style="display:none;"></div>
         </div>
@@ -11484,7 +11749,7 @@
       <aside class="nsc-pane-right">
         <div class="nsc-right-user" id="nsc-right-user"></div>
         <div class="nsc-right-quickbar" id="nsc-right-quickbar" style="grid-template-columns: 1.15fr 1fr 1fr 1fr;">
-          <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布新主题帖">+ 发帖</button>
+          <button type="button" class="nsc-quick-btn is-primary" id="nsc-qb-post" title="发布主题">+ 发帖</button>
           <button type="button" class="nsc-quick-btn" id="nsc-qb-agent" title="NodeSeek 官方中介交易助手">中介</button>
           <a class="nsc-quick-btn" id="nsc-qb-lucky" href="/lucky" target="_blank" rel="noopener noreferrer" title="幸运抽奖">抽奖</a>
           <a class="nsc-quick-btn" id="nsc-qb-invite" href="/invite" target="_blank" rel="noopener noreferrer" title="邀请好友">邀请</a>
@@ -11500,6 +11765,7 @@
         <div class="nsc-right-tabs" id="nsc-right-tabs"></div>
         <div class="nsc-right-scroll" id="nsc-right-scroll"></div>
       </aside>
+      </div>
     `;
 
     const frame = document.getElementById("nsk-frame");
@@ -11593,11 +11859,11 @@
     lightbox.innerHTML = `
       <div id="nsc-lb-top-badge" class="nsc-lb-top-badge"></div>
       <div id="nsc-lb-topbar">
-        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-icon-btn" title="当前缩放比例（点击重置适应窗口）">100%</button>
-        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-icon-btn" title="切换原图 1:1 / 适应窗口">1:1</button>
+        <button type="button" id="nsc-lb-zoom" class="nsc-lightbox-icon-btn" title="重置缩放（适应窗口）">100%</button>
+        <button type="button" id="nsc-lb-orig" class="nsc-lightbox-icon-btn" title="切换 1:1 / 适应窗口">1:1</button>
         <button type="button" id="nsc-lb-reset" class="nsc-lightbox-icon-btn" title="重置适应窗口">${ICONS.refresh}</button>
         <button type="button" id="nsc-lb-copy" class="nsc-lightbox-icon-btn" title="复制图片链接">${ICONS.copy}</button>
-        <a id="nsc-lightbox-raw" class="nsc-lightbox-icon-btn" href="" target="_blank" rel="noopener noreferrer" title="新窗口打开原图">${ICONS.external}</a>
+        <a id="nsc-lightbox-raw" class="nsc-lightbox-icon-btn" href="" target="_blank" rel="noopener noreferrer" title="打开原图（新窗口）">${ICONS.external}</a>
         <button type="button" id="nsc-lightbox-close" class="nsc-lightbox-icon-btn is-close" title="关闭 (Esc)">${ICONS.close}</button>
       </div>
       <div class="nsc-lightbox-stage" id="nsc-lb-stage">
@@ -11820,7 +12086,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeLightbox();
-        backdrop.classList.remove("is-open");
+        closeProfileBackdrop();
         if (npBackdrop.classList.contains("is-open")) closeNp();
         const editBd = document.getElementById("nsc-edit-backdrop");
         if (editBd) {
@@ -11856,7 +12122,7 @@
           const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
           if (btn) {
             delete btn.dataset.nscScreen;
-            btn.title = "屏幕尺寸：默认（点击切换中屏）";
+            btn.title = "切换中屏（当前默认）";
             btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
           }
         });
@@ -11879,7 +12145,10 @@
     const backdrop = document.createElement("div");
     backdrop.id = "nsc-profile-backdrop";
     backdrop.innerHTML = `<div class="nsc-profile-modal" id="nsc-profile-modal"></div>`;
-    const closeProfileBackdrop = () => backdrop.classList.remove("is-open");
+    const closeProfileBackdrop = () => {
+      if (typeof closeUserProfileModal === "function") closeUserProfileModal();
+      else backdrop.classList.remove("is-open");
+    };
     if (typeof bindBackdropSafeClose === "function") {
       bindBackdropSafeClose(backdrop, closeProfileBackdrop);
     } else {
@@ -12022,7 +12291,7 @@
           <div class="nsc-np-editor-host" id="nsc-np-editor-host"></div>
         </div>
         <div class="nsc-newpost-foot">
-          <span id="nsc-np-status" style="font-size:11.5px;color:var(--nsc-muted);">无刷新直发社区，支持完整 Markdown / 表情 / 图床</span>
+          <span id="nsc-np-status" style="font-size:11.5px;color:var(--nsc-muted);">支持 Markdown、表情和图片</span>
           <div style="display:flex;gap:8px;">
             <button type="button" class="nsc-mac-btn" id="nsc-np-cancel">取消</button>
             <button type="button" class="nsc-send-btn" id="nsc-np-submit">发布帖子</button>
@@ -12174,7 +12443,7 @@
         const sBtn = nat.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
         if (sBtn) {
           delete sBtn.dataset.nscScreen;
-          sBtn.title = "屏幕尺寸：默认（点击切换中屏）";
+          sBtn.title = "切换中屏（当前默认）";
           sBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
         }
         _composerDrafts.set("newpost", getNativeEditorValue(nat));
@@ -12287,7 +12556,7 @@
       npCat.value = defCat;
       syncNpRankOptions(0);
       npNativeLink.href = `/new-discussion?category=${encodeURIComponent(defCat)}`;
-      npStatus.textContent = "无刷新直发社区，支持完整 Markdown / 表情 / 图床";
+      npStatus.textContent = "支持 Markdown、表情和图片";
       const modal = npBackdrop.querySelector(".nsc-newpost-modal");
       if (modal) delete modal.dataset.nscScreen;
       npBackdrop.classList.add("is-open");
@@ -12301,8 +12570,9 @@
       if (!rBtn) return;
       const open = Boolean(state.ruleBannerOpen);
       rBtn.classList.toggle("is-active", open);
-      rBtn.innerHTML = `${ICONS.ruling}<span>${open ? "隐藏" : "版规"}</span>`;
-      rBtn.title = open ? "点击隐藏版规列表" : "点击在帖子区上方展示精选版规";
+      rBtn.querySelector("span").textContent = open ? "隐藏" : "版规";
+      rBtn.setAttribute("aria-expanded", String(open));
+      rBtn.title = open ? "隐藏版规" : "显示版规";
     };
     state._syncRulesToggleBtn = syncRulesToggleBtn;
     const rulesToggleBtn = shell.querySelector("#nsc-rules-toggle-btn");
@@ -12318,7 +12588,9 @@
       syncRulesToggleBtn();
     }
 
-    shell.querySelector("#nsc-qb-post").addEventListener("click", openNewPostModal);
+    for (const id of ["#nsc-qb-post", "#nsc-mobile-post-btn"]) {
+      shell.querySelector(id).addEventListener("click", openNewPostModal);
+    }
     const qbAgent = shell.querySelector("#nsc-qb-agent");
     if (qbAgent) {
       qbAgent.addEventListener("click", () => {
@@ -12347,20 +12619,15 @@
 
     initNodeImageUi(npBackdrop);
 
-    const headExpandBtn = shell.querySelector("#nsc-head-expand-btn");
-    if (headExpandBtn) headExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
-    const chatHeadExpandBtn = shell.querySelector("#nsc-chat-head-expand-btn");
-    if (chatHeadExpandBtn) chatHeadExpandBtn.addEventListener("click", () => toggleHeadCollapsed(false));
-    const headNativeFallbackBtn = shell.querySelector("#nsc-head-native-fallback-btn");
-    if (headNativeFallbackBtn) {
-      headNativeFallbackBtn.addEventListener("click", () => {
-        state.enabled = false;
-        if (typeof safeSetLs === "function") safeSetLs(LS.ENABLED, "0");
-        if (typeof toggleAppMode === "function") toggleAppMode(false);
-        const topBtn = document.getElementById("nsc-mode-switch-btn");
-        if (topBtn && typeof topBtn._nscSyncLabel === "function") topBtn._nscSyncLabel();
-      });
+    const chatNativePostBtn = shell.querySelector("#nsc-chat-native-post-btn");
+    if (chatNativePostBtn) chatNativePostBtn.addEventListener("click", openCurrentPostInNative);
+    for (const id of ["#nsc-chat-head-expand-btn", "#nsc-mobile-head-toggle-btn"]) {
+      bindHeadCollapseButton(shell.querySelector(id));
     }
+    for (const id of ["#nsc-head-native-fallback-btn", "#nsc-mobile-native-fallback-btn"]) {
+      shell.querySelector(id).addEventListener("click", switchHeaderModeFromShell);
+    }
+    bindMobileShell(shell);
     syncHeadCollapseUi();
 
     const listModeSwitch = shell.querySelector("#nsc-list-mode-switch");
@@ -12392,45 +12659,30 @@
     const feedSearchInput = shell.querySelector("#nsc-feed-search");
     const feedSearchClearBtn = shell.querySelector("#nsc-feed-search-clear");
     if (feedSearchInput) {
-      feedSearchInput.addEventListener("focus", () => {
-        state._searchInputFocused = true;
-        if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-      });
-      feedSearchInput.addEventListener("blur", () => {
-        setTimeout(() => {
-          state._searchInputFocused = false;
-          if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-        }, 160);
-      });
+      if (typeof bindListSearchHistory === "function") bindListSearchHistory(feedSearchInput);
       feedSearchInput.addEventListener("input", (e) => {
         if (feedSearchClearBtn) {
           feedSearchClearBtn.classList.toggle("is-visible", Boolean(feedSearchInput.value));
         }
         const rawVal = e.target.value;
-        const val = rawVal.trim().toLowerCase();
         clearTimeout(searchTimer);
+        if (e.isComposing) return;
+        if (typeof invalidateListSearchSession === "function") invalidateListSearchSession(rawVal);
         searchTimer = setTimeout(() => {
-          state.searchKeyword = val;
-          if (!val && typeof getSearchDispatcher === "function" && state.searchSession.active) {
-            getSearchDispatcher().resetSession();
-          }
-          if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-          if (typeof renderListToolbar === "function") renderListToolbar();
-          renderTopicList();
+          if (typeof applyListSearchInput === "function") applyListSearchInput(rawVal);
         }, 140);
       });
       feedSearchInput._nscCancelDebounce = () => clearTimeout(searchTimer);
       feedSearchInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          clearTimeout(searchTimer);
-          const q = feedSearchInput.value.trim();
-          state.searchKeyword = q.toLowerCase();
-          if (q && typeof triggerListRemoteSearch === "function") {
-            triggerListRemoteSearch(q, state.listSearchMode);
-          } else {
-            renderTopicList();
-          }
+        if (e.key !== "Enter" || e.isComposing) return;
+        e.preventDefault();
+        clearTimeout(searchTimer);
+        const q = feedSearchInput.value.trim();
+        if (q && typeof triggerListRemoteSearch === "function" &&
+            typeof isMessageChannelId === "function" && !isMessageChannelId(state.activeChannel)) {
+          triggerListRemoteSearch(q, state.listSearchMode);
+        } else if (typeof applyListSearchInput === "function") {
+          applyListSearchInput(q);
         }
       });
     }
@@ -12439,12 +12691,8 @@
         feedSearchInput.value = "";
         feedSearchClearBtn.classList.remove("is-visible");
         clearTimeout(searchTimer);
-        state.searchKeyword = "";
-        if (typeof getSearchDispatcher === "function") getSearchDispatcher().resetSession();
-        if (typeof renderSearchHistoryBar === "function") renderSearchHistoryBar();
-        if (typeof renderListToolbar === "function") renderListToolbar();
-        renderTopicList();
-        feedSearchInput.focus();
+        if (typeof applyListSearchInput === "function") applyListSearchInput("");
+        feedSearchInput.focus({ preventScroll: true });
       });
     }
 
@@ -12644,7 +12892,7 @@
         if (b.dataset.nscPinState !== nextPinState) {
           b.dataset.nscPinState = nextPinState;
           b.innerHTML = pinned ? ICONS.pinSolid : ICONS.pin;
-          b.title = pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）";
+          b.title = pinned ? "取消固定（恢复自动收起）" : "固定展开高度（不自动收起）";
         }
       });
       const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
@@ -12662,7 +12910,7 @@
     wrap.innerHTML = `
       <button type="button" class="nsc-ch-btn nsc-ch-dec" title="减小高度">${ICONS.minus}</button>
       <button type="button" class="nsc-ch-btn nsc-ch-inc" title="增大高度">${ICONS.plus}</button>
-      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" data-nsc-pin-state="${pinned ? "true" : "false"}" title="${pinned ? "已固定高度不自动收缩（点击取消固定）" : "自动收缩模式（点击固定展开高度）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
+      <button type="button" class="nsc-cpin-btn ${pinned ? "is-pinned" : ""}" data-nsc-pin-state="${pinned ? "true" : "false"}" title="${pinned ? "取消固定（恢复自动收起）" : "固定展开高度（不自动收起）"}">${pinned ? ICONS.pinSolid : ICONS.pin}</button>
     `;
     wrap.addEventListener("mousedown", (e) => e.preventDefault());
     const stepSize = (delta) => {
@@ -12851,6 +13099,10 @@
   }
 
   let _composerSubmitSeq = 0;
+  let _composerAuthSeq = 0;
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("composer-submit", () => { ++_composerAuthSeq; });
+  }
 
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
     const content = typeof sanitizeMarkdownBeforeSubmit === "function"
@@ -12894,84 +13146,82 @@
 
     const pid = state.currentPostId;
     if (!pid) return;
+    const authSeq = _composerAuthSeq;
+    const uid = state.currentUserId;
+    const sameAccount = () => authSeq === _composerAuthSeq && state.currentUserId === uid;
+    const canUpdateComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
     const room = state.currentRoom;
+    const viewSeq = state.chatViewSeq;
+    const route = location.pathname;
+    const shell = document.getElementById("nsc-app-shell");
+    const currentView = () => canUpdateComposer() && state.chatViewSeq === viewSeq && state.currentRoom === room &&
+      location.pathname === route && shell?._nscIsReadingVisible?.() !== false;
+    const refreshPost = room && String(room.pid) === String(pid) && typeof preparePostedCommentRefresh === "function"
+      ? preparePostedCommentRefresh(room, content, uid, currentView)
+      : null;
     if (setBusyFn) setBusyFn(true, "发送中...");
-    if (setStatusFn) setStatusFn("正在发布评论...");
+    if (setStatusFn) setStatusFn("发布中…");
+    let published = false;
     try {
       await apiPostJson("/api/content/new-comment", {
         content,
         mode: "new-comment",
         postId: Number(pid),
       });
-      _composerDrafts.delete(`post:${pid}`);
-      if (isSameCtx()) {
+      published = true;
+      if (canUpdateComposer()) {
+        _composerDrafts.delete(`post:${pid}`);
         if (clearFn) clearFn();
         _composerEngaged = false;
         syncComposerCompactState(false);
-        if (setStatusFn) setStatusFn("评论已发布，正在同步楼层...");
+        if (setStatusFn) setStatusFn("已发布 · 同步中");
+      } else if (sameAccount() && !isSameCtx() && _composerDrafts.get(`post:${pid}`) === rawContent) {
+        _composerDrafts.delete(`post:${pid}`);
       }
-      if (!state.activePmPeer && room && room.pid === pid && state.currentPostId === pid) {
-        const lastPage = Math.max(1, (room.pages && room.pages.length) || 1);
-        let pDoc = await fetchPostPageDoc(`/post-${pid}-${lastPage}`);
-        if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
-          const isContigPage = (pg) => {
-            if (!state.loadedPages || state.loadedPages.size === 0) return true;
-            if (state.loadedPages.has(pg)) return true;
-            const maxL = Math.max(...Array.from(state.loadedPages));
-            const minL = Math.min(...Array.from(state.loadedPages));
-            return pg === maxL + 1 || pg === minL - 1;
-          };
-          if (isContigPage(lastPage)) {
-            let added = typeof appendRoomCommentsIncrementally === "function"
-              ? appendRoomCommentsIncrementally(room, pDoc, lastPage)
-              : 0;
-            const totalAfter = room.pages.length || 1;
-            if (added === 0 && totalAfter > lastPage) {
-              pDoc = await fetchPostPageDoc(`/post-${pid}-${totalAfter}`);
-              if (!state.activePmPeer && state.currentRoom === room && state.currentPostId === pid) {
-                if (isContigPage(totalAfter) && typeof appendRoomCommentsIncrementally === "function") {
-                  added = appendRoomCommentsIncrementally(room, pDoc, totalAfter);
-                } else if (typeof navigateToRoomPage === "function") {
-                  await navigateToRoomPage(room, totalAfter);
-                }
-              }
-            }
-            if (added === 0 && typeof appendRoomCommentsIncrementally !== "function") {
-              mergePostPageComments(room, pDoc, lastPage);
-              renderChatRoom(room, true);
-            }
-          } else if (typeof navigateToRoomPage === "function") {
-            for (const np of parsePagesFromDoc(pDoc, room.pid)) {
-              if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
-            }
-            room.pages.sort((a, b) => a.num - b.num);
-            const targetPg = Math.max(lastPage, room.pages.length || 1);
-            await navigateToRoomPage(room, targetPg);
-          }
-          const msgsEl = document.getElementById("nsc-chat-messages");
-          if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
-        }
-      }
-      if (isSameCtx() && setStatusFn) setStatusFn("发布成功");
+      if (refreshPost && currentView()) await refreshPost();
+      if (canUpdateComposer() && setStatusFn) setStatusFn("发布成功");
     } catch (err) {
-      if (isSameCtx() && setStatusFn) setStatusFn("发送失败: " + err.message);
+      if (canUpdateComposer() && setStatusFn) {
+        setStatusFn(published ? "已发布，楼层同步失败" : "发布失败：" + err.message);
+      }
     } finally {
       if (isLatestSubmit() && setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
     }
   }
 
-  function renderUnifiedPreviewHtml(md) {
-    const raw = String(md || "").trim();
-    if (!raw) return `<span style="color:var(--nsc-muted);">（暂无预览内容）</span>`;
-    let html = renderSimpleMarkdown(raw);
-    html = html.replace(/:(ac|yct|xhj|emoji)(\d{2,3}):/gi, (full, grp, num) => {
-      const g = STICKER_GROUPS.find((x) => x.id === grp.toLowerCase());
-      if (!g) return full;
-      const hit = (g.files || []).find((f) => f.replace(/\.[^.]+$/, "") === num);
-      if (!hit) return full;
-      return `<img class="sticker" src="/static/image/sticker/${g.id}/${hit}" alt="${escHtml(full)}" />`;
-    });
-    return html;
+  function renderUnifiedPreview(host, markdown) {
+    if (!String(markdown || "").trim()) {
+      host.innerHTML = `<span style="color:var(--nsc-muted);">（暂无预览内容）</span>`;
+      return;
+    }
+    host.innerHTML = renderSimpleMarkdown(markdown);
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement?.closest("pre, code") && /:(?:ac|yct|xhj|emoji)\d{2,3}:/i.test(node.nodeValue)) nodes.push(node);
+    }
+    for (const node of nodes) {
+      const text = node.nodeValue;
+      const frag = document.createDocumentFragment();
+      let offset = 0;
+      for (const match of text.matchAll(/:(ac|yct|xhj|emoji)(\d{2,3}):/gi)) {
+        const group = STICKER_GROUPS.find((g) => g.id === match[1].toLowerCase());
+        const file = group?.files?.find((f) => f.replace(/\.[^.]+$/, "") === match[2]);
+        if (!file) continue;
+        const img = document.createElement("img");
+        img.className = "sticker";
+        img.src = `/static/image/sticker/${group.id}/${file}`;
+        img.alt = match[0];
+        frag.append(text.slice(offset, match.index), img);
+        offset = match.index + match[0].length;
+      }
+      if (offset) {
+        frag.append(text.slice(offset));
+        node.replaceWith(frag);
+      }
+    }
+    runBubbleEnhancers(host, { preview: true });
   }
 
   const _APP_VOTE_ICON_HTML = `<img src="/static/image/sticker/app/vote.png" alt="发起投票" loading="lazy" decoding="async" draggable="false" />`;
@@ -13298,13 +13548,13 @@
         setErr("");
         if (voteMode === "existing") {
           const raw = (existingInp.value || "").trim();
-          const m = raw.match(/^(?:nsapp:\/\/vote\?id=)?(\d+)$/i) || raw.match(/nsapp:\/\/vote\?id=(\d+)/i);
-          if (!m) {
+          const voteId = parseVoteId(raw) || parseVoteUrl(raw);
+          if (!voteId) {
             setErr("请输入有效的数字投票 ID 或 nsapp://vote?id=... 链接");
             existingInp.focus();
             return;
           }
-          const voteUrl = `nsapp://vote?id=${m[1]}`;
+          const voteUrl = formatVoteUrl(voteId);
           closeVote();
           if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
           return;
@@ -13345,7 +13595,7 @@
           if (!voteId) {
             throw new Error("未返回有效的投票 ID");
           }
-          const voteUrl = `nsapp://vote?id=${voteId}`;
+          const voteUrl = formatVoteUrl(voteId);
           closeVote();
           if (typeof _voteModalCtx.onInsert === "function") _voteModalCtx.onInsert(voteUrl);
         } catch (err) {
@@ -13404,7 +13654,7 @@
         <span class="nsc-mde-sep"></span>
         <button type="button" class="nsc-mde-btn" data-action="link" title="链接">${ICONS.links}</button>
         <button type="button" class="nsc-mde-btn" data-action="image" title="图片">${ICONS.photo}</button>
-        <button type="button" class="nsc-mde-btn" data-action="img-link" title="图片按钮超链接">${ICONS.imgLink}</button>
+        <button type="button" class="nsc-mde-btn" data-action="img-link" title="插入可点击图片">${ICONS.imgLink}</button>
         <button type="button" class="nsc-mde-btn" data-wrap="\`" title="行内代码">${ICONS.codeInline}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="\`\`\`\n@@CURSOR@@\n\`\`\`" title="代码块">${ICONS.codeBlock}</button>
         <button type="button" class="nsc-mde-btn" data-tpl="| 列1 | 列2 |\n| :--- | :--- |\n| @@SEL@@内容@@/SEL@@ | 内容 |\n| 内容 | 内容 |" title="表格">${ICONS.table}</button>
@@ -13415,7 +13665,7 @@
         <button type="button" class="nsc-mde-btn" data-role="undo" title="撤销">${ICONS.undo}</button>
         <button type="button" class="nsc-mde-btn" data-role="redo" title="重做">${ICONS.redo}</button>
         <button type="button" class="nsc-mde-btn" data-role="clear" title="清空内容">${ICONS.eraser}</button>
-        <button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-role="ni-btn" title="NodeImage 图床上传与管理" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>
+        <button type="button" class="nsc-mde-btn nsc-mde-ni-btn" data-role="ni-btn" title="上传 / 管理图片（NodeImage）" style="margin-left:auto;">${ICONS.imgHost}<span class="nsc-ni-dot"></span></button>
       </div>
       <div class="nsc-u-body">
         <textarea class="nsc-fallback-textarea" id="${prefix}-unified-ta" placeholder="${escHtml(opts.placeholder || "支持完整 Markdown 语法、Ctrl+V 粘贴图片 · Ctrl+Enter 发送")}"></textarea>
@@ -13424,7 +13674,7 @@
       <div class="exp-container cur-sticker-group-null"></div>
       <div class="topic-select nsc-composer-footer">
         <div style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
-          <span id="${prefix}-unified-status" class="nsc-ni-status" style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">支持完整 Markdown · Ctrl+V 贴图 · 工具栏右上角可打开图床</span>
+          <span id="${prefix}-unified-status" class="nsc-ni-status" style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Markdown · Ctrl+V 贴图</span>
         </div>
         <button type="button" class="submit btn nsc-send-btn" id="${prefix}-unified-send" ${opts.hideFooterSubmit ? 'style="display:none;"' : ""}>发布评论</button>
       </div>
@@ -13456,10 +13706,12 @@
       lastSnap = v;
     };
 
+    let previewValue;
     const syncPreview = () => {
-      if (bodyEl.classList.contains("is-preview-only") || bodyEl.classList.contains("is-split")) {
-        previewEl.innerHTML = renderUnifiedPreviewHtml(ta.value);
-      }
+      if (!(bodyEl.classList.contains("is-preview-only") || bodyEl.classList.contains("is-split"))) return;
+      if (previewValue === ta.value) return;
+      renderUnifiedPreview(previewEl, ta.value);
+      previewValue = ta.value;
     };
 
     let snapTimer = 0;
@@ -13504,6 +13756,7 @@
 
     let tbHiddenByUser = false;
     const setMode = (mode) => {
+      if (mode === "preview") closePopovers();
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));
       bodyEl.classList.toggle("is-preview-only", mode === "preview");
       bodyEl.classList.toggle("is-split", mode === "split");
@@ -13682,8 +13935,7 @@
           const end = ta.selectionEnd || 0;
           ta.setRangeText(item.ins, s, end, "end");
           ta.dispatchEvent(new Event("input", { bubbles: true }));
-          closePopovers();
-          ta.focus({ preventScroll: true });
+          // 保持表情面板打开以便连续点选多个表情，直到焦点回到编辑器或点击外部
         });
         stickerPop.appendChild(b);
       }
@@ -13707,6 +13959,10 @@
         closePopovers();
       }
     };
+
+    ta.addEventListener("focus", () => {
+      if (activeStickerGroup) closePopovers();
+    });
 
     const onDocPointerDown = (e) => {
       if (!box.isConnected) {
@@ -13772,7 +14028,7 @@
     if (state.activePmPeer) {
       if (submitBtn && !submitBtn.disabled) submitBtn.textContent = "发送私信";
       if (statusEl) {
-        statusEl.textContent = `私信 ${state.activePmPeer.name} · 支持完整 Markdown / 贴图 / 对照 · Ctrl+Enter 发送`;
+        statusEl.textContent = `私信 ${state.activePmPeer.name} · Ctrl+Enter 发送`;
       }
     } else {
       if (submitBtn && !submitBtn.disabled) submitBtn.textContent = "发布评论";
@@ -13849,10 +14105,10 @@
     const uTa = unified.querySelector("#nsc-unified-ta");
     if (state.activePmPeer) {
       if (uSend && !uSend.disabled) uSend.textContent = "发送私信";
-      if (uStatus) uStatus.textContent = `私信 ${state.activePmPeer.name} · 支持完整 Markdown / 贴图 / 对照 · Ctrl+Enter 发送`;
+      if (uStatus) uStatus.textContent = `私信 ${state.activePmPeer.name} · Ctrl+Enter 发送`;
     } else {
       if (uSend && !uSend.disabled) uSend.textContent = "发布评论";
-      if (uStatus) uStatus.textContent = "支持完整 Markdown · Ctrl+V 贴图 · Ctrl+Enter 发送";
+      if (uStatus) uStatus.textContent = "Ctrl+V 贴图 · Ctrl+Enter 发送";
     }
     if (ctxChanged && uTa) {
       uTa.value = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
@@ -14119,7 +14375,7 @@
         const imgLinkBtn = document.createElement("span");
         imgLinkBtn.className = "toolbar-item nsc-mde-extra-btn";
         imgLinkBtn.dataset.action = "img-link";
-        imgLinkBtn.title = "图片按钮超链接";
+        imgLinkBtn.title = "插入可点击图片";
         imgLinkBtn.innerHTML = ICONS.imgLink;
         imgLinkBtn.addEventListener("mousedown", (e) => e.preventDefault());
         imgLinkBtn.addEventListener("click", (e) => {
@@ -14181,7 +14437,7 @@
 
         const niBtn = document.createElement("span");
         niBtn.className = "toolbar-item nsc-mde-ni-btn";
-        niBtn.title = "NodeImage 图床上传与管理";
+        niBtn.title = "上传 / 管理图片（NodeImage）";
         niBtn.style.marginLeft = "auto";
         niBtn.innerHTML = `${ICONS.imgHost}<span class="nsc-ni-dot"></span>`;
         niBtn.addEventListener("mousedown", (e) => e.preventDefault());
@@ -14278,12 +14534,15 @@
       if (editor._nscDocPointerDown) {
         document.removeEventListener("pointerdown", editor._nscDocPointerDown, true);
       }
+      const closeNativeExpressions = () => {
+        if (!document.body.classList.contains("nsc-app-active") || !editor.isConnected || editor.style.display === "none") return;
+        const group = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i)?.[1];
+        if (!group || group === "null") return;
+        const activeTab = editor.querySelector(`.expression .exp-item.sticker-group-${group}`)
+          || editor.querySelector(".expression .exp-item.active");
+        activeTab?.click();
+      };
       const onDocPointerDown = (e) => {
-        if (!document.body.classList.contains("nsc-app-active")) return;
-        if (!editor.isConnected || editor.style.display === "none") return;
-        const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
-        const grp = m ? m[1] : "";
-        if (!grp || grp === "null") return;
         const t = e.target;
         if (t && t.closest && (
           t.closest(".expression") ||
@@ -14293,11 +14552,25 @@
         )) {
           return;
         }
-        const activeTab =
-          editor.querySelector(`.expression .exp-item.sticker-group-${grp}`) ||
-          editor.querySelector(".expression .exp-item.active");
-        if (activeTab) activeTab.click();
+        closeNativeExpressions();
       };
+      let stickerClickFrame = 0;
+      const onNativeEditorFocus = (e) => {
+        if (!stickerClickFrame && e.target.closest?.(".CodeMirror, #cm-editor-wrapper, textarea")) closeNativeExpressions();
+      };
+      const onStickerClickCapture = () => {
+        if (expContainer.classList.contains("cur-sticker-group-app")) return;
+        // 原生插入表情可能顺带 focus CodeMirror；这不算用户主动回到编辑器。
+        if (stickerClickFrame) cancelAnimationFrame(stickerClickFrame);
+        stickerClickFrame = requestAnimationFrame(() => { stickerClickFrame = 0; });
+      };
+      expContainer.addEventListener("click", onStickerClickCapture, true);
+      cleanups.push(() => {
+        expContainer.removeEventListener("click", onStickerClickCapture, true);
+        if (stickerClickFrame) cancelAnimationFrame(stickerClickFrame);
+      });
+      editor.addEventListener("focusin", onNativeEditorFocus);
+      cleanups.push(() => editor.removeEventListener("focusin", onNativeEditorFocus));
       editor._nscDocPointerDown = onDocPointerDown;
       document.addEventListener("pointerdown", onDocPointerDown, true);
 
@@ -14358,31 +14631,6 @@
       expContainer.addEventListener("click", onNativeAppItemClick, true);
       cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick, true));
 
-      const onNativeStickerClick = (e) => {
-        if (!document.body.classList.contains("nsc-app-active")) return;
-        if (expContainer.classList.contains("cur-sticker-group-app")) return;
-        const m = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
-        const grp = m ? m[1] : "";
-        if (!grp || grp === "null") return;
-        const t = e.target;
-        if (!t || t === expContainer || !expContainer.contains(t)) return;
-        const cell = t.closest ? t.closest(".exp-container > *") : null;
-        if (!cell) return;
-        setTimeout(() => {
-          if (!document.body.classList.contains("nsc-app-active")) return;
-          const curM = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i);
-          const curGrp = curM ? curM[1] : "";
-          if (!curGrp || curGrp === "null" || curGrp === "app") return;
-          const activeTab =
-            editor.querySelector(`.expression .exp-item.sticker-group-${curGrp}`) ||
-            editor.querySelector(".expression .exp-item.active");
-          if (activeTab) activeTab.click();
-          const cm = getNativeCodeMirror(editor);
-          if (cm && typeof cm.focus === "function") cm.focus();
-        }, 30);
-      };
-      expContainer.addEventListener("click", onNativeStickerClick);
-      cleanups.push(() => expContainer.removeEventListener("click", onNativeStickerClick));
     }
     const appTabBtn = editor.querySelector(".expression .sticker-group-app");
     if (appTabBtn) {
@@ -14449,6 +14697,38 @@
     const dock = document.getElementById("nsc-composer-dock");
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
     const cmInst = getNativeCodeMirror(editor);
+    const nativePreview = editor.querySelector(".markHtml-wrapper");
+    let refreshPreview;
+    if (nativePreview && cmInst) {
+      const preview = document.createElement("div");
+      preview.className = "nsc-u-preview nsc-native-preview";
+      let rendered;
+      let frame = 0;
+      refreshPreview = () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (!editor.isConnected || !document.body.classList.contains("nsc-app-active") || !nativePreview.getClientRects().length) return;
+          const markdown = cmInst.getValue();
+          if (rendered !== markdown) {
+            renderUnifiedPreview(preview, markdown);
+            rendered = markdown;
+          }
+          if (preview.parentNode !== nativePreview) nativePreview.appendChild(preview);
+        });
+      };
+      // 只监听原生预览容器本身，不遍历 CodeMirror 行节点，也不调用 cm.refresh()。
+      const observer = new MutationObserver(refreshPreview);
+      observer.observe(nativePreview, { childList: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
+      editor.addEventListener("click", refreshPreview);
+      refreshPreview();
+      cleanups.push(() => {
+        observer.disconnect();
+        editor.removeEventListener("click", refreshPreview);
+        if (frame) cancelAnimationFrame(frame);
+        preview.remove();
+      });
+    }
     if (cmInst && typeof cmInst.on === "function") {
       const onCmFocus = () => {
         if (editor.closest("#nsc-composer-dock")) {
@@ -14457,6 +14737,7 @@
         }
       };
       const onCmChange = () => {
+        refreshPreview?.();
         if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
@@ -14647,9 +14928,9 @@
       img.classList.add("nsc-zoomable-img");
       if (isNonImageLink) {
         img.dataset.nscLinkedImg = "1";
-        img.title = anchor.getAttribute("title") || `点击打开链接：${href}`;
+        img.title = anchor.getAttribute("title") || `打开链接：${href}`;
       } else {
-        img.title = "点击打开画廊（支持 ←/→ 切换与滚轮缩放）";
+        img.title = "打开画廊（←/→ 切换，滚轮缩放）";
       }
       if (img.closest(".nsk-magic-tab-body")) {
         const markFullTabImg = () => {
@@ -15110,6 +15391,14 @@
   }
 
   const _NS_APP_CACHE_MAX = 200;
+  const _nsVoteCache = new Map();
+  const _nsStardustCache = new Map();
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("nsapp-cards", () => {
+      _nsVoteCache.clear();
+      _nsStardustCache.clear();
+    });
+  }
   function setBoundedAppCache(cacheMap, key, val) {
     if (cacheMap.has(key)) cacheMap.delete(key);
     cacheMap.set(key, val);
@@ -15117,6 +15406,21 @@
       const oldest = cacheMap.keys().next().value;
       if (oldest === undefined) break;
       cacheMap.delete(oldest);
+    }
+  }
+
+  async function loadNsAppData(cache, key, ttl, force, load) {
+    const existing = cache.get(key);
+    if (existing?.promise) return existing.promise;
+    if (!force && existing?.data && Date.now() - existing.ts < ttl) return existing.data;
+    const pending = { promise: Promise.resolve().then(load) };
+    setBoundedAppCache(cache, key, pending);
+    try {
+      const data = await pending.promise;
+      if (cache.get(key) === pending) setBoundedAppCache(cache, key, { ts: Date.now(), data });
+      return data;
+    } finally {
+      if (cache.get(key) === pending) cache.delete(key);
     }
   }
 
@@ -15149,23 +15453,43 @@
     }
   }
 
+  function parseVoteId(value) {
+    const text = String(value ?? "");
+    if (!/^\d+$/.test(text)) return null;
+    const id = Number(text);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
   function parseVoteUrl(rawUrl) {
-    try {
-      const s = String(rawUrl || "").trim();
-      const m = s.match(/^nsapp:\/\/vote\?id=(\d+)/i);
-      if (!m) return null;
-      const id = Number(m[1]);
-      return Number.isSafeInteger(id) && id > 0 ? id : null;
-    } catch (_) {
-      return null;
+    const raw = String(rawUrl || "").trim();
+    const match = /^nsapp:\/\/vote(?:\/(\d+)|\/?\?([^#\s]+))$/i.exec(raw);
+    if (!match) return null;
+    if (match[1]) return parseVoteId(match[1]);
+    const params = new URLSearchParams(match[2]);
+    const ids = [...params].filter(([key]) => /^(?:id|vote_id|voteid)$/i.test(key));
+    return ids.length === 1 ? parseVoteId(ids[0][1]) : null;
+  }
+
+  function formatVoteUrl(id) {
+    return `nsapp://vote?id=${id}`;
+  }
+
+  function parseNsAppLink(anchor) {
+    const href = anchor.getAttribute("href");
+    for (const url of [anchor.getAttribute("data-href"), href, (!href || href === "#") ? anchor.textContent : ""]) {
+      const voteId = parseVoteUrl(url);
+      if (voteId) return { voteId, rawUrl: formatVoteUrl(voteId) };
+      const receipt = parseStardustReceiveUrl(url);
+      if (receipt) return { receipt, rawUrl: receipt.rawUrl };
     }
+    return null;
   }
 
   function extractStardustFromNativePanel(panelEl) {
     if (!panelEl) return null;
     const link = panelEl.querySelector('a[href^="nsapp://stardust-receive"], a[data-href^="nsapp://stardust-receive"]');
     if (link) {
-      const parsed = parseStardustReceiveUrl(link.getAttribute("data-href") || link.getAttribute("href"));
+      const parsed = parseNsAppLink(link)?.receipt;
       if (parsed) return parsed;
     }
     const svg = panelEl.querySelector("svg.stardust-pay-abstract");
@@ -15182,47 +15506,60 @@
       const rm = t.match(/^Ref\s*ID\s*(\d+)$/i);
       if (rm) { refId = rm[1]; continue; }
       if (/^Onetime$/i.test(t)) { onetime = true; continue; }
-      if (diff === null && /^\d+$/.test(t)) { diff = Number(t); continue; }
+      const amount = t.match(/^(\d+)\s*🌌$/u);
+      if (diff === null && amount) { diff = Number(amount[1]); continue; }
       descParts.push(t);
     }
     if (!mm || !refId) return null;
-    return {
-      memberId: mm[1],
-      refId,
-      diff: diff && diff > 0 && diff <= 1000 ? diff : null,
-      rawDiff: diff ? String(diff) : "",
-      description: descParts.join(" ").trim(),
-      onetime,
-      rawUrl: `nsapp://stardust-receive?member_id=${mm[1]}&ref_id=${refId}&description=${encodeURIComponent(descParts.join(" ").trim())}&diff=${diff || 1}&onetime=${onetime}`,
-    };
+    const params = new URLSearchParams({ member_id: mm[1], ref_id: refId, description: descParts.join(" ").trim(), diff: diff ?? "", onetime });
+    return parseStardustReceiveUrl(`nsapp://stardust-receive?${params}`);
   }
 
   function extractVoteIdFromNativePanel(panelEl) {
     if (!panelEl) return null;
-    const rawId = panelEl.dataset.xnsVoteId || panelEl.dataset.voteId || "";
-    if (/^\d+$/.test(rawId)) return Number(rawId);
-    const link = panelEl.querySelector('a[href^="nsapp://vote"], a[data-href^="nsapp://vote"]');
-    if (link) {
-      const id = parseVoteUrl(link.getAttribute("data-href") || link.getAttribute("href"));
+    const panelId = parseVoteId(panelEl.dataset.xnsVoteId) || parseVoteId(panelEl.dataset.voteId);
+    if (panelId) return panelId;
+    for (const link of panelEl.querySelectorAll('a[href], a[data-href]')) {
+      const id = parseNsAppLink(link)?.voteId;
       if (id) return id;
     }
-    const textMatch = (panelEl.textContent || "").match(/nsapp:\/\/vote\?id=(\d+)/i);
-    if (textMatch) return Number(textMatch[1]);
+    const textId = parseVoteUrl(panelEl.textContent);
+    if (textId) return textId;
     for (const inp of panelEl.querySelectorAll("input[id]")) {
       const m = (inp.id || "").match(/^vote-item-(\d+)-(\d+)$/);
-      if (m) return Number(m[1]);
+      const id = m && parseVoteId(m[1]);
+      if (id) return id;
     }
     return null;
   }
 
+  function openStardustPayment(receipt) {
+    const payUrl = new URL("/stardust/payment", location.origin);
+    payUrl.search = new URLSearchParams({
+      member_id: receipt.memberId, ref_id: receipt.refId, diff: String(receipt.diff),
+      onetime: String(receipt.onetime), description: receipt.description || "Pay with Stardust",
+      "callback-origin": location.origin,
+    }).toString();
+    const w = 500, h = 640;
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+    return window.open(payUrl.toString(), "nsc_stardust_pay",
+      `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+  }
+
+  function parseProfileStardustReceipt(uid, input) {
+    const receipt = parseStardustReceiveUrl(String(input || "").trim());
+    if (!receipt || receipt.diff === null) return null;
+    return receipt.memberId === String(uid) && state.currentUserId && String(state.currentUserId) !== receipt.memberId ? receipt : null;
+  }
+
+  function readStardustReceiptRecords(json) {
+    if (json?.success === false || !Array.isArray(json?.records)) throw new Error("无法确认星辰收款记录");
+    return json.records;
+  }
+
   async function fetchStardustReceiptStatus(memberId, refId, force = false) {
-    const key = `${memberId}:${refId}`;
-    const existing = _nsStardustCache.get(key);
-    if (!force && existing) {
-      if (existing.promise) return existing.promise;
-      if (existing.data && Date.now() - existing.ts < 20000) return existing.data;
-    }
-    const work = (async () => {
+    return loadNsAppData(_nsStardustCache, `${memberId}:${refId}`, 20000, force, async () => {
       detectCurrentUser();
       const myUid = Number(state.currentUserId) || 0;
       let count = 0;
@@ -15233,7 +15570,7 @@
         const qs = new URLSearchParams({ member_id: memberId, ref_id: refId, count: "100" });
         if (cursor) qs.set("before_id", cursor);
         const json = await apiGetJson(`/api/stardust/list?${qs.toString()}`);
-        const rows = Array.isArray(json.records) ? json.records : [];
+        const rows = readStardustReceiptRecords(json);
         for (const r of rows) {
           const amt = Number(r.diff ?? r.amount ?? r.stardust ?? 0);
           if (amt > 0) {
@@ -15251,17 +15588,8 @@
           if (Array.isArray(pJson.records) && pJson.records.length > 0) paid = true;
         } catch (_) {}
       }
-      const res = { count, total, paid, guest: !myUid };
-      setBoundedAppCache(_nsStardustCache, key, { ts: Date.now(), data: res });
-      return res;
-    })();
-    setBoundedAppCache(_nsStardustCache, key, { ts: Date.now(), promise: work });
-    try {
-      return await work;
-    } catch (err) {
-      _nsStardustCache.delete(key);
-      throw err;
-    }
+      return { count, total, paid, guest: !myUid };
+    });
   }
 
   function createStardustCardElement(receipt) {
@@ -15301,7 +15629,7 @@
           <a class="nsc-sd-link" href="${ledgerHref}" target="_blank" rel="noopener noreferrer" title="查看此 Ref ID 星辰流水" style="display:inline-flex;align-items:center;">明细<span class="nsc-ext-ico">${ICONS.external}</span></a>
           <button type="button" class="nsc-sd-refresh" title="刷新收款状态">${ICONS.refresh}</button>
         </div>
-        <button type="button" class="nsc-sd-pay-btn"${validAmount ? "" : " disabled"}>
+        <button type="button" class="nsc-sd-pay-btn" disabled>
           ${validAmount ? `打赏 ${receipt.diff} 星辰` : "暂不可付"}
         </button>
       </div>
@@ -15341,7 +15669,10 @@
           statusTextEl.innerHTML = `<span class="nsc-sd-dot is-pending"></span><span class="nsc-sd-state">未付款</span> · ${st.count} 人共 ${st.total} 星辰`;
         }
         if (validAmount) {
-          if (receipt.onetime && st.count > 0) {
+          if (st.guest) {
+            payBtn.textContent = "登录后可打赏";
+            payBtn.disabled = true;
+          } else if (receipt.onetime && st.count > 0) {
             payBtn.textContent = st.paid ? "已付款 (一次性)" : "已被支付";
             payBtn.classList.add("is-done");
             payBtn.disabled = true;
@@ -15361,6 +15692,7 @@
         }
       } catch (_) {
         if (!card.isConnected) return;
+        payBtn.disabled = true;
         statusTextEl.textContent = "状态读取失败，点击刷新重试";
       } finally {
         if (refreshBtn) refreshBtn.classList.remove("is-spinning");
@@ -15375,32 +15707,18 @@
     payBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!validAmount || payBtn.disabled) return;
-      const payUrl = new URL("/stardust/payment", location.origin);
-      payUrl.searchParams.set("member_id", receipt.memberId);
-      payUrl.searchParams.set("ref_id", receipt.refId);
-      payUrl.searchParams.set("diff", String(receipt.diff));
-      payUrl.searchParams.set("onetime", String(receipt.onetime));
-      payUrl.searchParams.set("description", receipt.description || "Pay with Stardust");
-      payUrl.searchParams.set("callback-origin", location.origin);
-
-      const w = 500;
-      const h = 640;
-      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
-      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
-      const popup = window.open(
-        payUrl.toString(),
-        "nsc_stardust_pay",
-        `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
-      );
-      if (popup) {
-        const startedAt = Date.now();
-        const timer = setInterval(() => {
-          if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
-            clearInterval(timer);
-            if (card.isConnected && popup.closed) loadStatus(true);
-          }
-        }, 550);
+      const popup = openStardustPayment(receipt);
+      if (!popup) {
+        statusTextEl.textContent = "付款窗口被浏览器拦截，请允许弹出窗口";
+        return;
       }
+      const startedAt = Date.now();
+      const timer = setInterval(() => {
+        if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
+          clearInterval(timer);
+          if (card.isConnected && popup.closed) loadStatus(true);
+        }
+      }, 550);
     });
 
     loadStatus(false);
@@ -15408,26 +15726,13 @@
   }
 
   async function fetchVoteDetail(voteId, force = false) {
-    const existing = _nsVoteCache.get(voteId);
-    if (!force && existing) {
-      if (existing.promise) return existing.promise;
-      if (existing.data && Date.now() - existing.ts < 30000) return existing.data;
-    }
-    const work = (async () => {
+    return loadNsAppData(_nsVoteCache, voteId, 30000, force, async () => {
       const json = await signedApiFetchJson(`/api/vote/info/${voteId}`, { method: "GET" });
       if (!json || !json.vote || !Array.isArray(json.vote.items)) {
         throw new Error((json && json.message) || "投票数据格式异常");
       }
-      setBoundedAppCache(_nsVoteCache, voteId, { ts: Date.now(), data: json.vote });
       return json.vote;
-    })();
-    setBoundedAppCache(_nsVoteCache, voteId, { ts: Date.now(), promise: work });
-    try {
-      return await work;
-    } catch (err) {
-      _nsVoteCache.delete(voteId);
-      throw err;
-    }
+    });
   }
 
   function createVoteCardElement(voteId) {
@@ -15657,23 +15962,16 @@
       }
     };
 
-    for (const a of Array.from(containerEl.querySelectorAll('a[href^="nsapp://"], a[data-href^="nsapp://"]'))) {
+    for (const a of Array.from(containerEl.querySelectorAll('a[href^="nsapp://" i], a[data-href^="nsapp://" i], a[href="#"], a:not([href])'))) {
       if (a.closest("pre, code, script, style, textarea, .nsc-sd-card, .nsc-vote-card")) continue;
-      const rawUrl = a.getAttribute("data-href") || a.getAttribute("href") || "";
-      const receipt = parseStardustReceiveUrl(rawUrl);
-      if (receipt) {
-        replaceLinkWithCard(a, createStardustCardElement(receipt));
-        continue;
-      }
-      const voteId = parseVoteUrl(rawUrl);
-      if (voteId) {
-        replaceLinkWithCard(a, createVoteCardElement(voteId));
-      }
+      const app = parseNsAppLink(a);
+      if (!app) continue;
+      replaceLinkWithCard(a, app.receipt ? createStardustCardElement(app.receipt) : createVoteCardElement(app.voteId));
     }
 
     const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        if (!node.nodeValue || !/nsapp:\/\/(?:stardust-receive|vote)\?/i.test(node.nodeValue)) {
+        if (!node.nodeValue || !/nsapp:\/\/(?:stardust-receive\?|vote(?:\/|\?))/i.test(node.nodeValue)) {
           return NodeFilter.FILTER_REJECT;
         }
         if (
@@ -15690,15 +15988,15 @@
 
     for (const tn of textNodes) {
       const text = tn.nodeValue;
-      const re = /(nsapp:\/\/(?:stardust-receive|vote)\?[^\s<>"'`\u3000]+)/gi;
+      const re = /nsapp:\/\/(?:stardust-receive\?|vote(?:\/?\?|\/))[^\s<>"'`\u3000]+/gi;
       let m;
       let lastIdx = 0;
       const frag = document.createDocumentFragment();
       let replacedAny = false;
       while ((m = re.exec(text)) !== null) {
-        const rawMatch = m[1];
-        const receipt = parseStardustReceiveUrl(rawMatch);
-        const voteId = !receipt ? parseVoteUrl(rawMatch.replace(/[),.;!?。，；！？]+$/, "")) : null;
+        const receipt = parseStardustReceiveUrl(m[0]);
+        const rawMatch = receipt ? m[0] : m[0].replace(/[),.;!?。，；！？]+$/, "");
+        const voteId = !receipt ? parseVoteUrl(rawMatch) : null;
         if (!receipt && !voteId) continue;
         replacedAny = true;
         if (m.index > lastIdx) {
@@ -15726,10 +16024,10 @@
 
   registerBubbleEnhancer({ id: "cf-email", priority: 5, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
-  registerBubbleEnhancer({ id: "magic-tabs", priority: 30, run: enhanceMagicTabs });
-  registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, run: enhanceAnsiBlocks });
-  registerBubbleEnhancer({ id: "tables", priority: 38, run: enhanceTables });
-  registerBubbleEnhancer({ id: "code-blocks", priority: 40, run: enhanceCodeBlocks });
+  registerBubbleEnhancer({ id: "magic-tabs", priority: 30, preview: true, run: enhanceMagicTabs });
+  registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, preview: true, run: enhanceAnsiBlocks });
+  registerBubbleEnhancer({ id: "tables", priority: 38, preview: true, run: enhanceTables });
+  registerBubbleEnhancer({ id: "code-blocks", priority: 40, preview: true, run: enhanceCodeBlocks });
   registerBubbleEnhancer({ id: "videos", priority: 45, run: enhanceVideos });
   registerBubbleEnhancer({ id: "images", priority: 50, run: processBubbleImages });
 
@@ -15802,21 +16100,15 @@
     });
   }
 
-  async function fetchUnreadCounts() {
+  async function fetchUnreadCounts(skipKind) {
     detectCurrentUser();
     if (!state.currentUserId) return;
     _lastUnreadTriggerAt = Date.now();
     const seq = ++_unreadFetchSeq;
     try {
-      const resp = await fetch("/api/notification/unread-count", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!resp.ok || seq !== _unreadFetchSeq) return;
-      const data = await resp.json().catch(() => null);
+      const counts = await loadUnreadCounts();
       if (seq !== _unreadFetchSeq) return;
-      if (data && data.unreadCount) {
+      if (counts) {
         const wasLoaded = state.unreadLoaded;
         const prev = {
           atMe: Number(state.unreadCounts.atMe) || 0,
@@ -15825,23 +16117,14 @@
           sysNotice: Number(state.unreadCounts.sysNotice) || 0,
           totalMsg: Number(state.totalMessageUnread) || 0,
         };
-        const totalMsg = Number(data.unreadCount.message) || 0;
+        const sysMarking = state.sysNoticeList.marking;
+        const totalMsg = sysMarking ? prev.totalMsg : (parseUnreadCount(counts, "message") ?? prev.totalMsg);
         state.totalMessageUnread = totalMsg;
-        const sysUnread = state.sysNoticeList.loaded ? Number(state.unreadCounts.sysNotice) || 0 : 0;
-        const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
-        const msgCount = pmKnownEmpty
-          ? 0
-          : state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)
-            ? state.pmList.unreadMsgIds.length
-            : Math.max(0, totalMsg - sysUnread);
-        const sysCount = state.sysNoticeList.loaded
-          ? (pmKnownEmpty ? Math.max(sysUnread, totalMsg) : sysUnread)
-          : 0;
+        const messageCounts = sysMarking ? { message: prev.message, sysNotice: prev.sysNotice } : splitMessageUnread(totalMsg);
         const nextCounts = {
-          atMe: Number(data.unreadCount.atMe) || 0,
-          reply: Number(data.unreadCount.reply) || 0,
-          message: msgCount,
-          sysNotice: sysCount,
+          atMe: state.notifData["at-me"].marking ? prev.atMe : parseUnreadCount(counts, "atMe") ?? prev.atMe,
+          reply: state.notifData["reply-me"].marking ? prev.reply : parseUnreadCount(counts, "reply") ?? prev.reply,
+          ...messageCounts,
         };
         state.unreadCounts = nextCounts;
         state.unreadLoaded = true;
@@ -15850,8 +16133,8 @@
         if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
 
         if (wasLoaded && document.visibilityState === "visible") {
-          if (nextCounts.atMe > prev.atMe) fetchNotifications("at-me", true);
-          if (nextCounts.reply > prev.reply) fetchNotifications("reply-me", true);
+          if (skipKind !== "at-me" && nextCounts.atMe !== prev.atMe && state.notifData["at-me"].loaded) fetchNotifications("at-me", true);
+          if (skipKind !== "reply-me" && nextCounts.reply !== prev.reply && state.notifData["reply-me"].loaded) fetchNotifications("reply-me", true);
           if (nextCounts.message > prev.message || totalMsg > prev.totalMsg) {
             fetchPmList(true);
             fetchSysNotices(true);
@@ -16274,6 +16557,7 @@
       subEl.style.display = isMsg ? "" : "none";
     }
     if (inp) {
+      syncListSearchScopeUi(inp);
       if (isMsg) {
         inp.placeholder = "过滤当前消息标题或发信人...";
       } else if (state.listSearchMode === "user") {
@@ -16288,172 +16572,228 @@
     }
   }
 
+  function syncListSearchScopeUi(input) {
+    const wrap = input.parentElement;
+    if (!wrap) return;
+    let group = wrap.querySelector(".nsc-list-search-scope");
+    if (!group) {
+      group = document.createElement("div");
+      group.className = "nsc-ns-switch nsc-list-search-scope";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "帖子搜索作用域");
+      for (const [scope, label] of [["board", "本版"], ["all", "全站"]]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-ns-switch-item";
+        btn.style.paddingInline = "5px";
+        btn.textContent = label;
+        btn.addEventListener("click", () => {
+          if (state.searchScope === scope) return;
+          const active = getListSearchSession(input.value, "post");
+          state.searchScope = scope;
+          syncListSearchHeaderUi();
+          if (active) triggerListRemoteSearch(input.value, "post");
+          else applyListSearchInput(input.value, { resetScroll: true });
+        });
+        group.appendChild(btn);
+      }
+      wrap.insertBefore(group, input);
+    }
+    const showScope = state.listSearchMode !== "user" && resolveSearchScope(state.activeChannel) !== "all";
+    group.style.display = showScope ? "" : "none";
+    group.style.marginInlineEnd = "5px";
+    input.style.minWidth = "0";
+    Array.from(group.children).forEach((btn, i) => {
+      const selected = (state.searchScope === "all") === (i === 1);
+      btn.classList.toggle("is-active", selected);
+      btn.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
+  function bindListSearchHistory(input) {
+    const bar = document.getElementById("nsc-search-history-bar");
+    const wrap = input.parentElement;
+    if (!bar || !wrap || bar.dataset.bound) return;
+    bar.dataset.bound = "1";
+    bar.tabIndex = -1;
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "最近搜索");
+    const inGroup = (node) => node && (wrap.contains(node) || bar.contains(node));
+    const open = () => {
+      bar.dataset.engaged = "1";
+      renderSearchHistoryBar();
+    };
+    const close = () => {
+      delete bar.dataset.engaged;
+      renderSearchHistoryBar();
+    };
+    input.setAttribute("aria-controls", bar.id);
+    input.addEventListener("focus", open);
+    input.addEventListener("click", open);
+    for (const el of [wrap, bar]) {
+      el.addEventListener("focusout", (e) => {
+        if (!inGroup(e.relatedTarget)) close();
+      });
+      el.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.isComposing || !bar.classList.contains("is-open")) return;
+        e.preventDefault();
+        input.focus({ preventScroll: true });
+        close();
+      });
+      // Keep native click/Tab behavior; Safari doesn't focus clicked buttons by default.
+      el.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        const target = e.target.closest("button") || (el === bar ? bar : null);
+        target?.focus({ preventScroll: true });
+      });
+    }
+    renderSearchHistoryBar();
+  }
+
   function renderSearchHistoryBar() {
     const bar = document.getElementById("nsc-search-history-bar");
     if (!bar) return;
-    const chId = state.activeChannel;
-    const isMsg = isMessageChannelId(chId);
-    const shouldOpen = !isMsg && Boolean(state._searchInputFocused || state.searchSession.active || state.searchKeyword);
-    bar.classList.toggle("is-open", shouldOpen);
+    const input = document.getElementById("nsc-feed-search");
+    const shouldOpen = !isMessageChannelId(state.activeChannel) && bar.dataset.engaged === "1";
     if (!shouldOpen) {
-      bar.innerHTML = "";
+      bar.classList.toggle("is-open", false);
       return;
     }
 
-    bar.innerHTML = "";
-    const chObj = CHANNELS.find((c) => c.id === chId);
-    const isBoardCh = Boolean(chObj && !chObj.path.startsWith("__") && !["home", "award"].includes(chId));
-    const isPostMode = state.listSearchMode !== "user";
-
-    const topRow = document.createElement("div");
-    topRow.className = "nsc-search-hist-top";
-
-    if (isBoardCh && isPostMode) {
-      const scopeSeg = document.createElement("div");
-      scopeSeg.className = "nsc-ns-switch";
-      scopeSeg.setAttribute("role", "group");
-      scopeSeg.setAttribute("aria-label", "搜索作用域");
-      [
-        { id: "board", label: chObj.name },
-        { id: "all", label: "全站" },
-      ].forEach((opt) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "nsc-ns-switch-item" + ((state.searchScope !== "all" ? "board" : "all") === opt.id ? " is-active" : "");
-        b.style.padding = "1px 6px";
-        b.style.fontSize = "10.5px";
-        b.textContent = opt.label;
-        b.addEventListener("mousedown", (e) => e.preventDefault());
-        b.addEventListener("click", () => {
-          state.searchScope = opt.id;
-          syncListSearchHeaderUi();
-          renderSearchHistoryBar();
-          if (state.searchSession.active && state.searchSession.query) {
-            triggerListRemoteSearch(state.searchSession.query, "post", 1);
-          } else {
-            renderTopicList();
-          }
-        });
-        scopeSeg.appendChild(b);
-      });
-      topRow.appendChild(scopeSeg);
-    } else {
-      const lbl = document.createElement("span");
-      lbl.textContent = isPostMode ? "全站/本地混合搜索" : "站内用户检索";
-      topRow.appendChild(lbl);
+    const entries = getSearchHistory();
+    const signature = JSON.stringify(entries.map(({ q, kind, scope }) => [q, kind, scope]));
+    if (bar._nscHistorySignature === signature) {
+      bar.classList.toggle("is-open", entries.length > 0);
+      return;
     }
+    bar._nscHistorySignature = signature;
+    const oldButtons = Array.from(bar.querySelectorAll("button"));
+    const focused = document.activeElement;
+    const focusIndex = oldButtons.indexOf(focused);
+    const oldScroll = bar.querySelector(".nsc-search-hist-chips")?.scrollLeft || 0;
+    // Transfer focus before removing its node, so focusout does not close the panel.
+    if (focusIndex !== -1) input?.focus({ preventScroll: true });
+    bar.replaceChildren();
+    bar.classList.toggle("is-open", entries.length > 0);
+    if (!entries.length) return;
 
-    const historyList = Array.isArray(state.searchHistory) ? state.searchHistory : [];
-    const rightOp = document.createElement("div");
-    rightOp.style.cssText = "display:inline-flex;align-items:center;gap:6px;";
-    if (historyList.length > 0) {
-      const clrBtn = document.createElement("button");
-      clrBtn.type = "button";
-      clrBtn.className = "nsc-mini-btn";
-      clrBtn.style.cssText = "padding:1px 6px;font-size:10px;";
-      clrBtn.textContent = "清空历史";
-      clrBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      clrBtn.addEventListener("click", () => {
-        if (typeof clearSearchHistory === "function") clearSearchHistory();
+    const makeButton = (className, key, name, click) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.dataset.historyAction = key;
+      button.title = name;
+      button.setAttribute("aria-label", name);
+      button.addEventListener("click", click);
+      return button;
+    };
+
+    const chips = document.createElement("div");
+    chips.className = "nsc-search-hist-chips";
+    for (const entry of entries) {
+      const key = searchHistoryKey(entry.q, entry.kind);
+      const wrap = document.createElement("div");
+      wrap.className = "nsc-search-hist-chip-wrap";
+      const tag = entry.kind === "user" ? "用户" : CHANNELS.find((c) => c.id === entry.scope)?.name || "全站";
+      const chip = makeButton("nsc-search-hist-chip", `search:${key}`, `搜索「${entry.q}」（${tag}）`, () => {
+        if (entry.kind === "post" && entry.scope !== "all" && entry.scope !== state.activeChannel) {
+          switchChannel(entry.scope);
+        }
+        state.listSearchMode = entry.kind;
+        if (entry.kind === "post") state.searchScope = entry.scope === "all" ? "all" : "board";
+        if (input) {
+          input.value = entry.q;
+          input.focus({ preventScroll: true });
+        }
+        delete bar.dataset.engaged;
+        syncListSearchHeaderUi();
+        renderSearchHistoryBar();
+        triggerListRemoteSearch(entry.q, entry.kind);
+      });
+      chip.textContent = entry.q;
+      const del = makeButton("nsc-search-hist-act", `delete:${key}`, `删除「${entry.q}」`, () => {
+        removeSearchHistoryEntry(entry.q, entry.kind);
         renderSearchHistoryBar();
       });
-      rightOp.appendChild(clrBtn);
+      del.textContent = "✕";
+      wrap.append(chip, del);
+      chips.appendChild(wrap);
     }
-    topRow.appendChild(rightOp);
-    bar.appendChild(topRow);
-
-    if (historyList.length > 0) {
-      const chips = document.createElement("div");
-      chips.className = "nsc-search-hist-chips";
-      historyList.slice(0, 8).forEach((entry) => {
-        if (!entry || !entry.q) return;
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "nsc-search-hist-chip";
-        const tagLabel = entry.kind === "user"
-          ? "用户"
-          : (entry.scope && entry.scope !== "all" ? ((CHANNELS.find((c) => c.id === entry.scope) || {}).name || entry.scope) : "全站");
-        chip.innerHTML = `<span>${escHtml(entry.q)}</span><span class="nsc-hist-tag">${escHtml(tagLabel)}</span>`;
-        chip.addEventListener("mousedown", (e) => e.preventDefault());
-        chip.addEventListener("click", () => {
-          state.listSearchMode = entry.kind === "user" ? "user" : "post";
-          if (entry.kind !== "user") {
-            state.searchScope = entry.scope && entry.scope !== "all" ? "board" : "all";
-          }
-          const inp = document.getElementById("nsc-feed-search");
-          const clr = document.getElementById("nsc-feed-search-clear");
-          if (inp) inp.value = entry.q;
-          if (clr) clr.classList.add("is-visible");
-          state.searchKeyword = entry.q.trim().toLowerCase();
-          syncListSearchHeaderUi();
-          triggerListRemoteSearch(entry.q, state.listSearchMode, 1);
-        });
-        chips.appendChild(chip);
-      });
-      bar.appendChild(chips);
+    bar.appendChild(chips);
+    chips.scrollLeft = oldScroll;
+    if (focusIndex !== -1) {
+      const buttons = Array.from(bar.querySelectorAll("button"));
+      const next = buttons.find((btn) => btn.dataset.historyAction === focused.dataset.historyAction)
+        || buttons[Math.min(focusIndex, buttons.length - 1)];
+      // Scroll only the chips, never the results list or its containing pane.
+      if (next && chips.contains(next)) {
+        const bounds = next.getBoundingClientRect();
+        const viewport = chips.getBoundingClientRect();
+        if (bounds.left < viewport.left) chips.scrollLeft += bounds.left - viewport.left;
+        else if (bounds.right > viewport.right) chips.scrollLeft += bounds.right - viewport.right;
+      }
+      next?.focus({ preventScroll: true });
     }
   }
 
+  function getListSearchSession(query = state.searchKeyword, kind = state.listSearchMode) {
+    const sess = state.searchSession;
+    if (!sess?.active || isMessageChannelId(state.activeChannel) || sess.kind !== kind) return null;
+    return normalizeSearchQuery(query, kind).toLowerCase() === sess.query.toLowerCase() ? sess : null;
+  }
+
+  function invalidateListSearchSession(rawQuery) {
+    if (state.searchSession?.active && !getListSearchSession(rawQuery)) getSearchDispatcher().resetSession();
+  }
+
+  function applyListSearchInput(rawQuery, { resetScroll = false } = {}) {
+    const kind = isMessageChannelId(state.activeChannel) ? "post" : state.listSearchMode;
+    const keyword = normalizeSearchQuery(rawQuery, kind).toLowerCase();
+    invalidateListSearchSession(rawQuery);
+    resetScroll ||= keyword !== state.searchKeyword;
+    state.searchKeyword = keyword;
+    renderSearchHistoryBar();
+    renderListToolbar();
+    renderTopicList({ resetScroll });
+  }
+
   async function triggerListRemoteSearch(rawQuery, kind = state.listSearchMode, page = 1) {
-    const cleanQ = String(rawQuery || "").trim();
-    if (!cleanQ || typeof getSearchDispatcher !== "function") return;
-    const sd = getSearchDispatcher();
     const effKind = kind === "user" ? "user" : "post";
-    const onUpdate = () => {
+    const cleanQ = normalizeSearchQuery(rawQuery, effKind);
+    if (!cleanQ || isMessageChannelId(state.activeChannel)) return;
+    const sd = getSearchDispatcher();
+    const sortBy = state.sortMode === "post" ? "post" : "reply";
+    const previous = getListSearchSession(undefined, effKind);
+    if (page > 1 && (!previous || effKind !== "post")) return;
+    const scope = page > 1 ? previous.scope : sd.resolveScope(state.activeChannel, state.searchScope);
+    let resetScroll = false;
+    if (page === 1) {
+      const input = document.getElementById("nsc-feed-search");
+      input?._nscCancelDebounce?.();
+      state.searchKeyword = cleanQ.toLowerCase();
+      document.getElementById("nsc-feed-search-clear")?.classList.add("is-visible");
+      resetScroll = !previous || previous.query.toLowerCase() !== state.searchKeyword ||
+        (effKind === "post" && (previous.scope !== scope || previous.sortBy !== sortBy));
+    }
+    const onUpdate = (sess) => {
+      if (page > 1 && sess.loading && updatePostSearchFooter(sess)) return;
       renderSearchHistoryBar();
       renderListToolbar();
-      renderTopicList();
+      renderTopicList({ resetScroll });
+      resetScroll = false;
     };
     if (effKind === "user") {
       await sd.searchUsersRemote({ query: cleanQ, onUpdate });
     } else {
-      const scope = sd.resolveScope(state.activeChannel, state.searchScope);
       await sd.searchPostsRemote({
         query: cleanQ,
         scope,
         page,
-        sortBy: state.sortMode === "post" ? "post" : "reply",
+        sortBy: page > 1 ? previous.sortBy : sortBy,
         parseDocFn: parsePostListFromDoc,
         onUpdate,
       });
     }
-  }
-
-  function triggerHeaderGlobalSearch(rawQuery, kind = "post") {
-    const cleanQ = String(rawQuery || "").trim();
-    if (!cleanQ) return;
-    if (state.paneCollapsed && state.paneCollapsed.list) {
-      state.paneCollapsed = { ...state.paneCollapsed, list: false };
-      saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
-      const shell = document.getElementById("nsc-app-shell");
-      if (shell) shell.classList.remove("is-list-collapsed");
-      const listBtn = document.getElementById("nsc-pane-toggle-list");
-      if (listBtn) {
-        listBtn.classList.remove("is-collapsed");
-        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">‹</span>`;
-      }
-    }
-    if (isMessageChannelId(state.activeChannel)) {
-      switchChannel("home", false, { keepSearch: true });
-    }
-    const effKind = kind === "user" ? "user" : "post";
-    state.listSearchMode = effKind;
-    if (effKind === "post") {
-      state.searchScope = (typeof resolveSearchScope === "function" && resolveSearchScope(state.activeChannel, "board") !== "all")
-        ? "board"
-        : "all";
-    }
-    const inp = document.getElementById("nsc-feed-search");
-    const clr = document.getElementById("nsc-feed-search-clear");
-    if (inp) {
-      if (typeof inp._nscCancelDebounce === "function") inp._nscCancelDebounce();
-      inp.value = cleanQ;
-    }
-    if (clr) clr.classList.add("is-visible");
-    state.searchKeyword = cleanQ.toLowerCase();
-    syncListSearchHeaderUi();
-    renderSearchHistoryBar();
-    triggerListRemoteSearch(cleanQ, effKind, 1);
   }
 
   function switchChannel(channelId, forceRefresh = false, opts = {}) {
@@ -16497,22 +16837,12 @@
 
     if (channelId === "at-me" || channelId === "reply-me") {
       const st = state.notifData[channelId];
-      const countKey = channelId === "at-me" ? "atMe" : "reply";
-      const markInflight = state._markingNotif[channelId];
-      const syncThenCheck = async () => {
-        if (markInflight) {
-          try { await markInflight; } catch (_) {}
-        }
-        await fetchUnreadCounts();
-        const srvCnt = Number(state.unreadCounts[countKey]) || 0;
-        const localCnt = st.items.filter((x) => !x.viewed).length;
-        if (forceRefresh || !st.loaded || (srvCnt > 0 && localCnt === 0)) {
-          fetchNotifications(channelId);
-        }
-      };
-      if (forceRefresh || !st.loaded) fetchNotifications(channelId);
-      else renderTopicList();
-      syncThenCheck();
+      if (forceRefresh || !st.loaded) {
+        fetchNotifications(channelId);
+      } else {
+        renderTopicList();
+        fetchUnreadCounts();
+      }
       return;
     }
 
@@ -16574,281 +16904,207 @@
   }
 
   const _notifGuards = {
-    "at-me": typeof createLatestGuard === "function" ? createLatestGuard() : null,
-    "reply-me": typeof createLatestGuard === "function" ? createLatestGuard() : null,
+    "at-me": createLatestGuard(),
+    "reply-me": createLatestGuard(),
   };
   const _pmListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
-  const _sysNoticeGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _sysNoticeGuard = createLatestGuard();
   const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
 
-  async function fetchNotifications(kind, silent = false) {
-    const store = state.notifData[kind];
-    if (!store) return;
-    const guard = _notifGuards[kind];
-    const tok = guard ? guard.next() : { seq: 0, signal: undefined };
-    store.loading = true;
-    store.error = null;
-    if (!silent && state.activeChannel === kind) renderTopicList();
+  const _notificationChannels = {
+    "at-me": { path: "at-me", countKey: "atMe", idsKey: "atMe" },
+    "reply-me": { path: "reply-to-me", countKey: "reply", idsKey: "replyToMe" },
+  };
 
-    const endpointBase = kind === "at-me" ? "/api/notification/at-me/list" : "/api/notification/reply-to-me/list";
-    const countKey = kind === "at-me" ? "atMe" : "reply";
-    if (!state.unreadLoaded) {
-      await fetchUnreadCounts();
-      if (guard && !guard.isCurrent(tok.seq)) return;
+  function updateNotificationViews(kind) {
+    renderLeftNav();
+    syncUserCardNotifyBadge();
+    if (state.activeChannel === kind) {
+      renderListToolbar();
+      renderTopicList();
     }
-    const mapItems = (raw) =>
-      raw.map((it) => {
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
+  function parseUnreadCount(counts, key) {
+    const value = counts?.[key];
+    if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return null;
+    const count = Number(value);
+    return Number.isSafeInteger(count) && count >= 0 ? count : null;
+  }
+
+  function splitMessageUnread(total) {
+    const visibleSys = state.sysNoticeList.items.filter((row) => row.unread).length;
+    if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
+      const message = state.pmList.unreadMsgIds.length;
+      return state.sysNoticeList.loaded
+        ? { message, sysNotice: Math.max(visibleSys, total - message) }
+        : { message: Math.max(message, total), sysNotice: 0 };
+    }
+    return { message: Math.max(0, total - visibleSys), sysNotice: visibleSys };
+  }
+
+  async function loadUnreadCounts(signal) {
+    const json = await fetchJsonWithTimeout("/api/notification/unread-count", {
+      headers: { Accept: "application/json, text/plain, */*" },
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
+    return json?.unreadCount;
+  }
+
+  async function loadNotificationItems(kind, unreadCount, signal, targetKey) {
+    const endpoint = `/api/notification/${_notificationChannels[kind].path}/list`;
+    const items = new Map();
+    let unread = 0;
+    for (let page = 1; page <= 8; page++) {
+      const json = await fetchJsonWithTimeout(`${endpoint}${page > 1 ? `?page=${page}` : ""}`, {
+        headers: { Accept: "application/json, text/plain, */*" },
+        credentials: "include",
+        cache: "no-store",
+        timeoutMs: 12000,
+        signal,
+      });
+      const raw = Array.isArray(json?.data) ? json.data : json?.notifications;
+      if (!Array.isArray(raw)) throw new Error("通知列表响应无效");
+      let added = 0;
+      for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
         const postId = String(it.post_id || it.postId || "");
         const floorId = Number(it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor ?? 0) || 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
-        const rawId = Number(
-          it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId || 0
-        ) || 0;
-        const srvViewed = it.viewed === 1 || it.viewed === "1" || it.viewed === true || it.viewed === "true";
-        const localKey = `${kind}:${rawId}:${postId}:${floorId}`;
-        if (srvViewed && state.readNotifs[localKey]) {
-          delete state.readNotifs[localKey];
-        }
-        return {
-          id: rawId,
-          commentId: Number(it.comment_id || it.commentId || 0) || 0,
-          postId,
-          floorId,
-          localKey,
+        const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
+        const rowKey = `${kind}:${id}:${postId}:${floorId}`;
+        if (items.has(rowKey)) continue;
+        const viewed = it.viewed === 1 || it.viewed === "1" || it.viewed === true || it.viewed === "true";
+        items.set(rowKey, {
+          id, rowKey, postId, floorId, uid, viewed,
+          // Only the original list id is used for writes, never the display fallbacks.
+          writeId: Number(it.id) || 0,
+          commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
           author: it.commenter_name || it.member_name || "Seeker",
-          uid,
           avatar: uid ? `/avatar/${uid}.png` : "",
           timeText: formatChineseTime("", it.created_at, ""),
-          viewed: srvViewed || Boolean(state.readNotifs[localKey]),
-          serverViewed: srvViewed,
-        };
-      });
-
-    try {
-      const merged = [];
-      const seenKeys = new Set();
-      for (let page = 1; page <= 8; page++) {
-        const json = await fetchJsonWithTimeout(`${endpointBase}${page > 1 ? `?page=${page}` : ""}`, {
-          headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-          signal: tok.signal,
-        }).catch((e) => {
-          if (e && e.name === "AbortError") throw e;
-          if (page === 1) throw e;
-          return null;
+          ts: parseFlexibleDate(it.created_at) || 0,
         });
-        if (guard && !guard.isCurrent(tok.seq)) return;
-        if (!json) break;
-        const raw = Array.isArray(json.data) ? json.data : Array.isArray(json.notifications) ? json.notifications : [];
-        if (raw.length === 0) break;
-        const pageItems = mapItems(raw);
-        let added = 0;
-        for (const it of pageItems) {
-          const k = `${it.id}:${it.postId}:${it.floorId}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            merged.push(it);
-            added++;
-          }
-        }
-        const localUnread = merged.filter((x) => !x.viewed).length;
-        const serverUnread = Number(state.unreadCounts[countKey]) || 0;
-        if (added === 0 || serverUnread === 0 || localUnread >= serverUnread || raw.length < 20) break;
+        added++;
+        if (!viewed) unread++;
       }
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.items = merged;
+      if (targetKey ? items.has(targetKey) : unreadCount !== null && unread >= unreadCount) break;
+      if (!added || raw.length < 20) break;
+    }
+    return items;
+  }
+
+  async function fetchNotifications(kind, silent = false) {
+    const store = state.notifData[kind];
+    const config = _notificationChannels[kind];
+    if (!store || !config) return;
+    while (store.marking) await store.marking;
+    if (store !== state.notifData[kind]) return;
+    const guard = _notifGuards[kind];
+    const tok = guard.next();
+    store.loading = true;
+    store.error = null;
+    if (!silent && state.activeChannel === kind) renderTopicList();
+    try {
+      if (!silent || !state.unreadLoaded) await fetchUnreadCounts(kind);
+      if (!guard.isCurrent(tok.seq)) return;
+      const count = state.unreadLoaded ? state.unreadCounts[config.countKey] : null;
+      const items = await loadNotificationItems(kind, count, tok.signal);
+      if (!guard.isCurrent(tok.seq)) return;
+      store.items = [...items.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
       store.loaded = true;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.error = err.message;
+      if (err?.name !== "AbortError" && guard.isCurrent(tok.seq)) store.error = err.message;
     } finally {
-      if (!guard || guard.isCurrent(tok.seq)) {
+      if (guard.isCurrent(tok.seq)) {
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
-        if (state.activeChannel === kind) {
-          renderListToolbar();
-          renderTopicList();
-        }
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        updateNotificationViews(kind);
       }
     }
   }
 
-  async function readServerUnreadCountFor(countKey) {
-    try {
-      const resp = await fetch("/api/notification/unread-count", {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!resp.ok) return null;
-      const data = await resp.json().catch(() => null);
-      if (data && data.unreadCount) {
-        return Number(data.unreadCount[countKey]) || 0;
-      }
-    } catch (_) {}
-    return null;
+  async function postNotificationViewed(url, body, signal) {
+    const resp = await fetchWithTimeout(url, {
+      method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(),
+      body: JSON.stringify(body), timeoutMs: 10000, signal,
+    });
+    const result = await resp.json().catch(() => null);
+    if (!resp.ok || result?.success === false) throw new Error("标记已读失败，请重试");
   }
 
-  async function markNotificationViewed(kind, itemOrId, all = false) {
-    const api = kind === "at-me" ? "/api/notification/at-me/markViewed" : "/api/notification/reply-to-me/markViewed";
-    const countKey = kind === "at-me" ? "atMe" : "reply";
+  function runNotificationMark(kind, store, guard, isCurrentStore, mark) {
+    const tok = guard.next();
+    store.loading = false;
+    store.markError = "";
+    if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
+    const current = () => isCurrentStore() && guard.isCurrent(tok.seq);
+    // Suppress counts from polls already in flight or started during the write.
+    ++_unreadFetchSeq;
+    store.marking = Promise.resolve().then(async () => {
+      if (current()) await mark(tok.signal, current);
+    }).catch((err) => {
+      if (current()) store.markError = err.message;
+    }).finally(() => {
+      if (!current()) return;
+      ++_unreadFetchSeq;
+      store.marking = null;
+      updateNotificationViews(kind);
+    });
+    updateNotificationViews(kind);
+    return store.marking;
+  }
+
+  function markNotificationViewed(kind, item) {
+    if (!item?.rowKey) return;
+    return applyNotificationMark(kind, item);
+  }
+
+  function markAllNotificationsViewed(kind) {
+    return applyNotificationMark(kind, null);
+  }
+
+  async function applyNotificationMark(kind, item) {
+    const all = item === null;
     const store = state.notifData[kind];
-    const item = typeof itemOrId === "object" && itemOrId !== null ? itemOrId : null;
-    const numId = item ? (Number(item.id) || 0) : (Number(itemOrId) || 0);
-    const postIdNum = item ? (Number(item.postId) || 0) : 0;
-    const floorIdNum = item ? (Number(item.floorId) || 0) : 0;
-    const commentIdNum = item ? (Number(item.commentId) || 0) : 0;
-
-    if (store) {
-      if (all) {
-        store.items.forEach((x) => {
-          x.viewed = true;
-          if (x.localKey) delete state.readNotifs[x.localKey];
-        });
-        saveJson(LS.READ_NOTIFS, state.readNotifs);
-        state.unreadCounts[countKey] = 0;
+    const config = _notificationChannels[kind];
+    if (!store || !config) return;
+    while (store.marking) await store.marking;
+    if (store !== state.notifData[kind]) return;
+    const target = all ? null : store.items.find((row) => row.rowKey === item?.rowKey && !row.viewed);
+    if (!all && !target) return;
+    return runNotificationMark(kind, store, _notifGuards[kind], () => state.notifData[kind] === store, async (signal, current) => {
+      if (target && (!Number.isSafeInteger(target.writeId) || target.writeId <= 0)) {
+        throw new Error("这条通知缺少可用编号，未标记已读");
+      }
+      const api = `/api/notification/${config.path}/markViewed`;
+      // Existing fixed requests from 3956b25; no payload probing or single-to-all fallback.
+      await postNotificationViewed(all ? `${api}?all=true` : api, all ? {} : { [config.idsKey]: [target.writeId] }, signal);
+      if (!current()) return;
+      const refreshed = await loadNotificationItems(kind, null, signal, target?.rowKey);
+      if (!current()) return;
+      if (target && !refreshed.get(target.rowKey)?.viewed) throw new Error("未确认该通知已读，请重试");
+      const count = parseUnreadCount(await loadUnreadCounts(signal).catch(() => null), config.countKey);
+      if (!current()) return;
+      if (target) {
+        target.viewed = true;
       } else {
-        const hit = item || (numId > 0 ? store.items.find((x) => x.id === numId) : null);
-        if (hit && !hit.viewed) {
-          hit.viewed = true;
-          if (hit.localKey) {
-            state.readNotifs[hit.localKey] = Date.now();
-            const rk = Object.keys(state.readNotifs);
-            if (rk.length > 300) {
-              rk.sort((a, b) => state.readNotifs[a] - state.readNotifs[b]).slice(0, rk.length - 200).forEach((k) => delete state.readNotifs[k]);
-            }
-            saveJson(LS.READ_NOTIFS, state.readNotifs);
-          }
-          state.unreadCounts[countKey] = Math.max(0, (Number(state.unreadCounts[countKey]) || 0) - 1);
+        // Only update rows confirmed by the list; a partial result cannot clear the badge.
+        for (const row of store.items) {
+          if (refreshed.get(row.rowKey)?.viewed) row.viewed = true;
         }
       }
-      renderLeftNav();
-      syncUserCardNotifyBadge();
-      if (state.activeChannel === kind) renderTopicList();
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-    }
-
-    const prevPromise = state._markingNotif[kind];
-    const workPromise = (async () => {
-      if (prevPromise) {
-        try { await prevPromise; } catch (_) {}
+      if (count !== null) state.unreadCounts[config.countKey] = count;
+      else if (target) state.unreadCounts[config.countKey] = Math.max(0, state.unreadCounts[config.countKey] - 1);
+      if (all && (count !== 0 || store.items.some((row) => !row.viewed))) {
+        throw new Error("未确认全部已读，请刷新或重试");
       }
-      try {
-        const serverBefore = await readServerUnreadCountFor(countKey);
-        const beforeCount = serverBefore !== null ? serverBefore : (Number(state.unreadCounts[countKey]) || 0);
-        let ok = false;
-
-        if (all) {
-          const attempts = [
-            () => fetch(`${api}?all=true`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: "{}" }),
-            () => fetch(`${api}?all=true`, { method: "POST", credentials: "include", headers: { Accept: "application/json, text/plain, */*" } }),
-            () => fetch(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ all: true }) }),
-            () => fetch(`${api}?all=true`, { method: "GET", credentials: "include", headers: { Accept: "application/json, text/plain, */*" } }),
-          ];
-          for (const run of attempts) {
-            try {
-              const resp = await run();
-              const resJson = await resp.json().catch(() => null);
-              if (!resp.ok || (resJson && resJson.success === false)) continue;
-              const after = await readServerUnreadCountFor(countKey);
-              if (after === 0 || after === null) {
-                ok = true;
-                break;
-              }
-            } catch (_) {}
-          }
-        } else {
-          const strategyKey = `${LS.MV_STRATEGY_PREFIX}${kind}`;
-          const candidates = [];
-          if (numId > 0) {
-            if (kind === "at-me") {
-              candidates.push({ name: "atMeArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ atMe: [numId] }), timeoutMs: 10000 }) });
-            } else {
-              candidates.push({ name: "replyToMeArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ replyToMe: [numId] }), timeoutMs: 10000 }) });
-            }
-            candidates.push({ name: "notificationsArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ notifications: [numId] }), timeoutMs: 10000 }) });
-            candidates.push({ name: "idsArr", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ ids: [numId] }), timeoutMs: 10000 }) });
-            candidates.push({ name: "idScalar", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ id: numId }), timeoutMs: 10000 }) });
-            candidates.push({ name: "idQueryPost", run: () => fetchWithTimeout(`${api}?id=${numId}`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), timeoutMs: 10000 }) });
-          }
-          if (commentIdNum > 0 && commentIdNum !== numId) {
-            candidates.push({ name: "commentId", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ commentId: commentIdNum }), timeoutMs: 10000 }) });
-          }
-          if (postIdNum > 0) {
-            candidates.push({ name: "postFloorCamel", run: () => fetchWithTimeout(api, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: JSON.stringify({ postId: postIdNum, floorId: floorIdNum }), timeoutMs: 10000 }) });
-          }
-
-          const cachedName = typeof safeGetLs === "function" ? safeGetLs(strategyKey, "") : "";
-          if (cachedName) {
-            const hitCand = candidates.find((c) => c.name === cachedName);
-            if (hitCand) {
-              try {
-                const resp = await hitCand.run();
-                const resJson = safeJsonParse(await resp.text().catch(() => ""), null);
-                if (resp.ok && (!resJson || resJson.success !== false)) {
-                  ok = true;
-                } else if (resp.status >= 400 || (resJson && resJson.success === false)) {
-                  if (typeof safeRemoveLs === "function") safeRemoveLs(strategyKey);
-                }
-              } catch (_) {}
-            }
-          }
-
-          if (!ok && beforeCount > 0) {
-            for (const cand of candidates) {
-              if (cand.name === cachedName) continue;
-              try {
-                const resp = await cand.run();
-                const resJson = safeJsonParse(await resp.text().catch(() => ""), null);
-                if (!resp.ok || (resJson && resJson.success === false)) continue;
-                const after = await readServerUnreadCountFor(countKey);
-                if (after !== null && after < beforeCount) {
-                  if (typeof safeSetLs === "function") safeSetLs(strategyKey, cand.name);
-                  ok = true;
-                  break;
-                }
-              } catch (_) {}
-            }
-          }
-        }
-
-        if (!ok && !all && store && store.items.length > 0) {
-          const allLocallyRead = store.items.every((x) => x.viewed);
-          const freshBeforeAll = await readServerUnreadCountFor(countKey);
-          if (allLocallyRead && freshBeforeAll !== null && freshBeforeAll > 0 && freshBeforeAll <= beforeCount && freshBeforeAll <= store.items.length) {
-            const attempts = [
-              () => fetchWithTimeout(`${api}?all=true`, { method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(), body: "{}", timeoutMs: 10000 }),
-              () => fetchWithTimeout(`${api}?all=true`, { method: "POST", credentials: "include", headers: { Accept: "application/json, text/plain, */*" }, timeoutMs: 10000 }),
-            ];
-            for (const run of attempts) {
-              try {
-                const r = await run();
-                if (r && r.ok) {
-                  const after = await readServerUnreadCountFor(countKey);
-                  if (after === 0) { ok = true; break; }
-                }
-              } catch (_) {}
-            }
-          }
-        }
-
-        await fetchUnreadCounts();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      } catch (_) {}
-    })();
-
-    state._markingNotif[kind] = workPromise;
-    try {
-      await workPromise;
-    } finally {
-      if (state._markingNotif[kind] === workPromise) delete state._markingNotif[kind];
-    }
+    });
   }
 
   async function fetchPmList(silent = false) {
@@ -16914,11 +17170,7 @@
       state.pmList.items = Array.from(map.values()).sort((a, b) => b.ts - a.ts);
       state.pmList.unreadMsgIds = unreadMsgIds;
       state.pmList.loaded = true;
-      state.unreadCounts.message = unreadMsgIds.length;
-      if (state.totalMessageUnread > unreadMsgIds.length && state.sysNoticeList.loaded) {
-        const rawSys = state.sysNoticeList.items.filter((x) => x.unread).length;
-        state.unreadCounts.sysNotice = Math.max(rawSys, state.totalMessageUnread - unreadMsgIds.length);
-      }
+      if (!state.sysNoticeList.marking) Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
       renderLeftNav();
       syncUserCardNotifyBadge();
     } catch (err) {
@@ -17031,17 +17283,17 @@
       if (actionsEl) {
         actionsEl.innerHTML = "";
         const grp = document.createElement("div");
-        grp.className = "nsc-chat-action-group";
+        grp.className = "nsc-mac-toolbar-group nsc-chat-action-group";
         const refBtn = document.createElement("button");
         refBtn.type = "button";
-        refBtn.className = "nsc-pill-btn";
+        refBtn.className = "nsc-chat-action-btn";
         refBtn.innerHTML = `${ICONS.refresh}<span>刷新记录</span>`;
         refBtn.addEventListener("click", () => {
           if (state.activePmPeer) openPmConversation(state.activePmPeer);
         });
         const profBtn = document.createElement("button");
         profBtn.type = "button";
-        profBtn.className = "nsc-pill-btn";
+        profBtn.className = "nsc-chat-action-btn";
         profBtn.innerHTML = `${ICONS.opOnly}<span>TA的名片</span>`;
         profBtn.addEventListener("click", () => {
           if (state.activePmPeer) openUserProfileModal(state.activePmPeer);
@@ -17485,43 +17737,52 @@
     }
   }
 
+  async function loadSysNoticeRows(signal, targetIds) {
+    const seenIds = new Set();
+    const rows = [];
+    for (let page = 1; page <= 5; page++) {
+      const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
+      const json = await fetchJsonWithTimeout(url, {
+        headers: { Accept: "application/json, text/plain, */*" },
+        credentials: "include",
+        timeoutMs: 12000,
+        signal,
+      }).catch((e) => {
+        if (e && e.name === "AbortError") throw e;
+        if (page === 1) throw e;
+        return null;
+      });
+      if (!json) break;
+      const pageRows = json.msgArray;
+      if (!Array.isArray(pageRows)) throw new Error("系统通知列表响应无效");
+      if (pageRows.length === 0) break;
+      let added = 0;
+      for (const r of pageRows) {
+        const idKey = r.id ? String(r.id) : `${r.created_at}:${r.content}`;
+        if (seenIds.has(idKey)) continue;
+        seenIds.add(idKey);
+        rows.push(r);
+        added++;
+      }
+      if (targetIds && [...targetIds].every((id) => seenIds.has(String(id)))) break;
+      if (added === 0 || pageRows.length < 20) break;
+    }
+    return rows;
+  }
+
   async function fetchSysNotices(silent = false) {
-    const tok = _sysNoticeGuard ? _sysNoticeGuard.next() : { seq: 0, signal: undefined };
-    state.sysNoticeList.loading = true;
-    state.sysNoticeList.error = null;
+    const store = state.sysNoticeList;
+    while (store.marking) await store.marking;
+    if (store !== state.sysNoticeList) return;
+    const tok = _sysNoticeGuard.next();
+    store.loading = true;
+    store.error = null;
     if (!silent && state.activeChannel === "sys-notice") renderTopicList();
 
     detectCurrentUser();
     try {
-      const seenIds = new Set();
-      const rows = [];
-      for (let page = 1; page <= 5; page++) {
-        const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
-        const json = await fetchJsonWithTimeout(url, {
-          headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-          signal: tok.signal,
-        }).catch((e) => {
-          if (e && e.name === "AbortError") throw e;
-          if (page === 1) throw e;
-          return null;
-        });
-        if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
-        if (!json) break;
-        const pageRows = Array.isArray(json.msgArray) ? json.msgArray : [];
-        if (pageRows.length === 0) break;
-        let added = 0;
-        for (const r of pageRows) {
-          const idKey = r.id ? String(r.id) : `${r.created_at}:${r.content}`;
-          if (seenIds.has(idKey)) continue;
-          seenIds.add(idKey);
-          rows.push(r);
-          added++;
-        }
-        if (added === 0 || pageRows.length < 20) break;
-      }
-      if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
+      const rows = await loadSysNoticeRows(tok.signal);
+      if (!_sysNoticeGuard.isCurrent(tok.seq)) return;
       const myId = state.currentUserId;
       const items = rows.map((r) => {
         const parsed = formatSysNoticeHtml(r.content || "");
@@ -17541,21 +17802,14 @@
           floorId: parsed.floorId,
           summaryText: parsed.summaryText,
           timeText: formatChineseTime("", r.created_at, ""),
-          ts: (typeof parseFlexibleDate === "function" ? parseFlexibleDate(r.created_at) : new Date(r.created_at || 0).getTime()) || 0,
+          ts: parseFlexibleDate(r.created_at) || 0,
           unread: isUnread,
         };
       });
       items.sort((a, b) => b.ts - a.ts || b.id - a.id);
-      state.sysNoticeList.items = items;
-      state.sysNoticeList.loaded = true;
-      const sysCnt = items.filter((x) => x.unread).length;
-      const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
-      state.unreadCounts.sysNotice = pmKnownEmpty ? Math.max(sysCnt, state.totalMessageUnread) : sysCnt;
-      if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
-        state.unreadCounts.message = state.pmList.unreadMsgIds.length;
-      } else if (state.totalMessageUnread > 0) {
-        state.unreadCounts.message = Math.max(0, state.totalMessageUnread - sysCnt);
-      }
+      store.items = items;
+      store.loaded = true;
+      Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
       renderLeftNav();
       syncUserCardNotifyBadge();
       if (!silent && state.activeChannel === "sys-notice") {
@@ -17659,93 +17913,109 @@
   }
 
   async function markSysNoticesRead(ids) {
-    const validIds = (ids || []).filter((id) => Number(id) > 0).map(Number);
-    if (validIds.length === 0) return;
-    try {
-      await fetch("/api/notification/message/markViewed", {
-        method: "POST",
-        credentials: "include",
-        headers: getNodeSeekPostHeaders(),
-        body: JSON.stringify({ messages: validIds }),
-      });
-      const idSet = new Set(validIds);
-      state.sysNoticeList.items.forEach((x) => {
-        if (idSet.has(x.id)) x.unread = false;
-      });
-      const sysCnt = state.sysNoticeList.items.filter((x) => x.unread).length;
-      const pmKnownEmpty = Boolean(state.pmList.loaded && (!Array.isArray(state.pmList.unreadMsgIds) || state.pmList.unreadMsgIds.length === 0));
-      state.unreadCounts.sysNotice = pmKnownEmpty ? Math.max(sysCnt, Math.max(0, state.totalMessageUnread - validIds.length)) : sysCnt;
-      if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
-        state.unreadCounts.message = state.pmList.unreadMsgIds.length;
-      } else if (state.totalMessageUnread > 0) {
-        state.unreadCounts.message = Math.max(0, state.totalMessageUnread - sysCnt);
+    const store = state.sysNoticeList;
+    const requested = new Set((ids || []).map(Number));
+    while (store.marking) await store.marking;
+    if (store !== state.sysNoticeList) return;
+    const targets = store.items.filter((row) => row.unread && requested.has(row.id) && Number.isSafeInteger(row.id) && row.id > 0);
+    if (!targets.length) return;
+    const targetIds = new Set(targets.map((row) => row.id));
+    return runNotificationMark("sys-notice", store, _sysNoticeGuard, () => state.sysNoticeList === store, async (signal, current) => {
+      await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
+      if (!current()) return;
+      const rows = await loadSysNoticeRows(signal, targetIds);
+      if (!current()) return;
+      const counts = await loadUnreadCounts(signal).catch(() => null);
+      if (!current()) return;
+      const confirmed = new Set(rows.filter((row) => row.viewed === true || row.viewed === "true" || row.viewed === 1 || row.viewed === "1").map((row) => Number(row.id)));
+      let marked = 0;
+      for (const row of targets) {
+        if (!confirmed.has(row.id)) continue;
+        row.unread = false;
+        marked++;
       }
-      renderLeftNav();
-      syncUserCardNotifyBadge();
-      if (state.activeChannel === "sys-notice") renderTopicList();
-      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      await fetchUnreadCounts();
-    } catch (_) {}
+      if (marked > 0) {
+        const count = parseUnreadCount(counts, "message");
+        state.totalMessageUnread = count ?? Math.max(0, state.totalMessageUnread - marked);
+        Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
+      }
+      if (marked !== targets.length) throw new Error("部分系统通知未确认已读，请重试");
+    });
   }
 
   function renderListToolbar() {
     const bar = document.getElementById("nsc-list-toolbar");
     if (!bar) return;
-    bar.innerHTML = "";
-
-    if (state.searchSession && state.searchSession.active && !isMessageChannelId(state.activeChannel)) {
-      const sess = state.searchSession;
+    const sess = getListSearchSession();
+    if (sess) {
+      const sort = state.sortMode === "post" ? "post" : "reply";
+      const signature = JSON.stringify([sess.kind, sess.query, sess.scope, sort]);
+      if (bar._nscSearchSignature === signature) return;
+      bar._nscSearchSignature = signature;
+      const focused = document.activeElement;
+      const focusedAction = bar.contains(focused) ? focused.dataset.searchAction : null;
+      bar.replaceChildren();
       const exitBtn = document.createElement("button");
       exitBtn.type = "button";
       exitBtn.className = "nsc-mini-btn";
       exitBtn.textContent = "← 返回列表";
+      exitBtn.dataset.searchAction = "exit";
       exitBtn.addEventListener("click", () => {
-        if (typeof getSearchDispatcher === "function") getSearchDispatcher().resetSession();
-        const inp = document.getElementById("nsc-feed-search");
-        const clr = document.getElementById("nsc-feed-search-clear");
-        if (inp) inp.value = "";
-        if (clr) clr.classList.remove("is-visible");
-        state.searchKeyword = "";
-        renderSearchHistoryBar();
-        renderListToolbar();
-        renderTopicList();
+        const input = document.getElementById("nsc-feed-search");
+        if (input) {
+          input._nscCancelDebounce?.();
+          input.value = "";
+        }
+        document.getElementById("nsc-feed-search-clear")?.classList.remove("is-visible");
+        applyListSearchInput("", { resetScroll: true });
+        // The return button is removed; keep keyboard focus in the list header.
+        input?.focus({ preventScroll: true });
       });
       bar.appendChild(exitBtn);
 
       if (sess.kind === "post") {
         const sortSeg = document.createElement("div");
         sortSeg.className = "nsc-ns-switch";
-        [
-          { id: "reply", label: "新评论" },
-          { id: "post", label: "新帖子" },
-        ].forEach((opt) => {
+        sortSeg.setAttribute("role", "group");
+        sortSeg.setAttribute("aria-label", "搜索结果排序");
+        for (const [id, label] of [["reply", "新评论"], ["post", "新帖子"]]) {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
-          b.textContent = opt.label;
+          b.className = "nsc-ns-switch-item" + (sort === id ? " is-active" : "");
+          b.dataset.searchAction = id;
+          b.setAttribute("aria-pressed", String(sort === id));
+          b.textContent = label;
           b.addEventListener("click", () => {
-            state.sortMode = opt.id;
-            if (typeof safeSetLs === "function") safeSetLs(LS.SORT, opt.id);
-            renderListToolbar();
-            triggerListRemoteSearch(sess.query, "post", 1);
+            const input = document.getElementById("nsc-feed-search");
+            const query = input?.value ?? state.searchKeyword;
+            if (!getListSearchSession(query, "post") || state.sortMode === id) return;
+            state.sortMode = id;
+            if (typeof safeSetLs === "function") safeSetLs(LS.SORT, id);
+            triggerListRemoteSearch(query, "post");
           });
           sortSeg.appendChild(b);
-        });
+        }
         bar.appendChild(sortSeg);
       }
 
       const extA = document.createElement("a");
       extA.className = "nsc-mini-btn";
+      extA.dataset.searchAction = "original";
       extA.style.textDecoration = "none";
       extA.target = "_blank";
       extA.rel = "noopener noreferrer";
       extA.href = sess.kind === "user"
         ? `/member?q=${encodeURIComponent(sess.query)}`
-        : (typeof getSearchDispatcher === "function" ? getSearchDispatcher().buildPostSearchUrl(sess) : `/search?q=${encodeURIComponent(sess.query)}`);
+        : getSearchDispatcher().buildPostSearchUrl({ ...sess, page: 1 });
       extA.innerHTML = `<span>原版</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
       bar.appendChild(extA);
+      if (focusedAction) {
+        bar.querySelector(`[data-search-action="${focusedAction}"]`)?.focus({ preventScroll: true });
+      }
       return;
     }
+    delete bar._nscSearchSignature;
+    bar.innerHTML = "";
 
     if (state.activeChannel === "history") {
       const backChId = state.lastBrowseChannel && state.lastBrowseChannel !== "history" ? state.lastBrowseChannel : "home";
@@ -17786,7 +18056,8 @@
       btnAll.type = "button";
       btnAll.className = "nsc-mini-btn";
       btnAll.textContent = "全部标为已读";
-      btnAll.addEventListener("click", () => markNotificationViewed(kind, 0, true));
+      btnAll.disabled = Boolean(state.notifData[kind].marking);
+      btnAll.addEventListener("click", () => markAllNotificationsViewed(kind));
 
       const sw = document.createElement("div");
       sw.className = "nsc-ns-switch";
@@ -17799,14 +18070,12 @@
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
       btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
-      btnLatest.title = "刷新通知并将未读与最新消息排在最前";
+      btnLatest.title = "刷新通知，按时间从新到旧排列";
       btnLatest.textContent = "最新";
       btnLatest.addEventListener("click", () => {
         state.notifFilterReadOnly = false;
-        state.notifSortUnreadFirst = true;
         state._latestBtnRefreshing = kind;
         renderListToolbar();
-        fetchUnreadCounts();
         Promise.resolve(fetchNotifications(kind)).finally(() => {
           if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
           if (state.activeChannel === kind) renderListToolbar();
@@ -17816,7 +18085,7 @@
       const btnRead = document.createElement("button");
       btnRead.type = "button";
       btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
-      btnRead.title = "仅看已读通知（再次点击返回）";
+      btnRead.title = state.notifFilterReadOnly ? "显示全部通知" : "只看已读通知";
       btnRead.textContent = "已读";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
@@ -17857,7 +18126,7 @@
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
       linkOrig.rel = "noopener noreferrer";
-      linkOrig.innerHTML = `<span class="nsc-mac-cmd">⌘</span><span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+      linkOrig.innerHTML = `<span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
 
       grp.appendChild(btnAllPm);
       grp.appendChild(btnRef);
@@ -17900,7 +18169,8 @@
       const btnAll = document.createElement("button");
       btnAll.type = "button";
       btnAll.className = "nsc-mini-btn";
-      btnAll.textContent = "全部标为已读";
+      btnAll.textContent = "已加载通知标为已读";
+      btnAll.disabled = Boolean(state.sysNoticeList.marking);
       btnAll.addEventListener("click", () => {
         const unreadIds = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
         markSysNoticesRead(unreadIds);
@@ -17919,7 +18189,7 @@
     seg.className = "nsc-ns-switch";
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "排序方式");
-    seg.title = "点击切换：新评论 / 新帖子";
+    seg.title = "帖子排序";
     [
       { id: "reply", label: "新评论" },
       { id: "post", label: "新帖子" },
@@ -17928,9 +18198,10 @@
       b.type = "button";
       b.className = "nsc-ns-switch-item" + (state.sortMode === opt.id ? " is-active" : "");
       b.textContent = opt.label;
-      b.title = "点击切换排序：新评论 / 新帖子";
+      b.title = opt.id === "post" ? "按发帖时间排序" : "按回复时间排序";
       b.addEventListener("click", () => {
-        const nextMode = state.sortMode === opt.id ? (opt.id === "reply" ? "post" : "reply") : opt.id;
+        const nextMode = opt.id;
+        if (state.sortMode === nextMode) return;
         state.sortMode = nextMode;
         if (typeof safeSetLs === "function") safeSetLs(LS.SORT, nextMode);
         else try { localStorage.setItem(LS.SORT, nextMode); } catch (_) {}
@@ -17955,7 +18226,7 @@
     const btnUnread = document.createElement("button");
     btnUnread.type = "button";
     btnUnread.className = "nsc-ns-switch-item" + (isUnreadRefreshing ? " is-active" : "");
-    btnUnread.title = "刷新当前版块并将未读/有新回复帖子排在最前";
+    btnUnread.title = "刷新，未读和新回复优先";
     btnUnread.textContent = "未读";
     btnUnread.addEventListener("click", () => {
       const targetCh = state.activeChannel;
@@ -17972,7 +18243,7 @@
     const btnReadHistory = document.createElement("button");
     btnReadHistory.type = "button";
     btnReadHistory.className = "nsc-ns-switch-item" + (state.readFilterMode === "read" ? " is-active" : "");
-    btnReadHistory.title = "仅看当前版块已读帖子足迹（不离开当前版块，再次点击返回）";
+    btnReadHistory.title = "切换本版已读足迹";
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
       state.readFilterMode = state.readFilterMode === "read" ? "all" : "read";
@@ -18138,21 +18409,23 @@
         if (state.activeChannel === channelId) {
           renderListToolbar();
           renderTopicList();
-          if (topicScroll && page > 1) topicScroll.scrollTop = prevTop;
+          if (topicScroll && page > 1 && !getListSearchSession()) topicScroll.scrollTop = prevTop;
         }
       }
     }
   }
 
   function tryAutoLoadNextTopicPage() {
-    if (state.readFilterMode === "read") return;
-    if (state.searchSession && state.searchSession.active && !isMessageChannelId(state.activeChannel)) {
-      const sess = state.searchSession;
-      if (sess.kind === "post" && !sess.loading && !sess.noMore && sess.query) {
-        triggerListRemoteSearch(sess.query, "post", (sess.page || 1) + 1);
+    const input = document.getElementById("nsc-feed-search");
+    const sess = getListSearchSession(input?.value ?? state.searchKeyword);
+    if (sess) {
+      const scrolled = document.getElementById("nsc-topic-scroll")?.scrollTop > 0;
+      if (scrolled && sess.kind === "post" && !sess.loading && !sess.noMore && !sess.error && sess.page > 0) {
+        triggerListRemoteSearch(sess.query, "post", sess.page + 1);
       }
       return;
     }
+    if (state.readFilterMode === "read" || (state.listSearchMode === "user" && !isMessageChannelId(state.activeChannel))) return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -18247,6 +18520,8 @@
       if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
       if (_pmListGuard) _pmListGuard.abort();
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
+      ++_unreadFetchSeq;
+      state.totalMessageUnread = 0;
       state.unreadLoaded = false;
       state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
       state.notifData = {
@@ -18258,8 +18533,6 @@
       state.activePmPeer = null;
       state.pmMessages = [];
       state.selectedNotifKey = "";
-      state.readNotifs = {};
-      safeRemoveLs(LS.READ_NOTIFS);
       try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
       renderLeftNav();
       syncUserCardNotifyBadge();
@@ -18279,7 +18552,6 @@
     });
   }
 
-  const _autoClearedOlderNotifTs = {};
 
   function buildTopicRulesPanel() {
     if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
@@ -18289,10 +18561,7 @@
     panel.className = "nsc-topic-rules-panel";
     panel.innerHTML = `
       <div class="nsc-topic-rules-head">
-        <span style="display:inline-flex;align-items:center;gap:5px;">
-          <span style="display:inline-flex;width:13px;height:13px;color:var(--nsc-accent);">${ICONS.ruling}</span>
-          <span>精选版规 (${rules.length})</span>
-        </span>
+        <span class="nsc-rule-icon-label">${ICONS.ruling}<span>精选版规 (${rules.length})</span></span>
         <div class="nsc-mac-toolbar-group">
           <button type="button" id="nsc-tr-scan" title="扫描管理层重要帖" style="padding:2px 7px;min-height:21px;font-size:10.5px;">扫描</button>
           <button type="button" id="nsc-tr-manage" title="在工作台管理版规列表" style="padding:2px 7px;min-height:21px;font-size:10.5px;">管理</button>
@@ -18354,23 +18623,63 @@
     return panel;
   }
 
-  function renderTopicList() {
+  function renderTopicList({ resetScroll = false } = {}) {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
     if (!scrollEl) return;
 
+    if (resetScroll) scrollEl.scrollTop = 0;
     const prevScrollTop = scrollEl.scrollTop;
+    const activeSearch = getListSearchSession();
     const restoreScroll = () => {
       if (prevScrollTop > 0) scrollEl.scrollTop = prevScrollTop;
     };
 
-    renderTopicListInner(scrollEl, subEl, restoreScroll);
+    // Search results may add a rules banner above the rows; clamp only after it is inserted.
+    renderTopicListInner(scrollEl, subEl, activeSearch ? () => {} : restoreScroll);
 
     if (state.ruleBannerOpen) {
       const panel = buildTopicRulesPanel();
       if (panel) scrollEl.insertBefore(panel, scrollEl.firstChild);
     }
+    if (activeSearch) restoreScroll();
     if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
+  }
+
+  function updatePostSearchFooter(sess, footer = document.getElementById("nsc-post-search-footer")) {
+    if (!footer) return false;
+    footer.textContent = sess.loading ? `正在加载第 ${sess.page + 1} 页…`
+      : sess.error ? `加载失败：${sess.error}`
+      : sess.noMore ? "已显示全部搜索结果" : `下滑加载第 ${sess.page + 1} 页`;
+    if (sess.error && !sess.loading) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "nsc-mini-btn";
+      retry.textContent = "重试";
+      retry.addEventListener("click", () => {
+        const input = document.getElementById("nsc-feed-search");
+        if (getListSearchSession(input?.value ?? state.searchKeyword, "post") === sess) {
+          triggerListRemoteSearch(sess.query, "post", sess.page + 1);
+        }
+      });
+      footer.appendChild(retry);
+    }
+    return true;
+  }
+
+  function appendNotificationStatus(container, kind, list = []) {
+    const store = kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
+    const countKey = _notificationChannels[kind]?.countKey;
+    let message = store.markError || store.error;
+    if (!message && countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
+      message = "角标含当前列表未显示的未读通知";
+    }
+    if (!message) return;
+    const status = document.createElement("div");
+    status.className = "nsc-empty-state nsc-notification-status";
+    status.setAttribute("role", "status");
+    status.textContent = message;
+    container.appendChild(status);
   }
 
   function renderTopicListInner(scrollEl, subEl, restoreScroll) {
@@ -18394,26 +18703,16 @@
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
         });
-      if (state.notifSortUnreadFirst) {
-        list.sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
-      }
       if (subEl) subEl.textContent = `${list.length} 条`;
-      const srvUnread = Number(state.unreadCounts[kind === "at-me" ? "atMe" : "reply"]) || 0;
-      const visibleUnread = st.items.filter((x) => !x.viewed).length;
-      if (st.loaded && !st.loading && srvUnread > 0 && visibleUnread === 0) {
-        const now = Date.now();
-        if (!state._markingNotif[kind] && now - (_autoClearedOlderNotifTs[kind] || 0) >= 15000) {
-          _autoClearedOlderNotifTs[kind] = now;
-          setTimeout(() => markNotificationViewed(kind, 0, true), 0);
-        }
-      }
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
+        appendNotificationStatus(scrollEl, kind, list);
         return;
       }
       scrollEl.innerHTML = "";
+      appendNotificationStatus(scrollEl, kind, list);
       list.forEach((it) => {
-        const rowKey = `${kind}:${it.id}:${it.postId}:${it.floorId}`;
+        const rowKey = it.rowKey;
         const row = document.createElement("div");
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
@@ -18435,7 +18734,7 @@
         row.addEventListener("click", () => {
           state.selectedNotifKey = rowKey;
           if (!it.viewed) {
-            markNotificationViewed(kind, it, false);
+            markNotificationViewed(kind, it);
           }
           openPostInChat({
             postId: it.postId,
@@ -18518,14 +18817,15 @@
             (it.actorName || "").toLowerCase().includes(kw) ||
             (it.postTitle || "").toLowerCase().includes(kw)
           );
-        })
-        .sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0));
+        });
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">${st.items.length > 0 ? "暂无匹配的系统通知" : "暂无系统通知"}</div>`;
+        appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
       scrollEl.innerHTML = "";
+      appendNotificationStatus(scrollEl, "sys-notice");
       list.forEach((it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         const rowKey = `sys:${ids.join(",") || it.id}`;
@@ -18643,8 +18943,8 @@
     const terms = typeof parseSearchTerms === "function" ? parseSearchTerms(kw) : (kw ? [kw] : []);
 
     if (!isMessageChannelId(state.activeChannel) && state.listSearchMode === "user") {
-      const sess = state.searchSession;
-      const remoteActive = Boolean(sess && sess.active && sess.kind === "user" && sess.query.toLowerCase() === kw);
+      const sess = getListSearchSession();
+      const remoteActive = Boolean(sess);
       const localUsers = kw && typeof collectLocalSearchHits === "function"
         ? collectLocalSearchHits({ query: kw, kind: "user" })
         : [
@@ -18672,7 +18972,7 @@
         const barBtnWrap = document.createElement("div");
         barBtnWrap.style.cssText = "padding:4px 2px 8px;display:flex;align-items:center;justify-content:space-between;gap:6px;";
         barBtnWrap.innerHTML = `
-          <span style="font-size:11px;color:var(--nsc-muted);">${remoteActive && sess.loading ? "正在全站查找用户..." : `命中 ${userList.length} 位用户`}</span>
+          <span style="font-size:11px;color:var(--nsc-muted);">${sess?.loading ? "正在全站查找用户..." : sess?.error ? `搜索失败：${escHtml(sess.error)}` : `命中 ${userList.length} 位用户`}</span>
           <button type="button" class="nsc-mini-btn" id="nsc-remote-user-btn" ${remoteActive && sess.loading ? "disabled" : ""}>${remoteActive ? "刷新全站用户" : "全站搜索用户 ↵"}</button>
         `;
         barBtnWrap.querySelector("#nsc-remote-user-btn")?.addEventListener("click", () => {
@@ -18729,17 +19029,9 @@
       return;
     }
 
-    const remotePostSearchActive = Boolean(
-      !isMessageChannelId(state.activeChannel) &&
-      state.searchSession &&
-      state.searchSession.active &&
-      state.searchSession.kind === "post" &&
-      kw &&
-      state.searchSession.query.toLowerCase() === kw
-    );
-
-    if (remotePostSearchActive) {
-      const sess = state.searchSession;
+    const postSearch = getListSearchSession();
+    if (postSearch?.kind === "post") {
+      const sess = postSearch;
       const localHits = typeof collectLocalSearchHits === "function"
         ? collectLocalSearchHits({ query: sess.query, channelId: state.activeChannel, kind: "post", scope: sess.scope === "all" ? "all" : "board" })
         : [];
@@ -18800,8 +19092,10 @@
       });
 
       const wf = document.createElement("div");
+      wf.id = "nsc-post-search-footer";
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
-      wf.textContent = sess.noMore ? "已显示全部搜索结果" : (sess.loading ? `正在加载第 ${sess.page + 1} 页...` : `下滑加载第 ${sess.page + 1} 页`);
+      wf.setAttribute("aria-live", "polite");
+      updatePostSearchFooter(sess, wf);
       scrollEl.appendChild(wf);
       restoreScroll();
       return;
@@ -19023,10 +19317,100 @@
   // ==========================================================================
   async function fetchPostPageDoc(url, opts = {}) {
     const fetchOpts = { credentials: "include" };
-    if (opts && opts.signal) fetchOpts.signal = opts.signal;
-    const resp = await fetch(url, fetchOpts);
+    if (opts.signal) fetchOpts.signal = opts.signal;
+    if (opts.cache) fetchOpts.cache = opts.cache;
+    const resp = await fetchWithTimeout(url, fetchOpts);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return new DOMParser().parseFromString(await resp.text(), "text/html");
+  }
+
+  function preparePostedCommentRefresh(room, content, uid, current) {
+    // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
+    const ref = content.match(/^(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|$)/)?.[1];
+    const knownFloors = ref ? new Set(getRoomThreadComments(room).map((c) => String(c.floorId))) : null;
+    const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
+    const firstTail = getRoomTotalPages(room);
+    const startedAt = Date.now();
+    const submittedFrom = _activeJumpTarget;
+    const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
+    const matches = new Map();
+    const fetchPage = async (page) => {
+      const doc = await fetchPostPageDoc(`/post-${room.pid}-${page}`, { cache: "no-store" });
+      if (!canRefresh()) return null;
+      // 登录页不代表刷新成功。
+      if (!doc.querySelector(".nsk-post .content-item")) throw new Error("帖子刷新无效");
+      if (ref && /^[1-9]\d*$/.test(String(uid))) {
+        const meta = extractPostMetaFromTempScript(doc);
+        for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
+          if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
+          const time = el.querySelector(".date-created time");
+          const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
+          if (!Number.isFinite(createdAt) || createdAt < Math.floor(startedAt / 1000) * 1000) continue;
+          const md = meta.get(el.id)?.rawMarkdown;
+          if (md) {
+            if (md.replace(/\r\n?/g, "\n").trim() !== content) continue;
+          } else {
+            // Without source Markdown only match a plain one-paragraph reply verbatim.
+            const p = plainReply && el.querySelector("article.post-content > p:only-child");
+            if (!p || p.querySelector(":not(a)") || p.textContent.trim() !== content) continue;
+          }
+          const obj = extractCommentObject(el, false, page, meta);
+          if (obj.uid === String(uid) && obj.replyToFloor === ref) matches.set(obj.floorId, obj);
+        }
+      }
+      return doc;
+    };
+    return async () => {
+      if (!canRefresh()) return;
+      let refreshError;
+      try {
+        const doc = await fetchPage(firstTail);
+        if (!doc || !canRefresh()) return;
+        const tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
+        const tailDoc = tail === firstTail ? doc : await fetchPage(tail);
+        if (!tailDoc || !canRefresh()) return;
+        appendRoomCommentsIncrementally(room, doc, firstTail);
+        if (tail !== firstTail) appendRoomCommentsIncrementally(room, tailDoc, tail);
+        if (!ref) {
+          if (!state.loadedPages.has(tail)) {
+            await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+          } else if (current()) {
+            const msgsEl = document.getElementById("nsc-chat-messages");
+            if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+          }
+          return;
+        }
+      } catch (err) {
+        refreshError = err;
+      }
+      if (ref && canRefresh()) {
+        const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
+        if (match) {
+          // A verified remote reply can appear in its thread without claiming its page is loaded.
+          if (ref !== "0" && room.flatComments.some((c) => c.floorId === ref)) {
+            if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
+              room.threadReplyCache ??= new Map();
+              match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
+              room.threadReplyCache.set(match.floorId, match);
+              renderChatRoom(room, true);
+            }
+            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          }
+        }
+        if (current() && !await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
+          refreshError ||= new Error("引用楼层未找到");
+        }
+      }
+      if (refreshError) throw refreshError;
+    };
+  }
+
+  function getRoomThreadComments(room) {
+    if (!room.threadReplyCache?.size) return room.flatComments;
+    const loaded = new Set(room.flatComments.map((comment) => comment.floorId));
+    return room.flatComments.concat([...room.threadReplyCache.values()].filter(
+      (comment) => loaded.has(comment.replyToFloor) && !loaded.has(comment.floorId)
+    ));
   }
 
   function getRoomTotalPages(room) {
@@ -19057,6 +19441,7 @@
       if (obj.floorId) seenFloors.add(obj.floorId);
       if (state.opAuthor && obj.author === state.opAuthor) obj.isOp = true;
       room.flatComments.push(obj);
+      room.threadReplyCache?.delete(obj.floorId);
       if (Array.isArray(outAdded)) outAdded.push(obj);
       added++;
     }
@@ -19106,7 +19491,7 @@
     }
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-    const roots = buildThreadedComments(room.flatComments);
+    const roots = buildThreadedComments(getRoomThreadComments(room));
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
     const insertBeforeEl = msgsEl.querySelector("#nsc-waterfall-status") || null;
@@ -19429,7 +19814,7 @@
     }
   }
 
-  async function navigateToRoomPage(room, targetPage) {
+  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false } = {}) {
     if (!room || state.activePmPeer) return;
     const totalPages = getRoomTotalPages(room);
     const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
@@ -19491,11 +19876,8 @@
     const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
-      if (state.loadingNextPage) return;
-      const reqSeq = state.chatViewSeq;
-      if (state._nextPageAbortCtrl) {
-        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-      }
+      const reqSeq = ++state.chatViewSeq;
+      abortInFlightPageLoads();
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       state._nextPageAbortCtrl = ctrl;
       state.loadingNextPage = true;
@@ -19528,7 +19910,7 @@
     state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
-      const doc = await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
+      const doc = pageDoc || await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
       if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
@@ -19538,6 +19920,7 @@
         { title: room.title, category: room.catName, author: state.opAuthor },
         { bumpSeq: false, preservePages: preservedPages }
       );
+      if (toBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
       saveCurrentRoomToCache();
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -19583,7 +19966,7 @@
     return Boolean(state.threadsCollapsed && !_expandedThreadFloors.has(String(floorId)));
   }
 
-  async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq) {
+  async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq, current = () => true) {
     if (!room || !targetFloorId) return;
     let curId = String(targetFloorId);
     for (let hop = 0; hop < 3; hop++) {
@@ -19600,7 +19983,7 @@
       if (state.loadedPages.has(pPage)) break;
       try {
         const pDoc = await fetchPostPageDoc(`/post-${room.pid}-${pPage}`);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
+        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
         mergePostPageComments(room, pDoc, pPage);
         room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
         curId = parentId;
@@ -19772,11 +20155,11 @@
         }
       }
       for (const vPanel of artClone.querySelectorAll(".vote-panel")) {
-        if (!vPanel.querySelector('a[href^="nsapp://"], a[data-href^="nsapp://"]') && typeof extractVoteIdFromNativePanel === "function") {
+        if (typeof extractVoteIdFromNativePanel === "function") {
           const vid = extractVoteIdFromNativePanel(vPanel);
           if (vid) {
             const a = document.createElement("a");
-            const vUrl = `nsapp://vote?id=${vid}`;
+            const vUrl = formatVoteUrl(vid);
             a.setAttribute("href", vUrl);
             a.textContent = vUrl;
             vPanel.innerHTML = "";
@@ -19806,9 +20189,7 @@
     let domUpvoted = false;
     let domLiked = false;
     let domDisliked = false;
-    let domPinned = Boolean(
-      meta && meta.querySelector('.pined-comment-badge, .floor-link-wrapper use[href="#pin"]')
-    );
+    const domPinned = readNativePinState(el);
     if (menu) {
       const likeMenu = menu.querySelector('.menu-item[title="点赞"]');
       const legMenu = menu.querySelector('.menu-item[title="加鸡腿"]');
@@ -19822,11 +20203,6 @@
       if (likeMenu && likeMenu.classList.contains("clicked")) domUpvoted = true;
       if (legMenu && legMenu.classList.contains("clicked")) domLiked = true;
       if (dislikeMenu && dislikeMenu.classList.contains("clicked")) domDisliked = true;
-      if (!domPinned) {
-        domPinned = Array.from(menu.querySelectorAll(".menu-item")).some(
-          (m) => (m.textContent || "").trim() === "取消置顶"
-        );
-      }
     }
     const likes = Math.max(domLikes, (tempMeta && tempMeta.likes) || 0);
     const legs = Math.max(domLegs, (tempMeta && tempMeta.legs) || 0);
@@ -19834,7 +20210,7 @@
     const upvoted = domUpvoted || Boolean(tempMeta && tempMeta.upvoted);
     const liked = domLiked || Boolean(tempMeta && tempMeta.liked);
     const disliked = domDisliked || Boolean(tempMeta && tempMeta.disliked);
-    const pinned = domPinned || Boolean(tempMeta && tempMeta.pinned);
+    const pinned = domPinned ?? Boolean(tempMeta && tempMeta.pinned);
 
     let replyToFloor = null;
     if (!isOpFloor && article) {
@@ -20086,8 +20462,8 @@
         const prevTop = msgsEl ? msgsEl.scrollTop : 0;
         renderChatRoom(room, true);
         if (msgsEl) {
-          if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000) {
-            jumpToFloor(_activeJumpTarget.floorId, { instant: true });
+          if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
+            jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
           } else {
             const anchorEl = anchorFloorId ? document.getElementById(`nsc-floor-${anchorFloorId}`) : null;
             if (anchorEl) {
@@ -20113,12 +20489,14 @@
     }
   }
 
-  async function jumpToFloor(floorNumStr, { instant = false } = {}) {
+  async function jumpToFloor(floorNumStr, { instant = false, current, expandThread = false } = {}) {
     const targetId = String(floorNumStr || "").replace(/[^\d]/g, "");
-    if (!targetId || state.activePmPeer) return;
+    if (!targetId || state.activePmPeer || (current && !current())) return;
 
     state._suppressWaterfallUntil = Date.now() + 900;
-    _activeJumpTarget = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now() };
+    const jump = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now(), current, expandThread };
+    _activeJumpTarget = jump;
+    const isCurrent = () => _activeJumpTarget === jump && (!current || current());
 
     const msgsEl = document.getElementById("nsc-chat-messages");
     const escTargetId = CSS.escape(targetId);
@@ -20129,6 +20507,7 @@
     if (!target && state.currentRoom) {
       const room = state.currentRoom;
       const jumpSeq = state.chatViewSeq;
+      const onJumpView = () => isCurrent() && jumpSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && state.currentPostId === room.pid;
       if (state._crossPageAbortCtrl) {
         try { state._crossPageAbortCtrl.abort(); } catch (_) {}
       }
@@ -20140,27 +20519,33 @@
 
       const isTargetPresent = () =>
         (targetId === "0" && Boolean(room.opObj)) ||
-        room.flatComments.some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+        getRoomThreadComments(room).some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+      // A missing reply reference must not leave the reader on a random scanned page.
+      const hasReference = (doc) => targetId === "0"
+        ? doc.querySelector(".nsk-post .content-item")
+        : doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`);
 
       try {
         if (expectedPage > 0 && !state.loadedPages.has(expectedPage)) {
           try {
             const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-            if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-            const prevLoaded = new Set(state.loadedPages);
-            const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
-            const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
-            const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
-            if (!isContig) {
-              // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
-              room.flatComments = [];
-              if (expectedPage !== 1) room.opObj = null;
-              state.loadedPages = new Set([expectedPage]);
-              room.currentPageNum = expectedPage;
+            if (!onJumpView()) return;
+            if (!expandThread || hasReference(doc)) {
+              const prevLoaded = new Set(state.loadedPages);
+              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
+              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
+              const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
+              if (!isContig) {
+                // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
+                room.flatComments = [];
+                if (expectedPage !== 1) room.opObj = null;
+                state.loadedPages = new Set([expectedPage]);
+                room.currentPageNum = expectedPage;
+              }
+              mergePostPageComments(room, doc, expectedPage);
+              foundDuringLoad = isTargetPresent();
+              if (foundDuringLoad) foundPageNum = expectedPage;
             }
-            mergePostPageComments(room, doc, expectedPage);
-            foundDuringLoad = isTargetPresent();
-            if (foundDuringLoad) foundPageNum = expectedPage;
           } catch (err) {
             if (err && err.name === "AbortError") return;
           }
@@ -20171,12 +20556,16 @@
           let scanned = 0;
           for (const p of room.pages) {
             if (scanned >= MAX_JUMP_SCAN_PAGES) break;
-            if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+            if (!onJumpView()) return;
             if (state.loadedPages.has(p.num)) continue;
             scanned++;
             try {
               const doc = await fetchPostPageDoc(p.href, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-              if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+              if (!onJumpView()) return;
+              if (expandThread && !hasReference(doc)) {
+                await new Promise((r) => setTimeout(r, 120));
+                continue;
+              }
               const prevLoaded = new Set(state.loadedPages);
               const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : p.num;
               const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : p.num;
@@ -20202,19 +20591,21 @@
         if (state._crossPageAbortCtrl === jumpCtrl) state._crossPageAbortCtrl = null;
       }
 
-      if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      if (!onJumpView()) return;
+      if (expandThread && !isTargetPresent()) return false;
       if (foundPageNum > 0) room.currentPageNum = foundPageNum;
       room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-      await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq);
-      if (jumpSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+      await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq, onJumpView);
+      if (!onJumpView()) return;
       renderChatRoom(room, true);
       target =
         (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
         document.getElementById(`nsc-floor-${targetId}`);
     }
 
-    if (!target) return;
-    const hiddenThread = target.closest(".nsc-thread-wrap.is-collapsed");
+    if (!target || !isCurrent()) return false;
+    const hiddenThread = target.closest(".nsc-thread-wrap.is-collapsed") ||
+      (expandThread ? target.querySelector(".nsc-thread-wrap.is-collapsed") : null);
     if (hiddenThread) {
       hiddenThread.classList.remove("is-collapsed");
       const parentMsg = hiddenThread.closest(".nsc-msg");
@@ -20232,7 +20623,7 @@
       applyMessageFilters();
     }
     const scrollToTarget = (behaviorMode) => {
-      if (!msgsEl || !target.isConnected) return;
+      if (!isCurrent() || !msgsEl || !target.isConnected) return;
       const cRect = msgsEl.getBoundingClientRect();
       const tRect = target.getBoundingClientRect();
       const targetTop = msgsEl.scrollTop + (tRect.top - cRect.top) - Math.max(24, (msgsEl.clientHeight - tRect.height) / 2);
@@ -20246,6 +20637,7 @@
     target.classList.remove("nsc-flash");
     void target.offsetWidth;
     target.classList.add("nsc-flash");
+    return true;
   }
 
   function collectFloorRefsFromHtml(html) {
@@ -20434,7 +20826,7 @@
         const link = document.createElement("a");
         link.href = `#${num}`;
         link.textContent = token;
-        link.title = `点击直达 #${num}`;
+        link.title = `直达 #${num}`;
         applyFloorRefMeta(link, num, floorColorMap);
         link.dataset.nscFloorBound = "1";
         link.addEventListener("click", (e) => {
@@ -20501,7 +20893,7 @@
 
     titleEl.textContent = room.title;
     titleEl.classList.add("is-copyable");
-    titleEl.title = `点击复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
+    titleEl.title = `复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
     const copyTipEl = document.getElementById("nsc-chat-copy-tip");
     if (copyTipEl) copyTipEl.classList.remove("is-show");
     const totalPages = getRoomTotalPages(room);
@@ -20511,7 +20903,7 @@
 
     const jumpBox = document.createElement("div");
     jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层号直达（留空默认直达 0 楼主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达指定楼层（留空默认直达主楼）">直达</button>`;
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层，回车直达（留空到主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达楼层（留空到主楼）">直达</button>`;
     const jInput = jumpBox.querySelector("input");
     const jBtn = jumpBox.querySelector("button");
     const runJump = () => {
@@ -20525,13 +20917,13 @@
     actionsEl.appendChild(jumpBox);
 
     const actionGroup = document.createElement("div");
-    actionGroup.className = "nsc-chat-action-group";
+    actionGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
     actionsEl.appendChild(actionGroup);
 
     const addBtn = (text, active, onClick, iconHtml = "") => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "nsc-pill-btn" + (active ? " is-active" : "");
+      b.className = "nsc-chat-action-btn" + (active ? " is-active" : "");
       b.innerHTML = `${iconHtml}<span>${escHtml(text)}</span>`;
       b.addEventListener("click", () => onClick(b));
       actionGroup.appendChild(b);
@@ -20588,9 +20980,9 @@
     const colBtn = document.createElement("button");
     colBtn.type = "button";
     colBtn.id = "nsc-collect-post-btn";
-    colBtn.className = "nsc-pill-btn is-collect" + (isCollected ? " is-active" : "");
+    colBtn.className = "nsc-chat-action-btn is-collect" + (isCollected ? " is-active" : "");
     colBtn.innerHTML = `${ICONS.bookmark}<span>${isCollected ? "已收藏" : "收藏"}</span>`;
-    colBtn.title = isCollected ? "点击取消收藏该帖子" : "点击收藏该帖子";
+    colBtn.title = isCollected ? "取消收藏" : "收藏帖子";
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
     actionGroup.appendChild(colBtn);
 
@@ -20598,9 +20990,9 @@
     const shareBtn = document.createElement("button");
     shareBtn.type = "button";
     shareBtn.id = "nsc-share-post-btn";
-    shareBtn.className = "nsc-pill-btn";
+    shareBtn.className = "nsc-chat-action-btn";
     shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
-    shareBtn.title = "复制 Markdown 链接：[标题](帖子URL)";
+    shareBtn.title = "复制帖子 Markdown 链接";
     let shareTimer = 0;
     shareBtn.addEventListener("click", async () => {
       const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
@@ -20657,7 +21049,7 @@
     }
 
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-    const roots = buildThreadedComments(room.flatComments);
+    const roots = buildThreadedComments(getRoomThreadComments(room));
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     let lastPageShown = room.opObj ? 1 : 0;
     for (const r of roots) {
@@ -20858,7 +21250,7 @@
       }
       return "";
     }
-    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|$)/i.test(compact)) {
+    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|\/|$)/i.test(compact)) {
       return cleanVal;
     }
     if (/^https?:/i.test(compact)) {
@@ -20984,6 +21376,8 @@
           continue;
         }
 
+        // 已识别的协议卡片目标仅作数据保留，不交给浏览器导航。
+        const nsApp = tag === "A" ? parseNsAppLink(node) : null;
         for (const attr of Array.from(node.attributes)) {
           const nm = attr.name.toLowerCase();
           const val = attr.value || "";
@@ -21024,7 +21418,7 @@
           } else if (nm === "open" && tag === "DETAILS") {
             node.setAttribute("open", "");
           } else if (nm === "href" && tag === "A") {
-            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowNsapp: true, allowHash: true });
+            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowHash: true });
             if (safeHref) node.setAttribute("href", safeHref);
             else node.removeAttribute(attr.name);
           } else if (nm === "src" && tag === "IMG") {
@@ -21037,6 +21431,7 @@
         }
 
         if (tag === "A") {
+          if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
           const finalHref = node.getAttribute("href") || "";
           if (finalHref && !finalHref.startsWith("#")) {
             node.setAttribute("target", "_blank");
@@ -21063,31 +21458,261 @@
   }
 
   let _nscMdParser = null;
+  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
+  const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
+
+  function _renderPreviewInline(raw, depth = 0, allowLink = true) {
+    if (depth >= 8) return escHtml(raw);
+    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
+    const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
+    let out = "";
+    let end = 0;
+    for (const match of raw.matchAll(tokens)) {
+      out += escHtml(raw.slice(end, match.index));
+      end = match.index + match[0].length;
+      const { code, img, label, url, strong, em, del } = match.groups;
+      if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
+      else if (img) {
+        const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
+        out += src ? `<img src="${escHtml(src)}" alt="${escHtml(label)}" loading="lazy">` : escHtml(match[0]);
+      } else if (url) {
+        const href = allowLink && _sanitizeHtmlUrl(url, { allowMailto: true, allowNsapp: true, allowHash: true });
+        out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
+      } else if (strong) out += `<strong>${inline(strong)}</strong>`;
+      else if (em) out += `<em>${inline(em)}</em>`;
+      else out += `<del>${inline(del)}</del>`;
+    }
+    return out + escHtml(raw.slice(end));
+  }
+
+  function _previewFenceInfo(lines) {
+    const fences = [];
+    scanMarkdownFences(lines, (_, info) => { fences.push(info); });
+    return fences;
+  }
+
+  function _renderFallbackMarkdown(lines, depth = 0) {
+    if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
+    const fences = _previewFenceInfo(lines);
+    const heading = /^(#{1,6})\s+(.+)$/;
+    const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+    const quote = /^\s*>[ \t]?/;
+    const list = /^\s*(?:(\d+)\.|[-*+])\s+/;
+    const hasPipe = (line) => /(?<!\\)\|/.test(line);
+    const splitRow = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "")
+      .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+    const tableAt = (i) => {
+      if (!lines[i + 1] || !hasPipe(lines[i])) return null;
+      const cols = splitRow(lines[i + 1]);
+      if (!cols.every((col) => /^:?-{2,}:?$/.test(col))) return null;
+      const headers = splitRow(lines[i]);
+      return headers.length === cols.length ? { cols, headers } : null;
+    };
+    const startsBlock = (i) => fences[i].isOpening || heading.test(lines[i]) || rule.test(lines[i])
+      || quote.test(lines[i]) || list.test(lines[i]) || tableAt(i);
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i++]; // 每个分支至少消费当前行，段落也不例外。
+      if (!line.trim()) continue;
+      const fence = fences[i - 1];
+      const h = line.match(heading);
+      const item = line.match(list);
+      if (fence.isOpening) {
+        const lang = line.trimStart().slice(fence.fenceLen).trim().split(/\s/, 1)[0].replace(/[^a-zA-Z0-9_+-]/g, "");
+        const start = i;
+        while (i < lines.length && !fences[i].isClosing) i++;
+        blocks.push(`<pre><code${lang ? ` class="language-${lang}"` : ""}>${escHtml(lines.slice(start, i).join("\n"))}</code></pre>`);
+        if (i < lines.length) i++;
+      } else if (h) {
+        const level = h[1].length;
+        blocks.push(`<h${level}>${_renderPreviewInline(h[2].trim())}</h${level}>`);
+      } else if (rule.test(line)) {
+        blocks.push("<hr>");
+      } else if (quote.test(line)) {
+        const body = [line.replace(quote, "")];
+        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
+        const marker = body[0].match(_PREVIEW_ALERT);
+        if (marker) {
+          const type = marker[1].toUpperCase();
+          body[0] = body[0].slice(marker[0].length);
+          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
+        } else {
+          blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
+        }
+      } else if (item) {
+        const tag = item[1] ? "ol" : "ul";
+        const listItem = (text) => {
+          const task = text.match(_PREVIEW_TASK);
+          const check = task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>` : "";
+          return `<li>${check}${_renderPreviewInline(task ? text.slice(task[0].length) : text)}</li>`;
+        };
+        const items = [listItem(line.slice(item[0].length))];
+        while (i < lines.length && !rule.test(lines[i])) {
+          const next = lines[i].match(list);
+          if (!next || Boolean(next[1]) !== Boolean(item[1])) break;
+          items.push(listItem(lines[i++].slice(next[0].length)));
+        }
+        blocks.push(`<${tag}>${items.join("")}</${tag}>`);
+      } else {
+        const table = tableAt(i - 1);
+        if (table) {
+          const { cols, headers } = table;
+          const cells = (row, tag) => `<tr>${cols.map((col, k) => {
+            const align = col.endsWith(":") ? (col.startsWith(":") ? "center" : "right") : (col.startsWith(":") ? "left" : "");
+            return `<${tag}${align ? ` align="${align}"` : ""}>${_renderPreviewInline(row[k] || "")}</${tag}>`;
+          }).join("")}</tr>`;
+          const rows = [];
+          i++;
+          while (i < lines.length && !fences[i].isOpening && !heading.test(lines[i]) && !quote.test(lines[i])
+            && !list.test(lines[i]) && hasPipe(lines[i])) rows.push(cells(splitRow(lines[i++]), "td"));
+          blocks.push(`<table><thead>${cells(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`);
+        } else {
+          const paragraph = [line];
+          while (i < lines.length && lines[i].trim() && !startsBlock(i)) paragraph.push(lines[i++]);
+          blocks.push(`<p>${paragraph.map((text) => _renderPreviewInline(text)).join("<br>")}</p>`);
+        }
+      }
+    }
+    return blocks.join("\n");
+  }
+
+  function _postProcessRenderedPreviewHtml(rawHtml) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = rawHtml;
+    const firstText = (el) => {
+      const first = el.firstChild;
+      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
+      const text = node?.nodeName === "P" ? node.firstChild : node;
+      return text?.nodeType === 3 ? text : null;
+    };
+    for (const bq of tpl.content.querySelectorAll("blockquote")) {
+      const text = firstText(bq);
+      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
+      if (!marker) continue;
+      const next = text.nextSibling;
+      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
+      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
+      const type = marker[1].toUpperCase();
+      const div = document.createElement("div");
+      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
+      const title = document.createElement("p");
+      title.className = "markdown-alert-title";
+      title.textContent = type;
+      div.appendChild(title);
+      while (bq.firstChild) div.appendChild(bq.firstChild);
+      bq.replaceWith(div);
+    }
+    for (const li of tpl.content.querySelectorAll("li")) {
+      const text = firstText(li);
+      const task = text?.nodeValue.match(_PREVIEW_TASK);
+      if (!task) continue;
+      text.nodeValue = text.nodeValue.slice(task[0].length);
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.disabled = true;
+      if (task[1] !== " ") check.setAttribute("checked", "");
+      text.parentNode.insertBefore(check, text);
+    }
+    return tpl.innerHTML;
+  }
+
+  function _renderPreviewBlocks(lines, renderCore, depth = 0) {
+    if (depth >= 24) return renderCore(lines);
+    const fences = _previewFenceInfo(lines);
+    const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
+    const details = new Map();
+    const stack = [];
+    // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
+    const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
+    const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
+    const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
+    for (let i = 0; i < lines.length; i++) {
+      if (protectedLine(i)) continue;
+      const opening = lines[i].match(detailsOpen);
+      if (opening) {
+        const [, attributes, rest] = opening;
+        const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
+        const attrNames = attributes.matchAll(/\s+([^\s=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s]+))?/g);
+        const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
+        if (inline) details.set(i, { end: i, open, rest: inline[1] });
+        else stack.push({ start: i, open, rest });
+      } else if (/^\s*<\/details\s*>\s*$/i.test(lines[i]) && stack.length) {
+        const { start, open, rest } = stack.pop();
+        details.set(start, { end: i, open, rest });
+      }
+    }
+
+    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
+    const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
+    const chunks = [];
+    let start = 0;
+    const flush = (end) => { if (start < end) chunks.push(renderCore(lines.slice(start, end))); };
+    for (let i = 0; i < lines.length; i++) {
+      if (protectedLine(i)) continue;
+      const fold = details.get(i);
+      if (fold) {
+        const body = [fold.rest, ...(fold.end === i ? [] : lines.slice(i + 1, fold.end))].join("\n");
+        const title = body.match(summary);
+        const label = title ? _renderPreviewInline(title[2].trim()) : "点击展开";
+        const content = (title ? body.slice(title[0].length) : body).split("\n");
+        flush(i);
+        chunks.push(`<details${fold.open ? " open" : ""}><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
+        i = fold.end;
+        start = i + 1;
+        continue;
+      }
+      const tabs = lines[i].match(tabsOpen);
+      if (!tabs) continue;
+      const cols = tabs[1].length;
+      const items = [];
+      let item = null;
+      let closed = false;
+      let j = i + 1;
+      for (; j < lines.length; j++) {
+        if (protectedLine(j)) continue;
+        if (details.has(j)) { j = details.get(j).end; continue; }
+        const line = lines[j];
+        if (tabsOpen.test(line)) break;
+        const next = line.match(tabsItem);
+        const close = /^\s*:{3,4}\s*$/.test(line) ? line.trim().length : 0;
+        if (next || close) {
+          if (item) items.push({ ...item, end: j });
+          item = next ? { title: next[1], start: j + 1 } : null;
+          if (close >= cols) { closed = true; break; }
+        }
+      }
+      if (!closed || !items.length) continue;
+      flush(i);
+      const rendered = items.map((tab) => `<div class="nsk-magic-tab-title">${escHtml(tab.title)}</div><div class="nsk-magic-tab-body">${_renderPreviewBlocks(lines.slice(tab.start, tab.end), renderCore, depth + 1)}</div>`);
+      chunks.push(`<div class="nsk-magic-tabs">${rendered.join("")}</div>`);
+      i = j;
+      start = i + 1;
+    }
+    flush(lines.length);
+    return chunks.join("\n");
+  }
+
   function renderSimpleMarkdown(md) {
     if (!md) return "";
-    const src = String(md);
-    try {
-      const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-      const mdCtor = pageWin.markdownit || window.markdownit;
-      if (typeof mdCtor === "function") {
-        if (!_nscMdParser) _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
-        return sanitizeSignatureHtml(_nscMdParser.render(src));
-      }
-    } catch (_) {}
-    let s = src
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-    s = s.replace(/```([\s\S]*?)```/g, (_, code) => `<pre><code>${code.replace(/^\n+|\n+$/g, "")}</code></pre>`);
-    s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-    s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" />');
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-    s = s.replace(/^&gt;\s?(.*)$/gm, "<blockquote>$1</blockquote>");
-    s = s.replace(/\n/g, "<br>");
-    return sanitizeSignatureHtml(s);
+    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
+    const renderCore = (chunk) => {
+      try {
+        const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+        const mdCtor = pageWin.markdownit || window.markdownit;
+        if (typeof mdCtor === "function") {
+          if (!_nscMdParser) {
+            _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
+            if (typeof _nscMdParser.enable === "function") {
+              try { _nscMdParser.enable(["table", "strikethrough"]); } catch (_) {}
+            }
+          }
+          return _postProcessRenderedPreviewHtml(_nscMdParser.render(chunk.join("\n")));
+        }
+      } catch (_) {}
+      return _renderFallbackMarkdown(chunk);
+    };
+    return sanitizeSignatureHtml(_renderPreviewBlocks(lines, renderCore));
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -21097,7 +21722,7 @@
       const p = document.createElement("button");
       p.type = "button";
       p.className = "nsc-react-pill is-like" + (obj.upvoted ? " is-voted" : "");
-      p.title = "点击点赞";
+      p.title = "点赞";
       p.innerHTML = `${ICONS.like}<span>${obj.likes}</span>`;
       p.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -21109,7 +21734,7 @@
       const p = document.createElement("button");
       p.type = "button";
       p.className = "nsc-react-pill is-leg" + (obj.liked ? " is-voted" : "");
-      p.title = "点击加鸡腿";
+      p.title = "加鸡腿";
       p.innerHTML = `${ICONS.leg}<span>${obj.legs}</span>`;
       p.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -21121,7 +21746,7 @@
       const p = document.createElement("button");
       p.type = "button";
       p.className = "nsc-react-pill is-dislike" + (obj.disliked ? " is-voted" : "");
-      p.title = "点击踩（反对）";
+      p.title = "反对";
       p.innerHTML = `${ICONS.dislike}<span>${obj.dislikes}</span>`;
       p.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -21140,7 +21765,7 @@
         p.dataset.threadToggle = "1";
         p.dataset.count = String(replyCnt);
       }
-      p.title = isOpCard ? `共 ${replyCnt} 条评论` : `${replyCnt} 条楼中楼回复（点击展开/收起）`;
+      p.title = isOpCard ? `跳到已加载的首条评论（${replyCnt} 条）` : `展开 / 收起楼中楼（${replyCnt} 条）`;
       p.innerHTML = isOpCard
         ? `${ICONS.reply}<span>${replyCnt}</span>`
         : `${ICONS.reply}<span>${replyCnt} 条回复 ${isThreadCollapsedForFloor(obj.floorId) ? "▸" : "▾"}</span>`;
@@ -21750,12 +22375,13 @@
 
   function findNativePinMenuItem(nativeLi) {
     if (!nativeLi) return null;
-    return Array.from(nativeLi.querySelectorAll(".comment-menu .menu-item")).find((m) => {
+    const items = Array.from(nativeLi.querySelectorAll(":scope > .comment-menu > .menu-item")).filter((m) => {
       const txt = (m.textContent || "").trim();
       const ttl = (m.getAttribute("title") || "").trim();
       const hasPushpin = Boolean(m.querySelector('use[href*="pushpin"], use[xlink\\:href*="pushpin"], use[href="#pin"], use[xlink\\:href="#pin"]'));
       return hasPushpin || txt === "置顶" || txt === "取消置顶" || ttl.includes("置顶");
-    }) || null;
+    });
+    return items.length === 1 ? items[0] : null;
   }
 
   function syncPinBadgeInDom(floorId, isPinned) {
@@ -21775,60 +22401,116 @@
         pill.remove();
       }
     }
-    const barBtn = node.querySelector(".nsc-hover-bar .nsc-hb-btn.is-pin");
-    if (barBtn) {
-      barBtn.classList.toggle("is-active", isPinned);
-      barBtn.title = isPinned ? `取消置顶 #${floorId}` : `置顶 #${floorId}`;
-    }
+    const barBtn = meta?.querySelector(".nsc-hover-bar .nsc-hb-btn.is-pin");
+    if (barBtn) syncPinButton(barBtn, floorId, isPinned);
   }
 
-  function triggerPinViaHiddenIframe(postId, pageNum, floorId) {
-    return withHiddenIframe(`/post-${postId}-${pageNum || 1}`, {
-      pollMs: 220,
-      timeoutMs: 7000,
-      onPoll(idoc, attempts, finish) {
-        const li = floorId ? idoc.querySelector(`[id="${CSS.escape(String(floorId))}"].content-item`) : null;
-        const pinItem = findNativePinMenuItem(li);
-        if (pinItem) {
-          const wasPinned = (pinItem.textContent || "").trim() === "取消置顶";
-          pinItem.click();
-          setTimeout(() => finish({ ok: true, nextPinned: !wasPinned }), 750);
-        } else if (attempts > 16) {
-          finish({ ok: false, nextPinned: null });
-        }
-      },
-    }).then((res) => res || { ok: false, nextPinned: null });
+  function readNativePinState(li) {
+    if (!li) return null;
+    if (li.querySelector(':scope > .nsk-content-meta-info :is(.pined-comment-badge, .floor-link-wrapper use[href="#pin"]), :scope > .pined-comment-badge')) return true;
+    const item = findNativePinMenuItem(li);
+    if (!item) return null;
+    const labels = [item.textContent, item.title, item.getAttribute("title"), item.querySelector("svg[title]")?.getAttribute?.("title")].map(label => (label || "").trim());
+    if (item.classList.contains("clicked") || labels.includes("取消置顶")) return true;
+    return labels.includes("置顶") ? false : null;
   }
 
-  async function togglePinComment(obj, isNativePage, pinBtn) {
-    if (!obj || !obj.floorId || obj.floorId === "0") return;
-    if (isNativePage) {
-      const nativeLi = document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
-      const pinItem = findNativePinMenuItem(nativeLi);
-      if (pinItem) {
-        const wasPinned = (pinItem.textContent || "").trim() === "取消置顶" || obj.pinned;
-        pinItem.click();
-        setTimeout(() => {
-          const afterItem = findNativePinMenuItem(nativeLi);
-          const nowPinned = afterItem ? (afterItem.textContent || "").trim() === "取消置顶" : !wasPinned;
-          obj.pinned = nowPinned;
-          syncPinBadgeInDom(obj.floorId, obj.pinned);
-        }, 450);
-        return;
-      }
+  function syncPinBusy(button) {
+    const busy = Boolean(state._pinAbortCtrl && !state._pinAbortCtrl.signal.aborted);
+    button.disabled = busy;
+    if (busy) button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
+  }
+
+  function refreshPinBusy() {
+    for (const button of document.querySelectorAll("#nsc-chat-messages .nsc-hb-btn.is-pin")) syncPinBusy(button);
+  }
+
+  function syncPinButton(button, floorId, pinned) {
+    button.classList.toggle("is-active", Boolean(pinned));
+    button.title = pinned ? `取消置顶 #${floorId}` : `置顶 #${floorId}（消耗 5 鸡腿）`;
+    button.setAttribute("aria-label", button.title);
+    syncPinBusy(button);
+  }
+
+  function nativePinVisible(doc, el) {
+    if (!el.getClientRects().length) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const style = doc.defaultView.getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") return false;
     }
-    if (state.currentPostId && pinBtn) {
-      pinBtn.disabled = true;
-      pinBtn.style.opacity = "0.5";
-      const res = await triggerPinViaHiddenIframe(state.currentPostId, obj.pageNum || 1, obj.floorId);
-      pinBtn.disabled = false;
-      pinBtn.style.opacity = "";
-      if (res.ok && res.nextPinned !== null) {
-        obj.pinned = res.nextPinned;
-        syncPinBadgeInDom(obj.floorId, obj.pinned);
-      } else if (state.currentPostUrl) {
-        location.href = `/post-${state.currentPostId}-${obj.pageNum || 1}#${obj.floorId}`;
+    return true;
+  }
+
+  function visiblePinDialogs(doc) {
+    return Array.from(doc.querySelectorAll(".msc-confirm, .msc-dialog, .msc-alert, [role='dialog']"))
+      .filter((el) => nativePinVisible(doc, el));
+  }
+
+  function locateNativePin(doc, target) {
+    if (doc.location.pathname !== target.path) return null;
+    const floors = doc.querySelectorAll(`#nsk-frame ul.comments > li.content-item[id="${target.floorId}"]`);
+    if (floors.length !== 1) return null;
+    const item = findNativePinMenuItem(floors[0]);
+    if (!item) return null;
+    const active = readNativePinState(floors[0]);
+    if (active === null) return null;
+    return { active, control: visiblePinDialogs(doc).length ? null : item };
+  }
+
+  function confirmNativePin(doc, desired) {
+    if (!desired) return null; // 取消置顶的确认文案尚未验证。
+    const dialogs = visiblePinDialogs(doc);
+    if (dialogs.length !== 1 || !dialogs[0].classList.contains("msc-confirm")) return null;
+    const modal = dialogs[0];
+    const copy = modal.cloneNode(true);
+    for (const control of copy.querySelectorAll(".msc-ok, .msc-cancel, .msc-close")) control.remove();
+    if (copy.textContent.trim() !== "是否置顶评论，这将消耗你5个鸡腿") return null;
+    const buttons = Array.from(modal.querySelectorAll(".msc-ok")).filter((el) => nativePinVisible(doc, el));
+    return buttons.length === 1 && !buttons[0].disabled ? buttons[0] : null;
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("comment-pin-dialog", () => state._pinAbortCtrl?.abort());
+  }
+
+  async function toggleCommentPin(obj, button) {
+    const room = state.currentRoom;
+    const floorId = String(obj.floorId);
+    const pid = String(room?.pid ?? "");
+    const page = Number(obj.pageNum);
+    if (!room || state.activePmPeer || state.currentPostId !== room.pid || state._pinAbortCtrl || !/^\d+$/.test(pid) || !/^[1-9]\d*$/.test(floorId) || !Number.isSafeInteger(page) || page < 1) return;
+    const target = { path: `/post-${pid}-${page}`, floorId };
+    const desired = !obj.pinned;
+    const seq = state.chatViewSeq;
+    const ctrl = new AbortController();
+    state._pinAbortCtrl = ctrl;
+    const current = () => !ctrl.signal.aborted && state.currentRoom === room && state.currentPostId === room.pid && state.chatViewSeq === seq && !state.activePmPeer;
+    syncPinBusy(button);
+    refreshPinBusy();
+    try {
+      const result = await runNativeToggle(`${target.path}#${floorId}`, {
+        signal: ctrl.signal, current, desired,
+        locate: (doc) => locateNativePin(doc, target),
+        confirm: (doc) => confirmNativePin(doc, desired),
+      });
+      if (!current()) return;
+      if (result?.active === desired) {
+        obj.pinned = desired;
+        const activeObj = room.flatComments.find((comment) => String(comment.floorId) === floorId);
+        if (activeObj) activeObj.pinned = desired;
+        syncPinButton(button, floorId, desired);
+        syncPinBadgeInDom(floorId, desired);
+        saveCurrentRoomToCache();
+      } else {
+        alert("未能确认置顶操作结果，请重新打开帖子核对。未自动重试。");
       }
+    } catch (_) {
+      if (current()) alert("未能确认置顶操作结果，请重新打开帖子核对。未自动重试。");
+    } finally {
+      if (state._pinAbortCtrl === ctrl) state._pinAbortCtrl = null;
+      syncPinBusy(button);
+      refreshPinBusy();
     }
   }
 
@@ -21859,14 +22541,21 @@
     const btnDislike = document.createElement("button");
     btnDislike.type = "button";
     btnDislike.className = "nsc-hb-btn is-dislike" + (obj.disliked ? " is-active" : "");
-    btnDislike.title = "踩（反对）";
+    btnDislike.title = "反对";
     btnDislike.innerHTML = ICONS.dislike;
     btnDislike.addEventListener("click", (e) => {
       e.stopPropagation();
       triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl, bar);
     });
 
-    const isMyPost = Boolean(state.currentUser && state.opAuthor && state.currentUser === state.opAuthor && !isOpCard && obj.floorId !== "0");
+    if (!state.currentUser && typeof detectCurrentUser === "function") detectCurrentUser();
+    const isMyPost = Boolean(
+      state.currentUser &&
+      state.opAuthor &&
+      state.currentUser.trim().toLowerCase() === state.opAuthor.trim().toLowerCase() &&
+      !isOpCard &&
+      obj.floorId !== "0"
+    );
     let hasNativePin = false;
     if (isNativePage && !isOpCard && obj.floorId !== "0") {
       const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
@@ -21899,12 +22588,12 @@
     if (hasNativePin || isMyPost) {
       const btnPin = document.createElement("button");
       btnPin.type = "button";
-      btnPin.className = "nsc-hb-btn is-pin" + (obj.pinned ? " is-active" : "");
-      btnPin.title = obj.pinned ? `取消置顶 #${obj.floorId}` : `置顶 #${obj.floorId}`;
+      btnPin.className = "nsc-hb-btn is-pin";
+      syncPinButton(btnPin, obj.floorId, obj.pinned);
       btnPin.innerHTML = ICONS.pin;
       btnPin.addEventListener("click", (e) => {
         e.stopPropagation();
-        togglePinComment(obj, isNativePage, btnPin);
+        toggleCommentPin(obj, btnPin);
       });
       bar.appendChild(btnPin);
     }
@@ -21986,7 +22675,7 @@
     bubble.innerHTML = obj.bodyHtml;
     for (const bq of bubble.querySelectorAll("blockquote")) {
       if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
-      bq.title = "点击展开/收起引用内容";
+      bq.title = "展开 / 收起引用";
       bq.addEventListener("click", (e) => {
         if (e.target && e.target.closest("a")) return;
         bq.classList.toggle("is-expanded");
@@ -22084,11 +22773,7 @@
       const nextUpvoted = Boolean(likeMenu && likeMenu.classList.contains("clicked"));
       const nextLiked = Boolean(legMenu && legMenu.classList.contains("clicked"));
       const nextDisliked = Boolean(dislikeMenu && dislikeMenu.classList.contains("clicked"));
-      const pinItem = findNativePinMenuItem(el);
-      const nextPinned = Boolean(
-        el.querySelector('.pined-comment-badge, .floor-link-wrapper use[href="#pin"]') ||
-        (pinItem && (pinItem.textContent || "").trim() === "取消置顶")
-      );
+      const nextPinned = readNativePinState(el);
       if (
         nextLikes !== obj.likes ||
         nextLegs !== obj.legs ||
@@ -22107,7 +22792,7 @@
         const reactEl = floorNode && floorNode.querySelector(":scope > .nsc-msg-main > .nsc-reactions, :scope > .nsc-thread-body > .nsc-reactions");
         if (reactEl) renderReactionPills(reactEl, obj, room.isNativePage, obj.floorId === "0");
       }
-      if (nextPinned !== obj.pinned) {
+      if (nextPinned !== null && nextPinned !== obj.pinned) {
         obj.pinned = nextPinned;
         syncPinBadgeInDom(obj.floorId, obj.pinned);
       }
@@ -22236,7 +22921,30 @@
 
   const _voteActionLock = typeof createActionLock === "function" ? createActionLock() : null;
 
+  function showVoteTip(obj, reactionsEl, message) {
+    const floor = obj.floorId !== undefined && document.getElementById(`nsc-floor-${obj.floorId}`);
+    const target = floor?.querySelector(":scope > .nsc-msg-main > .nsc-msg-meta, :scope > .nsc-thread-body > .nsc-thread-meta") || reactionsEl;
+    if (!target) return;
+    let badge = target.querySelector(":scope > .nsc-vote-tip");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "nsc-vote-tip";
+      badge.setAttribute("role", "status");
+      target.appendChild(badge);
+    }
+    badge.textContent = message;
+    clearTimeout(badge._nscHide);
+    badge._nscHide = setTimeout(() => badge.remove(), 2400);
+  }
+
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl) {
+    const selfTip = actionTitle === "点赞" || actionTitle === "加鸡腿" ? `不能给自己${actionTitle}` : "";
+    const uid = String(state.currentUserId || "");
+    if (selfTip && /^[1-9]\d*$/.test(uid) && uid === String(obj.uid)) {
+      showVoteTip(obj, reactionsEl, selfTip);
+      return;
+    }
+
     const syncBarCnt = () => {
       if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
       const floorNode = obj.floorId !== undefined ? document.getElementById(`nsc-floor-${obj.floorId}`) : null;
@@ -22298,7 +23006,7 @@
     }
 
     if ((actionTitle === "点赞" || actionTitle === "加鸡腿" || actionTitle === "反对") && obj.commentId) {
-      if (actionTitle === "反对" && !window.confirm("确定要踩（反对）该楼层吗？NodeSeek 将消耗 2 个鸡腿")) {
+      if (actionTitle === "反对" && !window.confirm("反对需 2 个鸡腿。继续？")) {
         return;
       }
       const apiPath =
@@ -22323,15 +23031,10 @@
           }
           syncBarCnt();
         } catch (err) {
-          const tipTarget = (obj.floorId !== undefined && document.getElementById(`nsc-floor-${obj.floorId}`)) || reactionsEl;
-          if (tipTarget) {
-            const msg = (err && err.message) || "操作失败";
-            const badge = document.createElement("span");
-            badge.style.cssText = "font-size:11px;color:#ff3b30;margin-left:6px;";
-            badge.textContent = `${actionTitle}失败: ${msg}`;
-            tipTarget.appendChild(badge);
-            setTimeout(() => badge.remove(), 2400);
-          }
+          const msg = err?.message?.trim() || "操作失败";
+          const reason = msg.replace(/^(?:操作|点赞|加鸡腿)失败\s*[:：]\s*/, "");
+          const isSelfReason = /^(?:不能|无法|不允许)(?:给自己的(?:评论|帖子)(?:点赞|加鸡腿)|给自己(?:点赞|加鸡腿)|(?:点赞|加鸡腿)自己的(?:评论|帖子))[。！!]*$/.test(reason);
+          showVoteTip(obj, reactionsEl, selfTip && isSelfReason ? selfTip : reason || "操作失败");
         }
       };
       if (_voteActionLock) await _voteActionLock.run(lockKey, runVote);
@@ -22500,10 +23203,11 @@
     return out;
   }
 
-  function fetchFansViaHiddenIframe(url) {
+  function fetchFansViaHiddenIframe(url, signal) {
     return withHiddenIframe(url, {
       pollMs: 250,
       timeoutMs: 4500,
+      signal,
       onPoll(idoc, attempts, finish) {
         const found = extractUsersFromDom(idoc);
         if (found.length > 0 || attempts > 16) finish(found);
@@ -22511,88 +23215,301 @@
     }).then((res) => res || []);
   }
 
-  const _fansGuards = {
-    fans: typeof createLatestGuard === "function" ? createLatestGuard() : null,
-    follow: typeof createLatestGuard === "function" ? createLatestGuard() : null,
-  };
+  const _fansGuards = { fans: createLatestGuard(), follow: createLatestGuard() };
+  const _socialReads = new WeakMap();
+  let _followReadback = null;
+  let _syncOpenProfileFollow = null;
 
-  async function fetchFansOrFollow(type) {
+  // An explicit empty official list is valid; a missing list or malformed row
+  // cannot establish that any target is absent.
+  function parseOfficialSocialList(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        ("success" in data && data.success !== true)) return null;
+    const list = data.memberList ?? data.list ?? data.data;
+    if (!Array.isArray(list)) return null;
+    const users = new Map();
+    for (const row of list) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+      const id = row.member_id ?? row.uid ?? row.user_id ?? row.id;
+      if (typeof id !== "string" && !Number.isSafeInteger(id)) return null;
+      const uid = String(id).trim();
+      if (!/^[1-9]\d*$/.test(uid)) return null;
+      const name = row.member_name ?? row.username ?? row.name ?? row.nick;
+      if (!users.has(uid)) users.set(uid, {
+        uid, name: (typeof name === "string" && name.trim()) || `用户#${uid}`, avatar: `/avatar/${uid}.png`,
+      });
+    }
+    return Array.from(users.values());
+  }
+
+  async function readOfficialSocialList(type, signal, timeoutMs) {
+    const data = await apiGetJson(`/api/fans/${type}`, { method: "GET", cache: "no-store", signal, timeoutMs });
+    const list = parseOfficialSocialList(data);
+    if (list === null) throw new Error(type === "follow" ? "无法验证官方关注列表" : "无法验证官方粉丝列表");
+    return list;
+  }
+
+  function renderSocialListIfVisible(type) {
+    if ((!state.rightPanelMode || state.rightPanelMode === "social") &&
+        state.rightTab === (type === "follow" ? "friends" : "fans")) renderRightBody();
+  }
+
+  function fetchFansOrFollow(type) {
     const store = type === "follow" ? state.followData : state.fansData;
+    const account = state.currentUserId;
+    if (!account || !store || !_fansGuards[type]) return Promise.resolve(null);
+    if (type === "follow" && _followReadback?.store === store && _followReadback.account === account) {
+      return _followReadback.promise;
+    }
+    const pending = _socialReads.get(store);
+    if (pending?.account === account) return pending.promise;
     const guard = _fansGuards[type];
-    const tok = guard ? guard.next() : { seq: 0, signal: undefined };
+    const tok = guard.next();
+    const current = () => guard.isCurrent(tok.seq) && state.currentUserId === account &&
+      store === (type === "follow" ? state.followData : state.fansData);
+    const promise = Promise.resolve().then(async () => {
+      if (!current()) return null;
+      try {
+        let list;
+        try {
+          list = await readOfficialSocialList(type, tok.signal, 5000);
+        } catch (err) {
+          // Only the fans display retains its legacy fallback. Follow never
+          // derives relationship state from scraped HTML or a failed API read.
+          if (type === "follow" || !current() || err?.name === "AbortError") throw err;
+          const url = "/fans?type=fans";
+          const resp = await fetchWithTimeout(url, { credentials: "include", timeoutMs: 12000, signal: tok.signal });
+          if (!current()) return null;
+          list = [];
+          if (resp.ok) {
+            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            if (!current()) return null;
+            list = extractUsersFromDom(doc);
+            if (!list.length) list = extractUsersFromTempScript(doc);
+          }
+          if (!list.length) list = await fetchFansViaHiddenIframe(url, tok.signal);
+        }
+        if (!current()) return null;
+        store.items = list;
+        store.loaded = true;
+        return list;
+      } catch (err) {
+        if (current()) {
+          if (type === "follow") store.loaded = false;
+          store.error = err?.message || "读取列表失败";
+        }
+        return null;
+      }
+    }).finally(() => {
+      if (_socialReads.get(store)?.promise === promise) _socialReads.delete(store);
+      if (!current()) return;
+      store.loading = false;
+      if (type === "follow") _syncOpenProfileFollow?.();
+      renderSocialListIfVisible(type);
+    });
+    _socialReads.set(store, { account, promise });
     store.loading = true;
     store.error = null;
-    renderRightBody();
+    if (type === "follow") _syncOpenProfileFollow?.();
+    renderSocialListIfVisible(type);
+    return promise;
+  }
 
-    try {
-      let list = [];
-      // 首选 NodeSeek 官方 JSON 接口：/api/fans/follow 与 /api/fans/fans
-      const data = await fetchJsonWithTimeout(`/api/fans/${type}`, {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        timeoutMs: 12000,
-        signal: tok.signal,
-      }).catch((e) => {
-        if (e && e.name === "AbortError") throw e;
-        return null;
-      });
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      if (data) {
-        const rawList =
-          (data && Array.isArray(data.memberList) && data.memberList) ||
-          (data && Array.isArray(data.list) && data.list) ||
-          (data && Array.isArray(data.data) && data.data) ||
-          [];
-        if (rawList.length > 0) {
-          const seen = new Set();
-          for (const m of rawList) {
-            const uid = String(m.member_id || m.uid || m.user_id || m.id || "").trim();
-            const name = String(m.member_name || m.username || m.name || m.nick || "").trim();
-            if (!uid && !name) continue;
-            const key = uid || name;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            list.push({
-              uid,
-              name: name || `用户#${uid}`,
-              avatar: uid ? `/avatar/${uid}.png` : "",
-            });
-          }
-        }
-      }
+  function getContentRowTime(row) {
+    for (const raw of [row.created_at, row.createdAt, row.timestampMs, row.timestamp, row.time, row.timeTitle, row.timeText, row.timeStr]) {
+      const timestampMs = parseFlexibleDate(raw);
+      if (timestampMs > 0) return { text: formatChineseTime("", raw, ""), timestampMs };
+    }
+    const cachedText = [row.timeText, row.timeStr, row.time]
+      .find((raw) => typeof raw === "string" && raw.trim());
+    return { text: formatChineseTime(cachedText), timestampMs: 0 };
+  }
 
-      if (list.length === 0) {
-        const url = `/fans?type=${type}`;
-        const resp = await fetchWithTimeout(url, { credentials: "include", timeoutMs: 12000, signal: tok.signal });
-        if (guard && !guard.isCurrent(tok.seq)) return;
-        if (resp.ok) {
-          const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-          list = extractUsersFromDom(doc);
-          if (list.length === 0) {
-            list = extractUsersFromTempScript(doc);
-          }
-        }
-        if (list.length === 0) {
-          list = await fetchFansViaHiddenIframe(url);
-        }
-      }
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.items = list;
-      store.loaded = true;
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.error = err.message;
-    } finally {
-      if (!guard || guard.isCurrent(tok.seq)) {
-        store.loading = false;
-        renderRightBody();
+  // Page-level cache: one fetch supplies all direct floors on that page.
+  const _spaceTimePages = new Map();
+  const _spaceTimePending = new Map();
+  const _spaceTimeScopes = new Map();
+  let _spaceTimeNext = 0, _spaceTimeGeneration = 0, _spaceTimeTimer = null;
+  const _spaceTimeRunning = new Set();
+
+  function getSpaceCommentFloor(row) {
+    const raw = row.floor_id;
+    const floor = Number(raw);
+    return (typeof raw === "number" || typeof raw === "string") && Number.isInteger(floor) && floor > 0 ? floor : null;
+  }
+
+  function spaceTimeTarget(row, kind) {
+    const pid = String(row.post_id || row.postId || (kind === "posts" && row.id) || "");
+    const floor = kind === "posts" ? 0 : getSpaceCommentFloor(row);
+    if (!/^\d+$/.test(pid) || floor === null) return null;
+    return { url: `/post-${pid}-${Math.max(1, Math.ceil(floor / 10))}`, floor };
+  }
+
+  function extractSpacePageTimes(doc) {
+    const times = new Map();
+    const add = (floor, node) => {
+      const el = node?.querySelector(":scope > .nsk-content-meta-info .date-created time");
+      if (!el) return;
+      const timestampMs = [el.getAttribute("datetime"), el.getAttribute("title")]
+        .map(parseFlexibleDate).find(ms => ms > 0) || 0;
+      const { text } = getTimeFromEl(el);
+      if (text) times.set(floor, { text, timestampMs });
+    };
+    add(0, doc.querySelector(".nsk-post .content-item"));
+    for (const li of doc.querySelectorAll("ul.comments > li.content-item[id]")) {
+      if (/^\d+$/.test(li.id) && Number(li.id) > 0) add(Number(li.id), li);
+    }
+    return times;
+  }
+
+  function cachedSpacePage(url) {
+    const cached = _spaceTimePages.get(url);
+    return cached && cached.until > Date.now() ? cached : null;
+  }
+
+  function loadedSpaceTime(target) {
+    if (!target) return null;
+    const pid = getPostIdFromPath(target.url);
+    // Room objects come from .date-created time, unlike channel list time
+    // which may represent activity rather than creation.
+    const rooms = [state.currentRoom, typeof _postRoomCache !== "undefined" ? _postRoomCache.get(pid)?.room : null];
+    for (const room of rooms) {
+      if (String(room?.pid) !== pid) continue;
+      const obj = target.floor === 0 ? room.opObj : room.flatComments?.find(c => String(c.floorId) === String(target.floor));
+      if (obj) {
+        const timestampMs = parseFlexibleDate(obj.timeTitle) || 0;
+        if (timestampMs > 0 || obj.timeText) return { timestampMs, text: obj.timeText };
       }
     }
+    return cachedSpacePage(target.url)?.times?.get(target.floor) || null;
+  }
+
+  function finishSpaceTime(job, times) {
+    if (_spaceTimePending.get(job.url) === job) _spaceTimePending.delete(job.url);
+    job.resolve(times);
+  }
+
+  function pruneSpaceTimeJobs() {
+    for (const job of _spaceTimePending.values()) {
+      if (job.wants.some(fn => fn())) continue;
+      job.controller?.abort();
+      finishSpaceTime(job, null);
+    }
+  }
+
+  function pumpSpaceTimes() {
+    if (_spaceTimeTimer !== null) clearTimeout(_spaceTimeTimer);
+    _spaceTimeTimer = null;
+    // Visible rows are enqueued by the intersection observer; dead jobs
+    // never consume a request slot. Shared lastSpeak callers remain wanted.
+    const job = [..._spaceTimePending.values()].find(j => !j.controller && j.wants.some(fn => fn()));
+    if (!job || _spaceTimeRunning.size >= 2) return;
+    const wait = _spaceTimeNext - Date.now();
+    if (wait > 0) {
+      _spaceTimeTimer = setTimeout(pumpSpaceTimes, wait);
+      return;
+    }
+    _spaceTimeNext = Date.now() + 350;
+    job.controller = new AbortController();
+    _spaceTimeRunning.add(job);
+    (async () => {
+      let times = null, throttled = false;
+      try {
+        const res = await fetchWithTimeout(job.url, { credentials: "include", timeoutMs: 10000, signal: job.controller.signal });
+        if (job.generation !== _spaceTimeGeneration || job.controller.signal.aborted) return;
+        if (res.status === 429) {
+          throttled = true;
+          const retry = res.headers?.get("Retry-After");
+          const delay = retry == null ? 0 : /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+          _spaceTimeNext = Math.max(_spaceTimeNext, Date.now() + Math.max(10000, delay || 0));
+        } else if (res.ok) times = extractSpacePageTimes(new DOMParser().parseFromString(await res.text(), "text/html"));
+      } catch (_) {} finally {
+        _spaceTimeRunning.delete(job);
+        if (!job.controller.signal.aborted && job.generation === _spaceTimeGeneration && !throttled) {
+          _spaceTimePages.delete(job.url);
+          _spaceTimePages.set(job.url, { times, until: Date.now() + (times?.size ? 3600000 : 60000) });
+          while (_spaceTimePages.size > 160) _spaceTimePages.delete(_spaceTimePages.keys().next().value);
+        }
+        finishSpaceTime(job, job.controller.signal.aborted || job.generation !== _spaceTimeGeneration ? null : times);
+        pumpSpaceTimes();
+      }
+    })();
+    pumpSpaceTimes();
+  }
+
+  function fetchSpacePageTimes(url, wanted = () => true) {
+    const cached = cachedSpacePage(url);
+    if (cached) return Promise.resolve(cached.times);
+    const pending = _spaceTimePending.get(url);
+    if (pending) { pending.wants.push(wanted); return pending.promise; }
+    const job = { url, wants: [wanted], generation: _spaceTimeGeneration };
+    job.promise = new Promise(resolve => { job.resolve = resolve; });
+    _spaceTimePending.set(url, job);
+    pumpSpaceTimes();
+    return job.promise;
+  }
+
+  function spaceTimeTitle(value) {
+    return value?.timestampMs > 0 ? new Date(value.timestampMs).toLocaleString() : "";
+  }
+
+  function fillSpaceTime(row, value) {
+    const el = row.querySelector(".nsc-space-content-time");
+    el.textContent = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
+    el.title = spaceTimeTitle(value);
+  }
+
+  function clearSpaceTimeScope(body) {
+    const scope = _spaceTimeScopes.get(body);
+    if (!scope) return;
+    scope.observer.disconnect();
+    scope.closeObserver?.disconnect();
+    scope.visible.clear();
+    _spaceTimeScopes.delete(body);
+    pruneSpaceTimeJobs();
+    pumpSpaceTimes();
+  }
+
+  function observeSpaceTimes(body) {
+    if (typeof IntersectionObserver !== "function") return;
+    const backdrop = body.closest(".nsc-modal-backdrop, #nsc-space-backdrop, #nsc-hub-backdrop");
+    const visible = new Set();
+    const scope = { visible };
+    const live = row => _spaceTimeScopes.get(body) === scope && visible.has(row) && body.contains(row) && (!backdrop || backdrop.classList.contains("is-open"));
+    scope.observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const row = entry.target;
+        if (!entry.isIntersecting) { visible.delete(row); continue; }
+        visible.add(row);
+        const target = row._spaceTimeTarget;
+        if (!live(row)) continue;
+        const cached = loadedSpaceTime(target);
+        if (cached) { fillSpaceTime(row, cached); scope.observer.unobserve(row); visible.delete(row); continue; }
+        fetchSpacePageTimes(target.url, () => live(row)).then(times => {
+          const value = times?.get(target.floor);
+          if (value && live(row)) {
+            fillSpaceTime(row, value);
+            scope.observer.unobserve(row);
+            visible.delete(row);
+          }
+        });
+      }
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+    }, { root: body });
+    if (backdrop && typeof MutationObserver === "function") {
+      scope.closeObserver = new MutationObserver(() => {
+        if (!backdrop.classList.contains("is-open")) clearSpaceTimeScope(body);
+      });
+      scope.closeObserver.observe(backdrop, { attributes: true, attributeFilter: ["class"] });
+    }
+    _spaceTimeScopes.set(body, scope);
+    for (const row of body.querySelectorAll(".nsc-hub-row")) if (row._spaceTimeTarget) scope.observer.observe(row);
   }
 
   async function fetchUserLastSpeak(uid) {
     if (!uid) return null;
+    const generation = _spaceTimeGeneration;
     const cached = state.lastSpeakCache[uid];
     if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
       return cached;
@@ -22605,6 +23522,7 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (generation !== _spaceTimeGeneration) return null;
       if (!data || !data.success || !Array.isArray(data.comments) || data.comments.length === 0) {
         const emptyObj = { timeStr: "暂无发言", timestampMs: 0, title: "", link: "", postId: "", ts: Date.now() };
         state.lastSpeakCache[uid] = emptyObj;
@@ -22620,33 +23538,19 @@
       const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
       const postUrl = `/post-${postId}-${pageIndex}`;
 
-      let timeStr = "近期发言";
-      let timestampMs = 0;
+      let { text: timeStr, timestampMs } = getContentRowTime(first);
+      if (!timeStr) timeStr = "近期发言";
 
-      if (first.created_at || first.createdAt) {
-        const ms = parseFlexibleDate(first.created_at || first.createdAt);
-        if (!Number.isNaN(ms) && ms > 0) {
-          timestampMs = ms;
-          timeStr = formatRelativeFromMs(ms);
+      if (!timestampMs) {
+        const target = spaceTimeTarget(first, "comments");
+        const value = loadedSpaceTime(target) || (target && (await fetchSpacePageTimes(target.url))?.get(target.floor));
+        if (value) {
+          timestampMs = value.timestampMs;
+          timeStr = timestampMs ? formatRelativeFromMs(timestampMs) : value.text;
         }
       }
 
-      if (!timestampMs && postId) {
-        const pRes = await fetch(postUrl, { credentials: "include" });
-        if (pRes.ok) {
-          const pDoc = new DOMParser().parseFromString(await pRes.text(), "text/html");
-          const targetLi = floorId > 0 ? pDoc.getElementById(String(floorId)) : null;
-          const timeEl = targetLi ? targetLi.querySelector(".date-created time") : null;
-          if (timeEl) {
-            const dt = timeEl.getAttribute("datetime") || "";
-            const ttl = timeEl.getAttribute("title") || "";
-            const ms = dt ? parseFlexibleDate(dt) : ttl ? parseFlexibleDate(ttl) : 0;
-            if (ms > 0 && !Number.isNaN(ms)) timestampMs = ms;
-            timeStr = formatChineseTime(timeEl.textContent, dt, ttl) || "近期发言";
-          }
-        }
-      }
-
+      if (generation !== _spaceTimeGeneration) return null;
       const result = {
         timeStr,
         timestampMs,
@@ -23077,6 +23981,41 @@
     renderUserSpaceModal();
   }
 
+  function renderSpaceContentRow(it, kind, info, terms, closeAllModals) {
+    const isComment = kind === "comments";
+    const pid = String(it.post_id || it.postId || (!isComment && it.id) || "");
+    const floor = isComment ? getSpaceCommentFloor(it) : null;
+    const page = floor === null ? 1 : Math.ceil(floor / 10);
+    const title = it.title || `帖子 #${pid}`;
+    const target = spaceTimeTarget(it, kind);
+    const value = loadedSpaceTime(target) || getContentRowTime(it);
+    const timeText = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
+    const timeTarget = !timeText && target;
+    const details = isComment
+      ? `${floor === null ? "" : `<span>#${floor}</span>`}${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}`
+      : (it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : "");
+    const row = document.createElement("div");
+    row.className = "nsc-hub-row nsc-space-content-row";
+    row._spaceTimeTarget = timeTarget;
+    row.innerHTML = `
+      <div class="nsc-hub-row-main">
+        <div class="nsc-hub-row-title">${highlightSearchMatch(title, terms)}</div>
+        <div class="nsc-hub-row-sub">${details}</div>
+      </div>
+      <span class="nsc-space-content-time" title="${escHtml(spaceTimeTitle(value))}">${escHtml(timeText || "—")}</span>
+    `;
+    row.addEventListener("click", () => {
+      closeAllModals();
+      openPostInChat({
+        postId: pid,
+        url: `/post-${pid}-${page}`,
+        title,
+        ...(floor !== null ? { targetFloor: String(floor) } : !isComment ? { author: info.name, avatar: info.avatar } : {}),
+      });
+    });
+    return row;
+  }
+
   function renderSpaceListResults(store, kind, bodyEl, subbar, closeAllModals, prevTop = 0) {
     if (!store || !bodyEl) return;
     const st = kind === "comments" ? store.comments : store.posts;
@@ -23099,6 +24038,7 @@
       }
     }
 
+    clearSpaceTimeScope(bodyEl);
     bodyEl.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
       bodyEl.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载 TA 的历史评论..." : "正在加载 TA 的主题帖..."}</div>`;
@@ -23126,62 +24066,11 @@
     const truncated = filtered.length > ROW_CAP;
     const displayItems = truncated ? filtered.slice(0, ROW_CAP) : filtered;
 
-    displayItems.forEach((it) => {
-      if (kind === "posts") {
-        const pid = String(it.post_id || it.id || "");
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              ${it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">#${escHtml(pid)}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeAllModals();
-          openPostInChat({
-            postId: pid,
-            url: `/post-${pid}-1`,
-            title: it.title || `帖子 #${pid}`,
-            author: info.name,
-            avatar: info.avatar,
-          });
-        });
-        bodyEl.appendChild(row);
-      } else {
-        const pid = String(it.post_id || "");
-        const rawFloor = it.floor_id !== undefined && it.floor_id !== null && it.floor_id !== "" ? Number(it.floor_id) : 1;
-        const floor = Number.isFinite(rawFloor) && rawFloor >= 0 ? rawFloor : 1;
-        const pageIdx = Math.max(1, Math.ceil(Math.max(1, floor) / 10));
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              <span>#${floor}</span>
-              ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">直达 #${floor}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeAllModals();
-          openPostInChat({
-            postId: pid,
-            url: `/post-${pid}-${pageIdx}`,
-            title: it.title || `帖子 #${pid}`,
-            targetFloor: String(floor),
-          });
-        });
-        bodyEl.appendChild(row);
-      }
-    });
+    for (const it of displayItems) {
+      bodyEl.appendChild(renderSpaceContentRow(it, kind, info, terms, closeAllModals));
+    }
+
+    observeSpaceTimes(bodyEl);
 
     if (truncated) {
       const capTip = document.createElement("div");
@@ -23235,9 +24124,9 @@
               <div id="nsc-space-usub" style="font-size:11px;color:var(--nsc-muted);"></div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex:0 0 auto;">
-            <a class="nsc-mini-btn" id="nsc-space-native-link" href="/space/${escHtml(uid)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问原版<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-space-close" style="padding:3px 9px;">✕</button>
+          <div class="nsc-mac-toolbar-group">
+            ${renderNativeViewLink("nsc-space-native-link", `/space/${uid}`, "用户空间")}
+            <button type="button" id="nsc-space-close" title="关闭 (Esc)" aria-label="关闭用户空间">✕</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-space-tabs"></div>
@@ -23303,7 +24192,7 @@
       native: `/space/${uid}`,
     };
     const nativeLnk = modal.querySelector("#nsc-space-native-link");
-    if (nativeLnk) nativeLnk.href = nativeHrefMap[tab] || `/space/${uid}`;
+    setNativeViewDestination(nativeLnk, nativeHrefMap[tab] || `/space/${uid}`, `用户空间${({ overview: "主页", posts: "的主题帖", comments: "的历史评论" })[tab] || ""}`);
 
     const tabsHost = modal.querySelector("#nsc-space-tabs");
     const tabDefs = [
@@ -23342,6 +24231,7 @@
     };
 
     if (tab === "overview") {
+      clearSpaceTimeScope(bodyEl);
       bodyEl.innerHTML = "";
       const friendActive = isFriend(info.name);
       const blackActive = isBlacklisted(info.name);
@@ -23380,7 +24270,7 @@
         const run = async () => {
           bkBtn.disabled = true;
           try {
-            const res = await toggleBlacklist(info);
+            const res = await setOfficialBlock(info, !blackActive);
             if (!res || !res.ok) {
               bkBtn.textContent = (res && res.message) ? res.message.slice(0, 12) : "操作失败";
               return;
@@ -23531,6 +24421,7 @@
       return;
     }
 
+    clearSpaceTimeScope(bodyEl);
     bodyEl.innerHTML = "";
     subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">原版空间页面（已套用 macOS 主题）</span>`;
     const reloadBtn = document.createElement("button");
@@ -23577,11 +24468,187 @@
   }
 
   let _profileModalSeq = 0;
+  let _nativeFollowController = null;
+
+  function closeUserProfileModal() {
+    ++_profileModalSeq;
+    _nativeFollowController?.abort();
+    _syncOpenProfileFollow = null;
+    const backdrop = document.getElementById("nsc-profile-backdrop");
+    backdrop?.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
+    const transferForm = backdrop?.querySelector(".nsc-profile-transfer-form");
+    if (transferForm) {
+      transferForm.reset();
+      transferForm.hidden = true;
+    }
+    backdrop?.classList.remove("is-open");
+  }
+
+  function findNativeFollowControl(doc, uid) {
+    for (const card of doc.querySelectorAll(".member-list.nsk-container .user-card-wrapper .user-card")) {
+      const link = card.querySelector(".user-head .Username");
+      if (link?.getAttribute("href") !== `/space/${uid}`) continue;
+      // Only the existing member-card action is evidenced; never click an unrelated confirmation.
+      const actions = Array.from(card.querySelectorAll(".usercard-button-group > a.btn"))
+        .filter((el) => el.getAttribute("aria-disabled") !== "true" && !el.hasAttribute("disabled"));
+      const action = actions.find((el) => el.textContent.trim() === "取消关注") ||
+        actions.find((el) => /^(关注|已关注)$/.test(el.textContent.trim()));
+      if (action) return action;
+    }
+    return null;
+  }
+
+  function canReadProfileFollow(uid) {
+    return /^[1-9]\d*$/.test(String(uid || "")) && !!state.currentUserId && String(state.currentUserId) !== String(uid);
+  }
+
+  function listHasFollow(list, uid) {
+    return list.some((user) => user.uid === String(uid));
+  }
+
+  function officialFollowActive(uid) {
+    const store = state.followData;
+    if (!canReadProfileFollow(uid) || !store?.loaded || store.loading) return null;
+    return listHasFollow(store.items, uid);
+  }
+
+  function locateNativeFollow(doc, uid) {
+    if (doc.location.pathname !== "/member") return null;
+    const control = findNativeFollowControl(doc, uid);
+    if (!control) return null;
+    return { control, active: control.textContent.trim() !== "关注" };
+  }
+
+  async function toggleNativeFollow(info, desired, current, update) {
+    const uid = String(info.uid || "");
+    if (!canReadProfileFollow(uid) || !info.name) return update(false, "无法识别关注目标");
+    if (!current()) return;
+    if (_nativeFollowController) return update(false, "关注操作正在进行，请稍后重试");
+    const before = officialFollowActive(uid);
+    if (before === null || desired !== !before) return update(false, "关注状态已变化，请重新核对");
+    const account = state.currentUserId;
+    const store = state.followData;
+    const ctrl = new AbortController();
+    _nativeFollowController = ctrl;
+    const sameStore = () => state.currentUserId === account && state.followData === store;
+    const valid = () => !ctrl.signal.aborted && sameStore() && current();
+    let found = false, submitted = false, readback = null, settleReadback, verified = null;
+    let message = "未找到该用户的官方关注按钮，未提交";
+    const beginReadback = () => {
+      if (readback) return;
+      readback = { store, account, promise: new Promise((resolve) => { settleReadback = resolve; }) };
+      _followReadback = readback;
+      _fansGuards.follow.abort();
+      _socialReads.delete(store);
+      store.loaded = false;
+      store.loading = true;
+      store.error = null;
+    };
+    try {
+      update(true);
+      const result = await runNativeToggle(`/member?q=${encodeURIComponent(info.name)}`, {
+        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500,
+        locate(doc) {
+          const target = locateNativeFollow(doc, uid);
+          if (target) found = true;
+          return target;
+        },
+        onSubmitted() {
+          submitted = true;
+          if (sameStore()) beginReadback();
+        },
+        async verify({ submitted: clicked, signal }) {
+          if (!valid() || signal?.aborted) return null;
+          beginReadback();
+          for (let attempt = 0; attempt < (clicked ? 2 : 1); attempt++) {
+            if (!valid() || signal?.aborted) return null;
+            try {
+              const list = await readOfficialSocialList("follow", signal, 1400);
+              if (!valid() || signal?.aborted) return null;
+              verified = list;
+              if (listHasFollow(list, uid) === desired) break;
+            } catch (_) {
+              if (!valid() || signal?.aborted) return null;
+            }
+            if (clicked && attempt === 0) await new Promise((resolve) => setTimeout(resolve, 550));
+          }
+          return !valid() || signal?.aborted || verified === null ? null : listHasFollow(verified, uid);
+        },
+      });
+      if (!valid()) return;
+      if (readback && verified !== null && result?.active === listHasFollow(verified, uid)) {
+        store.items = verified;
+        store.loaded = true;
+        message = result.active === desired ? (desired ? "已关注" : "已取消关注") :
+          submitted ? "已点击，但官方列表未确认变更；可前往原站完成操作" : "未提交，官方列表与按钮状态不一致";
+      } else if (readback) {
+        store.error = "读取官方关注列表失败";
+        message = submitted ? "已点击，但读取官方关注状态失败；请重试读取" : "读取官方关注状态失败；请重试读取";
+      } else if (found) {
+        message = "已找到官方按钮，但未能提交";
+      }
+    } catch (_) {
+      message = submitted ? "已点击，但读取官方关注状态失败；请重试读取" : "未能提交关注操作";
+      if (valid() && readback) store.error = "读取官方关注列表失败";
+    } finally {
+      if (_nativeFollowController === ctrl) _nativeFollowController = null;
+      if (readback && _followReadback === readback) {
+        _followReadback = null;
+        if (sameStore()) store.loading = false;
+        settleReadback(sameStore() && store.loaded ? store.items : null);
+      }
+      if (valid()) update(false, message);
+      if (readback && sameStore()) {
+        _syncOpenProfileFollow?.();
+        renderSocialListIfVisible("follow");
+        if (state.hubTab === "fans") renderUserHubIfOpen();
+      }
+    }
+  }
+
+  function bindProfileRecentSpeech(section, current) {
+    const status = section.querySelector("[role=status]");
+    const resultButton = section.querySelector("button");
+    let info, request;
+    return (nextInfo) => {
+      if (!current()) return;
+      info = nextInfo;
+      const uid = String(info?.uid || "");
+      if (request?.uid === uid) return request.promise;
+      const pending = { uid };
+      request = pending;
+      resultButton.hidden = true;
+      resultButton.onclick = null;
+      status.textContent = /^[1-9]\d*$/.test(uid) ? "查询中…" : "待识别用户 ID";
+      if (status.textContent !== "查询中…") return;
+      pending.promise = (async () => {
+        const entry = await fetchUserLastSpeak(uid).catch(() => null);
+        if (!current() || request !== pending) return;
+        status.textContent = entry && entry.ts !== 0 ? entry.timeStr : "最近发言读取失败";
+        if (!entry?.postUrl) return;
+        const title = entry.title || `帖子 #${entry.postId}`;
+        resultButton.textContent = title;
+        resultButton.hidden = false;
+        resultButton.onclick = () => {
+          if (!current() || request !== pending) return;
+          closeUserProfileModal();
+          openPostInChat({
+            postId: entry.postId, url: entry.postUrl, title,
+            author: info.name, avatar: info.avatar, targetFloor: entry.floorId ? String(entry.floorId) : "",
+          });
+        };
+      })();
+      return pending.promise;
+    };
+  }
 
   async function openUserProfileModal(userObj) {
     const backdrop = document.getElementById("nsc-profile-backdrop");
     const modal = document.getElementById("nsc-profile-modal");
     if (!backdrop || !modal) return;
+    _nativeFollowController?.abort();
+    _nativeFollowController = null;
+    modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
     const modalSeq = ++_profileModalSeq;
 
     const cachedSigHtml =
@@ -23597,8 +24664,7 @@
       source: "",
       error: "",
       retryAfter: 0,
-      pinned: false,
-      filter: "all",
+      request: 0,
     };
 
     const highlightRulingText = (rawText) => escHtml(String(rawText || "").trim()) || "-";
@@ -23615,6 +24681,7 @@
     const renderRulingStrip = (info) => {
       const strip = modal.querySelector("#nsc-p-ruling-strip");
       if (!strip) return;
+      modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
       const targetName = String((info && info.name) || "").trim();
       const hasValidName = Boolean(targetName && targetName !== "Seeker");
 
@@ -23623,11 +24690,11 @@
         return;
       }
 
-      if (rulingState.status === "idle" && !state.rulingAutoQuery) {
+      if (rulingState.targetName !== targetName || rulingState.status === "idle") {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
-            <span class="nsc-ruling-status">管理记录（已关闭自动查询）</span>
-            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-manual-btn">查询该用户</button>
+            <span class="nsc-ruling-status">管理记录 · 未查询</span>
+            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-manual-btn">查询</button>
           </div>
         `;
         strip.querySelector("#nsc-ruling-manual-btn")?.addEventListener("click", () => {
@@ -23677,10 +24744,7 @@
 
       const summary = summarizeRulingRows(rows);
       const tagsHtml = summary.tags
-        .map((t) => {
-          const isAct = rulingState.pinned && rulingState.filter === t.filter;
-          return `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}${isAct ? " is-active" : ""}" data-rfilter="${escHtml(t.filter)}">${escHtml(t.label)}</button>`;
-        })
+        .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
 
       const srcLabel = rulingState.source === "rulings-web" ? "备用源 nodeseek-rulings" : rulingState.source === "xxboxx" ? "主源 api.xxboxx.de" : "";
@@ -23696,16 +24760,18 @@
             <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录">${rulingState.status === "loading" ? "..." : ICONS.refresh}</button>
           </div>
         </div>
-        <div class="nsc-ruling-hover-tip" id="nsc-ruling-hover-tip"></div>
       `;
 
-      const hoverTip = strip.querySelector("#nsc-ruling-hover-tip");
-      const openPopover = (filterKey, isPinned) => {
-        if (!hoverTip) return;
-        const previewList = filterRulingRows(rows, filterKey);
+      const dialog = modal.querySelector("#nsc-profile-ruling-dialog");
+      const detail = dialog.querySelector(".nsc-profile-ruling-detail");
+      const close = dialog.querySelector("[data-ruling-close]");
+      let invoker, outsideDown = false;
+      const openRecords = (button) => {
+        if (!profileCurrent() || dialog.open) return;
+        const previewList = filterRulingRows(rows, button.dataset.rfilter || "all");
         if (previewList.length === 0) return;
-        hoverTip.innerHTML = previewList.map((r, idx) => `
-          <div class="nsc-ruling-hover-item">
+        detail.innerHTML = previewList.map((r, idx) => `
+          <div class="nsc-profile-ruling-item">
             <div style="display:flex;justify-content:space-between;gap:8px;">
               <span><span class="nsc-ruling-kind ${escHtml(r.kind)}">${escHtml(r.kindLabel)}</span> <span style="color:var(--nsc-muted);">#${escHtml(r.recordId || "-")}</span></span>
               <span class="nsc-ruling-time">${escHtml(r.beijingTime || r.relTime || "")}</span>
@@ -23720,14 +24786,17 @@
             </div>
           </div>
         `).join("");
-        hoverTip.classList.add("is-open");
-        hoverTip.classList.toggle("is-pinned", Boolean(isPinned));
-        hoverTip.querySelectorAll("[data-rpost-idx]").forEach((b) => {
+        invoker = button;
+        dialog.querySelector("#nsc-profile-ruling-title").textContent = `管理记录 · ${button.textContent}`;
+        button.setAttribute("aria-expanded", "true");
+        dialog.showModal();
+        detail.scrollTop = 0;
+        detail.querySelectorAll("[data-rpost-idx]").forEach((b) => {
           b.addEventListener("click", (e) => {
             e.stopPropagation();
             const item = previewList[Number(b.dataset.rpostIdx)];
             if (!item || !item.postTarget) return;
-            backdrop.classList.remove("is-open");
+            closeUserProfileModal();
             openPostInChat({
               postId: item.postTarget.postId,
               url: item.postTarget.href,
@@ -23737,63 +24806,38 @@
           });
         });
       };
-      const closePopover = () => {
-        if (hoverTip) hoverTip.classList.remove("is-open", "is-pinned");
+      close.onclick = () => dialog.close();
+      dialog.onpointerdown = (e) => { outsideDown = e.target === dialog; };
+      dialog.onclick = (e) => {
+        if (outsideDown && e.target === dialog) dialog.close();
+        outsideDown = false;
       };
-
-      if (rulingState.pinned) {
-        openPopover(rulingState.filter, true);
-      }
-
+      // Native modal dialog processes Escape; stop the host's global Escape handler.
+      dialog.onkeydown = (e) => { if (e.key === "Escape") e.stopPropagation(); };
+      dialog.onclose = () => {
+        if (dialog.open) return;
+        invoker?.setAttribute("aria-expanded", "false");
+        if (profileCurrent() && invoker?.isConnected) invoker.focus({ preventScroll: true });
+      };
       strip.querySelectorAll(".nsc-ruling-tag").forEach((btn) => {
-        const fKey = btn.dataset.rfilter || "all";
-        btn.addEventListener("mouseenter", () => {
-          if (!rulingState.pinned) openPopover(fKey, false);
-        });
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (rulingState.pinned && rulingState.filter === fKey) {
-            rulingState.pinned = false;
-            closePopover();
-          } else {
-            rulingState.pinned = true;
-            rulingState.filter = fKey;
-            openPopover(fKey, true);
-          }
-          strip.querySelectorAll(".nsc-ruling-tag").forEach((tBtn) => {
-            tBtn.classList.toggle("is-active", rulingState.pinned && tBtn.dataset.rfilter === rulingState.filter);
-          });
-        });
+        btn.onclick = () => openRecords(btn);
       });
-      if (strip.dataset.nscLeaveBound !== "1") {
-        strip.dataset.nscLeaveBound = "1";
-        strip.addEventListener("mouseleave", () => {
-          if (rulingState.pinned) return;
-          const curTip = strip.querySelector("#nsc-ruling-hover-tip");
-          if (curTip) curTip.classList.remove("is-open", "is-pinned");
-          strip.querySelectorAll(".nsc-ruling-tag").forEach((tBtn) => tBtn.classList.remove("is-active"));
-        });
-      }
-
-      strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        rulingState.pinned = false;
-        closePopover();
-        triggerRulingQuery(targetName, true);
-      });
+      strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", () => triggerRulingQuery(targetName, true));
     };
 
     const triggerRulingQuery = async (targetName, force = false) => {
       const cleanName = String(targetName || "").trim();
       if (!cleanName || cleanName === "Seeker") return;
       if (!force && rulingState.targetName === cleanName && rulingState.status !== "idle") return;
+      if (rulingState.targetName !== cleanName) rulingState.rows = [];
       rulingState.targetName = cleanName;
+      const request = ++rulingState.request;
       rulingState.status = "loading";
       rulingState.error = "";
       renderRulingStrip({ name: cleanName });
 
       const res = await fetchUserRulingRecords(cleanName, force);
-      if (modalSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
+      if (!profileCurrent() || request !== rulingState.request || String(currentInfo?.name || "").trim() !== cleanName) return;
       if (res && res.ok) {
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
@@ -23809,162 +24853,298 @@
       renderRulingStrip({ name: cleanName });
     };
 
-    const renderModal = (info, loading, { scrollToLastSpeak = false } = {}) => {
-      const friendActive = isFriend(info.name);
-      const blackActive = isBlacklisted(info.name);
-      const lastSp = info.uid ? state.lastSpeakCache[info.uid] : null;
+    let followBusy = false, followError = "", blackBusy = false, blackError = "";
+    let followBefore = null;
+    let currentInfo, profileLoading, syncRecentSpeech;
+    const profileAccount = String(state.currentUserId);
+    const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
+    const setActionStatus = (text) => {
+      const status = modal.querySelector(".nsc-profile-action-status");
+      if (status) status.textContent = text;
+    };
+    const syncProfileFollowButton = () => {
+      if (!profileCurrent()) return;
+      const btn = modal.querySelector("#nsc-p-follow");
+      if (!btn) return;
+      const uid = btn.dataset.uid;
+      const eligible = canReadProfileFollow(uid);
+      const active = followBusy ? followBefore : officialFollowActive(uid);
+      const loading = eligible && Boolean(state.followData.loading);
+      const busy = followBusy || loading;
+      const label = followBusy ? (active ? "正在取消关注" : "正在关注") : loading ? "正在读取关注" :
+        !eligible ? "无法关注" : active === null ? "重试读取关注状态" : active ? "已关注，点击取消关注" : "关注";
+      btn.querySelector(".nsc-profile-action-label").textContent = active ? "取消关注" : "关注";
+      btn.disabled = !eligible;
+      btn.setAttribute("aria-disabled", String(busy || !eligible));
+      btn.setAttribute("aria-busy", String(busy));
+      if (active === null) btn.removeAttribute("aria-pressed");
+      else btn.setAttribute("aria-pressed", String(active));
+      btn.title = followError ? `${label} · ${followError}` : label;
+      btn.setAttribute("aria-label", label);
+    };
+    const announceRelation = (id, text) => {
+      modal.querySelector(`#nsc-profile-${id}-result`).textContent = text || "";
+    };
+    _syncOpenProfileFollow = syncProfileFollowButton;
+    const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true">${icon}<span class="nsc-profile-action-label">${caption}</span></span></button>`;
+    const renderModal = (info, loading) => {
+      const previousInfo = currentInfo;
+      currentInfo = info;
+      profileLoading = loading;
       const domSig = sanitizeSignatureHtml(cachedSigHtml);
       const apiSig = info.signature ? renderSimpleMarkdown(info.signature) : "";
       const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio ? renderSimpleMarkdown(info.readme) : "";
       const sigContent = domSig || apiSig || apiReadme;
       const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
 
-      modal.innerHTML = `
+      const next = document.createElement("template");
+      next.innerHTML = `
         <div class="nsc-profile-banner">
-          <button type="button" class="nsc-profile-close" id="nsc-p-close">✕</button>
+          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片">✕</button>
         </div>
         <div class="nsc-profile-body">
           <div class="nsc-profile-head">
             <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
-              <div style="font-size:16px;font-weight:700;"></div>
-              <div style="font-size:12px;color:var(--nsc-muted);">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
+              <div class="nsc-profile-name">${escHtml(info.name)}</div>
+              <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
             </div>
           </div>
-          <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
-          <div class="nsc-profile-stats">
-            <div><div class="nsc-stat-val">${escHtml(info.legs)}</div><div class="nsc-stat-lbl">鸡腿</div></div>
-            <div><div class="nsc-stat-val">${escHtml(info.stars)}</div><div class="nsc-stat-lbl">星辰</div></div>
-            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-posts" title="${info.uid ? "点击查看 TA 的主题帖" : ""}"><div class="nsc-stat-val">${escHtml(info.posts)}</div><div class="nsc-stat-lbl">主题</div></div>
-            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-comments" title="${info.uid ? "点击查看 TA 的历史评论" : ""}"><div class="nsc-stat-val">${escHtml(info.comments)}</div><div class="nsc-stat-lbl">评论</div></div>
+          ${previousInfo ? "" : `<div class="nsc-profile-actions" role="group" aria-label="名片操作">
+            ${actionButton("follow", "关注", `${ICONS.bell}<span class="nsc-profile-follow-check">✓</span>`)}
+            ${actionButton("friend", "好友", ICONS.carpool)}
+            ${actionButton("black", "屏蔽", ICONS.inside, "官方屏蔽")}
+            ${actionButton("only", "只看", ICONS.eye)}
+            ${actionButton("pm", "私信", ICONS.pm)}
+            ${actionButton("space", "空间", ICONS.home)}
+            ${actionButton("transfer", "转账", ICONS.trade, "星辰转账", "nsc-p-transfer-form")}
+          </div>`}
+          <div class="nsc-profile-action-status" role="status"></div>
+          <div id="nsc-profile-follow-result" class="nsc-profile-sr-status" role="status"></div>
+          <div id="nsc-profile-black-result" class="nsc-profile-sr-status" role="status"></div>
+          <form class="nsc-profile-transfer-form" id="nsc-p-transfer-form" hidden>
+            <label for="nsc-p-receipt">粘贴收款人的星辰收款链接</label>
+            <input id="nsc-p-receipt" type="text" autocomplete="off" spellcheck="false" placeholder="nsapp://stardust-receive?…" />
+            <div class="nsc-profile-transfer-actions">
+              <button type="button" class="nsc-chrome-btn" data-transfer-cancel>取消</button>
+              <button type="submit" class="nsc-chrome-btn">打开官方付款页</button>
+            </div>
+          </form>
+          <div class="nsc-profile-stats" role="group" aria-label="用户指标">
+            <div><strong>${escHtml(info.legs)}</strong><span><span aria-hidden="true">🍗 </span>鸡腿</span></div>
+            <div><strong>${escHtml(info.stars)}</strong><span><span aria-hidden="true">⭐ </span>星辰</span></div>
+            <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span>主题</span></button>
+            <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span>评论</span></button>
           </div>
+          <section class="nsc-profile-recent-speech" id="nsc-p-recent-speech" aria-labelledby="nsc-p-recent-title">
+            <h3 id="nsc-p-recent-title">最近发言</h3>
+            <div role="status"></div>
+            <button type="button" hidden></button>
+          </section>
+          <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           ${info.bio ? `<div class="nsc-profile-bio">简介：${escHtml(info.bio)}</div>` : ""}
           <div class="nsc-profile-sig">
             <div class="nsc-profile-sig-label">个性签名</div>
             <div class="nsc-profile-sig-body">${sigContent || `<span style="color:var(--nsc-muted);">暂无签名</span>`}</div>
             ${apiReadme && (domSig || apiSig) ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--nsc-border);"><div class="nsc-profile-sig-label">个人主页 README</div><div>${apiReadme}</div></div>` : ""}
-            ${lastSp ? `<div id="nsc-p-last-speak" class="nsc-last-speak-inline${lastSp.postUrl ? " is-clickable" : ""}" title="${lastSp.postUrl ? "点击在聊天窗口打开该帖子" : ""}">最后发言：${escHtml(lastSp.timeStr)}${lastSp.title ? ` (${escHtml(lastSp.title)})` : ""}</div>` : ""}
           </div>
-          <div class="nsc-profile-btns">
-            <button type="button" class="${friendActive ? "primary" : ""}" id="nsc-p-friend">${friendActive ? "已是好友" : "加为好友"}</button>
-            <button type="button" class="danger" id="nsc-p-black">${blackActive ? "移出黑名单" : "加入黑名单"}</button>
-            <button type="button" id="nsc-p-only">本帖只看TA</button>
-            <button type="button" id="nsc-p-last">查最后发言</button>
-            ${info.uid ? `<button type="button" id="nsc-p-pm">发私信</button>` : `<button type="button" disabled>发私信</button>`}
-            ${info.uid ? `<button type="button" id="nsc-p-space">空间主页</button>` : `<button type="button" disabled>空间主页</button>`}
-          </div>
+          <div class="nsc-profile-btns"></div>
         </div>
+        <dialog class="nsc-profile-ruling-dialog" id="nsc-profile-ruling-dialog" aria-labelledby="nsc-profile-ruling-title">
+          <header><h3 id="nsc-profile-ruling-title">管理记录</h3><button type="button" data-ruling-close autofocus>关闭</button></header>
+          <div class="nsc-profile-ruling-detail"></div>
+        </dialog>
       `;
+      if (previousInfo) {
+        // Only hydrate profile content; the toolbar, live regions and open form stay mounted.
+        const body = modal.querySelector(".nsc-profile-body");
+        for (const selector of [".nsc-profile-head img", ".nsc-profile-name", ".nsc-profile-identity", ".nsc-profile-stats", ".nsc-profile-bio", ".nsc-profile-sig"]) {
+          const before = body.querySelector(selector);
+          const after = next.content.querySelector(selector);
+          if (before && after) {
+            if (!before.isEqualNode(after)) before.replaceWith(after);
+          } else if (before) before.remove();
+          else if (after) body.querySelector(".nsc-profile-sig").before(after);
+        }
+      } else {
+        modal.replaceChildren(next.content);
+        syncRecentSpeech = bindProfileRecentSpeech(modal.querySelector("#nsc-p-recent-speech"), profileCurrent);
+      }
+      syncRecentSpeech(info);
       const btnsEl = modal.querySelector(".nsc-profile-btns");
+      const pluginButtons = new Map(Array.from(btnsEl.children, (button) => [button.dataset.actionId, button]));
+      const visibleButtons = [];
+      const bindPluginAction = (act) => () => {
+        if (!profileCurrent() || typeof act.onClick !== "function") return;
+        try {
+          Promise.resolve(act.onClick(currentInfo, { refresh: () => {
+            if (profileCurrent()) renderModal(currentInfo, profileLoading);
+          } })).catch(() => {});
+        } catch (_) {}
+      };
       for (const act of state.registry.userActions || []) {
         try {
-          if (!act || !act.places || !act.places.includes("profile")) continue;
+          if (!act?.places?.includes("profile")) continue;
           if (typeof act.visibleFn === "function" && !act.visibleFn(info)) continue;
-          const b = document.createElement("button");
+          const label = typeof act.labelFn === "function" ? act.labelFn(info) : (act.label || act.id);
+          const b = pluginButtons.get(act.id) || document.createElement("button");
           b.type = "button";
-          b.textContent = typeof act.labelFn === "function" ? act.labelFn(info) : (act.label || act.id);
-          b.addEventListener("click", () => {
-            try {
-              if (typeof act.onClick === "function") {
-                Promise.resolve(act.onClick(info, { refresh: () => renderModal(info, false) })).catch(() => {});
-              }
-            } catch (_) {}
-          });
-          btnsEl.appendChild(b);
+          b.dataset.actionId = act.id;
+          if (b.textContent !== label) b.textContent = label;
+          b.onclick = bindPluginAction(act);
+          visibleButtons.push(b);
+          pluginButtons.delete(act.id);
         } catch (_) {}
       }
-      modal.querySelector(".nsc-profile-head div div:first-child").textContent = info.name;
-      modal.querySelector("#nsc-p-close").addEventListener("click", () => backdrop.classList.remove("is-open"));
-      const pmBtn = modal.querySelector("#nsc-p-pm");
-      if (pmBtn && info.uid) {
-        pmBtn.addEventListener("click", () => {
-          backdrop.classList.remove("is-open");
-          switchChannel("pm", false);
-          openPmConversation(info);
-        });
-      }
-      const spaceBtn = modal.querySelector("#nsc-p-space");
-      if (spaceBtn && info.uid) {
-        spaceBtn.addEventListener("click", () => openUserSpaceModal(info, "posts", cachedSigHtml));
-      }
-      const statPosts = modal.querySelector("#nsc-p-stat-posts");
-      if (statPosts && info.uid) {
-        statPosts.addEventListener("click", () => openUserSpaceModal(info, "posts", cachedSigHtml));
-      }
-      const statComments = modal.querySelector("#nsc-p-stat-comments");
-      if (statComments && info.uid) {
-        statComments.addEventListener("click", () => openUserSpaceModal(info, "comments", cachedSigHtml));
-      }
-      modal.querySelector("#nsc-p-friend").addEventListener("click", () => {
-        toggleFriend(info);
-        renderModal(info, false);
+      for (const b of pluginButtons.values()) b.remove();
+      visibleButtons.forEach((b, index) => {
+        if (btnsEl.children[index] !== b) btnsEl.insertBefore(b, btnsEl.children[index] || null);
       });
-      modal.querySelector("#nsc-p-black").addEventListener("click", async (e) => {
-        const btn = e.currentTarget;
-        const clickSeq = modalSeq;
-        btn.disabled = true;
-        const res = await toggleBlacklist(info);
-        if (clickSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
-        if (!res || !res.ok) {
-          btn.disabled = false;
-          const prevTxt = btn.textContent;
-          btn.textContent = (res && res.message) ? `失败: ${res.message.slice(0, 12)}` : "操作失败";
-          setTimeout(() => { if (btn.isConnected && clickSeq === _profileModalSeq) btn.textContent = prevTxt; }, 2200);
+      modal.querySelector("#nsc-p-close").onclick = closeUserProfileModal;
+      const pmBtn = modal.querySelector("#nsc-p-pm");
+      pmBtn.disabled = !info.uid;
+      pmBtn.onclick = () => {
+        if (!profileCurrent() || !info.uid) return;
+        closeUserProfileModal();
+        switchChannel("pm", false);
+        openPmConversation(info);
+      };
+      const spaceBtn = modal.querySelector("#nsc-p-space");
+      spaceBtn.disabled = !info.uid;
+      const openSpace = (tab) => {
+        if (profileCurrent() && info.uid) openUserSpaceModal(info, tab, cachedSigHtml);
+      };
+      spaceBtn.onclick = () => openSpace("posts");
+      modal.querySelector("#nsc-p-stat-posts").onclick = () => openSpace("posts");
+      modal.querySelector("#nsc-p-stat-comments").onclick = () => openSpace("comments");
+      const followBtn = modal.querySelector("#nsc-p-follow");
+      const uid = String(info.uid || "");
+      if (followBtn.dataset.uid !== uid) {
+        if (followBusy) _nativeFollowController?.abort();
+        followBusy = false;
+        followError = "";
+        announceRelation("follow", "");
+      }
+      followBtn.dataset.uid = uid;
+      if (String(previousInfo?.uid || "") !== uid && canReadProfileFollow(uid) && !state.followData.loaded) {
+        fetchFansOrFollow("follow");
+      }
+      syncProfileFollowButton();
+      followBtn.onclick = async () => {
+        const current = () => profileCurrent() && followBtn.dataset.uid === uid;
+        if (!current() || followBusy ||
+            !canReadProfileFollow(info.uid) || state.followData.loading) return;
+        const active = officialFollowActive(info.uid);
+        followError = "";
+        announceRelation("follow", "");
+        if (active === null) {
+          const list = await fetchFansOrFollow("follow");
+          if (!current()) return;
+          followError = list === null ? "关注状态读取失败，请重试" : "";
+          announceRelation("follow", followError || "关注状态已更新");
+          syncProfileFollowButton();
           return;
         }
-        renderModal(info, false);
-      });
-      modal.querySelector("#nsc-p-only").addEventListener("click", () => {
+        followBefore = active;
+        await toggleNativeFollow(info, !active, current, (busy, message) => {
+          followBusy = busy;
+          if (!busy) {
+            followError = /^(已关注|已取消关注)$/.test(message) ? "" : message;
+            announceRelation("follow", message);
+          }
+          syncProfileFollowButton();
+        });
+      };
+      const transferButton = modal.querySelector("#nsc-p-transfer");
+      transferButton.disabled = !canReadProfileFollow(info.uid);
+      const transferForm = modal.querySelector(".nsc-profile-transfer-form");
+      if (!transferForm.hidden && (transferButton.disabled || String(previousInfo?.uid) !== String(info.uid))) {
+        transferForm.reset();
+        transferForm.hidden = true;
+      }
+      const receiptInput = transferForm.querySelector("#nsc-p-receipt");
+      const closeTransfer = () => {
+        transferForm.hidden = true;
+        receiptInput.value = "";
+        transferButton.setAttribute("aria-expanded", "false");
+        transferButton.focus();
+      };
+      transferButton.setAttribute("aria-expanded", String(!transferForm.hidden));
+      transferButton.onclick = () => {
+        if (!profileCurrent() || !canReadProfileFollow(info.uid)) return;
+        if (!transferForm.hidden) return closeTransfer();
+        transferForm.hidden = false;
+        transferButton.setAttribute("aria-expanded", "true");
+        receiptInput.focus();
+      };
+      transferForm.querySelector("[data-transfer-cancel]").onclick = closeTransfer;
+      transferForm.onsubmit = (e) => {
+        e.preventDefault();
+        if (!profileCurrent() || transferForm.hidden) return;
+        const receipt = parseProfileStardustReceipt(info.uid, receiptInput.value);
+        if (!receipt) return setActionStatus("收款链接无效，或收款人不是这张名片的用户");
+        if (!openStardustPayment(receipt)) return setActionStatus("浏览器拦截了付款窗口");
+        closeTransfer();
+        setActionStatus("已打开官方付款页，请核对后确认");
+      };
+      const setToggle = (button, label, pressed) => {
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-pressed", String(pressed));
+      };
+      const friendBtn = modal.querySelector("#nsc-p-friend");
+      const friendActive = state.friends.some((friend) => friend.name === info.name);
+      friendBtn.querySelector(".nsc-profile-action-label").textContent = friendActive ? "已加好友" : "好友";
+      setToggle(friendBtn, friendActive ? "已加本地好友，点击移除" : "加本地好友", friendActive);
+      friendBtn.disabled = !info.name || info.name === "Seeker";
+      friendBtn.onclick = () => {
+        if (!profileCurrent()) return;
+        toggleFriend(info, { localOnly: true });
+        renderModal(currentInfo, profileLoading);
+      };
+      const blackBtn = modal.querySelector("#nsc-p-black");
+      if (String(previousInfo?.uid || "") !== uid || previousInfo?.name !== info.name) {
+        blackError = "";
+        announceRelation("black", "");
+      }
+      const syncBlack = () => {
+        const blackActive = isOfficiallyBlocked(info);
+        blackBtn.querySelector(".nsc-profile-action-label").textContent = blackActive ? "已屏蔽" : "屏蔽";
+        setToggle(blackBtn, blackActive ? "已屏蔽，点击解除官方屏蔽" : "官方屏蔽", blackActive);
+        if (blackBusy) blackBtn.title = "正在更新官方屏蔽状态";
+        else if (blackError) blackBtn.title += ` · ${blackError}`;
+        blackBtn.disabled = !canReadProfileFollow(info.uid) || !info.name || info.name === "Seeker";
+        blackBtn.setAttribute("aria-disabled", String(blackBusy || blackBtn.disabled));
+        blackBtn.setAttribute("aria-busy", String(blackBusy));
+      };
+      syncBlack();
+      blackBtn.onclick = async () => {
+        if (!profileCurrent() || blackBusy || blackBtn.disabled) return;
+        blackBusy = true;
+        blackError = "";
+        announceRelation("black", "");
+        syncBlack();
+        const res = await setOfficialBlock(info, !isOfficiallyBlocked(info)).catch(() => null);
+        blackBusy = false;
+        if (!profileCurrent()) return;
+        const sameTarget = String(currentInfo.uid) === uid && currentInfo.name === info.name;
+        if (sameTarget) {
+          blackError = res?.ok ? "" : (res?.message || "官方屏蔽操作失败");
+          announceRelation("black", blackError || (res.action === "added" ? "已屏蔽" : "已解除屏蔽"));
+        }
+        renderModal(currentInfo, profileLoading);
+      };
+      const onlyBtn = modal.querySelector("#nsc-p-only");
+      onlyBtn.disabled = !state.currentRoom || !!state.activePmPeer;
+      setToggle(onlyBtn, "只看 TA", state.onlyMember === info.name);
+      onlyBtn.onclick = () => {
+        if (!profileCurrent() || onlyBtn.disabled) return;
         state.onlyMember = state.onlyMember === info.name ? "" : info.name;
         state.onlyOp = false;
         applyMessageFilters();
-        backdrop.classList.remove("is-open");
-      });
-      modal.querySelector("#nsc-p-last").addEventListener("click", async (e) => {
-        if (!info.uid) return;
-        const btn = e.currentTarget;
-        const clickSeq = modalSeq;
-        btn.disabled = true;
-        btn.textContent = "查询中...";
-        await fetchUserLastSpeak(info.uid);
-        if (clickSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
-        renderModal(info, false, { scrollToLastSpeak: true });
-        renderRightBody();
-      });
-      const lastSpeakEl = modal.querySelector("#nsc-p-last-speak");
-      if (lastSpeakEl) {
-        if (lastSp && lastSp.postUrl) {
-          lastSpeakEl.addEventListener("click", () => {
-            backdrop.classList.remove("is-open");
-            openPostInChat({
-              postId: lastSp.postId,
-              url: lastSp.postUrl,
-              title: lastSp.title || `帖子 #${lastSp.postId}`,
-              author: info.name,
-              avatar: info.avatar,
-              targetFloor: lastSp.floorId ? String(lastSp.floorId) : "",
-            });
-          });
-        }
-        if (scrollToLastSpeak) {
-          requestAnimationFrame(() => {
-            const sigBox = modal.querySelector(".nsc-profile-sig");
-            if (sigBox) sigBox.scrollTop = sigBox.scrollHeight;
-            lastSpeakEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-            lastSpeakEl.classList.add("is-highlight");
-            setTimeout(() => { if (lastSpeakEl.isConnected) lastSpeakEl.classList.remove("is-highlight"); }, 1400);
-          });
-        }
-      }
-      modal.onclick = (e) => {
-        if (rulingState.pinned && !e.target.closest("#nsc-p-ruling-strip")) {
-          rulingState.pinned = false;
-          const ht = modal.querySelector("#nsc-ruling-hover-tip");
-          if (ht) ht.classList.remove("is-open", "is-pinned");
-          modal.querySelectorAll(".nsc-ruling-tag.is-active").forEach((b) => b.classList.remove("is-active"));
-        }
+        closeUserProfileModal();
       };
-      renderRulingStrip(info);
+      if (!previousInfo || previousInfo.name !== info.name) renderRulingStrip(info);
     };
 
     backdrop.classList.add("is-open");
@@ -23991,13 +25171,13 @@
     }
 
     const fullInfo = await fetchUserProfile(userObj.uid, initName);
-    if (modalSeq !== _profileModalSeq) return;
+    if (modalSeq !== _profileModalSeq || String(state.currentUserId) !== profileAccount) return;
     if (fullInfo && userObj.uid) {
       syncUserBadgeToChatDom(userObj.uid, fullInfo);
     }
     if (backdrop.classList.contains("is-open")) {
       renderModal(fullInfo, false);
-      if (state.rulingAutoQuery && fullInfo && fullInfo.name && fullInfo.name !== "Seeker" && rulingState.status === "idle") {
+      if (state.rulingAutoQuery && fullInfo && fullInfo.name && fullInfo.name !== "Seeker" && rulingState.targetName !== fullInfo.name.trim()) {
         triggerRulingQuery(fullInfo.name, false);
       }
       if (fullInfo && fullInfo.uid) {
@@ -24064,7 +25244,7 @@
     btn.type = "button";
     btn.className = "nsc-icon-btn";
     btn.style.cssText = "width:26px;height:26px;flex:0 0 26px;border-radius:6px;";
-    btn.title = `批量查询速率：${formatBatchDelayLabel(curMs)}（点击调整）`;
+    btn.title = `查询间隔：${formatBatchDelayLabel(curMs)}`;
     btn.setAttribute("aria-label", "查询速率设置");
     btn.innerHTML = ICONS.tools;
     btn.addEventListener("click", (e) => {
@@ -24098,7 +25278,7 @@
         opt.addEventListener("click", (ev) => {
           ev.stopPropagation();
           setBatchQueryDelayMs(p.ms);
-          btn.title = `批量查询速率：${formatBatchDelayLabel(p.ms)}（点击调整）`;
+          btn.title = `查询间隔：${formatBatchDelayLabel(p.ms)}`;
           closeBatchRatePopover();
           if (typeof onChanged === "function") onChanged(p.ms);
         });
@@ -24246,7 +25426,9 @@
     if (items.length === 0) {
       const empty = document.createElement("div");
       empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-      empty.textContent = typeLabel === "好友" ? "暂无关注好友，可在名片中加好友或点刷新" : "暂无粉丝记录，可点刷新";
+      empty.textContent = storeObj.error ? `读取${typeLabel}列表失败，请点刷新` :
+        typeLabel === "好友" && !storeObj.loaded ? "尚未读取官方关注列表，可点刷新" :
+        typeLabel === "好友" ? "暂无关注好友，可在名片中加好友或点刷新" : "暂无粉丝记录，可点刷新";
       container.appendChild(empty);
       return;
     }
@@ -24267,7 +25449,7 @@
           <button type="button" class="nsc-icon-btn nsc-u-pm" title="发送私信">${ICONS.pm}</button>
           <button type="button" class="nsc-icon-btn danger nsc-u-rm" title="移除">${ICONS.trash}</button>
         </div>
-        ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" title="点击在聊天窗口打开该帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
+        ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" title="打开帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
       `;
       row.querySelector(".nsc-qq-name").textContent = u.name;
 
@@ -24751,7 +25933,7 @@
       if (!targetName) return;
       blkAddBtn.disabled = true;
       blkAddBtn.textContent = "提交";
-      const res = await toggleBlacklist({ name: targetName });
+      const res = await setOfficialBlock({ name: targetName }, true);
       blkAddBtn.disabled = false;
       blkAddBtn.textContent = "屏蔽";
       if (res && !res.ok) {
@@ -24813,7 +25995,7 @@
         e.stopPropagation();
         unblkBtn.disabled = true;
         unblkBtn.textContent = "...";
-        const res = await toggleBlacklist(b);
+        const res = await setOfficialBlock(b, false);
         if (res && !res.ok) {
           unblkBtn.disabled = false;
           unblkBtn.textContent = "解除";
@@ -25010,7 +26192,6 @@
     };
 
     const scopeLabelMap = {
-      post: "今日发帖额度",
       comment: "今日评论额度",
       credit: "今日鸡腿获取",
       like: "今日点赞额度",
@@ -25018,7 +26199,8 @@
 
     if (probeMap && typeof probeMap === "object") {
       for (const [scope, data] of Object.entries(probeMap)) {
-        if (!data || typeof data !== "object") continue;
+        // 发帖探测只交给奖励卡适配，不再作为额外额度重复显示。
+        if (scope === "discussion" || scope === "post" || !data || typeof data !== "object") continue;
         const used = Number(
           data.used ??
           data[`${scope}Used`] ??
@@ -25052,9 +26234,9 @@
               return;
             }
             if (typeof obj.title === "string" && (obj.max !== undefined || obj.limit !== undefined || obj.total !== undefined)) {
-              const u = Number(obj.used ?? obj.current ?? obj.count ?? 0);
-              const m = Number(obj.max ?? obj.limit ?? obj.total ?? 0);
-              if (Number.isFinite(m) && m > 0) addItem(obj.title, Number.isFinite(u) ? u : 0, m);
+              const u = progressNumber(obj.used ?? obj.current ?? obj.count);
+              const m = progressNumber(obj.max ?? obj.limit ?? obj.total);
+              if (u !== null && m > 0) addItem(obj.title, u, m);
             }
             for (const k of Object.keys(obj)) {
               if (k !== "user") walk(obj[k]);
@@ -25082,10 +26264,11 @@
     if (quotaResp && typeof quotaResp === "object") {
       for (const [k, v] of Object.entries(quotaResp)) {
         if (k === "maxFreeLike" || k === "freeLikeUsed" || k === "success" || k === "message") continue;
+        if ((k === "post" || k === "discussion") && !v?.label) continue;
         if (v && typeof v === "object" && (v.max !== undefined || v.limit !== undefined)) {
-          const u = Number(v.used ?? v.current ?? 0);
-          const m = Number(v.max ?? v.limit ?? 0);
-          if (m > 0) addItem(v.label || k, Number.isFinite(u) ? u : 0, m);
+          const u = progressNumber(v.used ?? v.current);
+          const m = progressNumber(v.max ?? v.limit);
+          if (v.success !== false && u !== null && m > 0) addItem(v.label || k, u, m);
         }
       }
     }
@@ -25191,10 +26374,30 @@
     return out;
   }
 
+  const POST_REWARD_LABEL = "今日发帖可得鸡腿";
+  const POST_REWARD_QUOTA_LABEL = "今日发帖额度";
+  const POST_REWARD_MAX_POSTS = 4;
+  const POST_REWARD_LEGS_PER_POST = 5;
+  const POST_REWARD_MAX_LEGS = POST_REWARD_MAX_POSTS * POST_REWARD_LEGS_PER_POST;
+
+  function progressNumber(value) {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? number : null;
+  }
+
+  function readPostRewardLegs(usedValue, maxValue, unit) {
+    const used = progressNumber(usedValue);
+    const max = progressNumber(maxValue);
+    const expectedMax = unit === "posts" ? POST_REWARD_MAX_POSTS : POST_REWARD_MAX_LEGS;
+    if (!Number.isInteger(used) || max !== expectedMax || used > max) return null;
+    return unit === "posts" ? used * POST_REWARD_LEGS_PER_POST : used;
+  }
+
   function classifyProgressBarKey(label) {
     const s = String(label || "").trim();
     if (/等级/.test(s)) return "level";
-    if (/发帖|discussion|post/i.test(s)) return "post";
+    if (s === POST_REWARD_LABEL || s === POST_REWARD_QUOTA_LABEL) return "post";
     if (/评论|comment/i.test(s)) return "comment";
     if (/签到|attendance|checkin/i.test(s)) return "checkin";
     if (/投喂|freelike/i.test(s)) return "freelike";
@@ -25222,38 +26425,40 @@
       });
     }
 
-    // 2. 今日发帖可得鸡腿 (from discussion / post scope)
-    const postScope = (scopeMap && (scopeMap.discussion || scopeMap.post)) || null;
-    if (postScope && typeof postScope === "object") {
-      const rawUsed = Number(postScope.used ?? postScope.discussionUsed ?? postScope.postUsed ?? postScope.count ?? postScope.today ?? postScope.current);
-      const rawMax = Number(postScope.max ?? postScope.maxDiscussion ?? postScope.maxPost ?? postScope.limit ?? postScope.total);
-      if (Number.isFinite(rawUsed) || (Number.isFinite(rawMax) && rawMax > 0)) {
-        const u = Number.isFinite(rawUsed) ? rawUsed : 0;
-        let usedLegs = u;
-        let maxLegs = 20;
-        let maxPosts = 4;
-        if (Number.isFinite(rawMax) && rawMax > 0) {
-          if (rawMax <= 10) {
-            maxPosts = rawMax;
-            maxLegs = rawMax * 5;
-            usedLegs = u * 5;
-          } else {
-            maxLegs = rawMax;
-            maxPosts = Math.max(1, Math.round(rawMax / 5));
-            usedLegs = u;
-          }
-        } else if (u <= 4) {
-          usedLegs = u * 5;
-        }
-        byKey.set("post", {
-          label: "今日发帖可得鸡腿",
-          used: usedLegs,
-          max: maxLegs,
-          leftLabel: "帖子 x 0",
-          rightLabel: `帖子 x ${maxPosts}`,
-        });
+    // 2. 发帖奖励：官方奖励条是鸡腿；原有发帖额度适配只接受与契约相符的数值对。
+    const findReward = (rows, unit) => {
+      const expectedLabel = unit === "legs" ? POST_REWARD_LABEL : POST_REWARD_QUOTA_LABEL;
+      for (const row of rows || []) {
+        if (String(row.label || "").trim() !== expectedLabel) continue;
+        const legs = readPostRewardLegs(row.used, row.max, unit);
+        if (legs !== null) return legs;
+      }
+      return null;
+    };
+    let postReward = findReward(scrapedBars, "legs") ?? findReward(scrapedBars, "posts");
+    if (postReward === null) {
+      for (const scope of [scopeMap?.discussion, scopeMap?.post]) {
+        if (!scope || scope.success === false) continue;
+        const label = String(scope.label || "").trim();
+        if (label && classifyProgressBarKey(label) !== "post") continue;
+        const explicitCount = scope.discussionUsed ?? scope.postUsed;
+        const explicitLimit = scope.maxDiscussion ?? scope.maxPost;
+        const used = explicitCount ?? scope.used ?? scope.count ?? scope.today ?? scope.current;
+        const max = explicitLimit ?? scope.max ?? scope.limit ?? scope.total;
+        const countsPosts = explicitCount != null || explicitLimit != null || label === POST_REWARD_QUOTA_LABEL || progressNumber(max) === POST_REWARD_MAX_POSTS;
+        const unit = label !== POST_REWARD_LABEL && countsPosts ? "posts" : "legs";
+        postReward = readPostRewardLegs(used, max, unit);
+        if (postReward !== null) break;
       }
     }
+    byKey.set("post", {
+      label: POST_REWARD_LABEL,
+      used: postReward ?? findReward(extras, "legs") ?? findReward(extras, "posts"),
+      max: POST_REWARD_MAX_LEGS,
+      leftLabel: "鸡腿 × 0",
+      rightLabel: `${POST_REWARD_MAX_POSTS} 帖 × ${POST_REWARD_LEGS_PER_POST} 鸡腿`,
+      displayCells: 5,
+    });
 
     // 3. 今日评论可得鸡腿 (from comment scope)
     const cmtScope = (scopeMap && scopeMap.comment) || null;
@@ -25300,22 +26505,23 @@
     }
 
     // Merge extra parsed items into matching canonical keys if still missing, or keep unique extras
-    const extraBars = [];
+    const extraBars = new Map();
     for (const ex of extras || []) {
       const k = classifyProgressBarKey(ex.label);
       if (k) {
-        if (!byKey.has(k) && Number(ex.max) > 0) {
+        if (k !== "post" && !byKey.has(k) && Number(ex.max) > 0) {
           byKey.set(k, ex);
         }
       } else if (Number(ex.max) > 0 && !/点赞/.test(ex.label || "")) {
-        extraBars.push(ex);
+        extraBars.set(String(ex.label || "").trim(), ex);
       }
     }
 
     // Live scraped bars from official Vue /progress override fallback values while preserving fallback labels if missing
-    const scrapedExtras = [];
+    const scrapedExtras = new Map();
     for (const sb of scrapedBars || []) {
       const k = classifyProgressBarKey(sb.label);
+      if (k === "post") continue;
       if (k) {
         const prev = byKey.get(k) || {};
         byKey.set(k, {
@@ -25326,7 +26532,9 @@
           rightLabel: sb.rightLabel || prev.rightLabel || "",
         });
       } else if (Number(sb.max) > 0) {
-        scrapedExtras.push(sb);
+        const label = String(sb.label || "").trim();
+        extraBars.delete(label);
+        scrapedExtras.set(label, sb);
       }
     }
 
@@ -25334,7 +26542,32 @@
     for (const k of ["level", "post", "comment", "checkin", "freelike"]) {
       if (byKey.has(k)) ordered.push(byKey.get(k));
     }
-    return [...ordered, ...scrapedExtras, ...extraBars];
+    return [...ordered, ...scrapedExtras.values(), ...extraBars.values()];
+  }
+
+  function buildSegmentedCellsHtml(used, max, displayCells) {
+    const m = Number(max) || 0;
+    const u = Math.max(0, Number(used) || 0);
+    if (m <= 0) return "";
+    const cols = displayCells || ((m >= 1 && m <= 12) ? m : 20);
+    const ratio = Math.min(1, u / m);
+    const exactFilled = ratio * cols;
+    const fullCells = Math.floor(exactFilled + 1e-6);
+    const remPct = Math.round((exactFilled - fullCells) * 100);
+    const palette = ["#007aff", "#0ea5e9", "#06b6d4", "#10b981", "#22c55e"];
+    const cells = [];
+    for (let i = 0; i < cols; i++) {
+      const c1 = palette[Math.min(palette.length - 1, Math.floor((i / cols) * palette.length))];
+      const c2 = palette[Math.min(palette.length - 1, Math.floor(((i + 1) / cols) * palette.length))];
+      if (i < fullCells) {
+        cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
+      } else if (i === fullCells && remPct >= 8) {
+        cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
+      } else {
+        cells.push(`<span class="nsc-lv-cell"></span>`);
+      }
+    }
+    return `<div class="nsc-lv-cells" aria-hidden="true" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
   }
 
   let _progressLoadSeq = 0;
@@ -25350,7 +26583,7 @@
     st.error = null;
     renderUserHubIfOpen();
 
-    let latestScraped = [];
+    const isCurrent = () => seq === _progressLoadSeq && state.currentUserId === uid && state.hubData.progress === st;
     const iframeScrapePromise = typeof withHiddenIframe === "function"
       ? withHiddenIframe("/progress", {
           pollMs: 180,
@@ -25386,7 +26619,7 @@
           .catch(() => ""),
         syncTodayCheckinGainIfNeeded(),
       ]);
-      if (seq !== _progressLoadSeq) return;
+      if (!isCurrent()) return;
 
       const scopeMap = {
         discussion: discussionScope,
@@ -25396,32 +26629,19 @@
         like: likeScope,
       };
       const extras = parseExtraProgressItems(quotaResp, scopeMap, progressHtml);
-      const bars = buildOfficialProgressBars(info, quotaResp, scopeMap, latestScraped, extras);
-      st.data = { info, quota: quotaResp, scopeMap, extras, scrapedBars: latestScraped, bars };
+      const bars = buildOfficialProgressBars(info, quotaResp, scopeMap, [], extras);
+      st.data = { info, bars };
+      iframeScrapePromise.then((scraped) => {
+        if (!isCurrent() || !Array.isArray(scraped) || scraped.length === 0) return;
+        st.data.bars = buildOfficialProgressBars(info, quotaResp, scopeMap, scraped, extras);
+        renderUserHubIfOpen();
+      });
     } catch (err) {
-      if (seq === _progressLoadSeq) st.error = err.message;
+      if (isCurrent()) st.error = err.message;
     } finally {
-      if (seq === _progressLoadSeq) {
-        st.loading = false;
-        renderUserHubIfOpen();
-      }
+      if (seq === _progressLoadSeq) st.loading = false;
+      if (isCurrent()) renderUserHubIfOpen();
     }
-
-    iframeScrapePromise.then((scraped) => {
-      if (seq !== _progressLoadSeq || !Array.isArray(scraped) || scraped.length === 0) return;
-      latestScraped = scraped;
-      if (st.data) {
-        st.data.scrapedBars = scraped;
-        st.data.bars = buildOfficialProgressBars(
-          st.data.info,
-          st.data.quota,
-          st.data.scopeMap,
-          scraped,
-          st.data.extras
-        );
-        renderUserHubIfOpen();
-      }
-    });
   }
 
   function loadHubAttendanceBoard(reset = false) {
@@ -25683,6 +26903,7 @@
         revealIframe();
       }
     });
+    clearSpaceTimeScope(bodyEl);
     bodyEl.innerHTML = "";
     bodyEl.appendChild(loadingTip);
     bodyEl.appendChild(iframe);
@@ -25713,6 +26934,7 @@
       }
     }
 
+    clearSpaceTimeScope(body);
     body.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
       body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载我的评论..." : kind === "collections" ? "正在读取收藏夹..." : "正在加载我的主题帖..."}</div>`;
@@ -25741,28 +26963,12 @@
     const displayItems = truncated ? filtered.slice(0, ROW_CAP) : filtered;
 
     displayItems.forEach((it) => {
-      if (kind === "posts") {
-        const pid = String(it.post_id || it.id || "");
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              ${it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">#${escHtml(pid)}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeHub();
-          openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}`, author: state.currentUser });
-        });
-        body.appendChild(row);
+      if (kind === "posts" || kind === "comments") {
+        body.appendChild(renderSpaceContentRow(it, kind, { name: state.currentUser }, terms, closeHub));
       } else if (kind === "collections") {
         const pid = String(it.post_id || it.postId || it.id || "");
         const authorName = it.author || it.member_name || "";
+        const { text: timeText } = getContentRowTime(it);
         const row = document.createElement("div");
         row.className = "nsc-hub-row";
         row.innerHTML = `
@@ -25771,7 +26977,7 @@
             <div class="nsc-hub-row-sub">
               ${authorName ? `<span>作者: ${highlightSearchMatch(authorName, terms)}</span>` : ""}
               ${it.category ? `<span>${highlightSearchMatch(it.category, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
+              ${timeText ? `<span>${escHtml(timeText)}</span>` : ""}
             </div>
           </div>
           <button type="button" class="nsc-mini-btn" data-uncol="${escHtml(pid)}">取消收藏</button>
@@ -25798,36 +27004,10 @@
           openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}` });
         });
         body.appendChild(row);
-      } else {
-        const pid = String(it.post_id || "");
-        const rawFloor = it.floor_id !== undefined && it.floor_id !== null && it.floor_id !== "" ? Number(it.floor_id) : 1;
-        const floor = Number.isFinite(rawFloor) && rawFloor >= 0 ? rawFloor : 1;
-        const pageIdx = Math.max(1, Math.ceil(Math.max(1, floor) / 10));
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              <span>#${floor}</span>
-              ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">直达 #${floor}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeHub();
-          openPostInChat({
-            postId: pid,
-            url: `/post-${pid}-${pageIdx}`,
-            title: it.title || `帖子 #${pid}`,
-            targetFloor: String(floor),
-          });
-        });
-        body.appendChild(row);
       }
     });
+
+    if (kind !== "collections") observeSpaceTimes(body);
 
     if (truncated) {
       const capTip = document.createElement("div");
@@ -25853,6 +27033,22 @@
     }
     body.appendChild(wf);
     if (prevScrollTop > 0) body.scrollTop = prevScrollTop;
+  }
+
+  function nativeViewLabel(destination) {
+    return `在 NodeSeek 查看${destination}（新标签页）`;
+  }
+
+  function renderNativeViewLink(id, href, destination) {
+    const label = escHtml(nativeViewLabel(destination));
+    return `<a id="${escHtml(id)}" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
+  }
+
+  function setNativeViewDestination(link, href, destination) {
+    if (!link) return;
+    link.href = href;
+    link.title = nativeViewLabel(destination);
+    link.setAttribute("aria-label", link.title);
   }
 
   function renderUserHub() {
@@ -25924,7 +27120,7 @@
             </div>
           </div>
           <div class="nsc-mac-toolbar-group">
-            <a id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer"><span class="nsc-mac-cmd">⌘</span><span>原版页面</span><span class="nsc-ext-ico">${ICONS.external}</span></a>
+            ${renderNativeViewLink("nsc-hub-native-link", "/notification", "通知")}
             <button type="button" id="nsc-hub-close" title="关闭 (Esc)" style="padding:4px 10px;">✕</button>
           </div>
         </div>
@@ -26005,10 +27201,12 @@
       }
     }
     const uSubEl = modal.querySelector("#nsc-hub-usub");
-    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · ⌘ SeekChat 空间`;
+    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · SeekChat 空间`;
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
-    if (nativeLnk) nativeLnk.href = (customHubTab && customHubTab.nativeHref) || nativeHrefMap[state.hubTab] || "/notification";
+    const nativeHref = customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
+    const nativeTabLabel = nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
+    setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"));
 
     modal.querySelectorAll("[data-htab]").forEach((btn) => {
       const tid = btn.dataset.htab;
@@ -26042,6 +27240,7 @@
     if (!isHubListTab) {
       delete subbar.dataset.nscSubbarKey;
       subbar.innerHTML = "";
+      clearSpaceTimeScope(body);
       body.innerHTML = "";
     }
     body.style.padding = "";
@@ -26147,7 +27346,7 @@
           const readAllBtn = document.createElement("button");
           readAllBtn.type = "button";
           readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
-          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
+          readAllBtn.addEventListener("click", () => markAllNotificationsViewed(state.hubNotifSub));
           actGrp.appendChild(readAllBtn);
         } else if (state.hubNotifSub === "pm") {
           const readAllPmBtn = document.createElement("button");
@@ -26181,22 +27380,15 @@
           body.innerHTML = `<div class="nsc-empty-state">正在加载通知...</div>`;
           return;
         }
-        const srvUnread = Number(state.unreadCounts[notifKind === "at-me" ? "atMe" : "reply"]) || 0;
-        const visUnread = st.items.filter((x) => !x.viewed).length;
-        if (st.loaded && !st.loading && srvUnread > 0 && visUnread === 0) {
-          state._notifAutoClearTs = state._notifAutoClearTs || {};
-          const now = Date.now();
-          if (now - (state._notifAutoClearTs[notifKind] || 0) >= 15000) {
-            state._notifAutoClearTs[notifKind] = now;
-            setTimeout(() => markNotificationViewed(notifKind, 0, true), 0);
-          }
-        }
+        appendNotificationStatus(body, notifKind, st.items);
         if (st.items.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">暂无通知记录</div>`;
+          const empty = document.createElement("div");
+          empty.className = "nsc-empty-state";
+          empty.textContent = "暂无通知";
+          body.appendChild(empty);
           return;
         }
-        const sortedNotifs = [...st.items].sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
-        sortedNotifs.forEach((it) => {
+        st.items.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
           row.innerHTML = `
@@ -26212,7 +27404,7 @@
             ${!it.viewed ? `<span class="nsc-badge-dot" style="margin-top:0;"></span>` : `<span class="nsc-badge-read">已读</span>`}
           `;
           row.addEventListener("click", () => {
-            if (!it.viewed) markNotificationViewed(state.hubNotifSub, it, false);
+            if (!it.viewed) markNotificationViewed(notifKind, it);
             closeHub();
             switchChannel(state.hubNotifSub, false);
             openPostInChat({
@@ -26268,14 +27460,11 @@
         const grouped = typeof groupAndFilterSysNotices === "function"
           ? groupAndFilterSysNotices(st.items, state.sysNoticeFilter)
           : [...st.items];
-        const sortedSys = [...grouped].sort(
-          (a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0)
-        );
-        if (sortedSys.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">当前筛选下暂无系统通知</div>`;
-          return;
+        if (grouped.length === 0) {
+          body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
-        sortedSys.slice(0, 100).forEach((it) => {
+        appendNotificationStatus(body, "sys-notice");
+        grouped.slice(0, 100).forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
           const actorAvatar = it.actorAvatar || "/avatar/5230.png";
           const actorName = it.actorName || "系统通知";
@@ -27023,7 +28212,7 @@
             <button type="button" class="nsc-eye-btn" title="查询最后发言时间">${ICONS.eye}</button>
             <button type="button" class="nsc-icon-btn nsc-fan-pm" title="发私信">${ICONS.pm}</button>
           </div>
-          ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" style="margin-left:0;" title="点击在聊天窗口打开该帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
+          ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" style="margin-left:0;" title="打开帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
         `;
         const eyeBtn = card.querySelector(".nsc-eye-btn");
         eyeBtn.addEventListener("click", async (e) => {
@@ -27231,11 +28420,7 @@
         return;
       }
       const info = (st.data && st.data.info) || {};
-      const quota = (st.data && st.data.quota) || {};
-      const extras = (st.data && Array.isArray(st.data.extras) && st.data.extras) || [];
-      const quotaBars = (st.data && Array.isArray(st.data.bars) && st.data.bars.length > 0)
-        ? st.data.bars
-        : buildOfficialProgressBars(info, quota, st.data && st.data.scopeMap, st.data && st.data.scrapedBars, extras);
+      const quotaBars = st.data?.bars || [];
 
       const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
       const kpis = [
@@ -27248,43 +28433,18 @@
         { lbl: "粉丝数", val: info.fans || "--", icon: ICONS.carpool },
       ];
 
-      const buildSegmentedCellsHtml = (used, max) => {
-        const m = Number(max) || 0;
-        const u = Math.max(0, Number(used) || 0);
-        if (m <= 0) return "";
-        const cols = (m >= 1 && m <= 12) ? m : 20;
-        const ratio = Math.min(1, u / m);
-        const exactFilled = ratio * cols;
-        const fullCells = Math.floor(exactFilled + 1e-6);
-        const remPct = Math.round((exactFilled - fullCells) * 100);
-        const palette = ["#007aff", "#0ea5e9", "#06b6d4", "#10b981", "#22c55e"];
-        const cells = [];
-        for (let i = 0; i < cols; i++) {
-          const c1 = palette[Math.min(palette.length - 1, Math.floor((i / cols) * palette.length))];
-          const c2 = palette[Math.min(palette.length - 1, Math.floor(((i + 1) / cols) * palette.length))];
-          if (i < fullCells) {
-            cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
-          } else if (i === fullCells && remPct >= 8) {
-            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
-          } else {
-            cells.push(`<span class="nsc-lv-cell"></span>`);
-          }
-        }
-        return `<div class="nsc-lv-cells" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
-      };
-
       const barsHtml = quotaBars.map((bar) => {
         const m = Number(bar.max) || 0;
         const u = Number(bar.used) || 0;
-        const rightText = m > 0 ? `${u} / ${m}` : (bar.text || `${u}`);
+        const rightText = m > 0 ? `${bar.used === null ? "—" : u} / ${m}` : (bar.text || `${u}`);
         const hasSubLabels = Boolean(bar.leftLabel || bar.rightLabel);
         return `
           <div class="nsc-lv-progress-item">
             <div class="nsc-lv-progress-top">
               <span>${escHtml(bar.label)}</span>
-              <span style="font-variant-numeric:tabular-nums;">${escHtml(rightText)}</span>
+              <span${bar.used === null ? ` aria-label="当前值未知，上限 ${m}"` : ""}>${escHtml(rightText)}</span>
             </div>
-            ${buildSegmentedCellsHtml(u, m)}
+            ${buildSegmentedCellsHtml(u, m, bar.displayCells)}
             ${hasSubLabels ? `
               <div class="nsc-lv-progress-sub">
                 <span>${escHtml(bar.leftLabel || "")}</span>
@@ -27434,10 +28594,19 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("profile-right", () => {
+      _spaceTimeGeneration++;
+      for (const job of _spaceTimePending.values()) { job.controller?.abort(); finishSpaceTime(job, null); }
+      for (const body of _spaceTimeScopes.keys()) clearSpaceTimeScope(body);
+      if (_spaceTimeTimer !== null) clearTimeout(_spaceTimeTimer);
+      _spaceTimeTimer = null;
+      _spaceTimeNext = 0;
+      _spaceTimePages.clear();
       if (_fansGuards.fans) _fansGuards.fans.abort();
       if (_fansGuards.follow) _fansGuards.follow.abort();
       closeUserHubModal();
       closeBatchRatePopover();
+      closeUserProfileModal();
+      _nativeFollowController = null;
       state.followData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state.fansData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state._autoCheckinAttempted = false;
@@ -33772,7 +34941,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       ruleBox.className = "nsc-base-section";
       ruleBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>版规与管理层重要帖（共 ${rulePosts.length} 篇）</span>
+          <span class="nsc-rule-icon-label">${ICONS.ruling}<span>版规与管理帖 · ${rulePosts.length} 篇</span></span>
           <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <button type="button" class="nsc-mac-btn primary" id="nsc-rule-smart-scan" style="height:26px;font-size:11.5px;">智能收纳管理帖</button>
             <button type="button" class="nsc-mini-btn" id="nsc-rule-restore-presets" style="height:26px;">恢复官方预置</button>
@@ -33782,7 +34951,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           <input type="text" id="nsc-rule-url-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="粘贴帖子链接或 ID，如 https://www.nodeseek.com/post-2-1" style="flex:2;min-width:210px;height:28px;" />
           <input type="text" id="nsc-rule-title-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="自定义标题（留空自动抓取）" style="flex:1;min-width:130px;height:28px;" />
-          <button type="button" class="nsc-mac-btn" id="nsc-rule-add-btn" style="height:28px;">添加</button>
+          <button type="button" class="nsc-mac-btn" id="nsc-rule-add-btn">${ICONS.ruling}<span>添加</span></button>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <input type="text" id="nsc-rule-filter-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="筛选已收纳版规标题、作者或版块..." value="${escHtml(_rulesFilterQuery)}" style="flex:1;height:26px;font-size:11.5px;" />
@@ -35080,6 +36249,7 @@ sdk.registerUserAction({
           {
             name: "管理记录网页版查询源",
             author: "昶-",
+            uid: "24766",
             tag: "备用源",
             desc: "分享 nodeseek-rulings.898252.xyz 网页查询页，组成双源容灾。",
             links: [
@@ -35597,7 +36767,7 @@ sdk.registerUserAction({
       const tag = node.tagName ? node.tagName.toLowerCase() : "";
       if (tag === "script" || tag === "style" || tag.includes("-")) return true;
       if (node.shadowRoot || node.hasAttribute("data-wxt-shadow-root") || node.hasAttribute("data-immersive-translate-walked")) return true;
-      if (node.classList && (node.classList.contains("hover-user-card") || node.classList.contains("image-box"))) return true;
+      if (node.classList && (node.classList.contains("hover-user-card") || node.classList.contains("image-box") || node.classList.contains("nsc-background-frame"))) return true;
       return false;
     };
 

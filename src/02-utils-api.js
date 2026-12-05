@@ -90,7 +90,7 @@
     const legacyMailKey = readLegacyLs(LS.SEEK_MAIL_KEY);
     if (legacyMailKey !== null) {
       const cleanMail = String(legacyMailKey || "").trim();
-      if (cleanMail && (!mailKey || cleanMail !== mailKey)) {
+      if (cleanMail && !mailKey) {
         mailKey = cleanMail;
         secureSet(LS.SEEK_MAIL_KEY, cleanMail);
       }
@@ -102,7 +102,7 @@
     const legacyNiKey = readLegacyLs("nsc_nodeimage_api_key");
     if (legacyNiKey !== null) {
       const cleanNi = String(legacyNiKey || "").trim();
-      if (cleanNi && (!niKey || cleanNi !== niKey)) {
+      if (cleanNi && !niKey) {
         niKey = cleanNi;
         secureSet("nsc_nodeimage_api_key", cleanNi);
       }
@@ -453,6 +453,10 @@
         return;
       }
       const iframe = document.createElement("iframe");
+      iframe.className = "nsc-background-frame";
+      iframe.title = "后台原站数据";
+      iframe.tabIndex = -1;
+      if (typeof iframe.setAttribute === "function") iframe.setAttribute("aria-hidden", "true");
       iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:900px;height:600px;opacity:0;pointer-events:none;border:0;";
       iframe.src = url;
       let done = false;
@@ -501,6 +505,48 @@
       iframe.addEventListener("load", onFrameLoad);
       document.body.appendChild(iframe);
     });
+  }
+
+  // 后台操作适配器：一次意图只触发一次，只有目标状态实际匹配才返回成功。
+  async function runNativeToggle(url, { signal, current, locate, desired, confirm, verify, onSubmitted, timeoutMs = 15000 }) {
+    let started = false;
+    let verification = null;
+    let confirmationSent = false;
+    const verifyState = (active, finish) => {
+      if (!verify) return finish({ active });
+      verification = new AbortController();
+      Promise.resolve().then(() => verify({ submitted: started, active, signal: verification.signal }))
+        .then(value => finish(current() && typeof value === "boolean" ? { active: value } : null), () => finish(null));
+    };
+    try {
+      return await withHiddenIframe(url, {
+        signal, timeoutMs,
+        onPoll(doc, _attempt, finish) {
+          if (!current()) return finish(null);
+          if (verification) return;
+          const target = locate(doc);
+          if (!target || typeof target.active !== "boolean") return;
+          if (target.active === desired) return verifyState(target.active, finish);
+          if (!started) {
+            if (!target.control) return;
+            started = true;
+            try {
+              target.control.click();
+              onSubmitted?.();
+              if (verify && !confirm) verifyState(target.active, finish);
+            } catch (_) { finish(null); }
+          } else if (confirm && !confirmationSent) {
+            const button = confirm(doc);
+            if (button) {
+              confirmationSent = true;
+              button.click();
+            }
+          }
+        },
+      });
+    } finally {
+      verification?.abort();
+    }
   }
 
   function createKeyedInFlight() {
@@ -1189,39 +1235,41 @@
     return isBlacklisted(name) || state.removedFans.has(name);
   }
 
-  function toggleFriend(member) {
+  function toggleFriend(member, { localOnly = false } = {}) {
     if (!member || !member.name) return;
-    if (isFriend(member.name)) {
+    if (localOnly ? state.friends.some((f) => f.name === member.name) : isFriend(member.name)) {
       state.friends = state.friends.filter((f) => f.name !== member.name);
-      state.removedFriends.add(member.name);
-      saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
+      if (!localOnly) state.removedFriends.add(member.name);
     } else {
-      state.removedFriends.delete(member.name);
-      saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
+      if (!localOnly) state.removedFriends.delete(member.name);
       if (!state.friends.some((f) => f.name === member.name)) {
         state.friends.unshift({ uid: member.uid || "", name: member.name, avatar: member.avatar || "" });
       }
-      state.blacklist = state.blacklist.filter((b) => b.name !== member.name);
-      rebuildBlacklistSet();
-      saveJson(LS.BLACKLIST, state.blacklist);
     }
+    // A local friend action must not silently undo an official block.
+    if (!localOnly) saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
     saveJson(LS.FRIENDS, state.friends);
     renderRightBody();
   }
 
   const _blockListCoalescer = createKeyedInFlight();
+  let _blockListRevision = 0;
 
-  async function fetchServerBlockList(silent = false, force = false) {
+  async function fetchServerBlockList(silent = false, force = false, verify = false) {
+    const store = state.blockListState;
+    const revision = verify ? ++_blockListRevision : _blockListRevision;
+    const current = () => store === state.blockListState && revision === _blockListRevision;
     let lastSyncTs = 0;
     try { lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0; } catch (_) {}
-    if (silent && !force && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
+    if (silent && !force && !verify && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
       state.blockListState.items = state.blacklist;
       state.blockListState.loaded = true;
       return state.blacklist;
     }
-    return _blockListCoalescer.run(force ? "force" : "sync", async () => {
-      state.blockListState.loading = true;
-      state.blockListState.error = null;
+    return _blockListCoalescer.run(revision, async () => {
+      if (!current()) return null;
+      store.loading = true;
+      store.error = null;
       if (!silent && state.rightTab === "blacklist") renderRightBody();
 
       try {
@@ -1229,18 +1277,22 @@
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
           timeoutMs: 12000,
+          cache: "no-store",
         });
-        const raw =
-          (json && Array.isArray(json.data) && json.data) ||
-          (json && Array.isArray(json.list) && json.list) ||
-          [];
+        if (!current()) return null;
+        const raw = Array.isArray(json?.data) ? json.data : json?.list;
+        if (json?.success === false || !Array.isArray(raw) || raw.some((row) => !row || typeof row !== "object")) {
+          throw new Error("无法验证官方屏蔽列表");
+        }
         const mapped = [];
         const seen = new Set();
         for (const it of raw) {
-          const uid = String(it.block_member_id || it.member_id || it.uid || "").trim();
-          const name = String(it.block_member_name || it.member_name || it.username || it.name || "").trim();
-          if (!name && !uid) continue;
-          const key = name || uid;
+          const rawUid = it.block_member_id ?? it.member_id ?? it.uid;
+          const rawName = it.block_member_name ?? it.member_name ?? it.username ?? it.name;
+          const uid = typeof rawUid === "string" || typeof rawUid === "number" ? String(rawUid).trim() : "";
+          const name = typeof rawName === "string" ? rawName.trim() : "";
+          if ((uid && !/^[1-9]\d*$/.test(uid)) || (!name && !uid)) throw new Error("无法验证官方屏蔽列表");
+          const key = uid ? `uid:${uid}` : `name:${name}`;
           if (seen.has(key)) continue;
           seen.add(key);
           mapped.push({
@@ -1249,80 +1301,75 @@
             avatar: uid ? `/avatar/${uid}.png` : "",
           });
         }
-        state.blockListState.items = mapped;
-        state.blockListState.loaded = true;
+        store.items = mapped;
+        store.loaded = true;
         state.blacklist = mapped;
         rebuildBlacklistSet();
         saveJson(LS.BLACKLIST, state.blacklist);
         safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
         renderTopicList();
         applyMessageFilters();
+        return mapped;
       } catch (err) {
-        state.blockListState.error = err.message;
+        if (current()) store.error = err.message;
+        return null;
       } finally {
-        state.blockListState.loading = false;
-        if (state.rightTab === "blacklist") renderRightBody();
+        if (current()) {
+          store.loading = false;
+          if (!silent && state.rightTab === "blacklist") renderRightBody();
+        }
       }
-      return state.blacklist;
     });
   }
 
-  async function toggleBlacklist(member) {
+  function isOfficiallyBlocked(member, list = state.blacklist) {
+    const name = String(member?.name || "").trim();
+    const uid = String(member?.uid || "");
+    return list.some((b) => uid && b.uid ? String(b.uid) === uid : Boolean(name && b.name === name));
+  }
+
+  const _blockAction = createActionLock();
+
+  async function setOfficialBlock(member, desired) {
+    const result = await _blockAction.run("official-block", () => applyOfficialBlock(member, desired));
+    return result?.locked ? { ok: false, message: "屏蔽操作进行中" } : result;
+  }
+
+  async function applyOfficialBlock(member, desired) {
     if (!member || (!member.name && !member.uid)) return { ok: false, message: "无效用户" };
     const name = String(member.name || "").trim();
-    const currentlyBlocked = isBlacklisted(name) || (member.uid && state.blacklist.some((b) => String(b.uid) === String(member.uid)));
+    const store = state.blockListState;
+    const before = await fetchServerBlockList(true, true);
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    if (!before) return { ok: false, message: "未能读取官方屏蔽列表，未提交" };
+    const action = desired ? "added" : "removed";
+    if (isOfficiallyBlocked(member, before) === desired) return { ok: true, action };
+    let targetUid = member.uid;
 
-    if (currentlyBlocked) {
-      let targetUid = member.uid;
-      if (!targetUid) {
-        const hit = state.blacklist.find((b) => b.name === name);
-        if (hit && hit.uid) targetUid = hit.uid;
-      }
-      if (!targetUid) {
-        await fetchServerBlockList(true, true);
-        const hit = state.blacklist.find((b) => b.name === name);
-        if (hit && hit.uid) targetUid = hit.uid;
-      }
+    if (!desired) {
+      if (!targetUid) targetUid = before.find((b) => b.name === name)?.uid;
       if (!targetUid && name) {
         targetUid = await resolveUidByUsername(name);
       }
-      if (!targetUid || !/^\d+$/.test(String(targetUid))) {
+      if (!/^[1-9]\d*$/.test(String(targetUid || "")) || !Number.isSafeInteger(Number(targetUid))) {
         return { ok: false, message: "未能获取该用户的 UID，无法从服务端移除黑名单" };
       }
-      try {
-        await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
-      } catch (err) {
-        return { ok: false, message: err.message };
-      }
-      state.blacklist = state.blacklist.filter((b) => b.name !== name && String(b.uid) !== String(targetUid));
-      rebuildBlacklistSet();
-      state.removedFans.delete(name);
-      saveJson(LS.BLACKLIST, state.blacklist);
-      renderRightBody();
-      renderTopicList();
-      applyMessageFilters();
-      return { ok: true, action: "removed" };
-    }
-
-    if (!name) return { ok: false, message: "请输入用户名" };
+    } else if (!name) return { ok: false, message: "请输入用户名" };
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
     try {
-      await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
+      if (!desired) await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
+      else await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
     } catch (err) {
       return { ok: false, message: err.message };
     }
-
-    state.friends = state.friends.filter((f) => f.name !== name);
-    saveJson(LS.FRIENDS, state.friends);
-    if (!state.blacklist.some((b) => b.name === name)) {
-      state.blacklist.unshift({ uid: member.uid || "", name, avatar: member.avatar || (member.uid ? `/avatar/${member.uid}.png` : "") });
-      rebuildBlacklistSet();
-      saveJson(LS.BLACKLIST, state.blacklist);
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    const list = await fetchServerBlockList(true, true, true);
+    if (store !== state.blockListState || !list) return { ok: false, message: "未能读取官方屏蔽状态，无法确认操作结果" };
+    if (isOfficiallyBlocked({ name, uid: targetUid }, list) !== desired) {
+      return { ok: false, message: "官方屏蔽列表未确认变更" };
     }
-    await fetchServerBlockList(true, true);
     renderRightBody();
-    renderTopicList();
-    applyMessageFilters();
-    return { ok: true, action: "added" };
+    return { ok: true, action };
   }
 
   const READ_MAP_IDB_KEY = "read_map_v1";
@@ -2727,6 +2774,7 @@
   function runBubbleEnhancers(containerEl, ctx = {}) {
     if (!containerEl) return;
     for (const enh of state.registry.bubbleEnhancers) {
+      if (ctx.preview && enh.preview !== true) continue;
       if (!isBubbleEnhancerEnabled(enh.id)) continue;
       try {
         enh.run(containerEl, ctx);
@@ -4116,24 +4164,67 @@
     return out;
   }
 
-  function addSearchHistoryEntry(query, kind = "post", scope = "all") {
-    const q = String(query || "").trim();
-    if (!q) return [];
+  const SEARCH_HISTORY_LIMIT = 8;
+
+  function normalizeSearchQuery(query, kind) {
+    const q = String(query ?? "").trim();
+    return kind === "user" ? q.replace(/^@+/, "").trim() : q;
+  }
+
+  function searchHistoryKey(query, kind = "post") {
     const k = kind === "user" ? "user" : "post";
-    const sc = scope && scope !== "all" ? String(scope) : "all";
-    const list = Array.isArray(state.searchHistory) ? [...state.searchHistory] : [];
-    const lowerQ = q.toLowerCase();
-    const filtered = list.filter((x) => !(x && String(x.q || "").toLowerCase() === lowerQ && (x.kind || "post") === k));
-    filtered.unshift({ q, kind: k, scope: sc, ts: Date.now() });
-    if (filtered.length > 12) filtered.length = 12;
-    state.searchHistory = filtered;
-    saveJson(LS.SEARCH_HISTORY, filtered);
-    return filtered;
+    return `${k}:${normalizeSearchQuery(query, k).toLowerCase()}`;
+  }
+
+  function getSearchHistory() {
+    const entries = [];
+    for (const raw of Array.isArray(state.searchHistory) ? state.searchHistory : []) {
+      const entry = typeof raw === "string" ? { q: raw } : raw;
+      if (typeof entry?.q !== "string") continue;
+      const kind = entry.kind === "user" ? "user" : "post";
+      const q = normalizeSearchQuery(entry.q, kind);
+      if (!q) continue;
+      const scope = kind === "user" ? "all" : resolveSearchScope(entry.scope, "board");
+      entries.push({ q, kind, scope, ts: Number(entry.ts) || 0 });
+    }
+    // Legacy storage could place older entries ahead of newer ones.
+    entries.sort((a, b) => b.ts - a.ts);
+    const seen = new Set();
+    const recent = [];
+    for (const entry of entries) {
+      const key = searchHistoryKey(entry.q, entry.kind);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      recent.push(entry);
+      if (recent.length === SEARCH_HISTORY_LIMIT) break;
+    }
+    return recent;
+  }
+
+  function saveSearchHistory(entries) {
+    const list = entries.slice(0, SEARCH_HISTORY_LIMIT);
+    state.searchHistory = list;
+    saveJson(LS.SEARCH_HISTORY, list);
+    return list;
+  }
+
+  function addSearchHistoryEntry(query, kind = "post", scope = "all") {
+    const k = kind === "user" ? "user" : "post";
+    const q = normalizeSearchQuery(query, k);
+    if (!q) return state.searchHistory;
+    const key = searchHistoryKey(q, k);
+    const recent = getSearchHistory().filter((item) => searchHistoryKey(item.q, item.kind) !== key);
+    const item = { q, kind: k, scope: k === "user" ? "all" : resolveSearchScope(scope, "board"), ts: Date.now() };
+    return saveSearchHistory([item, ...recent]);
+  }
+
+  function removeSearchHistoryEntry(query, kind = "post") {
+    const key = searchHistoryKey(query, kind);
+    return saveSearchHistory(getSearchHistory().filter((item) => searchHistoryKey(item.q, item.kind) !== key));
   }
 
   function clearSearchHistory() {
-    state.searchHistory = [];
-    saveJson(LS.SEARCH_HISTORY, []);
+    return saveSearchHistory([]);
   }
 
   function parseUserCardsFromDoc(doc) {
@@ -4284,12 +4375,10 @@
   }
 
   function resolveSearchScope(channelId, preferredScope = "board") {
-    const cid = String(channelId || "home");
     if (preferredScope === "all") return "all";
-    if (["home", "history", "award", "at-me", "reply-me", "pm", "sys-notice"].includes(cid)) {
-      return "all";
-    }
-    return cid;
+    const cid = String(channelId || "home");
+    const channel = CHANNELS.find((c) => c.id === cid);
+    return channel?.path.startsWith("/categories/") ? cid : "all";
   }
 
   function createSearchDispatcher() {
@@ -4356,21 +4445,19 @@
     };
 
     const searchPostsRemote = async ({ query, scope = "all", page = 1, sortBy = "reply", parseDocFn, onUpdate } = {}) => {
-      const cleanQ = String(query || "").trim();
+      const cleanQ = normalizeSearchQuery(query, "post");
       if (!cleanQ) {
         resetSession();
         return state.searchSession;
       }
-      const effScope = resolveSearchScope(scope === "all" ? "home" : scope, scope);
+      const effScope = resolveSearchScope(scope);
       const targetPage = Math.max(1, Math.floor(Number(page) || 1));
       const sess = state.searchSession;
-      const isNewQuery =
-        !sess.active ||
-        sess.kind !== "post" ||
-        sess.query !== cleanQ ||
-        sess.scope !== effScope ||
-        sess.sortBy !== sortBy ||
-        targetPage === 1;
+      const sameSearch = sess.active && sess.kind === "post" &&
+        sess.query.toLowerCase() === cleanQ.toLowerCase() && sess.scope === effScope && sess.sortBy === sortBy;
+      if (targetPage > 1 && (!sameSearch || sess.loading || sess.noMore || sess.page !== targetPage - 1)) return sess;
+      if (targetPage === 1 && sameSearch && sess.loading && sess.page === 0) return sess;
+      const isNewQuery = targetPage === 1;
 
       if (targetPage === 1) {
         addSearchHistoryEntry(cleanQ, "post", effScope);
@@ -4467,15 +4554,16 @@
     };
 
     const searchUsersRemote = async ({ query, onUpdate } = {}) => {
-      const cleanQ = String(query || "").trim().replace(/^@+/, "");
+      const cleanQ = normalizeSearchQuery(query, "user");
       if (!cleanQ) {
         resetSession();
         return state.searchSession;
       }
+      const sess = state.searchSession;
+      if (sess.active && sess.kind === "user" && sess.loading && sess.query.toLowerCase() === cleanQ.toLowerCase()) return sess;
       addSearchHistoryEntry(cleanQ, "user", "all");
       const cacheKey = `user:${cleanQ.toLowerCase()}`;
       const localHits = collectLocalSearchHits({ query: cleanQ, kind: "user" });
-      const sess = state.searchSession;
       sess.active = true;
       sess.kind = "user";
       sess.scope = "all";
@@ -4512,14 +4600,16 @@
                 signal: tok.signal,
               });
               if (resp.ok) {
-                const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+                const html = await resp.text();
+                if (!guard.isCurrent(tok.seq)) return [];
+                const doc = new DOMParser().parseFromString(html, "text/html");
                 const directCards = parseUserCardsFromDoc(doc);
                 if (directCards.length > 0) return directCards;
               }
             } catch (err) {
               if (err && err.name === "AbortError") throw err;
             }
-            if (typeof withHiddenIframe === "function" && typeof document !== "undefined" && document.body) {
+            if (guard.isCurrent(tok.seq) && typeof document !== "undefined" && document.body) {
               const iframeCards = await withHiddenIframe(`/member?q=${encodeURIComponent(cleanQ)}`, {
                 pollMs: 240,
                 timeoutMs: 5500,
@@ -4746,6 +4836,7 @@
     state.collectedSet = new Set();
     state.collectionsLoaded = false;
     safeRemoveLs(LS.COLLECTIONS);
+    ++_blockListRevision;
     state.blockListState = { items: [], loading: false, loaded: false, error: null };
     state.blacklist = [];
     rebuildBlacklistSet();
@@ -4762,7 +4853,7 @@
   });
 
   function abortAllPostPageRequests() {
-    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl"]) {
+    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
       if (state[key]) {
         try { state[key].abort(); } catch (_) {}
         state[key] = null;

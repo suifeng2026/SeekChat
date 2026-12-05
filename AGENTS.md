@@ -4,8 +4,9 @@
 
 ## 0. DDD 开发前置门禁（动手前必做）
 
-1. **先查骨架，再写代码**：每次接受新需求或修 Bug 前，**必须**先查阅 `DEVELOPMENT.md` 第 3 节（分层边界、单一权威实现表、四栏通信契约、DOM 挂载点骨架图）与第 4 节（已验证 NodeSeek 接口契约），禁止未核对骨架即盲目覆写核心逻辑。
+1. **先查骨架，再写代码**：每次接受新需求或修 Bug 前，**必须**先查阅 `DEVELOPMENT.md` 第 3 节（分层边界、单一权威实现表、四栏通信契约、DOM 挂载点骨架图）与第 4 节（NodeSeek 接口契约与证据级别），禁止未核对骨架即盲目覆写核心逻辑。
 2. **先核代码图谱**：涉及跨模块流转或异步状态时，先用 `code_explore` / `read` 确认现有原语，禁止另起炉灶。
+3. **以根因和权威入口交付**：修改跨模块功能前列出状态所有者、现有入口、调用方和失效的旧实现；变更后收敛旧路径及无用样式，不得仅凭新节点存在或最小 diff 宣称修复。测试必须覆盖实际状态变化、失败及过期响应；未实测的接口与交互明确标注。
 
 ## 1. 核心架构红线
 
@@ -15,14 +16,7 @@
    - 发现 2 处及以上同类逻辑（请求封装、UID 解析、日期解析、URL/CSS/HTML 净化、分页/并发控制、搜索调度与多词高亮）必须下沉至 `src/02-utils-api.js`；
    - 禁止在 `04`–`09` 或 `plugins/` 中定义私有 `safeUrl`、`parseDate`、`resolveUid*`、`parseSearchTerms` 等重复工具函数；
    - 禁止在业务逻辑中裸写 `"nsc_v7_*"` 存储键字符串，所有键名必须先在 `src/01-config-icons.js` 的 `LS` 中声明。
-4. **单一职责与单一权威源（Single Source of Truth）**：
-   - **存储键与全局状态**：`src/01-config-icons.js` (`LS`, `state`)
-   - **网络/并发/超时/容错**：`src/02-utils-api.js` (`fetchJsonWithTimeout`, `apiGetJson`, `apiPostJson`, `gmHttpRequest`, `createKeyedInFlight`, `createLatestGuard`, `createActionLock`)
-   - **全局搜索与多词匹配**：`src/02-utils-api.js` (`createSearchDispatcher`, `parseSearchTerms`, `matchSearchTarget`, `highlightSearchMatch`)
-   - **日期解析**：`src/02-utils-api.js` (`parseFlexibleDate`, `formatChineseTime`) —— 禁止直接对 `"YYYY-MM-DD HH:mm:ss"` 或 `"/"` 替换调用 `new Date()`（Safari 兼容）
-   - **用户名转 UID**：`src/02-utils-api.js` (`resolveUidByUsername`) —— 严禁从 `.user-card` / 顶栏 / 右侧栏抓取 UID
-   - **安全净化**：`src/02-utils-api.js` (`escHtml`, `safeUrl`, `sanitizeExternalHttpUrl`, `sanitizePluginCss`, `scanMarkdownFences`) & `src/07-post-chat.js` (`_sanitizeHtmlWithWhitelist`)
-   - **账号生命周期重置**：`src/02-utils-api.js` (`registerAuthResetHook` / `registerAuthLoginHook`)，由 `src/09-main.js` 统一调度
+4. **单一权威入口**：能力所有者与入口以 `DEVELOPMENT.md` §3.3 登记表为准，不在各模块重写。禁止用 `new Date()` 直接解析非标准站点时间（包括用 `/` 替换的变体），禁止从 `.user-card`、顶栏或右栏推断用户名对应的 UID；HTML 必须走所属渲染链的白名单。
 
 ## 2. 异步、并发与状态机规范
 
@@ -34,15 +28,15 @@
 ## 3. 开发地雷区清单（Minefield Checklist）
 
 - **顶栏 `#nsk-head` 易变与共存**：`<header>` 内含原站 Vue 事件与外部脚本按钮（`.search-box`、`.nav-menu`、`Max-iSen` 等）。向 `#nsk-head` 注入控件必须做 `id` / `dataset` 幂等检查，严禁破坏原有表单节点层级或误伤 `.search-hint` 外观。
-- **顶部折叠防失联**：全局折叠 `<header>`（`body.nsc-head-collapsed`）时，必须在 `#nsc-app-shell` 内（如 `.nsc-mac-traffic` 与阅读区工具栏兜底）提供可见的恢复展开按钮与原版切换入口，严禁“折叠顶栏后既展不开也切不回原版”。
+- **顶部折叠防失联**：全局折叠 `<header>`（`body.nsc-head-collapsed`）后，恢复顶栏和切回原版的入口必须在工作台内可达，不能依赖已隐藏的顶栏或侧栏；窄屏与顶栏验收见 `DEVELOPMENT.md` §3.6。
+- **沉浸式操作优先**：普通关注、置顶等操作优先复用已验证 API；未确认写接口时可使用 `02.runNativeToggle` 后台适配已验证官方控件，禁止猜接口或退化成原版页面弹窗。明确目标及成本，真实状态匹配才成功，不自动重试写请求，不确认未知弹窗。前台交互、后台适配与结果状态各有唯一责任方。
 - **动态工具栏防重复绑定**：`#nsc-list-toolbar`、`#nsc-chat-actions`、`#nsc-right-scroll` 每次切频道/切态都会重绘；事件必须绑定在新建节点上或委托至持久父容器，严禁在每次渲染时向 `document` / `window` 重复挂匿名监听器。
 - **编辑器观察器性能死循环**：原生 `.md-editor` 的 `MutationObserver` 只能监听 `.tab-select.window_header` / `.mde-toolbar` 等工具栏容器，严禁对 `.CodeMirror` 内部子树使用 `subtree: true` 观测。
 - **搜索会话数据隔离**：官方搜索（`/search?q=...`、`/member?q=...`）结果必须写入独立的瞬态 `state.searchSession`，严禁混入 `state.channelData[chId].items` 或污染 `readMap`。
 
 ## 4. 浏览器调试与 MCP 使用红线
 
-- **唯一已登录浏览器 MCP**：本项目页面调试与实测 DOM 采集统一使用 **Browser Inspector Bridge / JeikCode Inspector MCP（18047，即 `chrome-inspector` 工具集：`list_tabs`、`inspect_dom`、`preview_css`、`remove_preview`）**，该通道直接连接用户日常已登录且带 Cloudflare 会话的 Chrome 标签页。
-- **禁止无用功折腾无头浏览器**：`puppeteer` 既无本地持久化 Chrome 缓存，也不具备 NodeSeek 登录态与 CF 凭据，严禁在调试 NodeSeek 页面或接口时反复尝试启动 `puppeteer` 或外网直连 `curl`/`web_fetch`；需验证真实现场 DOM 或接口返回时，优先通过 `chrome-inspector` 检查已打开的 Chrome 标签页。
+- DOM 与临时 CSS 走已连接的 `chrome-inspector`（18047），只检查已打开的目标页；网络证据走 `tools/seekchat-contracts` 的用户显式脱敏导出。操作与权限见 [MCP_AGENT_GUIDE.md](MCP_AGENT_GUIDE.md)。不得用任意 Console 请求、另造桥、无登录态浏览器或外网直连替代；工具未挂载或证据不足须如实标注。
 
 ## 5. 验证门禁（不可跳过）
 
@@ -51,4 +45,19 @@
 node build.mjs && npm test && npm run lint
 ```
 - 严禁手改 `dist/` 产物，所有发布产物必须由 `node build.mjs` 生成。
-- 必须同时符合 Tampermonkey 静态规则（零 `no-useless-call`、`no-control-regex`、`no-loop-func`、`no-dupe-keys`）。
+- 必须同时符合 Tampermonkey 静态规则（零 `no-useless-call`、`no-control-regex`、`no-loop-func`、`no-dupe-keys`）。纯文档改动不触发上述代码门禁。
+
+## 6. `dev` 同批文档同步（强制）
+
+`dev` 上每次拟提交的变更必须在同一提交批次核对相关 Markdown，有实质影响就同步更新，不得先提交实现、事后补文档。按影响选文件（并检查其他直接受影响的 MD）：
+
+| 变更触发 | 应核对的文档与内容 |
+| --- | --- |
+| 用户可见功能、交互、入口、安装或使用方式 | `README.md` 使用说明；`DEVELOPMENT.md` 验收与回归约定；术语或动作语义变化时核对 `GLOSSARY.md` |
+| 模块边界、状态所有者、共享入口、DOM 挂载或接口契约 | `DEVELOPMENT.md` §3/§4 与相关进度；护栏变化时核对 `AGENTS.md` |
+| 浏览器调试、接口样本、工具参数或权限边界 | `MCP_AGENT_GUIDE.md`、`tools/seekchat-contracts/README.md`；证据级别变化时核对 `DEVELOPMENT.md` §4 |
+| 构建、测试、发布或贡献流程 | `DEVELOPMENT.md`、`AGENTS.md`；安装/构建命令变化时核对 `README.md` |
+
+- 提供给用户覆盖安装的 `dev` 构建必须递增补丁版本。同批同步 `package.json`、`src/00-meta.js`、`src/01-config-icons.js` 回退值、README 徽章及 `DEVELOPMENT.md` 基线，再由构建生成两个 `dist` 产物；重复构建不升版。
+- 以实际可核对的实现、行为和证据同步内容，写清未验证项；如果核对后无文档影响，在交付说明或由用户提交时的说明中记下核对过的文档和无影响理由，不要求空改 Markdown。
+- 提交前用 `git diff --cached --name-status` 和 `git diff --cached` 核对暂存中的实现与相关文档确属同批、内容一致，无遗漏或夹带。用户未授权暂存时只读检查与说明，不替用户暂存、提交或推送。

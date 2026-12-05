@@ -125,10 +125,11 @@
     return out;
   }
 
-  function fetchFansViaHiddenIframe(url) {
+  function fetchFansViaHiddenIframe(url, signal) {
     return withHiddenIframe(url, {
       pollMs: 250,
       timeoutMs: 4500,
+      signal,
       onPoll(idoc, attempts, finish) {
         const found = extractUsersFromDom(idoc);
         if (found.length > 0 || attempts > 16) finish(found);
@@ -136,88 +137,301 @@
     }).then((res) => res || []);
   }
 
-  const _fansGuards = {
-    fans: typeof createLatestGuard === "function" ? createLatestGuard() : null,
-    follow: typeof createLatestGuard === "function" ? createLatestGuard() : null,
-  };
+  const _fansGuards = { fans: createLatestGuard(), follow: createLatestGuard() };
+  const _socialReads = new WeakMap();
+  let _followReadback = null;
+  let _syncOpenProfileFollow = null;
 
-  async function fetchFansOrFollow(type) {
+  // An explicit empty official list is valid; a missing list or malformed row
+  // cannot establish that any target is absent.
+  function parseOfficialSocialList(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        ("success" in data && data.success !== true)) return null;
+    const list = data.memberList ?? data.list ?? data.data;
+    if (!Array.isArray(list)) return null;
+    const users = new Map();
+    for (const row of list) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+      const id = row.member_id ?? row.uid ?? row.user_id ?? row.id;
+      if (typeof id !== "string" && !Number.isSafeInteger(id)) return null;
+      const uid = String(id).trim();
+      if (!/^[1-9]\d*$/.test(uid)) return null;
+      const name = row.member_name ?? row.username ?? row.name ?? row.nick;
+      if (!users.has(uid)) users.set(uid, {
+        uid, name: (typeof name === "string" && name.trim()) || `用户#${uid}`, avatar: `/avatar/${uid}.png`,
+      });
+    }
+    return Array.from(users.values());
+  }
+
+  async function readOfficialSocialList(type, signal, timeoutMs) {
+    const data = await apiGetJson(`/api/fans/${type}`, { method: "GET", cache: "no-store", signal, timeoutMs });
+    const list = parseOfficialSocialList(data);
+    if (list === null) throw new Error(type === "follow" ? "无法验证官方关注列表" : "无法验证官方粉丝列表");
+    return list;
+  }
+
+  function renderSocialListIfVisible(type) {
+    if ((!state.rightPanelMode || state.rightPanelMode === "social") &&
+        state.rightTab === (type === "follow" ? "friends" : "fans")) renderRightBody();
+  }
+
+  function fetchFansOrFollow(type) {
     const store = type === "follow" ? state.followData : state.fansData;
+    const account = state.currentUserId;
+    if (!account || !store || !_fansGuards[type]) return Promise.resolve(null);
+    if (type === "follow" && _followReadback?.store === store && _followReadback.account === account) {
+      return _followReadback.promise;
+    }
+    const pending = _socialReads.get(store);
+    if (pending?.account === account) return pending.promise;
     const guard = _fansGuards[type];
-    const tok = guard ? guard.next() : { seq: 0, signal: undefined };
+    const tok = guard.next();
+    const current = () => guard.isCurrent(tok.seq) && state.currentUserId === account &&
+      store === (type === "follow" ? state.followData : state.fansData);
+    const promise = Promise.resolve().then(async () => {
+      if (!current()) return null;
+      try {
+        let list;
+        try {
+          list = await readOfficialSocialList(type, tok.signal, 5000);
+        } catch (err) {
+          // Only the fans display retains its legacy fallback. Follow never
+          // derives relationship state from scraped HTML or a failed API read.
+          if (type === "follow" || !current() || err?.name === "AbortError") throw err;
+          const url = "/fans?type=fans";
+          const resp = await fetchWithTimeout(url, { credentials: "include", timeoutMs: 12000, signal: tok.signal });
+          if (!current()) return null;
+          list = [];
+          if (resp.ok) {
+            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            if (!current()) return null;
+            list = extractUsersFromDom(doc);
+            if (!list.length) list = extractUsersFromTempScript(doc);
+          }
+          if (!list.length) list = await fetchFansViaHiddenIframe(url, tok.signal);
+        }
+        if (!current()) return null;
+        store.items = list;
+        store.loaded = true;
+        return list;
+      } catch (err) {
+        if (current()) {
+          if (type === "follow") store.loaded = false;
+          store.error = err?.message || "读取列表失败";
+        }
+        return null;
+      }
+    }).finally(() => {
+      if (_socialReads.get(store)?.promise === promise) _socialReads.delete(store);
+      if (!current()) return;
+      store.loading = false;
+      if (type === "follow") _syncOpenProfileFollow?.();
+      renderSocialListIfVisible(type);
+    });
+    _socialReads.set(store, { account, promise });
     store.loading = true;
     store.error = null;
-    renderRightBody();
+    if (type === "follow") _syncOpenProfileFollow?.();
+    renderSocialListIfVisible(type);
+    return promise;
+  }
 
-    try {
-      let list = [];
-      // 首选 NodeSeek 官方 JSON 接口：/api/fans/follow 与 /api/fans/fans
-      const data = await fetchJsonWithTimeout(`/api/fans/${type}`, {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        timeoutMs: 12000,
-        signal: tok.signal,
-      }).catch((e) => {
-        if (e && e.name === "AbortError") throw e;
-        return null;
-      });
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      if (data) {
-        const rawList =
-          (data && Array.isArray(data.memberList) && data.memberList) ||
-          (data && Array.isArray(data.list) && data.list) ||
-          (data && Array.isArray(data.data) && data.data) ||
-          [];
-        if (rawList.length > 0) {
-          const seen = new Set();
-          for (const m of rawList) {
-            const uid = String(m.member_id || m.uid || m.user_id || m.id || "").trim();
-            const name = String(m.member_name || m.username || m.name || m.nick || "").trim();
-            if (!uid && !name) continue;
-            const key = uid || name;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            list.push({
-              uid,
-              name: name || `用户#${uid}`,
-              avatar: uid ? `/avatar/${uid}.png` : "",
-            });
-          }
-        }
-      }
+  function getContentRowTime(row) {
+    for (const raw of [row.created_at, row.createdAt, row.timestampMs, row.timestamp, row.time, row.timeTitle, row.timeText, row.timeStr]) {
+      const timestampMs = parseFlexibleDate(raw);
+      if (timestampMs > 0) return { text: formatChineseTime("", raw, ""), timestampMs };
+    }
+    const cachedText = [row.timeText, row.timeStr, row.time]
+      .find((raw) => typeof raw === "string" && raw.trim());
+    return { text: formatChineseTime(cachedText), timestampMs: 0 };
+  }
 
-      if (list.length === 0) {
-        const url = `/fans?type=${type}`;
-        const resp = await fetchWithTimeout(url, { credentials: "include", timeoutMs: 12000, signal: tok.signal });
-        if (guard && !guard.isCurrent(tok.seq)) return;
-        if (resp.ok) {
-          const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-          list = extractUsersFromDom(doc);
-          if (list.length === 0) {
-            list = extractUsersFromTempScript(doc);
-          }
-        }
-        if (list.length === 0) {
-          list = await fetchFansViaHiddenIframe(url);
-        }
-      }
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.items = list;
-      store.loaded = true;
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (guard && !guard.isCurrent(tok.seq)) return;
-      store.error = err.message;
-    } finally {
-      if (!guard || guard.isCurrent(tok.seq)) {
-        store.loading = false;
-        renderRightBody();
+  // Page-level cache: one fetch supplies all direct floors on that page.
+  const _spaceTimePages = new Map();
+  const _spaceTimePending = new Map();
+  const _spaceTimeScopes = new Map();
+  let _spaceTimeNext = 0, _spaceTimeGeneration = 0, _spaceTimeTimer = null;
+  const _spaceTimeRunning = new Set();
+
+  function getSpaceCommentFloor(row) {
+    const raw = row.floor_id;
+    const floor = Number(raw);
+    return (typeof raw === "number" || typeof raw === "string") && Number.isInteger(floor) && floor > 0 ? floor : null;
+  }
+
+  function spaceTimeTarget(row, kind) {
+    const pid = String(row.post_id || row.postId || (kind === "posts" && row.id) || "");
+    const floor = kind === "posts" ? 0 : getSpaceCommentFloor(row);
+    if (!/^\d+$/.test(pid) || floor === null) return null;
+    return { url: `/post-${pid}-${Math.max(1, Math.ceil(floor / 10))}`, floor };
+  }
+
+  function extractSpacePageTimes(doc) {
+    const times = new Map();
+    const add = (floor, node) => {
+      const el = node?.querySelector(":scope > .nsk-content-meta-info .date-created time");
+      if (!el) return;
+      const timestampMs = [el.getAttribute("datetime"), el.getAttribute("title")]
+        .map(parseFlexibleDate).find(ms => ms > 0) || 0;
+      const { text } = getTimeFromEl(el);
+      if (text) times.set(floor, { text, timestampMs });
+    };
+    add(0, doc.querySelector(".nsk-post .content-item"));
+    for (const li of doc.querySelectorAll("ul.comments > li.content-item[id]")) {
+      if (/^\d+$/.test(li.id) && Number(li.id) > 0) add(Number(li.id), li);
+    }
+    return times;
+  }
+
+  function cachedSpacePage(url) {
+    const cached = _spaceTimePages.get(url);
+    return cached && cached.until > Date.now() ? cached : null;
+  }
+
+  function loadedSpaceTime(target) {
+    if (!target) return null;
+    const pid = getPostIdFromPath(target.url);
+    // Room objects come from .date-created time, unlike channel list time
+    // which may represent activity rather than creation.
+    const rooms = [state.currentRoom, typeof _postRoomCache !== "undefined" ? _postRoomCache.get(pid)?.room : null];
+    for (const room of rooms) {
+      if (String(room?.pid) !== pid) continue;
+      const obj = target.floor === 0 ? room.opObj : room.flatComments?.find(c => String(c.floorId) === String(target.floor));
+      if (obj) {
+        const timestampMs = parseFlexibleDate(obj.timeTitle) || 0;
+        if (timestampMs > 0 || obj.timeText) return { timestampMs, text: obj.timeText };
       }
     }
+    return cachedSpacePage(target.url)?.times?.get(target.floor) || null;
+  }
+
+  function finishSpaceTime(job, times) {
+    if (_spaceTimePending.get(job.url) === job) _spaceTimePending.delete(job.url);
+    job.resolve(times);
+  }
+
+  function pruneSpaceTimeJobs() {
+    for (const job of _spaceTimePending.values()) {
+      if (job.wants.some(fn => fn())) continue;
+      job.controller?.abort();
+      finishSpaceTime(job, null);
+    }
+  }
+
+  function pumpSpaceTimes() {
+    if (_spaceTimeTimer !== null) clearTimeout(_spaceTimeTimer);
+    _spaceTimeTimer = null;
+    // Visible rows are enqueued by the intersection observer; dead jobs
+    // never consume a request slot. Shared lastSpeak callers remain wanted.
+    const job = [..._spaceTimePending.values()].find(j => !j.controller && j.wants.some(fn => fn()));
+    if (!job || _spaceTimeRunning.size >= 2) return;
+    const wait = _spaceTimeNext - Date.now();
+    if (wait > 0) {
+      _spaceTimeTimer = setTimeout(pumpSpaceTimes, wait);
+      return;
+    }
+    _spaceTimeNext = Date.now() + 350;
+    job.controller = new AbortController();
+    _spaceTimeRunning.add(job);
+    (async () => {
+      let times = null, throttled = false;
+      try {
+        const res = await fetchWithTimeout(job.url, { credentials: "include", timeoutMs: 10000, signal: job.controller.signal });
+        if (job.generation !== _spaceTimeGeneration || job.controller.signal.aborted) return;
+        if (res.status === 429) {
+          throttled = true;
+          const retry = res.headers?.get("Retry-After");
+          const delay = retry == null ? 0 : /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+          _spaceTimeNext = Math.max(_spaceTimeNext, Date.now() + Math.max(10000, delay || 0));
+        } else if (res.ok) times = extractSpacePageTimes(new DOMParser().parseFromString(await res.text(), "text/html"));
+      } catch (_) {} finally {
+        _spaceTimeRunning.delete(job);
+        if (!job.controller.signal.aborted && job.generation === _spaceTimeGeneration && !throttled) {
+          _spaceTimePages.delete(job.url);
+          _spaceTimePages.set(job.url, { times, until: Date.now() + (times?.size ? 3600000 : 60000) });
+          while (_spaceTimePages.size > 160) _spaceTimePages.delete(_spaceTimePages.keys().next().value);
+        }
+        finishSpaceTime(job, job.controller.signal.aborted || job.generation !== _spaceTimeGeneration ? null : times);
+        pumpSpaceTimes();
+      }
+    })();
+    pumpSpaceTimes();
+  }
+
+  function fetchSpacePageTimes(url, wanted = () => true) {
+    const cached = cachedSpacePage(url);
+    if (cached) return Promise.resolve(cached.times);
+    const pending = _spaceTimePending.get(url);
+    if (pending) { pending.wants.push(wanted); return pending.promise; }
+    const job = { url, wants: [wanted], generation: _spaceTimeGeneration };
+    job.promise = new Promise(resolve => { job.resolve = resolve; });
+    _spaceTimePending.set(url, job);
+    pumpSpaceTimes();
+    return job.promise;
+  }
+
+  function spaceTimeTitle(value) {
+    return value?.timestampMs > 0 ? new Date(value.timestampMs).toLocaleString() : "";
+  }
+
+  function fillSpaceTime(row, value) {
+    const el = row.querySelector(".nsc-space-content-time");
+    el.textContent = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
+    el.title = spaceTimeTitle(value);
+  }
+
+  function clearSpaceTimeScope(body) {
+    const scope = _spaceTimeScopes.get(body);
+    if (!scope) return;
+    scope.observer.disconnect();
+    scope.closeObserver?.disconnect();
+    scope.visible.clear();
+    _spaceTimeScopes.delete(body);
+    pruneSpaceTimeJobs();
+    pumpSpaceTimes();
+  }
+
+  function observeSpaceTimes(body) {
+    if (typeof IntersectionObserver !== "function") return;
+    const backdrop = body.closest(".nsc-modal-backdrop, #nsc-space-backdrop, #nsc-hub-backdrop");
+    const visible = new Set();
+    const scope = { visible };
+    const live = row => _spaceTimeScopes.get(body) === scope && visible.has(row) && body.contains(row) && (!backdrop || backdrop.classList.contains("is-open"));
+    scope.observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const row = entry.target;
+        if (!entry.isIntersecting) { visible.delete(row); continue; }
+        visible.add(row);
+        const target = row._spaceTimeTarget;
+        if (!live(row)) continue;
+        const cached = loadedSpaceTime(target);
+        if (cached) { fillSpaceTime(row, cached); scope.observer.unobserve(row); visible.delete(row); continue; }
+        fetchSpacePageTimes(target.url, () => live(row)).then(times => {
+          const value = times?.get(target.floor);
+          if (value && live(row)) {
+            fillSpaceTime(row, value);
+            scope.observer.unobserve(row);
+            visible.delete(row);
+          }
+        });
+      }
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+    }, { root: body });
+    if (backdrop && typeof MutationObserver === "function") {
+      scope.closeObserver = new MutationObserver(() => {
+        if (!backdrop.classList.contains("is-open")) clearSpaceTimeScope(body);
+      });
+      scope.closeObserver.observe(backdrop, { attributes: true, attributeFilter: ["class"] });
+    }
+    _spaceTimeScopes.set(body, scope);
+    for (const row of body.querySelectorAll(".nsc-hub-row")) if (row._spaceTimeTarget) scope.observer.observe(row);
   }
 
   async function fetchUserLastSpeak(uid) {
     if (!uid) return null;
+    const generation = _spaceTimeGeneration;
     const cached = state.lastSpeakCache[uid];
     if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
       return cached;
@@ -230,6 +444,7 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (generation !== _spaceTimeGeneration) return null;
       if (!data || !data.success || !Array.isArray(data.comments) || data.comments.length === 0) {
         const emptyObj = { timeStr: "暂无发言", timestampMs: 0, title: "", link: "", postId: "", ts: Date.now() };
         state.lastSpeakCache[uid] = emptyObj;
@@ -245,33 +460,19 @@
       const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
       const postUrl = `/post-${postId}-${pageIndex}`;
 
-      let timeStr = "近期发言";
-      let timestampMs = 0;
+      let { text: timeStr, timestampMs } = getContentRowTime(first);
+      if (!timeStr) timeStr = "近期发言";
 
-      if (first.created_at || first.createdAt) {
-        const ms = parseFlexibleDate(first.created_at || first.createdAt);
-        if (!Number.isNaN(ms) && ms > 0) {
-          timestampMs = ms;
-          timeStr = formatRelativeFromMs(ms);
+      if (!timestampMs) {
+        const target = spaceTimeTarget(first, "comments");
+        const value = loadedSpaceTime(target) || (target && (await fetchSpacePageTimes(target.url))?.get(target.floor));
+        if (value) {
+          timestampMs = value.timestampMs;
+          timeStr = timestampMs ? formatRelativeFromMs(timestampMs) : value.text;
         }
       }
 
-      if (!timestampMs && postId) {
-        const pRes = await fetch(postUrl, { credentials: "include" });
-        if (pRes.ok) {
-          const pDoc = new DOMParser().parseFromString(await pRes.text(), "text/html");
-          const targetLi = floorId > 0 ? pDoc.getElementById(String(floorId)) : null;
-          const timeEl = targetLi ? targetLi.querySelector(".date-created time") : null;
-          if (timeEl) {
-            const dt = timeEl.getAttribute("datetime") || "";
-            const ttl = timeEl.getAttribute("title") || "";
-            const ms = dt ? parseFlexibleDate(dt) : ttl ? parseFlexibleDate(ttl) : 0;
-            if (ms > 0 && !Number.isNaN(ms)) timestampMs = ms;
-            timeStr = formatChineseTime(timeEl.textContent, dt, ttl) || "近期发言";
-          }
-        }
-      }
-
+      if (generation !== _spaceTimeGeneration) return null;
       const result = {
         timeStr,
         timestampMs,
@@ -702,6 +903,41 @@
     renderUserSpaceModal();
   }
 
+  function renderSpaceContentRow(it, kind, info, terms, closeAllModals) {
+    const isComment = kind === "comments";
+    const pid = String(it.post_id || it.postId || (!isComment && it.id) || "");
+    const floor = isComment ? getSpaceCommentFloor(it) : null;
+    const page = floor === null ? 1 : Math.ceil(floor / 10);
+    const title = it.title || `帖子 #${pid}`;
+    const target = spaceTimeTarget(it, kind);
+    const value = loadedSpaceTime(target) || getContentRowTime(it);
+    const timeText = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
+    const timeTarget = !timeText && target;
+    const details = isComment
+      ? `${floor === null ? "" : `<span>#${floor}</span>`}${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}`
+      : (it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : "");
+    const row = document.createElement("div");
+    row.className = "nsc-hub-row nsc-space-content-row";
+    row._spaceTimeTarget = timeTarget;
+    row.innerHTML = `
+      <div class="nsc-hub-row-main">
+        <div class="nsc-hub-row-title">${highlightSearchMatch(title, terms)}</div>
+        <div class="nsc-hub-row-sub">${details}</div>
+      </div>
+      <span class="nsc-space-content-time" title="${escHtml(spaceTimeTitle(value))}">${escHtml(timeText || "—")}</span>
+    `;
+    row.addEventListener("click", () => {
+      closeAllModals();
+      openPostInChat({
+        postId: pid,
+        url: `/post-${pid}-${page}`,
+        title,
+        ...(floor !== null ? { targetFloor: String(floor) } : !isComment ? { author: info.name, avatar: info.avatar } : {}),
+      });
+    });
+    return row;
+  }
+
   function renderSpaceListResults(store, kind, bodyEl, subbar, closeAllModals, prevTop = 0) {
     if (!store || !bodyEl) return;
     const st = kind === "comments" ? store.comments : store.posts;
@@ -724,6 +960,7 @@
       }
     }
 
+    clearSpaceTimeScope(bodyEl);
     bodyEl.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
       bodyEl.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载 TA 的历史评论..." : "正在加载 TA 的主题帖..."}</div>`;
@@ -751,62 +988,11 @@
     const truncated = filtered.length > ROW_CAP;
     const displayItems = truncated ? filtered.slice(0, ROW_CAP) : filtered;
 
-    displayItems.forEach((it) => {
-      if (kind === "posts") {
-        const pid = String(it.post_id || it.id || "");
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              ${it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">#${escHtml(pid)}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeAllModals();
-          openPostInChat({
-            postId: pid,
-            url: `/post-${pid}-1`,
-            title: it.title || `帖子 #${pid}`,
-            author: info.name,
-            avatar: info.avatar,
-          });
-        });
-        bodyEl.appendChild(row);
-      } else {
-        const pid = String(it.post_id || "");
-        const rawFloor = it.floor_id !== undefined && it.floor_id !== null && it.floor_id !== "" ? Number(it.floor_id) : 1;
-        const floor = Number.isFinite(rawFloor) && rawFloor >= 0 ? rawFloor : 1;
-        const pageIdx = Math.max(1, Math.ceil(Math.max(1, floor) / 10));
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              <span>#${floor}</span>
-              ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">直达 #${floor}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeAllModals();
-          openPostInChat({
-            postId: pid,
-            url: `/post-${pid}-${pageIdx}`,
-            title: it.title || `帖子 #${pid}`,
-            targetFloor: String(floor),
-          });
-        });
-        bodyEl.appendChild(row);
-      }
-    });
+    for (const it of displayItems) {
+      bodyEl.appendChild(renderSpaceContentRow(it, kind, info, terms, closeAllModals));
+    }
+
+    observeSpaceTimes(bodyEl);
 
     if (truncated) {
       const capTip = document.createElement("div");
@@ -860,9 +1046,9 @@
               <div id="nsc-space-usub" style="font-size:11px;color:var(--nsc-muted);"></div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex:0 0 auto;">
-            <a class="nsc-mini-btn" id="nsc-space-native-link" href="/space/${escHtml(uid)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">访问原版<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-space-close" style="padding:3px 9px;">✕</button>
+          <div class="nsc-mac-toolbar-group">
+            ${renderNativeViewLink("nsc-space-native-link", `/space/${uid}`, "用户空间")}
+            <button type="button" id="nsc-space-close" title="关闭 (Esc)" aria-label="关闭用户空间">✕</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-space-tabs"></div>
@@ -928,7 +1114,7 @@
       native: `/space/${uid}`,
     };
     const nativeLnk = modal.querySelector("#nsc-space-native-link");
-    if (nativeLnk) nativeLnk.href = nativeHrefMap[tab] || `/space/${uid}`;
+    setNativeViewDestination(nativeLnk, nativeHrefMap[tab] || `/space/${uid}`, `用户空间${({ overview: "主页", posts: "的主题帖", comments: "的历史评论" })[tab] || ""}`);
 
     const tabsHost = modal.querySelector("#nsc-space-tabs");
     const tabDefs = [
@@ -967,6 +1153,7 @@
     };
 
     if (tab === "overview") {
+      clearSpaceTimeScope(bodyEl);
       bodyEl.innerHTML = "";
       const friendActive = isFriend(info.name);
       const blackActive = isBlacklisted(info.name);
@@ -1005,7 +1192,7 @@
         const run = async () => {
           bkBtn.disabled = true;
           try {
-            const res = await toggleBlacklist(info);
+            const res = await setOfficialBlock(info, !blackActive);
             if (!res || !res.ok) {
               bkBtn.textContent = (res && res.message) ? res.message.slice(0, 12) : "操作失败";
               return;
@@ -1156,6 +1343,7 @@
       return;
     }
 
+    clearSpaceTimeScope(bodyEl);
     bodyEl.innerHTML = "";
     subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">原版空间页面（已套用 macOS 主题）</span>`;
     const reloadBtn = document.createElement("button");
@@ -1202,11 +1390,187 @@
   }
 
   let _profileModalSeq = 0;
+  let _nativeFollowController = null;
+
+  function closeUserProfileModal() {
+    ++_profileModalSeq;
+    _nativeFollowController?.abort();
+    _syncOpenProfileFollow = null;
+    const backdrop = document.getElementById("nsc-profile-backdrop");
+    backdrop?.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
+    const transferForm = backdrop?.querySelector(".nsc-profile-transfer-form");
+    if (transferForm) {
+      transferForm.reset();
+      transferForm.hidden = true;
+    }
+    backdrop?.classList.remove("is-open");
+  }
+
+  function findNativeFollowControl(doc, uid) {
+    for (const card of doc.querySelectorAll(".member-list.nsk-container .user-card-wrapper .user-card")) {
+      const link = card.querySelector(".user-head .Username");
+      if (link?.getAttribute("href") !== `/space/${uid}`) continue;
+      // Only the existing member-card action is evidenced; never click an unrelated confirmation.
+      const actions = Array.from(card.querySelectorAll(".usercard-button-group > a.btn"))
+        .filter((el) => el.getAttribute("aria-disabled") !== "true" && !el.hasAttribute("disabled"));
+      const action = actions.find((el) => el.textContent.trim() === "取消关注") ||
+        actions.find((el) => /^(关注|已关注)$/.test(el.textContent.trim()));
+      if (action) return action;
+    }
+    return null;
+  }
+
+  function canReadProfileFollow(uid) {
+    return /^[1-9]\d*$/.test(String(uid || "")) && !!state.currentUserId && String(state.currentUserId) !== String(uid);
+  }
+
+  function listHasFollow(list, uid) {
+    return list.some((user) => user.uid === String(uid));
+  }
+
+  function officialFollowActive(uid) {
+    const store = state.followData;
+    if (!canReadProfileFollow(uid) || !store?.loaded || store.loading) return null;
+    return listHasFollow(store.items, uid);
+  }
+
+  function locateNativeFollow(doc, uid) {
+    if (doc.location.pathname !== "/member") return null;
+    const control = findNativeFollowControl(doc, uid);
+    if (!control) return null;
+    return { control, active: control.textContent.trim() !== "关注" };
+  }
+
+  async function toggleNativeFollow(info, desired, current, update) {
+    const uid = String(info.uid || "");
+    if (!canReadProfileFollow(uid) || !info.name) return update(false, "无法识别关注目标");
+    if (!current()) return;
+    if (_nativeFollowController) return update(false, "关注操作正在进行，请稍后重试");
+    const before = officialFollowActive(uid);
+    if (before === null || desired !== !before) return update(false, "关注状态已变化，请重新核对");
+    const account = state.currentUserId;
+    const store = state.followData;
+    const ctrl = new AbortController();
+    _nativeFollowController = ctrl;
+    const sameStore = () => state.currentUserId === account && state.followData === store;
+    const valid = () => !ctrl.signal.aborted && sameStore() && current();
+    let found = false, submitted = false, readback = null, settleReadback, verified = null;
+    let message = "未找到该用户的官方关注按钮，未提交";
+    const beginReadback = () => {
+      if (readback) return;
+      readback = { store, account, promise: new Promise((resolve) => { settleReadback = resolve; }) };
+      _followReadback = readback;
+      _fansGuards.follow.abort();
+      _socialReads.delete(store);
+      store.loaded = false;
+      store.loading = true;
+      store.error = null;
+    };
+    try {
+      update(true);
+      const result = await runNativeToggle(`/member?q=${encodeURIComponent(info.name)}`, {
+        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500,
+        locate(doc) {
+          const target = locateNativeFollow(doc, uid);
+          if (target) found = true;
+          return target;
+        },
+        onSubmitted() {
+          submitted = true;
+          if (sameStore()) beginReadback();
+        },
+        async verify({ submitted: clicked, signal }) {
+          if (!valid() || signal?.aborted) return null;
+          beginReadback();
+          for (let attempt = 0; attempt < (clicked ? 2 : 1); attempt++) {
+            if (!valid() || signal?.aborted) return null;
+            try {
+              const list = await readOfficialSocialList("follow", signal, 1400);
+              if (!valid() || signal?.aborted) return null;
+              verified = list;
+              if (listHasFollow(list, uid) === desired) break;
+            } catch (_) {
+              if (!valid() || signal?.aborted) return null;
+            }
+            if (clicked && attempt === 0) await new Promise((resolve) => setTimeout(resolve, 550));
+          }
+          return !valid() || signal?.aborted || verified === null ? null : listHasFollow(verified, uid);
+        },
+      });
+      if (!valid()) return;
+      if (readback && verified !== null && result?.active === listHasFollow(verified, uid)) {
+        store.items = verified;
+        store.loaded = true;
+        message = result.active === desired ? (desired ? "已关注" : "已取消关注") :
+          submitted ? "已点击，但官方列表未确认变更；可前往原站完成操作" : "未提交，官方列表与按钮状态不一致";
+      } else if (readback) {
+        store.error = "读取官方关注列表失败";
+        message = submitted ? "已点击，但读取官方关注状态失败；请重试读取" : "读取官方关注状态失败；请重试读取";
+      } else if (found) {
+        message = "已找到官方按钮，但未能提交";
+      }
+    } catch (_) {
+      message = submitted ? "已点击，但读取官方关注状态失败；请重试读取" : "未能提交关注操作";
+      if (valid() && readback) store.error = "读取官方关注列表失败";
+    } finally {
+      if (_nativeFollowController === ctrl) _nativeFollowController = null;
+      if (readback && _followReadback === readback) {
+        _followReadback = null;
+        if (sameStore()) store.loading = false;
+        settleReadback(sameStore() && store.loaded ? store.items : null);
+      }
+      if (valid()) update(false, message);
+      if (readback && sameStore()) {
+        _syncOpenProfileFollow?.();
+        renderSocialListIfVisible("follow");
+        if (state.hubTab === "fans") renderUserHubIfOpen();
+      }
+    }
+  }
+
+  function bindProfileRecentSpeech(section, current) {
+    const status = section.querySelector("[role=status]");
+    const resultButton = section.querySelector("button");
+    let info, request;
+    return (nextInfo) => {
+      if (!current()) return;
+      info = nextInfo;
+      const uid = String(info?.uid || "");
+      if (request?.uid === uid) return request.promise;
+      const pending = { uid };
+      request = pending;
+      resultButton.hidden = true;
+      resultButton.onclick = null;
+      status.textContent = /^[1-9]\d*$/.test(uid) ? "查询中…" : "待识别用户 ID";
+      if (status.textContent !== "查询中…") return;
+      pending.promise = (async () => {
+        const entry = await fetchUserLastSpeak(uid).catch(() => null);
+        if (!current() || request !== pending) return;
+        status.textContent = entry && entry.ts !== 0 ? entry.timeStr : "最近发言读取失败";
+        if (!entry?.postUrl) return;
+        const title = entry.title || `帖子 #${entry.postId}`;
+        resultButton.textContent = title;
+        resultButton.hidden = false;
+        resultButton.onclick = () => {
+          if (!current() || request !== pending) return;
+          closeUserProfileModal();
+          openPostInChat({
+            postId: entry.postId, url: entry.postUrl, title,
+            author: info.name, avatar: info.avatar, targetFloor: entry.floorId ? String(entry.floorId) : "",
+          });
+        };
+      })();
+      return pending.promise;
+    };
+  }
 
   async function openUserProfileModal(userObj) {
     const backdrop = document.getElementById("nsc-profile-backdrop");
     const modal = document.getElementById("nsc-profile-modal");
     if (!backdrop || !modal) return;
+    _nativeFollowController?.abort();
+    _nativeFollowController = null;
+    modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
     const modalSeq = ++_profileModalSeq;
 
     const cachedSigHtml =
@@ -1222,8 +1586,7 @@
       source: "",
       error: "",
       retryAfter: 0,
-      pinned: false,
-      filter: "all",
+      request: 0,
     };
 
     const highlightRulingText = (rawText) => escHtml(String(rawText || "").trim()) || "-";
@@ -1240,6 +1603,7 @@
     const renderRulingStrip = (info) => {
       const strip = modal.querySelector("#nsc-p-ruling-strip");
       if (!strip) return;
+      modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
       const targetName = String((info && info.name) || "").trim();
       const hasValidName = Boolean(targetName && targetName !== "Seeker");
 
@@ -1248,11 +1612,11 @@
         return;
       }
 
-      if (rulingState.status === "idle" && !state.rulingAutoQuery) {
+      if (rulingState.targetName !== targetName || rulingState.status === "idle") {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
-            <span class="nsc-ruling-status">管理记录（已关闭自动查询）</span>
-            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-manual-btn">查询该用户</button>
+            <span class="nsc-ruling-status">管理记录 · 未查询</span>
+            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-manual-btn">查询</button>
           </div>
         `;
         strip.querySelector("#nsc-ruling-manual-btn")?.addEventListener("click", () => {
@@ -1302,10 +1666,7 @@
 
       const summary = summarizeRulingRows(rows);
       const tagsHtml = summary.tags
-        .map((t) => {
-          const isAct = rulingState.pinned && rulingState.filter === t.filter;
-          return `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}${isAct ? " is-active" : ""}" data-rfilter="${escHtml(t.filter)}">${escHtml(t.label)}</button>`;
-        })
+        .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
 
       const srcLabel = rulingState.source === "rulings-web" ? "备用源 nodeseek-rulings" : rulingState.source === "xxboxx" ? "主源 api.xxboxx.de" : "";
@@ -1321,16 +1682,18 @@
             <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录">${rulingState.status === "loading" ? "..." : ICONS.refresh}</button>
           </div>
         </div>
-        <div class="nsc-ruling-hover-tip" id="nsc-ruling-hover-tip"></div>
       `;
 
-      const hoverTip = strip.querySelector("#nsc-ruling-hover-tip");
-      const openPopover = (filterKey, isPinned) => {
-        if (!hoverTip) return;
-        const previewList = filterRulingRows(rows, filterKey);
+      const dialog = modal.querySelector("#nsc-profile-ruling-dialog");
+      const detail = dialog.querySelector(".nsc-profile-ruling-detail");
+      const close = dialog.querySelector("[data-ruling-close]");
+      let invoker, outsideDown = false;
+      const openRecords = (button) => {
+        if (!profileCurrent() || dialog.open) return;
+        const previewList = filterRulingRows(rows, button.dataset.rfilter || "all");
         if (previewList.length === 0) return;
-        hoverTip.innerHTML = previewList.map((r, idx) => `
-          <div class="nsc-ruling-hover-item">
+        detail.innerHTML = previewList.map((r, idx) => `
+          <div class="nsc-profile-ruling-item">
             <div style="display:flex;justify-content:space-between;gap:8px;">
               <span><span class="nsc-ruling-kind ${escHtml(r.kind)}">${escHtml(r.kindLabel)}</span> <span style="color:var(--nsc-muted);">#${escHtml(r.recordId || "-")}</span></span>
               <span class="nsc-ruling-time">${escHtml(r.beijingTime || r.relTime || "")}</span>
@@ -1345,14 +1708,17 @@
             </div>
           </div>
         `).join("");
-        hoverTip.classList.add("is-open");
-        hoverTip.classList.toggle("is-pinned", Boolean(isPinned));
-        hoverTip.querySelectorAll("[data-rpost-idx]").forEach((b) => {
+        invoker = button;
+        dialog.querySelector("#nsc-profile-ruling-title").textContent = `管理记录 · ${button.textContent}`;
+        button.setAttribute("aria-expanded", "true");
+        dialog.showModal();
+        detail.scrollTop = 0;
+        detail.querySelectorAll("[data-rpost-idx]").forEach((b) => {
           b.addEventListener("click", (e) => {
             e.stopPropagation();
             const item = previewList[Number(b.dataset.rpostIdx)];
             if (!item || !item.postTarget) return;
-            backdrop.classList.remove("is-open");
+            closeUserProfileModal();
             openPostInChat({
               postId: item.postTarget.postId,
               url: item.postTarget.href,
@@ -1362,63 +1728,38 @@
           });
         });
       };
-      const closePopover = () => {
-        if (hoverTip) hoverTip.classList.remove("is-open", "is-pinned");
+      close.onclick = () => dialog.close();
+      dialog.onpointerdown = (e) => { outsideDown = e.target === dialog; };
+      dialog.onclick = (e) => {
+        if (outsideDown && e.target === dialog) dialog.close();
+        outsideDown = false;
       };
-
-      if (rulingState.pinned) {
-        openPopover(rulingState.filter, true);
-      }
-
+      // Native modal dialog processes Escape; stop the host's global Escape handler.
+      dialog.onkeydown = (e) => { if (e.key === "Escape") e.stopPropagation(); };
+      dialog.onclose = () => {
+        if (dialog.open) return;
+        invoker?.setAttribute("aria-expanded", "false");
+        if (profileCurrent() && invoker?.isConnected) invoker.focus({ preventScroll: true });
+      };
       strip.querySelectorAll(".nsc-ruling-tag").forEach((btn) => {
-        const fKey = btn.dataset.rfilter || "all";
-        btn.addEventListener("mouseenter", () => {
-          if (!rulingState.pinned) openPopover(fKey, false);
-        });
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (rulingState.pinned && rulingState.filter === fKey) {
-            rulingState.pinned = false;
-            closePopover();
-          } else {
-            rulingState.pinned = true;
-            rulingState.filter = fKey;
-            openPopover(fKey, true);
-          }
-          strip.querySelectorAll(".nsc-ruling-tag").forEach((tBtn) => {
-            tBtn.classList.toggle("is-active", rulingState.pinned && tBtn.dataset.rfilter === rulingState.filter);
-          });
-        });
+        btn.onclick = () => openRecords(btn);
       });
-      if (strip.dataset.nscLeaveBound !== "1") {
-        strip.dataset.nscLeaveBound = "1";
-        strip.addEventListener("mouseleave", () => {
-          if (rulingState.pinned) return;
-          const curTip = strip.querySelector("#nsc-ruling-hover-tip");
-          if (curTip) curTip.classList.remove("is-open", "is-pinned");
-          strip.querySelectorAll(".nsc-ruling-tag").forEach((tBtn) => tBtn.classList.remove("is-active"));
-        });
-      }
-
-      strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        rulingState.pinned = false;
-        closePopover();
-        triggerRulingQuery(targetName, true);
-      });
+      strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", () => triggerRulingQuery(targetName, true));
     };
 
     const triggerRulingQuery = async (targetName, force = false) => {
       const cleanName = String(targetName || "").trim();
       if (!cleanName || cleanName === "Seeker") return;
       if (!force && rulingState.targetName === cleanName && rulingState.status !== "idle") return;
+      if (rulingState.targetName !== cleanName) rulingState.rows = [];
       rulingState.targetName = cleanName;
+      const request = ++rulingState.request;
       rulingState.status = "loading";
       rulingState.error = "";
       renderRulingStrip({ name: cleanName });
 
       const res = await fetchUserRulingRecords(cleanName, force);
-      if (modalSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
+      if (!profileCurrent() || request !== rulingState.request || String(currentInfo?.name || "").trim() !== cleanName) return;
       if (res && res.ok) {
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
@@ -1434,162 +1775,298 @@
       renderRulingStrip({ name: cleanName });
     };
 
-    const renderModal = (info, loading, { scrollToLastSpeak = false } = {}) => {
-      const friendActive = isFriend(info.name);
-      const blackActive = isBlacklisted(info.name);
-      const lastSp = info.uid ? state.lastSpeakCache[info.uid] : null;
+    let followBusy = false, followError = "", blackBusy = false, blackError = "";
+    let followBefore = null;
+    let currentInfo, profileLoading, syncRecentSpeech;
+    const profileAccount = String(state.currentUserId);
+    const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
+    const setActionStatus = (text) => {
+      const status = modal.querySelector(".nsc-profile-action-status");
+      if (status) status.textContent = text;
+    };
+    const syncProfileFollowButton = () => {
+      if (!profileCurrent()) return;
+      const btn = modal.querySelector("#nsc-p-follow");
+      if (!btn) return;
+      const uid = btn.dataset.uid;
+      const eligible = canReadProfileFollow(uid);
+      const active = followBusy ? followBefore : officialFollowActive(uid);
+      const loading = eligible && Boolean(state.followData.loading);
+      const busy = followBusy || loading;
+      const label = followBusy ? (active ? "正在取消关注" : "正在关注") : loading ? "正在读取关注" :
+        !eligible ? "无法关注" : active === null ? "重试读取关注状态" : active ? "已关注，点击取消关注" : "关注";
+      btn.querySelector(".nsc-profile-action-label").textContent = active ? "取消关注" : "关注";
+      btn.disabled = !eligible;
+      btn.setAttribute("aria-disabled", String(busy || !eligible));
+      btn.setAttribute("aria-busy", String(busy));
+      if (active === null) btn.removeAttribute("aria-pressed");
+      else btn.setAttribute("aria-pressed", String(active));
+      btn.title = followError ? `${label} · ${followError}` : label;
+      btn.setAttribute("aria-label", label);
+    };
+    const announceRelation = (id, text) => {
+      modal.querySelector(`#nsc-profile-${id}-result`).textContent = text || "";
+    };
+    _syncOpenProfileFollow = syncProfileFollowButton;
+    const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true">${icon}<span class="nsc-profile-action-label">${caption}</span></span></button>`;
+    const renderModal = (info, loading) => {
+      const previousInfo = currentInfo;
+      currentInfo = info;
+      profileLoading = loading;
       const domSig = sanitizeSignatureHtml(cachedSigHtml);
       const apiSig = info.signature ? renderSimpleMarkdown(info.signature) : "";
       const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio ? renderSimpleMarkdown(info.readme) : "";
       const sigContent = domSig || apiSig || apiReadme;
       const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
 
-      modal.innerHTML = `
+      const next = document.createElement("template");
+      next.innerHTML = `
         <div class="nsc-profile-banner">
-          <button type="button" class="nsc-profile-close" id="nsc-p-close">✕</button>
+          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片">✕</button>
         </div>
         <div class="nsc-profile-body">
           <div class="nsc-profile-head">
             <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
-              <div style="font-size:16px;font-weight:700;"></div>
-              <div style="font-size:12px;color:var(--nsc-muted);">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
+              <div class="nsc-profile-name">${escHtml(info.name)}</div>
+              <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
             </div>
           </div>
-          <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
-          <div class="nsc-profile-stats">
-            <div><div class="nsc-stat-val">${escHtml(info.legs)}</div><div class="nsc-stat-lbl">鸡腿</div></div>
-            <div><div class="nsc-stat-val">${escHtml(info.stars)}</div><div class="nsc-stat-lbl">星辰</div></div>
-            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-posts" title="${info.uid ? "点击查看 TA 的主题帖" : ""}"><div class="nsc-stat-val">${escHtml(info.posts)}</div><div class="nsc-stat-lbl">主题</div></div>
-            <div class="${info.uid ? "nsc-stat-clickable" : ""}" id="nsc-p-stat-comments" title="${info.uid ? "点击查看 TA 的历史评论" : ""}"><div class="nsc-stat-val">${escHtml(info.comments)}</div><div class="nsc-stat-lbl">评论</div></div>
+          ${previousInfo ? "" : `<div class="nsc-profile-actions" role="group" aria-label="名片操作">
+            ${actionButton("follow", "关注", `${ICONS.bell}<span class="nsc-profile-follow-check">✓</span>`)}
+            ${actionButton("friend", "好友", ICONS.carpool)}
+            ${actionButton("black", "屏蔽", ICONS.inside, "官方屏蔽")}
+            ${actionButton("only", "只看", ICONS.eye)}
+            ${actionButton("pm", "私信", ICONS.pm)}
+            ${actionButton("space", "空间", ICONS.home)}
+            ${actionButton("transfer", "转账", ICONS.trade, "星辰转账", "nsc-p-transfer-form")}
+          </div>`}
+          <div class="nsc-profile-action-status" role="status"></div>
+          <div id="nsc-profile-follow-result" class="nsc-profile-sr-status" role="status"></div>
+          <div id="nsc-profile-black-result" class="nsc-profile-sr-status" role="status"></div>
+          <form class="nsc-profile-transfer-form" id="nsc-p-transfer-form" hidden>
+            <label for="nsc-p-receipt">粘贴收款人的星辰收款链接</label>
+            <input id="nsc-p-receipt" type="text" autocomplete="off" spellcheck="false" placeholder="nsapp://stardust-receive?…" />
+            <div class="nsc-profile-transfer-actions">
+              <button type="button" class="nsc-chrome-btn" data-transfer-cancel>取消</button>
+              <button type="submit" class="nsc-chrome-btn">打开官方付款页</button>
+            </div>
+          </form>
+          <div class="nsc-profile-stats" role="group" aria-label="用户指标">
+            <div><strong>${escHtml(info.legs)}</strong><span><span aria-hidden="true">🍗 </span>鸡腿</span></div>
+            <div><strong>${escHtml(info.stars)}</strong><span><span aria-hidden="true">⭐ </span>星辰</span></div>
+            <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span>主题</span></button>
+            <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span>评论</span></button>
           </div>
+          <section class="nsc-profile-recent-speech" id="nsc-p-recent-speech" aria-labelledby="nsc-p-recent-title">
+            <h3 id="nsc-p-recent-title">最近发言</h3>
+            <div role="status"></div>
+            <button type="button" hidden></button>
+          </section>
+          <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           ${info.bio ? `<div class="nsc-profile-bio">简介：${escHtml(info.bio)}</div>` : ""}
           <div class="nsc-profile-sig">
             <div class="nsc-profile-sig-label">个性签名</div>
             <div class="nsc-profile-sig-body">${sigContent || `<span style="color:var(--nsc-muted);">暂无签名</span>`}</div>
             ${apiReadme && (domSig || apiSig) ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--nsc-border);"><div class="nsc-profile-sig-label">个人主页 README</div><div>${apiReadme}</div></div>` : ""}
-            ${lastSp ? `<div id="nsc-p-last-speak" class="nsc-last-speak-inline${lastSp.postUrl ? " is-clickable" : ""}" title="${lastSp.postUrl ? "点击在聊天窗口打开该帖子" : ""}">最后发言：${escHtml(lastSp.timeStr)}${lastSp.title ? ` (${escHtml(lastSp.title)})` : ""}</div>` : ""}
           </div>
-          <div class="nsc-profile-btns">
-            <button type="button" class="${friendActive ? "primary" : ""}" id="nsc-p-friend">${friendActive ? "已是好友" : "加为好友"}</button>
-            <button type="button" class="danger" id="nsc-p-black">${blackActive ? "移出黑名单" : "加入黑名单"}</button>
-            <button type="button" id="nsc-p-only">本帖只看TA</button>
-            <button type="button" id="nsc-p-last">查最后发言</button>
-            ${info.uid ? `<button type="button" id="nsc-p-pm">发私信</button>` : `<button type="button" disabled>发私信</button>`}
-            ${info.uid ? `<button type="button" id="nsc-p-space">空间主页</button>` : `<button type="button" disabled>空间主页</button>`}
-          </div>
+          <div class="nsc-profile-btns"></div>
         </div>
+        <dialog class="nsc-profile-ruling-dialog" id="nsc-profile-ruling-dialog" aria-labelledby="nsc-profile-ruling-title">
+          <header><h3 id="nsc-profile-ruling-title">管理记录</h3><button type="button" data-ruling-close autofocus>关闭</button></header>
+          <div class="nsc-profile-ruling-detail"></div>
+        </dialog>
       `;
+      if (previousInfo) {
+        // Only hydrate profile content; the toolbar, live regions and open form stay mounted.
+        const body = modal.querySelector(".nsc-profile-body");
+        for (const selector of [".nsc-profile-head img", ".nsc-profile-name", ".nsc-profile-identity", ".nsc-profile-stats", ".nsc-profile-bio", ".nsc-profile-sig"]) {
+          const before = body.querySelector(selector);
+          const after = next.content.querySelector(selector);
+          if (before && after) {
+            if (!before.isEqualNode(after)) before.replaceWith(after);
+          } else if (before) before.remove();
+          else if (after) body.querySelector(".nsc-profile-sig").before(after);
+        }
+      } else {
+        modal.replaceChildren(next.content);
+        syncRecentSpeech = bindProfileRecentSpeech(modal.querySelector("#nsc-p-recent-speech"), profileCurrent);
+      }
+      syncRecentSpeech(info);
       const btnsEl = modal.querySelector(".nsc-profile-btns");
+      const pluginButtons = new Map(Array.from(btnsEl.children, (button) => [button.dataset.actionId, button]));
+      const visibleButtons = [];
+      const bindPluginAction = (act) => () => {
+        if (!profileCurrent() || typeof act.onClick !== "function") return;
+        try {
+          Promise.resolve(act.onClick(currentInfo, { refresh: () => {
+            if (profileCurrent()) renderModal(currentInfo, profileLoading);
+          } })).catch(() => {});
+        } catch (_) {}
+      };
       for (const act of state.registry.userActions || []) {
         try {
-          if (!act || !act.places || !act.places.includes("profile")) continue;
+          if (!act?.places?.includes("profile")) continue;
           if (typeof act.visibleFn === "function" && !act.visibleFn(info)) continue;
-          const b = document.createElement("button");
+          const label = typeof act.labelFn === "function" ? act.labelFn(info) : (act.label || act.id);
+          const b = pluginButtons.get(act.id) || document.createElement("button");
           b.type = "button";
-          b.textContent = typeof act.labelFn === "function" ? act.labelFn(info) : (act.label || act.id);
-          b.addEventListener("click", () => {
-            try {
-              if (typeof act.onClick === "function") {
-                Promise.resolve(act.onClick(info, { refresh: () => renderModal(info, false) })).catch(() => {});
-              }
-            } catch (_) {}
-          });
-          btnsEl.appendChild(b);
+          b.dataset.actionId = act.id;
+          if (b.textContent !== label) b.textContent = label;
+          b.onclick = bindPluginAction(act);
+          visibleButtons.push(b);
+          pluginButtons.delete(act.id);
         } catch (_) {}
       }
-      modal.querySelector(".nsc-profile-head div div:first-child").textContent = info.name;
-      modal.querySelector("#nsc-p-close").addEventListener("click", () => backdrop.classList.remove("is-open"));
-      const pmBtn = modal.querySelector("#nsc-p-pm");
-      if (pmBtn && info.uid) {
-        pmBtn.addEventListener("click", () => {
-          backdrop.classList.remove("is-open");
-          switchChannel("pm", false);
-          openPmConversation(info);
-        });
-      }
-      const spaceBtn = modal.querySelector("#nsc-p-space");
-      if (spaceBtn && info.uid) {
-        spaceBtn.addEventListener("click", () => openUserSpaceModal(info, "posts", cachedSigHtml));
-      }
-      const statPosts = modal.querySelector("#nsc-p-stat-posts");
-      if (statPosts && info.uid) {
-        statPosts.addEventListener("click", () => openUserSpaceModal(info, "posts", cachedSigHtml));
-      }
-      const statComments = modal.querySelector("#nsc-p-stat-comments");
-      if (statComments && info.uid) {
-        statComments.addEventListener("click", () => openUserSpaceModal(info, "comments", cachedSigHtml));
-      }
-      modal.querySelector("#nsc-p-friend").addEventListener("click", () => {
-        toggleFriend(info);
-        renderModal(info, false);
+      for (const b of pluginButtons.values()) b.remove();
+      visibleButtons.forEach((b, index) => {
+        if (btnsEl.children[index] !== b) btnsEl.insertBefore(b, btnsEl.children[index] || null);
       });
-      modal.querySelector("#nsc-p-black").addEventListener("click", async (e) => {
-        const btn = e.currentTarget;
-        const clickSeq = modalSeq;
-        btn.disabled = true;
-        const res = await toggleBlacklist(info);
-        if (clickSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
-        if (!res || !res.ok) {
-          btn.disabled = false;
-          const prevTxt = btn.textContent;
-          btn.textContent = (res && res.message) ? `失败: ${res.message.slice(0, 12)}` : "操作失败";
-          setTimeout(() => { if (btn.isConnected && clickSeq === _profileModalSeq) btn.textContent = prevTxt; }, 2200);
+      modal.querySelector("#nsc-p-close").onclick = closeUserProfileModal;
+      const pmBtn = modal.querySelector("#nsc-p-pm");
+      pmBtn.disabled = !info.uid;
+      pmBtn.onclick = () => {
+        if (!profileCurrent() || !info.uid) return;
+        closeUserProfileModal();
+        switchChannel("pm", false);
+        openPmConversation(info);
+      };
+      const spaceBtn = modal.querySelector("#nsc-p-space");
+      spaceBtn.disabled = !info.uid;
+      const openSpace = (tab) => {
+        if (profileCurrent() && info.uid) openUserSpaceModal(info, tab, cachedSigHtml);
+      };
+      spaceBtn.onclick = () => openSpace("posts");
+      modal.querySelector("#nsc-p-stat-posts").onclick = () => openSpace("posts");
+      modal.querySelector("#nsc-p-stat-comments").onclick = () => openSpace("comments");
+      const followBtn = modal.querySelector("#nsc-p-follow");
+      const uid = String(info.uid || "");
+      if (followBtn.dataset.uid !== uid) {
+        if (followBusy) _nativeFollowController?.abort();
+        followBusy = false;
+        followError = "";
+        announceRelation("follow", "");
+      }
+      followBtn.dataset.uid = uid;
+      if (String(previousInfo?.uid || "") !== uid && canReadProfileFollow(uid) && !state.followData.loaded) {
+        fetchFansOrFollow("follow");
+      }
+      syncProfileFollowButton();
+      followBtn.onclick = async () => {
+        const current = () => profileCurrent() && followBtn.dataset.uid === uid;
+        if (!current() || followBusy ||
+            !canReadProfileFollow(info.uid) || state.followData.loading) return;
+        const active = officialFollowActive(info.uid);
+        followError = "";
+        announceRelation("follow", "");
+        if (active === null) {
+          const list = await fetchFansOrFollow("follow");
+          if (!current()) return;
+          followError = list === null ? "关注状态读取失败，请重试" : "";
+          announceRelation("follow", followError || "关注状态已更新");
+          syncProfileFollowButton();
           return;
         }
-        renderModal(info, false);
-      });
-      modal.querySelector("#nsc-p-only").addEventListener("click", () => {
+        followBefore = active;
+        await toggleNativeFollow(info, !active, current, (busy, message) => {
+          followBusy = busy;
+          if (!busy) {
+            followError = /^(已关注|已取消关注)$/.test(message) ? "" : message;
+            announceRelation("follow", message);
+          }
+          syncProfileFollowButton();
+        });
+      };
+      const transferButton = modal.querySelector("#nsc-p-transfer");
+      transferButton.disabled = !canReadProfileFollow(info.uid);
+      const transferForm = modal.querySelector(".nsc-profile-transfer-form");
+      if (!transferForm.hidden && (transferButton.disabled || String(previousInfo?.uid) !== String(info.uid))) {
+        transferForm.reset();
+        transferForm.hidden = true;
+      }
+      const receiptInput = transferForm.querySelector("#nsc-p-receipt");
+      const closeTransfer = () => {
+        transferForm.hidden = true;
+        receiptInput.value = "";
+        transferButton.setAttribute("aria-expanded", "false");
+        transferButton.focus();
+      };
+      transferButton.setAttribute("aria-expanded", String(!transferForm.hidden));
+      transferButton.onclick = () => {
+        if (!profileCurrent() || !canReadProfileFollow(info.uid)) return;
+        if (!transferForm.hidden) return closeTransfer();
+        transferForm.hidden = false;
+        transferButton.setAttribute("aria-expanded", "true");
+        receiptInput.focus();
+      };
+      transferForm.querySelector("[data-transfer-cancel]").onclick = closeTransfer;
+      transferForm.onsubmit = (e) => {
+        e.preventDefault();
+        if (!profileCurrent() || transferForm.hidden) return;
+        const receipt = parseProfileStardustReceipt(info.uid, receiptInput.value);
+        if (!receipt) return setActionStatus("收款链接无效，或收款人不是这张名片的用户");
+        if (!openStardustPayment(receipt)) return setActionStatus("浏览器拦截了付款窗口");
+        closeTransfer();
+        setActionStatus("已打开官方付款页，请核对后确认");
+      };
+      const setToggle = (button, label, pressed) => {
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-pressed", String(pressed));
+      };
+      const friendBtn = modal.querySelector("#nsc-p-friend");
+      const friendActive = state.friends.some((friend) => friend.name === info.name);
+      friendBtn.querySelector(".nsc-profile-action-label").textContent = friendActive ? "已加好友" : "好友";
+      setToggle(friendBtn, friendActive ? "已加本地好友，点击移除" : "加本地好友", friendActive);
+      friendBtn.disabled = !info.name || info.name === "Seeker";
+      friendBtn.onclick = () => {
+        if (!profileCurrent()) return;
+        toggleFriend(info, { localOnly: true });
+        renderModal(currentInfo, profileLoading);
+      };
+      const blackBtn = modal.querySelector("#nsc-p-black");
+      if (String(previousInfo?.uid || "") !== uid || previousInfo?.name !== info.name) {
+        blackError = "";
+        announceRelation("black", "");
+      }
+      const syncBlack = () => {
+        const blackActive = isOfficiallyBlocked(info);
+        blackBtn.querySelector(".nsc-profile-action-label").textContent = blackActive ? "已屏蔽" : "屏蔽";
+        setToggle(blackBtn, blackActive ? "已屏蔽，点击解除官方屏蔽" : "官方屏蔽", blackActive);
+        if (blackBusy) blackBtn.title = "正在更新官方屏蔽状态";
+        else if (blackError) blackBtn.title += ` · ${blackError}`;
+        blackBtn.disabled = !canReadProfileFollow(info.uid) || !info.name || info.name === "Seeker";
+        blackBtn.setAttribute("aria-disabled", String(blackBusy || blackBtn.disabled));
+        blackBtn.setAttribute("aria-busy", String(blackBusy));
+      };
+      syncBlack();
+      blackBtn.onclick = async () => {
+        if (!profileCurrent() || blackBusy || blackBtn.disabled) return;
+        blackBusy = true;
+        blackError = "";
+        announceRelation("black", "");
+        syncBlack();
+        const res = await setOfficialBlock(info, !isOfficiallyBlocked(info)).catch(() => null);
+        blackBusy = false;
+        if (!profileCurrent()) return;
+        const sameTarget = String(currentInfo.uid) === uid && currentInfo.name === info.name;
+        if (sameTarget) {
+          blackError = res?.ok ? "" : (res?.message || "官方屏蔽操作失败");
+          announceRelation("black", blackError || (res.action === "added" ? "已屏蔽" : "已解除屏蔽"));
+        }
+        renderModal(currentInfo, profileLoading);
+      };
+      const onlyBtn = modal.querySelector("#nsc-p-only");
+      onlyBtn.disabled = !state.currentRoom || !!state.activePmPeer;
+      setToggle(onlyBtn, "只看 TA", state.onlyMember === info.name);
+      onlyBtn.onclick = () => {
+        if (!profileCurrent() || onlyBtn.disabled) return;
         state.onlyMember = state.onlyMember === info.name ? "" : info.name;
         state.onlyOp = false;
         applyMessageFilters();
-        backdrop.classList.remove("is-open");
-      });
-      modal.querySelector("#nsc-p-last").addEventListener("click", async (e) => {
-        if (!info.uid) return;
-        const btn = e.currentTarget;
-        const clickSeq = modalSeq;
-        btn.disabled = true;
-        btn.textContent = "查询中...";
-        await fetchUserLastSpeak(info.uid);
-        if (clickSeq !== _profileModalSeq || !backdrop.classList.contains("is-open")) return;
-        renderModal(info, false, { scrollToLastSpeak: true });
-        renderRightBody();
-      });
-      const lastSpeakEl = modal.querySelector("#nsc-p-last-speak");
-      if (lastSpeakEl) {
-        if (lastSp && lastSp.postUrl) {
-          lastSpeakEl.addEventListener("click", () => {
-            backdrop.classList.remove("is-open");
-            openPostInChat({
-              postId: lastSp.postId,
-              url: lastSp.postUrl,
-              title: lastSp.title || `帖子 #${lastSp.postId}`,
-              author: info.name,
-              avatar: info.avatar,
-              targetFloor: lastSp.floorId ? String(lastSp.floorId) : "",
-            });
-          });
-        }
-        if (scrollToLastSpeak) {
-          requestAnimationFrame(() => {
-            const sigBox = modal.querySelector(".nsc-profile-sig");
-            if (sigBox) sigBox.scrollTop = sigBox.scrollHeight;
-            lastSpeakEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-            lastSpeakEl.classList.add("is-highlight");
-            setTimeout(() => { if (lastSpeakEl.isConnected) lastSpeakEl.classList.remove("is-highlight"); }, 1400);
-          });
-        }
-      }
-      modal.onclick = (e) => {
-        if (rulingState.pinned && !e.target.closest("#nsc-p-ruling-strip")) {
-          rulingState.pinned = false;
-          const ht = modal.querySelector("#nsc-ruling-hover-tip");
-          if (ht) ht.classList.remove("is-open", "is-pinned");
-          modal.querySelectorAll(".nsc-ruling-tag.is-active").forEach((b) => b.classList.remove("is-active"));
-        }
+        closeUserProfileModal();
       };
-      renderRulingStrip(info);
+      if (!previousInfo || previousInfo.name !== info.name) renderRulingStrip(info);
     };
 
     backdrop.classList.add("is-open");
@@ -1616,13 +2093,13 @@
     }
 
     const fullInfo = await fetchUserProfile(userObj.uid, initName);
-    if (modalSeq !== _profileModalSeq) return;
+    if (modalSeq !== _profileModalSeq || String(state.currentUserId) !== profileAccount) return;
     if (fullInfo && userObj.uid) {
       syncUserBadgeToChatDom(userObj.uid, fullInfo);
     }
     if (backdrop.classList.contains("is-open")) {
       renderModal(fullInfo, false);
-      if (state.rulingAutoQuery && fullInfo && fullInfo.name && fullInfo.name !== "Seeker" && rulingState.status === "idle") {
+      if (state.rulingAutoQuery && fullInfo && fullInfo.name && fullInfo.name !== "Seeker" && rulingState.targetName !== fullInfo.name.trim()) {
         triggerRulingQuery(fullInfo.name, false);
       }
       if (fullInfo && fullInfo.uid) {
@@ -1689,7 +2166,7 @@
     btn.type = "button";
     btn.className = "nsc-icon-btn";
     btn.style.cssText = "width:26px;height:26px;flex:0 0 26px;border-radius:6px;";
-    btn.title = `批量查询速率：${formatBatchDelayLabel(curMs)}（点击调整）`;
+    btn.title = `查询间隔：${formatBatchDelayLabel(curMs)}`;
     btn.setAttribute("aria-label", "查询速率设置");
     btn.innerHTML = ICONS.tools;
     btn.addEventListener("click", (e) => {
@@ -1723,7 +2200,7 @@
         opt.addEventListener("click", (ev) => {
           ev.stopPropagation();
           setBatchQueryDelayMs(p.ms);
-          btn.title = `批量查询速率：${formatBatchDelayLabel(p.ms)}（点击调整）`;
+          btn.title = `查询间隔：${formatBatchDelayLabel(p.ms)}`;
           closeBatchRatePopover();
           if (typeof onChanged === "function") onChanged(p.ms);
         });
@@ -1871,7 +2348,9 @@
     if (items.length === 0) {
       const empty = document.createElement("div");
       empty.style.cssText = "padding:18px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
-      empty.textContent = typeLabel === "好友" ? "暂无关注好友，可在名片中加好友或点刷新" : "暂无粉丝记录，可点刷新";
+      empty.textContent = storeObj.error ? `读取${typeLabel}列表失败，请点刷新` :
+        typeLabel === "好友" && !storeObj.loaded ? "尚未读取官方关注列表，可点刷新" :
+        typeLabel === "好友" ? "暂无关注好友，可在名片中加好友或点刷新" : "暂无粉丝记录，可点刷新";
       container.appendChild(empty);
       return;
     }
@@ -1892,7 +2371,7 @@
           <button type="button" class="nsc-icon-btn nsc-u-pm" title="发送私信">${ICONS.pm}</button>
           <button type="button" class="nsc-icon-btn danger nsc-u-rm" title="移除">${ICONS.trash}</button>
         </div>
-        ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" title="点击在聊天窗口打开该帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
+        ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" title="打开帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
       `;
       row.querySelector(".nsc-qq-name").textContent = u.name;
 
@@ -2376,7 +2855,7 @@
       if (!targetName) return;
       blkAddBtn.disabled = true;
       blkAddBtn.textContent = "提交";
-      const res = await toggleBlacklist({ name: targetName });
+      const res = await setOfficialBlock({ name: targetName }, true);
       blkAddBtn.disabled = false;
       blkAddBtn.textContent = "屏蔽";
       if (res && !res.ok) {
@@ -2438,7 +2917,7 @@
         e.stopPropagation();
         unblkBtn.disabled = true;
         unblkBtn.textContent = "...";
-        const res = await toggleBlacklist(b);
+        const res = await setOfficialBlock(b, false);
         if (res && !res.ok) {
           unblkBtn.disabled = false;
           unblkBtn.textContent = "解除";
@@ -2635,7 +3114,6 @@
     };
 
     const scopeLabelMap = {
-      post: "今日发帖额度",
       comment: "今日评论额度",
       credit: "今日鸡腿获取",
       like: "今日点赞额度",
@@ -2643,7 +3121,8 @@
 
     if (probeMap && typeof probeMap === "object") {
       for (const [scope, data] of Object.entries(probeMap)) {
-        if (!data || typeof data !== "object") continue;
+        // 发帖探测只交给奖励卡适配，不再作为额外额度重复显示。
+        if (scope === "discussion" || scope === "post" || !data || typeof data !== "object") continue;
         const used = Number(
           data.used ??
           data[`${scope}Used`] ??
@@ -2677,9 +3156,9 @@
               return;
             }
             if (typeof obj.title === "string" && (obj.max !== undefined || obj.limit !== undefined || obj.total !== undefined)) {
-              const u = Number(obj.used ?? obj.current ?? obj.count ?? 0);
-              const m = Number(obj.max ?? obj.limit ?? obj.total ?? 0);
-              if (Number.isFinite(m) && m > 0) addItem(obj.title, Number.isFinite(u) ? u : 0, m);
+              const u = progressNumber(obj.used ?? obj.current ?? obj.count);
+              const m = progressNumber(obj.max ?? obj.limit ?? obj.total);
+              if (u !== null && m > 0) addItem(obj.title, u, m);
             }
             for (const k of Object.keys(obj)) {
               if (k !== "user") walk(obj[k]);
@@ -2707,10 +3186,11 @@
     if (quotaResp && typeof quotaResp === "object") {
       for (const [k, v] of Object.entries(quotaResp)) {
         if (k === "maxFreeLike" || k === "freeLikeUsed" || k === "success" || k === "message") continue;
+        if ((k === "post" || k === "discussion") && !v?.label) continue;
         if (v && typeof v === "object" && (v.max !== undefined || v.limit !== undefined)) {
-          const u = Number(v.used ?? v.current ?? 0);
-          const m = Number(v.max ?? v.limit ?? 0);
-          if (m > 0) addItem(v.label || k, Number.isFinite(u) ? u : 0, m);
+          const u = progressNumber(v.used ?? v.current);
+          const m = progressNumber(v.max ?? v.limit);
+          if (v.success !== false && u !== null && m > 0) addItem(v.label || k, u, m);
         }
       }
     }
@@ -2816,10 +3296,30 @@
     return out;
   }
 
+  const POST_REWARD_LABEL = "今日发帖可得鸡腿";
+  const POST_REWARD_QUOTA_LABEL = "今日发帖额度";
+  const POST_REWARD_MAX_POSTS = 4;
+  const POST_REWARD_LEGS_PER_POST = 5;
+  const POST_REWARD_MAX_LEGS = POST_REWARD_MAX_POSTS * POST_REWARD_LEGS_PER_POST;
+
+  function progressNumber(value) {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? number : null;
+  }
+
+  function readPostRewardLegs(usedValue, maxValue, unit) {
+    const used = progressNumber(usedValue);
+    const max = progressNumber(maxValue);
+    const expectedMax = unit === "posts" ? POST_REWARD_MAX_POSTS : POST_REWARD_MAX_LEGS;
+    if (!Number.isInteger(used) || max !== expectedMax || used > max) return null;
+    return unit === "posts" ? used * POST_REWARD_LEGS_PER_POST : used;
+  }
+
   function classifyProgressBarKey(label) {
     const s = String(label || "").trim();
     if (/等级/.test(s)) return "level";
-    if (/发帖|discussion|post/i.test(s)) return "post";
+    if (s === POST_REWARD_LABEL || s === POST_REWARD_QUOTA_LABEL) return "post";
     if (/评论|comment/i.test(s)) return "comment";
     if (/签到|attendance|checkin/i.test(s)) return "checkin";
     if (/投喂|freelike/i.test(s)) return "freelike";
@@ -2847,38 +3347,40 @@
       });
     }
 
-    // 2. 今日发帖可得鸡腿 (from discussion / post scope)
-    const postScope = (scopeMap && (scopeMap.discussion || scopeMap.post)) || null;
-    if (postScope && typeof postScope === "object") {
-      const rawUsed = Number(postScope.used ?? postScope.discussionUsed ?? postScope.postUsed ?? postScope.count ?? postScope.today ?? postScope.current);
-      const rawMax = Number(postScope.max ?? postScope.maxDiscussion ?? postScope.maxPost ?? postScope.limit ?? postScope.total);
-      if (Number.isFinite(rawUsed) || (Number.isFinite(rawMax) && rawMax > 0)) {
-        const u = Number.isFinite(rawUsed) ? rawUsed : 0;
-        let usedLegs = u;
-        let maxLegs = 20;
-        let maxPosts = 4;
-        if (Number.isFinite(rawMax) && rawMax > 0) {
-          if (rawMax <= 10) {
-            maxPosts = rawMax;
-            maxLegs = rawMax * 5;
-            usedLegs = u * 5;
-          } else {
-            maxLegs = rawMax;
-            maxPosts = Math.max(1, Math.round(rawMax / 5));
-            usedLegs = u;
-          }
-        } else if (u <= 4) {
-          usedLegs = u * 5;
-        }
-        byKey.set("post", {
-          label: "今日发帖可得鸡腿",
-          used: usedLegs,
-          max: maxLegs,
-          leftLabel: "帖子 x 0",
-          rightLabel: `帖子 x ${maxPosts}`,
-        });
+    // 2. 发帖奖励：官方奖励条是鸡腿；原有发帖额度适配只接受与契约相符的数值对。
+    const findReward = (rows, unit) => {
+      const expectedLabel = unit === "legs" ? POST_REWARD_LABEL : POST_REWARD_QUOTA_LABEL;
+      for (const row of rows || []) {
+        if (String(row.label || "").trim() !== expectedLabel) continue;
+        const legs = readPostRewardLegs(row.used, row.max, unit);
+        if (legs !== null) return legs;
+      }
+      return null;
+    };
+    let postReward = findReward(scrapedBars, "legs") ?? findReward(scrapedBars, "posts");
+    if (postReward === null) {
+      for (const scope of [scopeMap?.discussion, scopeMap?.post]) {
+        if (!scope || scope.success === false) continue;
+        const label = String(scope.label || "").trim();
+        if (label && classifyProgressBarKey(label) !== "post") continue;
+        const explicitCount = scope.discussionUsed ?? scope.postUsed;
+        const explicitLimit = scope.maxDiscussion ?? scope.maxPost;
+        const used = explicitCount ?? scope.used ?? scope.count ?? scope.today ?? scope.current;
+        const max = explicitLimit ?? scope.max ?? scope.limit ?? scope.total;
+        const countsPosts = explicitCount != null || explicitLimit != null || label === POST_REWARD_QUOTA_LABEL || progressNumber(max) === POST_REWARD_MAX_POSTS;
+        const unit = label !== POST_REWARD_LABEL && countsPosts ? "posts" : "legs";
+        postReward = readPostRewardLegs(used, max, unit);
+        if (postReward !== null) break;
       }
     }
+    byKey.set("post", {
+      label: POST_REWARD_LABEL,
+      used: postReward ?? findReward(extras, "legs") ?? findReward(extras, "posts"),
+      max: POST_REWARD_MAX_LEGS,
+      leftLabel: "鸡腿 × 0",
+      rightLabel: `${POST_REWARD_MAX_POSTS} 帖 × ${POST_REWARD_LEGS_PER_POST} 鸡腿`,
+      displayCells: 5,
+    });
 
     // 3. 今日评论可得鸡腿 (from comment scope)
     const cmtScope = (scopeMap && scopeMap.comment) || null;
@@ -2925,22 +3427,23 @@
     }
 
     // Merge extra parsed items into matching canonical keys if still missing, or keep unique extras
-    const extraBars = [];
+    const extraBars = new Map();
     for (const ex of extras || []) {
       const k = classifyProgressBarKey(ex.label);
       if (k) {
-        if (!byKey.has(k) && Number(ex.max) > 0) {
+        if (k !== "post" && !byKey.has(k) && Number(ex.max) > 0) {
           byKey.set(k, ex);
         }
       } else if (Number(ex.max) > 0 && !/点赞/.test(ex.label || "")) {
-        extraBars.push(ex);
+        extraBars.set(String(ex.label || "").trim(), ex);
       }
     }
 
     // Live scraped bars from official Vue /progress override fallback values while preserving fallback labels if missing
-    const scrapedExtras = [];
+    const scrapedExtras = new Map();
     for (const sb of scrapedBars || []) {
       const k = classifyProgressBarKey(sb.label);
+      if (k === "post") continue;
       if (k) {
         const prev = byKey.get(k) || {};
         byKey.set(k, {
@@ -2951,7 +3454,9 @@
           rightLabel: sb.rightLabel || prev.rightLabel || "",
         });
       } else if (Number(sb.max) > 0) {
-        scrapedExtras.push(sb);
+        const label = String(sb.label || "").trim();
+        extraBars.delete(label);
+        scrapedExtras.set(label, sb);
       }
     }
 
@@ -2959,7 +3464,32 @@
     for (const k of ["level", "post", "comment", "checkin", "freelike"]) {
       if (byKey.has(k)) ordered.push(byKey.get(k));
     }
-    return [...ordered, ...scrapedExtras, ...extraBars];
+    return [...ordered, ...scrapedExtras.values(), ...extraBars.values()];
+  }
+
+  function buildSegmentedCellsHtml(used, max, displayCells) {
+    const m = Number(max) || 0;
+    const u = Math.max(0, Number(used) || 0);
+    if (m <= 0) return "";
+    const cols = displayCells || ((m >= 1 && m <= 12) ? m : 20);
+    const ratio = Math.min(1, u / m);
+    const exactFilled = ratio * cols;
+    const fullCells = Math.floor(exactFilled + 1e-6);
+    const remPct = Math.round((exactFilled - fullCells) * 100);
+    const palette = ["#007aff", "#0ea5e9", "#06b6d4", "#10b981", "#22c55e"];
+    const cells = [];
+    for (let i = 0; i < cols; i++) {
+      const c1 = palette[Math.min(palette.length - 1, Math.floor((i / cols) * palette.length))];
+      const c2 = palette[Math.min(palette.length - 1, Math.floor(((i + 1) / cols) * palette.length))];
+      if (i < fullCells) {
+        cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
+      } else if (i === fullCells && remPct >= 8) {
+        cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
+      } else {
+        cells.push(`<span class="nsc-lv-cell"></span>`);
+      }
+    }
+    return `<div class="nsc-lv-cells" aria-hidden="true" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
   }
 
   let _progressLoadSeq = 0;
@@ -2975,7 +3505,7 @@
     st.error = null;
     renderUserHubIfOpen();
 
-    let latestScraped = [];
+    const isCurrent = () => seq === _progressLoadSeq && state.currentUserId === uid && state.hubData.progress === st;
     const iframeScrapePromise = typeof withHiddenIframe === "function"
       ? withHiddenIframe("/progress", {
           pollMs: 180,
@@ -3011,7 +3541,7 @@
           .catch(() => ""),
         syncTodayCheckinGainIfNeeded(),
       ]);
-      if (seq !== _progressLoadSeq) return;
+      if (!isCurrent()) return;
 
       const scopeMap = {
         discussion: discussionScope,
@@ -3021,32 +3551,19 @@
         like: likeScope,
       };
       const extras = parseExtraProgressItems(quotaResp, scopeMap, progressHtml);
-      const bars = buildOfficialProgressBars(info, quotaResp, scopeMap, latestScraped, extras);
-      st.data = { info, quota: quotaResp, scopeMap, extras, scrapedBars: latestScraped, bars };
+      const bars = buildOfficialProgressBars(info, quotaResp, scopeMap, [], extras);
+      st.data = { info, bars };
+      iframeScrapePromise.then((scraped) => {
+        if (!isCurrent() || !Array.isArray(scraped) || scraped.length === 0) return;
+        st.data.bars = buildOfficialProgressBars(info, quotaResp, scopeMap, scraped, extras);
+        renderUserHubIfOpen();
+      });
     } catch (err) {
-      if (seq === _progressLoadSeq) st.error = err.message;
+      if (isCurrent()) st.error = err.message;
     } finally {
-      if (seq === _progressLoadSeq) {
-        st.loading = false;
-        renderUserHubIfOpen();
-      }
+      if (seq === _progressLoadSeq) st.loading = false;
+      if (isCurrent()) renderUserHubIfOpen();
     }
-
-    iframeScrapePromise.then((scraped) => {
-      if (seq !== _progressLoadSeq || !Array.isArray(scraped) || scraped.length === 0) return;
-      latestScraped = scraped;
-      if (st.data) {
-        st.data.scrapedBars = scraped;
-        st.data.bars = buildOfficialProgressBars(
-          st.data.info,
-          st.data.quota,
-          st.data.scopeMap,
-          scraped,
-          st.data.extras
-        );
-        renderUserHubIfOpen();
-      }
-    });
   }
 
   function loadHubAttendanceBoard(reset = false) {
@@ -3308,6 +3825,7 @@
         revealIframe();
       }
     });
+    clearSpaceTimeScope(bodyEl);
     bodyEl.innerHTML = "";
     bodyEl.appendChild(loadingTip);
     bodyEl.appendChild(iframe);
@@ -3338,6 +3856,7 @@
       }
     }
 
+    clearSpaceTimeScope(body);
     body.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
       body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载我的评论..." : kind === "collections" ? "正在读取收藏夹..." : "正在加载我的主题帖..."}</div>`;
@@ -3366,28 +3885,12 @@
     const displayItems = truncated ? filtered.slice(0, ROW_CAP) : filtered;
 
     displayItems.forEach((it) => {
-      if (kind === "posts") {
-        const pid = String(it.post_id || it.id || "");
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              ${it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">#${escHtml(pid)}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeHub();
-          openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}`, author: state.currentUser });
-        });
-        body.appendChild(row);
+      if (kind === "posts" || kind === "comments") {
+        body.appendChild(renderSpaceContentRow(it, kind, { name: state.currentUser }, terms, closeHub));
       } else if (kind === "collections") {
         const pid = String(it.post_id || it.postId || it.id || "");
         const authorName = it.author || it.member_name || "";
+        const { text: timeText } = getContentRowTime(it);
         const row = document.createElement("div");
         row.className = "nsc-hub-row";
         row.innerHTML = `
@@ -3396,7 +3899,7 @@
             <div class="nsc-hub-row-sub">
               ${authorName ? `<span>作者: ${highlightSearchMatch(authorName, terms)}</span>` : ""}
               ${it.category ? `<span>${highlightSearchMatch(it.category, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
+              ${timeText ? `<span>${escHtml(timeText)}</span>` : ""}
             </div>
           </div>
           <button type="button" class="nsc-mini-btn" data-uncol="${escHtml(pid)}">取消收藏</button>
@@ -3423,36 +3926,10 @@
           openPostInChat({ postId: pid, url: `/post-${pid}-1`, title: it.title || `帖子 #${pid}` });
         });
         body.appendChild(row);
-      } else {
-        const pid = String(it.post_id || "");
-        const rawFloor = it.floor_id !== undefined && it.floor_id !== null && it.floor_id !== "" ? Number(it.floor_id) : 1;
-        const floor = Number.isFinite(rawFloor) && rawFloor >= 0 ? rawFloor : 1;
-        const pageIdx = Math.max(1, Math.ceil(Math.max(1, floor) / 10));
-        const row = document.createElement("div");
-        row.className = "nsc-hub-row";
-        row.innerHTML = `
-          <div class="nsc-hub-row-main">
-            <div class="nsc-hub-row-title">${highlightSearchMatch(it.title || `帖子 #${pid}`, terms)}</div>
-            <div class="nsc-hub-row-sub">
-              <span>#${floor}</span>
-              ${it.text ? `<span style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${highlightSearchMatch(it.text, terms)}</span>` : ""}
-              ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
-            </div>
-          </div>
-          <span class="nsc-badge-read">直达 #${floor}</span>
-        `;
-        row.addEventListener("click", () => {
-          closeHub();
-          openPostInChat({
-            postId: pid,
-            url: `/post-${pid}-${pageIdx}`,
-            title: it.title || `帖子 #${pid}`,
-            targetFloor: String(floor),
-          });
-        });
-        body.appendChild(row);
       }
     });
+
+    if (kind !== "collections") observeSpaceTimes(body);
 
     if (truncated) {
       const capTip = document.createElement("div");
@@ -3478,6 +3955,22 @@
     }
     body.appendChild(wf);
     if (prevScrollTop > 0) body.scrollTop = prevScrollTop;
+  }
+
+  function nativeViewLabel(destination) {
+    return `在 NodeSeek 查看${destination}（新标签页）`;
+  }
+
+  function renderNativeViewLink(id, href, destination) {
+    const label = escHtml(nativeViewLabel(destination));
+    return `<a id="${escHtml(id)}" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
+  }
+
+  function setNativeViewDestination(link, href, destination) {
+    if (!link) return;
+    link.href = href;
+    link.title = nativeViewLabel(destination);
+    link.setAttribute("aria-label", link.title);
   }
 
   function renderUserHub() {
@@ -3549,7 +4042,7 @@
             </div>
           </div>
           <div class="nsc-mac-toolbar-group">
-            <a id="nsc-hub-native-link" href="/notification" target="_blank" rel="noopener noreferrer"><span class="nsc-mac-cmd">⌘</span><span>原版页面</span><span class="nsc-ext-ico">${ICONS.external}</span></a>
+            ${renderNativeViewLink("nsc-hub-native-link", "/notification", "通知")}
             <button type="button" id="nsc-hub-close" title="关闭 (Esc)" style="padding:4px 10px;">✕</button>
           </div>
         </div>
@@ -3630,10 +4123,12 @@
       }
     }
     const uSubEl = modal.querySelector("#nsc-hub-usub");
-    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · ⌘ SeekChat 空间`;
+    if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · SeekChat 空间`;
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
-    if (nativeLnk) nativeLnk.href = (customHubTab && customHubTab.nativeHref) || nativeHrefMap[state.hubTab] || "/notification";
+    const nativeHref = customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
+    const nativeTabLabel = nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
+    setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"));
 
     modal.querySelectorAll("[data-htab]").forEach((btn) => {
       const tid = btn.dataset.htab;
@@ -3667,6 +4162,7 @@
     if (!isHubListTab) {
       delete subbar.dataset.nscSubbarKey;
       subbar.innerHTML = "";
+      clearSpaceTimeScope(body);
       body.innerHTML = "";
     }
     body.style.padding = "";
@@ -3772,7 +4268,7 @@
           const readAllBtn = document.createElement("button");
           readAllBtn.type = "button";
           readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
-          readAllBtn.addEventListener("click", () => markNotificationViewed(state.hubNotifSub, 0, true));
+          readAllBtn.addEventListener("click", () => markAllNotificationsViewed(state.hubNotifSub));
           actGrp.appendChild(readAllBtn);
         } else if (state.hubNotifSub === "pm") {
           const readAllPmBtn = document.createElement("button");
@@ -3806,22 +4302,15 @@
           body.innerHTML = `<div class="nsc-empty-state">正在加载通知...</div>`;
           return;
         }
-        const srvUnread = Number(state.unreadCounts[notifKind === "at-me" ? "atMe" : "reply"]) || 0;
-        const visUnread = st.items.filter((x) => !x.viewed).length;
-        if (st.loaded && !st.loading && srvUnread > 0 && visUnread === 0) {
-          state._notifAutoClearTs = state._notifAutoClearTs || {};
-          const now = Date.now();
-          if (now - (state._notifAutoClearTs[notifKind] || 0) >= 15000) {
-            state._notifAutoClearTs[notifKind] = now;
-            setTimeout(() => markNotificationViewed(notifKind, 0, true), 0);
-          }
-        }
+        appendNotificationStatus(body, notifKind, st.items);
         if (st.items.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">暂无通知记录</div>`;
+          const empty = document.createElement("div");
+          empty.className = "nsc-empty-state";
+          empty.textContent = "暂无通知";
+          body.appendChild(empty);
           return;
         }
-        const sortedNotifs = [...st.items].sort((a, b) => (a.viewed ? 1 : 0) - (b.viewed ? 1 : 0));
-        sortedNotifs.forEach((it) => {
+        st.items.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
           row.innerHTML = `
@@ -3837,7 +4326,7 @@
             ${!it.viewed ? `<span class="nsc-badge-dot" style="margin-top:0;"></span>` : `<span class="nsc-badge-read">已读</span>`}
           `;
           row.addEventListener("click", () => {
-            if (!it.viewed) markNotificationViewed(state.hubNotifSub, it, false);
+            if (!it.viewed) markNotificationViewed(notifKind, it);
             closeHub();
             switchChannel(state.hubNotifSub, false);
             openPostInChat({
@@ -3893,14 +4382,11 @@
         const grouped = typeof groupAndFilterSysNotices === "function"
           ? groupAndFilterSysNotices(st.items, state.sysNoticeFilter)
           : [...st.items];
-        const sortedSys = [...grouped].sort(
-          (a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0) || (b.id || 0) - (a.id || 0)
-        );
-        if (sortedSys.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">当前筛选下暂无系统通知</div>`;
-          return;
+        if (grouped.length === 0) {
+          body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
-        sortedSys.slice(0, 100).forEach((it) => {
+        appendNotificationStatus(body, "sys-notice");
+        grouped.slice(0, 100).forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
           const actorAvatar = it.actorAvatar || "/avatar/5230.png";
           const actorName = it.actorName || "系统通知";
@@ -4648,7 +5134,7 @@
             <button type="button" class="nsc-eye-btn" title="查询最后发言时间">${ICONS.eye}</button>
             <button type="button" class="nsc-icon-btn nsc-fan-pm" title="发私信">${ICONS.pm}</button>
           </div>
-          ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" style="margin-left:0;" title="点击在聊天窗口打开该帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
+          ${cachedSpeak && cachedSpeak.title ? `<div class="nsc-last-speak-box" style="margin-left:0;" title="打开帖子"><div class="nsc-last-speak-title">${escHtml(cachedSpeak.title)}</div></div>` : ""}
         `;
         const eyeBtn = card.querySelector(".nsc-eye-btn");
         eyeBtn.addEventListener("click", async (e) => {
@@ -4856,11 +5342,7 @@
         return;
       }
       const info = (st.data && st.data.info) || {};
-      const quota = (st.data && st.data.quota) || {};
-      const extras = (st.data && Array.isArray(st.data.extras) && st.data.extras) || [];
-      const quotaBars = (st.data && Array.isArray(st.data.bars) && st.data.bars.length > 0)
-        ? st.data.bars
-        : buildOfficialProgressBars(info, quota, st.data && st.data.scopeMap, st.data && st.data.scrapedBars, extras);
+      const quotaBars = st.data?.bars || [];
 
       const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
       const kpis = [
@@ -4873,43 +5355,18 @@
         { lbl: "粉丝数", val: info.fans || "--", icon: ICONS.carpool },
       ];
 
-      const buildSegmentedCellsHtml = (used, max) => {
-        const m = Number(max) || 0;
-        const u = Math.max(0, Number(used) || 0);
-        if (m <= 0) return "";
-        const cols = (m >= 1 && m <= 12) ? m : 20;
-        const ratio = Math.min(1, u / m);
-        const exactFilled = ratio * cols;
-        const fullCells = Math.floor(exactFilled + 1e-6);
-        const remPct = Math.round((exactFilled - fullCells) * 100);
-        const palette = ["#007aff", "#0ea5e9", "#06b6d4", "#10b981", "#22c55e"];
-        const cells = [];
-        for (let i = 0; i < cols; i++) {
-          const c1 = palette[Math.min(palette.length - 1, Math.floor((i / cols) * palette.length))];
-          const c2 = palette[Math.min(palette.length - 1, Math.floor(((i + 1) / cols) * palette.length))];
-          if (i < fullCells) {
-            cells.push(`<span class="nsc-lv-cell is-filled" style="--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
-          } else if (i === fullCells && remPct >= 8) {
-            cells.push(`<span class="nsc-lv-cell is-partial" style="--nsc-cell-pct:${remPct}%;--nsc-cell-c1:${c1};--nsc-cell-c2:${c2};"></span>`);
-          } else {
-            cells.push(`<span class="nsc-lv-cell"></span>`);
-          }
-        }
-        return `<div class="nsc-lv-cells" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
-      };
-
       const barsHtml = quotaBars.map((bar) => {
         const m = Number(bar.max) || 0;
         const u = Number(bar.used) || 0;
-        const rightText = m > 0 ? `${u} / ${m}` : (bar.text || `${u}`);
+        const rightText = m > 0 ? `${bar.used === null ? "—" : u} / ${m}` : (bar.text || `${u}`);
         const hasSubLabels = Boolean(bar.leftLabel || bar.rightLabel);
         return `
           <div class="nsc-lv-progress-item">
             <div class="nsc-lv-progress-top">
               <span>${escHtml(bar.label)}</span>
-              <span style="font-variant-numeric:tabular-nums;">${escHtml(rightText)}</span>
+              <span${bar.used === null ? ` aria-label="当前值未知，上限 ${m}"` : ""}>${escHtml(rightText)}</span>
             </div>
-            ${buildSegmentedCellsHtml(u, m)}
+            ${buildSegmentedCellsHtml(u, m, bar.displayCells)}
             ${hasSubLabels ? `
               <div class="nsc-lv-progress-sub">
                 <span>${escHtml(bar.leftLabel || "")}</span>
@@ -5059,10 +5516,19 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("profile-right", () => {
+      _spaceTimeGeneration++;
+      for (const job of _spaceTimePending.values()) { job.controller?.abort(); finishSpaceTime(job, null); }
+      for (const body of _spaceTimeScopes.keys()) clearSpaceTimeScope(body);
+      if (_spaceTimeTimer !== null) clearTimeout(_spaceTimeTimer);
+      _spaceTimeTimer = null;
+      _spaceTimeNext = 0;
+      _spaceTimePages.clear();
       if (_fansGuards.fans) _fansGuards.fans.abort();
       if (_fansGuards.follow) _fansGuards.follow.abort();
       closeUserHubModal();
       closeBatchRatePopover();
+      closeUserProfileModal();
+      _nativeFollowController = null;
       state.followData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state.fansData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state._autoCheckinAttempted = false;

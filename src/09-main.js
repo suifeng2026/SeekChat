@@ -95,7 +95,7 @@
       const tag = node.tagName ? node.tagName.toLowerCase() : "";
       if (tag === "script" || tag === "style" || tag.includes("-")) return true;
       if (node.shadowRoot || node.hasAttribute("data-wxt-shadow-root") || node.hasAttribute("data-immersive-translate-walked")) return true;
-      if (node.classList && (node.classList.contains("hover-user-card") || node.classList.contains("image-box"))) return true;
+      if (node.classList && (node.classList.contains("hover-user-card") || node.classList.contains("image-box") || node.classList.contains("nsc-background-frame"))) return true;
       return false;
     };
 

@@ -1085,7 +1085,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
       ruleBox.className = "nsc-base-section";
       ruleBox.innerHTML = `
         <div class="nsc-base-title">
-          <span>版规与管理层重要帖（共 ${rulePosts.length} 篇）</span>
+          <span class="nsc-rule-icon-label">${ICONS.ruling}<span>版规与管理帖 · ${rulePosts.length} 篇</span></span>
           <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <button type="button" class="nsc-mac-btn primary" id="nsc-rule-smart-scan" style="height:26px;font-size:11.5px;">智能收纳管理帖</button>
             <button type="button" class="nsc-mini-btn" id="nsc-rule-restore-presets" style="height:26px;">恢复官方预置</button>
@@ -1095,7 +1095,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           <input type="text" id="nsc-rule-url-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="粘贴帖子链接或 ID，如 https://www.nodeseek.com/post-2-1" style="flex:2;min-width:210px;height:28px;" />
           <input type="text" id="nsc-rule-title-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="自定义标题（留空自动抓取）" style="flex:1;min-width:130px;height:28px;" />
-          <button type="button" class="nsc-mac-btn" id="nsc-rule-add-btn" style="height:28px;">添加</button>
+          <button type="button" class="nsc-mac-btn" id="nsc-rule-add-btn">${ICONS.ruling}<span>添加</span></button>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <input type="text" id="nsc-rule-filter-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="筛选已收纳版规标题、作者或版块..." value="${escHtml(_rulesFilterQuery)}" style="flex:1;height:26px;font-size:11.5px;" />
@@ -2393,6 +2393,7 @@ sdk.registerUserAction({
           {
             name: "管理记录网页版查询源",
             author: "昶-",
+            uid: "24766",
             tag: "备用源",
             desc: "分享 nodeseek-rulings.898252.xyz 网页查询页，组成双源容灾。",
             links: [
