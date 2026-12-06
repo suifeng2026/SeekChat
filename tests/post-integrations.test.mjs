@@ -86,6 +86,299 @@ test("receipt data survives a stripped href and native SVG rendering without gue
   assert.equal(ctx.parseStardustReceiveUrl(unspecified.rawUrl).diff, null);
 });
 
+test("standalone receipt card opens the official payment page with the receipt parameters", () => {
+  const origin = "https://www.nodeseek.com";
+  const opened = [];
+  const popup = {};
+  const sandbox = load({
+    location: { origin },
+    window: {
+      screenX: 0, screenY: 0, outerWidth: 1200, outerHeight: 900,
+      open(url, name) { opened.push({ url: new URL(url), name }); return popup; },
+    },
+  });
+  for (const [description, onetime] of [["测试 (说明) & +", true], ["", false]]) {
+    const link = new URL(receiptUrl);
+    link.searchParams.set("description", description);
+    link.searchParams.set("onetime", String(onetime));
+    assert.equal(sandbox.openStardustPayment(sandbox.parseStardustReceiveUrl(link.href)), popup);
+    const { url, name } = opened.at(-1);
+    assert.equal(url.origin, origin);
+    assert.equal(url.pathname, "/stardust/payment");
+    assert.equal(name, "nsc_stardust_pay");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      member_id: "39375", ref_id: "81137733", diff: "1", onetime: String(onetime),
+      description: description || "Pay with Stardust", "callback-origin": origin,
+    });
+  }
+  assert.equal(opened.length, 2);
+});
+
+const giftOrigin = "https://www.nodeseek.com";
+const giftPreparePath = "/api/stardust/payment-prepare";
+const giftSendPath = "/api/stardust/send";
+const verifiedReceiver = { success: true, allowedOrigin: true, receiver_name: "  官方收款人  " };
+const jsonResponse = (body, status = 200) => ({
+  ok: status >= 200 && status < 300, status, async text() { return JSON.stringify(body); },
+});
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function profileGift({
+  prepare = () => jsonResponse(verifiedReceiver), send = () => jsonResponse({ success: true }), timers = {},
+} = {}) {
+  const requests = [];
+  const state = { currentUserId: 99 };
+  const sandbox = load({
+    state, location: { origin: giftOrigin }, LS: {}, AbortController, setTimeout, clearTimeout, ...timers,
+    document: { cookie: "csrf_token=test-token", querySelector: () => null },
+    async fetch(path, { method, credentials, headers, body, signal }) {
+      requests.push({ path, method, credentials, headers: { ...headers }, body: JSON.parse(body), signal });
+      if (path === giftPreparePath) return prepare(signal);
+      if (path === giftSendPath) return send();
+      assert.fail(`Unexpected mock fetch: ${path}`);
+    },
+  });
+  for (const name of ["02-utils-api", "08-profile-right"]) {
+    const src = readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8");
+    new vm.Script(src, { filename: name }).runInContext(sandbox);
+  }
+  function bind(target = 39375) {
+    const view = { current: true };
+    const control = () => ({
+      setAttribute(key, value) { this[key] = value; },
+      focus() { view.focused = this; },
+    });
+    const button = control(), input = control(), confirm = control(), back = control();
+    const submit = {}, status = {};
+    const form = {
+      ...control(),
+      querySelector: (selector) => ({
+        "#nsc-p-gift-amount": input, "[data-transfer-submit]": submit,
+        "[data-transfer-confirm]": confirm, "[data-transfer-cancel]": back,
+      })[selector],
+      reset() { input.value = ""; },
+    };
+    const modal = { querySelector: (selector) => ({
+      "#nsc-p-transfer": button, ".nsc-profile-transfer-form": form, ".nsc-profile-action-status": status,
+    })[selector] };
+    const binding = sandbox.bindProfileStardustGift(modal, () => view.current);
+    binding.setTarget(target);
+    return Object.assign(view, {
+      ...binding, button, form, input, submit, confirm, back, status,
+      submitAmount(value = input.value) {
+        input.value = value;
+        let prevented = false;
+        form.onsubmit({ preventDefault() { prevented = true; } });
+        assert.equal(prevented, true);
+      },
+    });
+  }
+  return { requests, state, bind };
+}
+
+test("profile gift verifies the official recipient before enabling amount review", async () => {
+  const pending = deferred();
+  const { bind, requests } = profileGift({ prepare: () => pending.promise });
+  const view = bind("39375");
+  const opening = view.button.onclick();
+  assert.equal(view.form.hidden, false);
+  assert.equal(view.form["aria-busy"], "true");
+  assert.equal(view.input.disabled, true);
+  assert.equal(view.submit.disabled, true);
+  assert.equal(view.confirm.hidden, true);
+  view.submitAmount("1");
+  await view.confirm.onclick();
+  assert.equal(requests.length, 1);
+  const { signal, ...request } = requests[0];
+  assert.equal(signal.aborted, false);
+  assert.deepEqual(request, {
+    path: giftPreparePath, method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json", "csrf-token": "test-token" },
+    body: { receiver_id: 39375, origin: giftOrigin },
+  });
+  pending.resolve(jsonResponse(verifiedReceiver));
+  await opening;
+  assert.equal(view.form["aria-busy"], "false");
+  assert.equal(view.input.disabled, false);
+  assert.equal(view.submit.disabled, false);
+  assert.equal(view.focused, view.input);
+  assert.equal(view.status.textContent, "收款人：官方收款人（UID 39375）");
+  assert.equal(requests.length, 1);
+});
+
+test("profile gift fails closed on preparation rejection and ineligible accounts", async () => {
+  for (const body of [
+    { ...verifiedReceiver, success: false }, { ...verifiedReceiver, success: "true" },
+    { ...verifiedReceiver, allowedOrigin: false }, { ...verifiedReceiver, allowedOrigin: 1 },
+    { ...verifiedReceiver, receiver_name: "  " }, { ...verifiedReceiver, receiver_name: 39375 },
+  ]) {
+    const { bind, requests } = profileGift({ prepare: () => jsonResponse(body) });
+    const view = bind();
+    await view.button.onclick();
+    assert.equal(view.form.hidden, true);
+    assert.match(view.status.textContent, /未能核实收款人，未转账/);
+    view.submitAmount("1");
+    await view.confirm.onclick();
+    assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath]);
+  }
+  const { bind, requests, state } = profileGift();
+  state.currentUserId = null;
+  const loggedOut = bind();
+  assert.equal(loggedOut.button.disabled, true);
+  await loggedOut.button.onclick();
+  state.currentUserId = 39375;
+  const self = bind();
+  assert.equal(self.button.disabled, true);
+  await self.button.onclick();
+  assert.deepEqual(requests, []);
+});
+
+test("profile gift rejects invalid amounts and only the separate confirm sends once", async () => {
+  const pending = deferred();
+  const { bind, requests } = profileGift({ send: () => pending.promise });
+  const view = bind();
+  await view.button.onclick();
+  for (const value of ["", "0", "-1", "+1", "01", "1.5", "1e3", "0x10", "9007199254740992"]) {
+    view.submitAmount(value);
+    assert.match(view.status.textContent, /请输入正整数星辰/, value);
+    assert.equal(view.confirm.hidden, true);
+    assert.equal(view.submit.disabled, false);
+    await view.confirm.onclick();
+  }
+  view.submitAmount(" 12 ");
+  assert.equal(view.status.textContent, "确认赠送 12 星辰给 官方收款人（UID 39375）？");
+  assert.equal(view.input.readOnly, true);
+  assert.equal(view.confirm.hidden, false);
+  assert.equal(view.confirm.disabled, false);
+  assert.equal(view.submit.disabled, true);
+  view.submitAmount();
+  view.submitAmount("34");
+  assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath]);
+
+  const sending = view.confirm.onclick();
+  assert.equal(view.form["aria-busy"], "true");
+  assert.equal(view.confirm.disabled, true);
+  await view.confirm.onclick();
+  view.submitAmount();
+  const otherView = bind(42);
+  await otherView.button.onclick();
+  assert.equal(otherView.form.hidden, true);
+  assert.match(otherView.status.textContent, /上笔转账仍在确认/);
+  assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath, giftSendPath]);
+  const { signal, ...request } = requests[1];
+  assert.deepEqual(request, {
+    path: giftSendPath, method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json", "csrf-token": "test-token" },
+    body: { member_id: 39375, diff: "12", ref_id: 100 },
+  });
+  pending.resolve(jsonResponse({ success: true }));
+  await sending;
+  assert.equal(view.form.hidden, true);
+  assert.match(view.status.textContent, /转账成功/);
+  assert.equal(view.input.value, "");
+  await view.confirm.onclick();
+  assert.equal(requests.length, 2);
+});
+
+test("profile gift distinguishes explicit send rejection from an unknown result", async () => {
+  const rejected = profileGift({ send: () => jsonResponse({ success: false }, 400) });
+  const rejectedView = rejected.bind();
+  await rejectedView.button.onclick();
+  rejectedView.submitAmount("1");
+  await rejectedView.confirm.onclick();
+  assert.match(rejectedView.status.textContent, /转账未成功/);
+  assert.equal(rejectedView.submit.disabled, false);
+  await rejectedView.confirm.onclick();
+  assert.deepEqual(rejected.requests.map(({ path }) => path), [giftPreparePath, giftSendPath]);
+
+  for (const send of [
+    async () => { throw new Error("connection lost after POST"); },
+    () => jsonResponse({ success: false }, 503),
+    () => jsonResponse({}),
+  ]) {
+    const { bind, requests } = profileGift({ send });
+    const view = bind();
+    await view.button.onclick();
+    view.submitAmount("1");
+    await view.confirm.onclick();
+    assert.match(view.status.textContent, /结果未确认.*核对星辰账单.*勿重复转账/);
+    assert.equal(view.input.disabled, true);
+    view.submitAmount("1");
+    await view.confirm.onclick();
+    view.back.onclick();
+    const reopened = bind();
+    await reopened.button.onclick();
+    assert.match(reopened.status.textContent, /结果未确认/);
+    assert.equal(reopened.confirm.hidden, true);
+    reopened.submitAmount("1");
+    await reopened.confirm.onclick();
+    assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath, giftSendPath]);
+  }
+});
+
+test("profile gift preparation timeout aborts the request without authorizing a transfer", async () => {
+  let expire;
+  const { bind, requests } = profileGift({
+    timers: { setTimeout(callback) { expire = callback; return 1; }, clearTimeout() {} },
+    prepare: (signal) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+  });
+  const view = bind();
+  const opening = view.button.onclick();
+  expire();
+  await opening;
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(view.form.hidden, true);
+  assert.match(view.status.textContent, /未能核实收款人，未转账/);
+  view.submitAmount("1");
+  await view.confirm.onclick();
+  assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath]);
+});
+
+test("stale profile gift preparation cannot authorize a transfer after cancel, target or account changes", async () => {
+  for (const [reason, invalidate, aborted] of [
+    ["cancel", (view) => view.back.onclick(), true],
+    ["target", (view) => view.setTarget(42), true],
+    ["account", (_, state) => { state.currentUserId = 100; }, false],
+    ["modal", (view) => { view.current = false; }, false],
+  ]) {
+    const pending = deferred();
+    const { bind, requests, state } = profileGift({ prepare: () => pending.promise });
+    const view = bind();
+    const opening = view.button.onclick();
+    invalidate(view, state);
+    if (aborted) assert.equal(requests[0].signal.aborted, true, reason);
+    // A mock response can arrive even when preparation was aborted.
+    pending.resolve(jsonResponse(verifiedReceiver));
+    await opening;
+    assert.doesNotMatch(view.status.textContent, /收款人：/, reason);
+    assert.equal(view.submit.disabled, true, reason);
+    assert.equal(view.confirm.hidden, true, reason);
+    view.submitAmount("1");
+    await view.confirm.onclick();
+    assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath], reason);
+  }
+});
+
+test("profile gift confirmation cannot use preparation for a previous account or target", async () => {
+  for (const changeAccount of [true, false]) {
+    const { bind, requests, state } = profileGift();
+    const view = bind();
+    await view.button.onclick();
+    view.submitAmount("1");
+    assert.equal(view.confirm.hidden, false);
+    if (changeAccount) state.currentUserId = 100;
+    else view.setTarget(42);
+    await view.confirm.onclick();
+    assert.deepEqual(requests.map(({ path }) => path), [giftPreparePath]);
+  }
+});
+
 test("native pin toggle requires the exact path, unique floor and known menu state", async () => {
   let label = "置顶", clicks = 0, floors = [], dialogs = [];
   const item = {

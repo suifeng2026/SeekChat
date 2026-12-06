@@ -33,7 +33,7 @@
     });
   }
 
-  let _unreadFetchSeq = 0;
+  const _unreadCountGuard = createLatestGuard();
   let _unreadPollerStarted = false;
   let _lastUnreadTriggerAt = 0;
 
@@ -66,47 +66,42 @@
 
   async function fetchUnreadCounts(skipKind) {
     detectCurrentUser();
-    if (!state.currentUserId) return;
+    const uid = notificationAccountId();
+    if (!uid) return;
     _lastUnreadTriggerAt = Date.now();
-    const seq = ++_unreadFetchSeq;
+    const tok = _unreadCountGuard.next();
     try {
-      const counts = await loadUnreadCounts();
-      if (seq !== _unreadFetchSeq) return;
-      if (counts) {
-        const wasLoaded = state.unreadLoaded;
-        const prev = {
-          atMe: Number(state.unreadCounts.atMe) || 0,
-          reply: Number(state.unreadCounts.reply) || 0,
-          message: Number(state.unreadCounts.message) || 0,
-          sysNotice: Number(state.unreadCounts.sysNotice) || 0,
-          totalMsg: Number(state.totalMessageUnread) || 0,
-        };
-        const sysMarking = state.sysNoticeList.marking;
-        const totalMsg = sysMarking ? prev.totalMsg : (parseUnreadCount(counts, "message") ?? prev.totalMsg);
-        state.totalMessageUnread = totalMsg;
-        const messageCounts = sysMarking ? { message: prev.message, sysNotice: prev.sysNotice } : splitMessageUnread(totalMsg);
-        const nextCounts = {
-          atMe: state.notifData["at-me"].marking ? prev.atMe : parseUnreadCount(counts, "atMe") ?? prev.atMe,
-          reply: state.notifData["reply-me"].marking ? prev.reply : parseUnreadCount(counts, "reply") ?? prev.reply,
-          ...messageCounts,
-        };
-        state.unreadCounts = nextCounts;
-        state.unreadLoaded = true;
-        renderLeftNav();
-        syncUserCardNotifyBadge();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-
-        if (wasLoaded && document.visibilityState === "visible") {
-          if (skipKind !== "at-me" && nextCounts.atMe !== prev.atMe && state.notifData["at-me"].loaded) fetchNotifications("at-me", true);
-          if (skipKind !== "reply-me" && nextCounts.reply !== prev.reply && state.notifData["reply-me"].loaded) fetchNotifications("reply-me", true);
-          if (nextCounts.message > prev.message || totalMsg > prev.totalMsg) {
-            fetchPmList(true);
-            fetchSysNotices(true);
-          } else if (nextCounts.sysNotice > prev.sysNotice) {
-            fetchSysNotices(true);
-          }
-        }
+      const counts = await loadUnreadCounts(tok.signal);
+      if (!counts || !_unreadCountGuard.isCurrent(tok.seq) || uid !== notificationAccountId()) return;
+      const refreshes = [];
+      const visible = document.visibilityState === "visible";
+      for (const [kind, { countKey }] of Object.entries(_notificationChannels)) {
+        const store = state.notifData[kind];
+        const count = parseUnreadCount(counts, countKey);
+        if (count === null) continue;
+        const previous = notificationRemoteCount(kind, store);
+        const history = count > 0 && hasNotificationReadHistory(uid, kind);
+        const calibrate = skipKind !== kind && (history || store.loading || (visible && store.loaded && (store.error || count !== previous)));
+        store.remoteUnreadCount = count;
+        store.countGeneration = tok.seq;
+        store.canDeductLocal = false;
+        // Do not flash an uncalibrated count while matching local history. A
+        // current failure falls back to the official count, and polling retries.
+        state.unreadCounts[countKey] = history && (calibrate || store.loading)
+          ? Math.min(state.unreadCounts[countKey] || 0, count) : count;
+        if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
       }
+      const total = parseUnreadCount(counts, "message");
+      if (total !== null && !state.pmList.marking && !state.sysNoticeList.marking) {
+        state.totalMessageUnread = total;
+        state.messageCountGeneration = tok.seq;
+        projectMessageUnread();
+        if ((total > 0 && visible) || state.pmList.loading) refreshes.push(fetchPmList(true));
+        if ((total > 0 && visible) || state.sysNoticeList.loading) refreshes.push(fetchSysNotices(true));
+      }
+      state.unreadLoaded = true;
+      updateNotificationViews();
+      if (!skipKind) await Promise.all(refreshes);
     } catch (_) {}
   }
 
@@ -244,7 +239,7 @@
     applyChatPrefsToDom();
     if (typeof state._syncOrbAppearance === "function") state._syncOrbAppearance();
     if (typeof renderRightTabs === "function") renderRightTabs();
-    syncUserCardNotifyBadge();
+    syncNotificationUserBadge();
 
     const syncPanelLink = (panelSelector, targetId, fallbackHref) => {
       const src = document.querySelector(panelSelector);
@@ -447,14 +442,7 @@
       if (firstInit || !wasActive) {
         switchChannel("home", false);
         if (state.currentUserId > 0) {
-          fetchUnreadCounts().then(() => {
-            if (state.totalMessageUnread > 0 && !state.sysNoticeList.loaded) {
-              setTimeout(() => fetchSysNotices(true), 400);
-            }
-            if (state.totalMessageUnread > 0 && !state.pmList.loaded) {
-              setTimeout(() => fetchPmList(true), 600);
-            }
-          });
+          fetchUnreadCounts();
           setTimeout(() => fetchServerBlockList(true, false), 900);
           setTimeout(() => {
             if (typeof maybeRunAutoCheckin === "function") maybeRunAutoCheckin();
@@ -871,19 +859,57 @@
     "at-me": createLatestGuard(),
     "reply-me": createLatestGuard(),
   };
-  const _pmListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+  const _pmListGuard = createLatestGuard();
   const _sysNoticeGuard = createLatestGuard();
   const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
 
   const _notificationChannels = {
-    "at-me": { path: "at-me", countKey: "atMe", idsKey: "atMe" },
-    "reply-me": { path: "reply-to-me", countKey: "reply", idsKey: "replyToMe" },
+    "at-me": { path: "at-me", countKey: "atMe" },
+    "reply-me": { path: "reply-to-me", countKey: "reply" },
   };
+
+  function notificationAccountId() {
+    const uid = Number(state.currentUserId);
+    return Number.isSafeInteger(uid) && uid > 0 ? uid : 0;
+  }
+
+  function notificationRemoteCount(kind, store) {
+    return store.remoteUnreadCount ?? parseUnreadCount(state.unreadCounts, _notificationChannels[kind].countKey) ?? 0;
+  }
+
+  function notificationBadgeCount(store, remoteCount) {
+    if (!store.canDeductLocal) return remoteCount;
+    let localOnly = 0;
+    let knownUnread = 0;
+    for (const row of store.items) {
+      if (row.serverViewed !== false) continue;
+      if (row.localViewed) localOnly++;
+      else knownUnread++;
+    }
+    // If the snapshots disagree, we cannot safely attribute the count to these rows.
+    return localOnly + knownUnread <= remoteCount ? remoteCount - localOnly : remoteCount;
+  }
+
+  function updateNotificationReadState(store, uid, cleanHistory) {
+    if (!state.readNotifs || typeof state.readNotifs !== "object" || Array.isArray(state.readNotifs)) state.readNotifs = {};
+    let removed = false;
+    for (const row of store.items) {
+      const key = `${uid}|${row.rowKey}`;
+      // Legacy unscoped LS records cannot safely be attributed to this account.
+      if (cleanHistory && row.serverViewed === true && state.readNotifs[key]) {
+        delete state.readNotifs[key];
+        removed = true;
+      }
+      row.localViewed = row.serverViewed !== true && Boolean(state.readNotifs[key]);
+      row.viewed = row.serverViewed === true || row.localViewed;
+    }
+    if (removed) saveJson(LS.READ_NOTIFS, state.readNotifs);
+  }
 
   function updateNotificationViews(kind) {
     renderLeftNav();
-    syncUserCardNotifyBadge();
-    if (state.activeChannel === kind) {
+    syncNotificationUserBadge();
+    if (kind != null && state.activeChannel === kind) {
       renderListToolbar();
       renderTopicList();
     }
@@ -897,15 +923,68 @@
     return Number.isSafeInteger(count) && count >= 0 ? count : null;
   }
 
-  function splitMessageUnread(total) {
-    const visibleSys = state.sysNoticeList.items.filter((row) => row.unread).length;
-    if (state.pmList.loaded && Array.isArray(state.pmList.unreadMsgIds)) {
-      const message = state.pmList.unreadMsgIds.length;
-      return state.sysNoticeList.loaded
-        ? { message, sysNotice: Math.max(visibleSys, total - message) }
-        : { message: Math.max(message, total), sysNotice: 0 };
+  function hasNotificationReadHistory(uid, kind) {
+    const prefix = `${uid}|${kind}:`;
+    return Object.keys(state.readNotifs || {}).some((key) => key.startsWith(prefix) && state.readNotifs[key]);
+  }
+
+  function messagePeerId(row, uid, scopedPeer = null) {
+    if (!uid) return 0;
+    const sender = parseUnreadCount(row, "sender_id");
+    const receiver = parseUnreadCount(row, "receiver_id");
+    // The 5230 conversation identifies the peer when sender_id is omitted;
+    // an explicit conflicting sender (or receiver) is not evidence.
+    const peer = receiver === uid ? (sender ?? (row.sender_id == null ? scopedPeer : 0)) : sender === uid ? receiver : 0;
+    return peer && peer !== uid && (scopedPeer === null || scopedPeer === peer) ? peer : 0;
+  }
+
+  function messageViewed(row) {
+    return [true, 1, "1", "true"].includes(row.viewed) ? true
+      : [false, 0, "0", "false"].includes(row.viewed) ? false : null;
+  }
+
+  function incomingMessageId(row, uid) {
+    return Number(row.receiver_id) === uid ? (parseUnreadCount(row, "id") || 0) : 0;
+  }
+
+  function projectMessageUnread() {
+    const uid = notificationAccountId();
+    const generation = state.messageCountGeneration;
+    const evidence = (store) => store.accountId === uid && store.countGeneration === generation ? store.unreadMsgIds : [];
+    const pm = new Set(evidence(state.pmList));
+    const sys = new Set(evidence(state.sysNoticeList));
+    for (const id of sys) {
+      if (pm.delete(id)) sys.delete(id); // Conflicting ownership: don't credit either channel.
     }
-    return { message: Math.max(0, total - visibleSys), sysNotice: visibleSys };
+    const total = state.totalMessageUnread;
+    // A changing server snapshot may disagree with the lists. Never choose a
+    // winner or turn any unobserved part of the aggregate into a channel count.
+    const consistent = total == null || pm.size + sys.size <= total;
+    state.unreadCounts.message = consistent ? pm.size : 0;
+    state.unreadCounts.sysNotice = consistent ? sys.size : 0;
+    state.unassignedMessageUnread = total == null ? 0 : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
+  }
+
+  function unassignedMessageNotice() {
+    const count = state.unassignedMessageUnread;
+    return count > 0 ? `${count} 条未读消息尚未确定归属，仅计入用户总角标` : "";
+  }
+
+  function syncNotificationUserBadge() {
+    const notice = unassignedMessageNotice();
+    if (!notice) syncUserCardNotifyBadge();
+    const total = (state.unreadCounts.atMe || 0) + (state.unreadCounts.reply || 0) + (state.totalMessageUnread ?? 0);
+    for (const el of (document.querySelectorAll?.(".user-card .notify-count") || [])) {
+      if (notice) {
+        el.textContent = String(total);
+        el.style.display = "inline";
+        el.dataset.nscUnassignedMessage = "1";
+        el.title = notice;
+      } else if (el.dataset.nscUnassignedMessage) {
+        delete el.dataset.nscUnassignedMessage;
+        el.removeAttribute("title");
+      }
+    }
   }
 
   async function loadUnreadCounts(signal) {
@@ -915,10 +994,10 @@
       cache: "no-store",
       signal,
     });
-    return json?.unreadCount;
+    return json?.success === false ? null : json?.unreadCount;
   }
 
-  async function loadNotificationItems(kind, unreadCount, signal, targetKey) {
+  async function loadNotificationItems(kind, unreadCount, signal) {
     const endpoint = `/api/notification/${_notificationChannels[kind].path}/list`;
     const items = new Map();
     let unread = 0;
@@ -931,7 +1010,7 @@
         signal,
       });
       const raw = Array.isArray(json?.data) ? json.data : json?.notifications;
-      if (!Array.isArray(raw)) throw new Error("通知列表响应无效");
+      if (json?.success === false || !Array.isArray(raw)) throw new Error("通知列表响应无效");
       let added = 0;
       for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
@@ -939,13 +1018,13 @@
         const floorId = Number(it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor ?? 0) || 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
         const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
-        const rowKey = `${kind}:${id}:${postId}:${floorId}`;
+        const rowKey = id > 0 ? `${kind}:${id}:${postId}:${floorId}`
+          : `${kind}:no-id:${JSON.stringify([postId, floorId, uid, it.created_at ?? ""])}`;
         if (items.has(rowKey)) continue;
-        const viewed = it.viewed === 1 || it.viewed === "1" || it.viewed === true || it.viewed === "true";
+        const serverViewed = [1, "1", true, "true"].includes(it.viewed) ? true
+          : [0, "0", false, "false"].includes(it.viewed) ? false : null;
         items.set(rowKey, {
-          id, rowKey, postId, floorId, uid, viewed,
-          // Only the original list id is used for writes, never the display fallbacks.
-          writeId: Number(it.id) || 0,
+          id, rowKey, postId, floorId, uid, serverViewed,
           commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
@@ -955,37 +1034,50 @@
           ts: parseFlexibleDate(it.created_at) || 0,
         });
         added++;
-        if (!viewed) unread++;
+        if (serverViewed === false) unread++;
       }
-      if (targetKey ? items.has(targetKey) : unreadCount !== null && unread >= unreadCount) break;
+      if (unreadCount !== null && unread >= unreadCount) break;
       if (!added || raw.length < 20) break;
     }
     return items;
   }
 
-  async function fetchNotifications(kind, silent = false) {
+  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false } = {}) {
     const store = state.notifData[kind];
     const config = _notificationChannels[kind];
-    if (!store || !config) return;
-    while (store.marking) await store.marking;
-    if (store !== state.notifData[kind]) return;
+    const uid = notificationAccountId();
+    if (!store || !config || !uid) return;
     const guard = _notifGuards[kind];
     const tok = guard.next();
+    const current = () => uid === notificationAccountId() && store === state.notifData[kind] && guard.isCurrent(tok.seq);
     store.loading = true;
     store.error = null;
     if (!silent && state.activeChannel === kind) renderTopicList();
+    let generation;
     try {
-      if (!silent || !state.unreadLoaded) await fetchUnreadCounts(kind);
-      if (!guard.isCurrent(tok.seq)) return;
-      const count = state.unreadLoaded ? state.unreadCounts[config.countKey] : null;
+      if (polledCount === null && (!silent || !state.unreadLoaded)) await fetchUnreadCounts(kind);
+      if (!current()) return;
+      const count = polledCount ?? (state.unreadLoaded ? notificationRemoteCount(kind, store) : null);
+      generation = store.countGeneration;
       const items = await loadNotificationItems(kind, count, tok.signal);
-      if (!guard.isCurrent(tok.seq)) return;
+      if (!current() || generation !== store.countGeneration) return;
       store.items = [...items.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
       store.loaded = true;
+      store.accountId = uid;
+      store.canDeductLocal = count !== null && count === notificationRemoteCount(kind, store);
+      updateNotificationReadState(store, uid, !cold);
     } catch (err) {
-      if (err?.name !== "AbortError" && guard.isCurrent(tok.seq)) store.error = err.message;
+      if (current() && generation === store.countGeneration && err?.name !== "AbortError") {
+        store.error = err.message;
+        store.canDeductLocal = false;
+      }
     } finally {
-      if (guard.isCurrent(tok.seq)) {
+      if (current()) {
+        if (generation === store.countGeneration) {
+          const remoteCount = notificationRemoteCount(kind, store);
+          store.remoteUnreadCount = remoteCount;
+          state.unreadCounts[config.countKey] = notificationBadgeCount(store, remoteCount);
+        }
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
         updateNotificationViews(kind);
@@ -1009,14 +1101,14 @@
     if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
     const current = () => isCurrentStore() && guard.isCurrent(tok.seq);
     // Suppress counts from polls already in flight or started during the write.
-    ++_unreadFetchSeq;
+    _unreadCountGuard.abort();
     store.marking = Promise.resolve().then(async () => {
       if (current()) await mark(tok.signal, current);
     }).catch((err) => {
       if (current()) store.markError = err.message;
     }).finally(() => {
       if (!current()) return;
-      ++_unreadFetchSeq;
+      _unreadCountGuard.abort();
       store.marking = null;
       updateNotificationViews(kind);
     });
@@ -1024,160 +1116,134 @@
     return store.marking;
   }
 
-  function markNotificationViewed(kind, item) {
-    if (!item?.rowKey) return;
-    return applyNotificationMark(kind, item);
-  }
-
-  function markAllNotificationsViewed(kind) {
-    return applyNotificationMark(kind, null);
-  }
-
-  async function applyNotificationMark(kind, item) {
-    const all = item === null;
-    const store = state.notifData[kind];
+  function rememberNotificationReads(kind, selection) {
     const config = _notificationChannels[kind];
-    if (!store || !config) return;
-    while (store.marking) await store.marking;
-    if (store !== state.notifData[kind]) return;
-    const target = all ? null : store.items.find((row) => row.rowKey === item?.rowKey && !row.viewed);
-    if (!all && !target) return;
-    return runNotificationMark(kind, store, _notifGuards[kind], () => state.notifData[kind] === store, async (signal, current) => {
-      if (target && (!Number.isSafeInteger(target.writeId) || target.writeId <= 0)) {
-        throw new Error("这条通知缺少可用编号，未标记已读");
-      }
-      const api = `/api/notification/${config.path}/markViewed`;
-      // Existing fixed requests from 3956b25; no payload probing or single-to-all fallback.
-      await postNotificationViewed(all ? `${api}?all=true` : api, all ? {} : { [config.idsKey]: [target.writeId] }, signal);
-      if (!current()) return;
-      const refreshed = await loadNotificationItems(kind, null, signal, target?.rowKey);
-      if (!current()) return;
-      if (target && !refreshed.get(target.rowKey)?.viewed) throw new Error("未确认该通知已读，请重试");
-      const count = parseUnreadCount(await loadUnreadCounts(signal).catch(() => null), config.countKey);
-      if (!current()) return;
-      if (target) {
-        target.viewed = true;
-      } else {
-        // Only update rows confirmed by the list; a partial result cannot clear the badge.
-        for (const row of store.items) {
-          if (refreshed.get(row.rowKey)?.viewed) row.viewed = true;
-        }
-      }
-      if (count !== null) state.unreadCounts[config.countKey] = count;
-      else if (target) state.unreadCounts[config.countKey] = Math.max(0, state.unreadCounts[config.countKey] - 1);
-      if (all && (count !== 0 || store.items.some((row) => !row.viewed))) {
-        throw new Error("未确认全部已读，请刷新或重试");
-      }
-    });
+    const store = state.notifData[kind];
+    const uid = notificationAccountId();
+    if (!config || !uid || store?.accountId !== uid) return;
+    // 旧载荷未获线上证实；单条、批量都只更新当前账号的本地读态。
+    const rows = store.items.filter((item) => item.rowKey && !item.viewed && (selection === null || selection === item));
+    if (!rows.length) return;
+    const ts = Date.now();
+    for (const item of rows) {
+      state.readNotifs[`${uid}|${item.rowKey}`] = { ts };
+      item.localViewed = true;
+      item.viewed = true;
+    }
+    pruneTimedCache(state.readNotifs, 1000, 800);
+    saveJson(LS.READ_NOTIFS, state.readNotifs);
+    state.unreadCounts[config.countKey] = notificationBadgeCount(store, notificationRemoteCount(kind, store));
+    updateNotificationViews(kind);
   }
 
-  async function fetchPmList(silent = false) {
-    const tok = _pmListGuard ? _pmListGuard.next() : { seq: 0, signal: undefined };
-    state.pmList.loading = true;
-    state.pmList.error = null;
-    if (!silent && state.activeChannel === "pm") renderTopicList();
+  function markNotificationViewed(kind, item) {
+    if (item?.rowKey) rememberNotificationReads(kind, item);
+  }
 
-    detectCurrentUser();
-    try {
-      const myId = state.currentUserId;
-      const map = new Map();
-      const unreadMsgIds = [];
-      const seenRowIds = new Set();
-      for (let page = 1; page <= 5; page++) {
-        const json = await fetchJsonWithTimeout(`/api/notification/message/list?page=${page}`, {
+  function createNotificationBulkReadButton(kind) {
+    const items = state.notifData[kind].items;
+    const button = createToolbarIconButton(ICONS.check, "本机标为已读（仅已加载通知）", () => rememberNotificationReads(kind, null));
+    setToolbarActionBusy(button, false, !items.some((row) => !row.viewed));
+    return button;
+  }
+
+  async function loadMessageRows(peer, uid, signal) {
+    const rows = [];
+    const seen = new Set();
+    for (let page = 1; page <= 5; page++) {
+      const url = peer === 5230
+        ? `/api/notification/message/with/5230${page === 1 ? "" : `?page=${page}`}`
+        : `/api/notification/message/list?page=${page}`;
+      try {
+        const json = await fetchJsonWithTimeout(url, {
           headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-          signal: tok.signal,
-        }).catch((e) => {
-          if (e && e.name === "AbortError") throw e;
-          if (page === 1) throw e;
-          return null;
+          credentials: "include", cache: "no-store", timeoutMs: 12000, signal,
         });
-        if (_pmListGuard && !_pmListGuard.isCurrent(tok.seq)) return;
-        if (!json) break;
-        const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
-        if (rows.length === 0) break;
-        let newRowsOnPage = 0;
-        for (const r of rows) {
-          const ridKey = r.id ? String(r.id) : `${r.sender_id}:${r.receiver_id}:${r.created_at}`;
-          if (seenRowIds.has(ridKey)) continue;
-          seenRowIds.add(ridKey);
-          newRowsOnPage++;
-          const sid = Number(r.sender_id);
-          const rid = Number(r.receiver_id);
-          const peerId = myId && sid === myId ? rid : myId && rid === myId ? sid : sid || rid;
-          if (!peerId || peerId === 5230 || (myId && peerId === myId)) continue;
-          const peerName = (sid === peerId ? r.sender_name : r.receiver_name) || `用户 ${peerId}`;
-          if (String(peerName).trim() === "系统通知") continue;
-          const isUnread = (!myId || rid === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0");
-          if (isUnread && Number(r.id) > 0) unreadMsgIds.push(Number(r.id));
-          const prev = map.get(peerId);
-          const ts = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(r.created_at) : new Date(r.created_at || 0).getTime()) || 0;
-          if (!prev || ts >= prev.ts) {
-            map.set(peerId, {
-              uid: String(peerId),
-              name: String(peerName).trim(),
-              avatar: `/avatar/${peerId}.png`,
-              content: String(r.content || ""),
-              timeText: formatChineseTime("", r.created_at, ""),
-              ts,
-              unread: isUnread || (prev ? prev.unread : false),
-            });
-          } else if (isUnread && prev && !prev.unread) {
-            prev.unread = true;
-          }
+        if (signal?.aborted) return { rows: [], error: null };
+        const pageRows = json?.msgArray;
+        if (json?.success === false || !Array.isArray(pageRows)) throw new Error("消息列表响应无效");
+        let added = 0;
+        for (const row of pageRows) {
+          if (!row) continue;
+          const id = parseUnreadCount(row, "id");
+          const key = id || `${row.sender_id}:${row.receiver_id}:${row.created_at}:${row.content}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          added++;
+          const owner = messagePeerId(row, uid, peer);
+          if (owner && (peer !== null || owner !== 5230)) rows.push({ row, owner });
         }
-        if (newRowsOnPage === 0 || rows.length < 20) break;
+        if (pageRows.length < 20 || !added) break;
+      } catch (err) {
+        if (page === 1 || err?.name === "AbortError") throw err;
+        return { rows, error: err.message };
       }
-      if (_pmListGuard && !_pmListGuard.isCurrent(tok.seq)) return;
-      state.pmList.items = Array.from(map.values()).sort((a, b) => b.ts - a.ts);
-      state.pmList.unreadMsgIds = unreadMsgIds;
-      state.pmList.loaded = true;
-      if (!state.sysNoticeList.marking) Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
-      renderLeftNav();
-      syncUserCardNotifyBadge();
+    }
+    return { rows, error: null };
+  }
+
+  async function fetchMessageList(kind, silent, guard, peer, applyRows) {
+    detectCurrentUser();
+    const uid = notificationAccountId();
+    const getStore = () => peer === null ? state.pmList : state.sysNoticeList;
+    const store = getStore();
+    if (!uid || store.marking) return;
+    const tok = guard.next();
+    const generation = state.messageCountGeneration;
+    const current = () => store === getStore() && uid === notificationAccountId() && guard.isCurrent(tok.seq);
+    store.loading = true;
+    store.error = null;
+    if (!silent && state.activeChannel === kind) renderTopicList();
+    try {
+      const result = await loadMessageRows(peer, uid, tok.signal);
+      if (!current() || generation !== state.messageCountGeneration) return;
+      applyRows(store, result.rows, uid);
+      store.accountId = uid;
+      store.countGeneration = generation;
+      store.loaded = true;
+      store.error = result.error;
+      projectMessageUnread();
+      return true;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (_pmListGuard && !_pmListGuard.isCurrent(tok.seq)) return;
-      state.pmList.error = err.message;
+      if (current() && generation === state.messageCountGeneration && err?.name !== "AbortError") store.error = err.message;
     } finally {
-      if (!_pmListGuard || _pmListGuard.isCurrent(tok.seq)) {
-        state.pmList.loading = false;
-        if (state.activeChannel === "pm") renderTopicList();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      if (current()) {
+        store.loading = false;
+        updateNotificationViews(kind);
       }
     }
   }
 
-  async function markAllPmRead() {
-    const ids = Array.isArray(state.pmList.unreadMsgIds) ? [...state.pmList.unreadMsgIds] : [];
-    try {
-      if (ids.length > 0) {
-        await fetch("/api/notification/message/markViewed", {
-          method: "POST",
-          credentials: "include",
-          headers: getNodeSeekPostHeaders(),
-          body: JSON.stringify({ messages: ids }),
+  function applyPmRows(store, rows, uid) {
+    const map = new Map();
+    store.unreadMsgIds = [];
+    for (const { row, owner } of rows) {
+      const sid = Number(row.sender_id);
+      const name = (sid === owner ? row.sender_name : row.receiver_name) || `用户 ${owner}`;
+      const unread = messageViewed(row) === false ? incomingMessageId(row, uid) : 0;
+      if (unread) store.unreadMsgIds.push(unread);
+      const prev = map.get(owner);
+      const ts = parseFlexibleDate(row.created_at) || 0;
+      if (!prev || ts >= prev.ts) {
+        map.set(owner, {
+          uid: String(owner), name: String(name).trim(), avatar: `/avatar/${owner}.png`,
+          content: String(row.content || ""), timeText: formatChineseTime("", row.created_at, ""),
+          ts, unread: Boolean(unread || prev?.unread),
         });
+      } else if (unread) {
+        prev.unread = true;
       }
-      if (ids.length === 0 || (state.unreadCounts.message || 0) > ids.length) {
-        await fetch("/api/notification/message/markViewed?all=true", {
-          method: "POST",
-          credentials: "include",
-          headers: getNodeSeekPostHeaders(),
-          body: JSON.stringify({ all: true }),
-        }).catch(() => null);
-      }
-    } catch (_) {}
-    state.pmList.items.forEach((x) => { x.unread = false; });
-    state.pmList.unreadMsgIds = [];
-    state.unreadCounts.message = 0;
-    renderLeftNav();
-    syncUserCardNotifyBadge();
-    if (state.activeChannel === "pm") renderTopicList();
-    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-    await fetchUnreadCounts();
+    }
+    store.items = [...map.values()].sort((a, b) => b.ts - a.ts);
+  }
+
+  function fetchPmList(silent = false) {
+    return fetchMessageList("pm", silent, _pmListGuard, null, applyPmRows);
+  }
+
+  function markAllPmRead() {
+    const store = state.pmList;
+    return markMessageRowsRead("pm", store, _pmListGuard, null, store.unreadMsgIds, applyPmRows);
   }
 
   function clearPostRoomState() {
@@ -1219,8 +1285,10 @@
   async function openPmConversation(peer, { silent = false } = {}) {
     if (!peer || !peer.uid) return;
     detectCurrentUser();
+    const uid = notificationAccountId();
     const reqSeq = ++state.chatViewSeq;
     const peerUid = String(peer.uid);
+    const current = () => uid === notificationAccountId() && reqSeq === state.chatViewSeq && state.activePmPeer?.uid === peerUid;
     const samePeer = Boolean(state.activePmPeer && state.activePmPeer.uid === peerUid);
     clearPostRoomState();
     state.activePmPeer = {
@@ -1274,7 +1342,7 @@
 
     try {
       const json = await apiGetJson(`/api/notification/message/with/${peerUid}`);
-      if (reqSeq !== state.chatViewSeq || !state.activePmPeer || state.activePmPeer.uid !== peerUid) return;
+      if (!current()) return;
       if (json.talkTo && json.talkTo.member_name) {
         state.activePmPeer.name = json.talkTo.member_name;
         if (titleEl) titleEl.textContent = `私信：${state.activePmPeer.name}`;
@@ -1289,36 +1357,14 @@
       if (msgsEl) msgsEl.classList.remove("is-switching");
       renderPmMessages(silent && samePeer);
 
-      const myId = state.currentUserId;
-      const unreadIds = rows
-        .filter((r) => (!myId || Number(r.receiver_id) === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0") && r.id)
-        .map((r) => Number(r.id));
-      if (unreadIds.length > 0) {
-        fetchWithTimeout("/api/notification/message/markViewed", {
-          method: "POST",
-          credentials: "include",
-          headers: getNodeSeekPostHeaders(),
-          body: JSON.stringify({ messages: unreadIds }),
-          timeoutMs: 10000,
-        }).then((resp) => {
-          if (!resp || !resp.ok) return;
-          const hit = state.pmList.items.find((x) => x.uid === peerUid);
-          if (hit) hit.unread = false;
-          const readSet = new Set(unreadIds.map((id) => Number(id)));
-          if (Array.isArray(state.pmList.unreadMsgIds)) {
-            state.pmList.unreadMsgIds = state.pmList.unreadMsgIds.filter((id) => !readSet.has(Number(id)));
-            state.unreadCounts.message = state.pmList.unreadMsgIds.length;
-          } else {
-            state.unreadCounts.message = Math.max(0, (Number(state.unreadCounts.message) || 0) - unreadIds.length);
-          }
-          renderLeftNav();
-          syncUserCardNotifyBadge();
-          fetchUnreadCounts();
-          if (state.activeChannel === "pm") renderTopicList();
-        }).catch(() => {});
+      const owner = Number(peerUid);
+      const unreadIds = [...new Set(rows.filter((row) => owner !== 5230 && messagePeerId(row, uid) === owner && messageViewed(row) === false)
+        .map((row) => incomingMessageId(row, uid)).filter(Boolean))];
+      if (unreadIds.length) {
+        markMessageRowsRead("pm", state.pmList, _pmListGuard, null, unreadIds, applyPmRows, rows).catch(() => {});
       }
     } catch (err) {
-      if (reqSeq !== state.chatViewSeq || !state.activePmPeer || state.activePmPeer.uid !== peerUid) return;
+      if (!current()) return;
       if (msgsEl) {
         msgsEl.classList.remove("is-switching");
         if (!silent) msgsEl.innerHTML = `<div class="nsc-empty-state">读取私信失败：${escHtml(err.message)}</div>`;
@@ -1701,94 +1747,24 @@
     }
   }
 
-  async function loadSysNoticeRows(signal, targetIds) {
-    const seenIds = new Set();
-    const rows = [];
-    for (let page = 1; page <= 5; page++) {
-      const url = page === 1 ? "/api/notification/message/with/5230" : `/api/notification/message/with/5230?page=${page}`;
-      const json = await fetchJsonWithTimeout(url, {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        timeoutMs: 12000,
-        signal,
-      }).catch((e) => {
-        if (e && e.name === "AbortError") throw e;
-        if (page === 1) throw e;
-        return null;
-      });
-      if (!json) break;
-      const pageRows = json.msgArray;
-      if (!Array.isArray(pageRows)) throw new Error("系统通知列表响应无效");
-      if (pageRows.length === 0) break;
-      let added = 0;
-      for (const r of pageRows) {
-        const idKey = r.id ? String(r.id) : `${r.created_at}:${r.content}`;
-        if (seenIds.has(idKey)) continue;
-        seenIds.add(idKey);
-        rows.push(r);
-        added++;
-      }
-      if (targetIds && [...targetIds].every((id) => seenIds.has(String(id)))) break;
-      if (added === 0 || pageRows.length < 20) break;
-    }
-    return rows;
+  function applySysNoticeRows(store, rows, uid) {
+    store.unreadMsgIds = [];
+    store.items = rows.map(({ row }) => {
+      const parsed = formatSysNoticeHtml(row.content || "");
+      const id = parseUnreadCount(row, "id") || 0;
+      const unread = messageViewed(row) === false && Boolean(incomingMessageId(row, uid));
+      if (unread) store.unreadMsgIds.push(id);
+      return {
+        ...parsed, id, content: String(row.content || ""), unread,
+        timeText: formatChineseTime("", row.created_at, ""), ts: parseFlexibleDate(row.created_at) || 0,
+      };
+    }).sort((a, b) => b.ts - a.ts || b.id - a.id);
   }
 
   async function fetchSysNotices(silent = false) {
-    const store = state.sysNoticeList;
-    while (store.marking) await store.marking;
-    if (store !== state.sysNoticeList) return;
-    const tok = _sysNoticeGuard.next();
-    store.loading = true;
-    store.error = null;
-    if (!silent && state.activeChannel === "sys-notice") renderTopicList();
-
-    detectCurrentUser();
-    try {
-      const rows = await loadSysNoticeRows(tok.signal);
-      if (!_sysNoticeGuard.isCurrent(tok.seq)) return;
-      const myId = state.currentUserId;
-      const items = rows.map((r) => {
-        const parsed = formatSysNoticeHtml(r.content || "");
-        const isUnread = (!myId || Number(r.receiver_id) === myId) && (r.viewed === false || r.viewed === 0 || r.viewed === "0");
-        return {
-          id: Number(r.id) || 0,
-          content: String(r.content || ""),
-          html: parsed.html,
-          firstPost: parsed.firstPost,
-          tag: parsed.tag,
-          actorUid: parsed.actorUid,
-          actorName: parsed.actorName,
-          actorAvatar: parsed.actorAvatar,
-          categoryKey: parsed.categoryKey,
-          postTitle: parsed.postTitle,
-          postId: parsed.postId,
-          floorId: parsed.floorId,
-          summaryText: parsed.summaryText,
-          timeText: formatChineseTime("", r.created_at, ""),
-          ts: parseFlexibleDate(r.created_at) || 0,
-          unread: isUnread,
-        };
-      });
-      items.sort((a, b) => b.ts - a.ts || b.id - a.id);
-      store.items = items;
-      store.loaded = true;
-      Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
-      renderLeftNav();
-      syncUserCardNotifyBadge();
-      if (!silent && state.activeChannel === "sys-notice") {
-        setTimeout(() => enrichSysNoticeTitles(), 120);
-      }
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (_sysNoticeGuard && !_sysNoticeGuard.isCurrent(tok.seq)) return;
-      state.sysNoticeList.error = err.message;
-    } finally {
-      if (!_sysNoticeGuard || _sysNoticeGuard.isCurrent(tok.seq)) {
-        state.sysNoticeList.loading = false;
-        if (state.activeChannel === "sys-notice") renderTopicList();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      }
+    if (await fetchMessageList("sys-notice", silent, _sysNoticeGuard, 5230, applySysNoticeRows) &&
+        !silent && state.activeChannel === "sys-notice") {
+      setTimeout(() => enrichSysNoticeTitles(), 120);
     }
   }
 
@@ -1876,35 +1852,74 @@
     });
   }
 
-  async function markSysNoticesRead(ids) {
-    const store = state.sysNoticeList;
-    const requested = new Set((ids || []).map(Number));
-    while (store.marking) await store.marking;
-    if (store !== state.sysNoticeList) return;
-    const targets = store.items.filter((row) => row.unread && requested.has(row.id) && Number.isSafeInteger(row.id) && row.id > 0);
-    if (!targets.length) return;
-    const targetIds = new Set(targets.map((row) => row.id));
-    return runNotificationMark("sys-notice", store, _sysNoticeGuard, () => state.sysNoticeList === store, async (signal, current) => {
+  async function markMessageRowsRead(kind, store, guard, peer, ids, applyRows, openedRows = null) {
+    const uid = notificationAccountId();
+    const getStore = () => peer === null ? state.pmList : state.sysNoticeList;
+    const ownsStore = () => uid === notificationAccountId() && getStore() === store;
+    while (ownsStore() && (state.pmList.marking || state.sysNoticeList.marking)) {
+      await (state.pmList.marking || state.sysNoticeList.marking);
+    }
+    if (!uid || !ownsStore() || (!openedRows && store.accountId !== uid)) return;
+    const known = new Set(openedRows ? openedRows.filter((row) => messageViewed(row) === false)
+      .map((row) => incomingMessageId(row, uid)).filter(Boolean) : store.unreadMsgIds);
+    const other = peer === null ? state.sysNoticeList : state.pmList;
+    const conflicts = new Set(other.accountId === uid ? other.unreadMsgIds : []);
+    const targetIds = new Set((ids || []).map(Number).filter((id) => known.has(id) && !conflicts.has(id)));
+    if (!targetIds.size) return;
+    return runNotificationMark(kind, store, guard, ownsStore, async (signal, current) => {
       await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
       if (!current()) return;
-      const rows = await loadSysNoticeRows(signal, targetIds);
+      const result = await loadMessageRows(peer, uid, signal);
       if (!current()) return;
+      const confirmed = new Set(result.rows.filter(({ row }) => messageViewed(row) === true)
+        .map(({ row }) => incomingMessageId(row, uid)));
+      // A missing row in a bounded readback is not confirmation.
+      if ([...targetIds].some((id) => !confirmed.has(id))) throw new Error("部分消息未确认已读，请刷新后重试");
       const counts = await loadUnreadCounts(signal).catch(() => null);
       if (!current()) return;
-      const confirmed = new Set(rows.filter((row) => row.viewed === true || row.viewed === "true" || row.viewed === 1 || row.viewed === "1").map((row) => Number(row.id)));
-      let marked = 0;
-      for (const row of targets) {
-        if (!confirmed.has(row.id)) continue;
-        row.unread = false;
-        marked++;
+      const total = parseUnreadCount(counts, "message");
+      if (total !== null) {
+        state.totalMessageUnread = total;
+        state.messageCountGeneration = Symbol();
       }
-      if (marked > 0) {
-        const count = parseUnreadCount(counts, "message");
-        state.totalMessageUnread = count ?? Math.max(0, state.totalMessageUnread - marked);
-        Object.assign(state.unreadCounts, splitMessageUnread(state.totalMessageUnread));
-      }
-      if (marked !== targets.length) throw new Error("部分系统通知未确认已读，请重试");
+      applyRows(store, result.rows, uid);
+      store.accountId = uid;
+      store.loaded = true;
+      store.error = result.error;
+      store.countGeneration = state.messageCountGeneration;
+      projectMessageUnread();
+      if (total > 0) await (peer === null ? fetchSysNotices(true) : fetchPmList(true));
+      if (!current()) return;
+      if (result.error || total === null) throw new Error("已确认所选消息已读，未能完整刷新未读消息");
     });
+  }
+
+  function markSysNoticesRead(ids) {
+    return markMessageRowsRead("sys-notice", state.sysNoticeList, _sysNoticeGuard, 5230, ids, applySysNoticeRows);
+  }
+
+  // Keep both toolbars disabled for the same invocation, including redraws.
+  const _busyPmToolbarStores = new WeakSet();
+
+  function createPmToolbarMarkButton() {
+    const store = state.pmList;
+    const refreshToolbars = () => {
+      if (state.pmList !== store) return;
+      if (state.activeChannel === "pm") renderListToolbar();
+      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+    };
+    const label = store.markError ? `已加载私信标为已读（${store.markError}）` : "已加载私信标为已读";
+    return createToolbarIconButton(ICONS.check, label, async () => {
+      if (state.pmList !== store || store.marking || _busyPmToolbarStores.has(store)) return;
+      _busyPmToolbarStores.add(store);
+      try {
+        refreshToolbars();
+        await markAllPmRead();
+      } finally {
+        _busyPmToolbarStores.delete(store);
+        refreshToolbars();
+      }
+    }, _busyPmToolbarStores.has(store) || Boolean(store.marking));
   }
 
   function renderListToolbar() {
@@ -1963,15 +1978,14 @@
       }
 
       const extA = document.createElement("a");
-      extA.className = "nsc-mini-btn";
+      extA.className = "nsc-chrome-btn";
       extA.dataset.searchAction = "original";
-      extA.style.textDecoration = "none";
       extA.target = "_blank";
       extA.rel = "noopener noreferrer";
       extA.href = sess.kind === "user"
         ? `/member?q=${encodeURIComponent(sess.query)}`
         : getSearchDispatcher().buildPostSearchUrl({ ...sess, page: 1 });
-      extA.innerHTML = `<span>原版</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+      setChromeIcon(extA, ICONS.doorOut, "在 NodeSeek 查看搜索结果（新标签页）");
       bar.appendChild(extA);
       if (focusedAction) {
         bar.querySelector(`[data-search-action="${focusedAction}"]`)?.focus({ preventScroll: true });
@@ -1979,6 +1993,10 @@
       return;
     }
     delete bar._nscSearchSignature;
+    const channel = state.activeChannel;
+    const focused = document.activeElement;
+    const focusAction = bar._nscToolbarChannel === channel && bar.contains(focused) ? focused.dataset.toolbarAction : null;
+    bar._nscToolbarChannel = channel;
     bar.innerHTML = "";
 
     if (state.activeChannel === "history") {
@@ -2016,12 +2034,9 @@
 
     if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
       const kind = state.activeChannel;
-      const btnAll = document.createElement("button");
-      btnAll.type = "button";
-      btnAll.className = "nsc-mini-btn";
-      btnAll.textContent = "全部标为已读";
-      btnAll.disabled = Boolean(state.notifData[kind].marking);
-      btnAll.addEventListener("click", () => markAllNotificationsViewed(kind));
+      const btnAll = createNotificationBulkReadButton(kind);
+      btnAll.classList.add("nsc-chrome-btn");
+      btnAll.dataset.toolbarAction = "mark-all";
 
       const sw = document.createElement("div");
       sw.className = "nsc-ns-switch";
@@ -2036,6 +2051,7 @@
       btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
       btnLatest.title = "刷新通知，按时间从新到旧排列";
       btnLatest.textContent = "最新";
+      btnLatest.dataset.toolbarAction = "latest";
       btnLatest.addEventListener("click", () => {
         state.notifFilterReadOnly = false;
         state._latestBtnRefreshing = kind;
@@ -2051,6 +2067,7 @@
       btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
       btnRead.title = state.notifFilterReadOnly ? "显示全部通知" : "只看已读通知";
       btnRead.textContent = "已读";
+      btnRead.dataset.toolbarAction = "read-filter";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
         renderListToolbar();
@@ -2061,41 +2078,40 @@
       sw.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(sw);
+      restoreToolbarFocus(bar, focusAction);
       return;
     }
 
     if (state.activeChannel === "pm") {
       const grp = document.createElement("div");
       grp.className = "nsc-mac-toolbar-group";
-      grp.style.width = "100%";
+      const btnAllPm = createPmToolbarMarkButton();
+      btnAllPm.dataset.toolbarAction = "mark-all";
 
-      const btnAllPm = document.createElement("button");
-      btnAllPm.type = "button";
-      btnAllPm.style.flex = "1";
-      btnAllPm.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
-      btnAllPm.addEventListener("click", () => markAllPmRead());
-
-      const btnRef = document.createElement("button");
-      btnRef.type = "button";
-      btnRef.className = state.pmList.loading ? "is-spinning" : "";
-      btnRef.title = "刷新会话";
-      btnRef.setAttribute("aria-label", "刷新会话");
-      btnRef.innerHTML = ICONS.refresh;
-      btnRef.addEventListener("click", () => {
-        fetchPmList();
+      const btnRef = createToolbarIconButton(ICONS.refresh, "刷新会话", () => {
+        const pending = fetchPmList();
         fetchUnreadCounts();
+        renderListToolbar();
+        return pending.finally(() => {
+          if (state.activeChannel === "pm") renderListToolbar();
+        });
       });
+      setToolbarActionBusy(btnRef, state.pmList.loading, false);
+      btnRef.classList.toggle("is-spinning", Boolean(state.pmList.loading));
+      btnRef.dataset.toolbarAction = "refresh";
 
       const linkOrig = document.createElement("a");
       linkOrig.href = "/notification#/message";
       linkOrig.target = "_blank";
       linkOrig.rel = "noopener noreferrer";
-      linkOrig.innerHTML = `<span>原版私信</span><span class="nsc-ext-ico">${ICONS.external}</span>`;
+      setChromeIcon(linkOrig, ICONS.doorOut, "原版私信（新标签页）");
+      linkOrig.dataset.toolbarAction = "native-pm";
 
       grp.appendChild(btnAllPm);
       grp.appendChild(btnRef);
       grp.appendChild(linkOrig);
       bar.appendChild(grp);
+      restoreToolbarFocus(bar, focusAction);
       return;
     }
 
@@ -2120,6 +2136,7 @@
         b.className = "nsc-ns-switch-item" + (curFilter === opt.id ? " is-active" : "");
         b.style.padding = "3px 6px";
         b.textContent = opt.label;
+        b.dataset.toolbarAction = opt.id;
         b.addEventListener("click", () => {
           state.sysNoticeFilter = opt.id;
           if (typeof safeSetLs === "function") safeSetLs(LS.SYS_NOTICE_FILTER, opt.id);
@@ -2130,17 +2147,15 @@
         sw.appendChild(b);
       });
 
-      const btnAll = document.createElement("button");
-      btnAll.type = "button";
-      btnAll.className = "nsc-mini-btn";
-      btnAll.textContent = "已加载通知标为已读";
-      btnAll.disabled = Boolean(state.sysNoticeList.marking);
-      btnAll.addEventListener("click", () => {
+      const btnAll = createToolbarIconButton(ICONS.check, "已加载通知标为已读", () => {
         const unreadIds = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
-        markSysNoticesRead(unreadIds);
-      });
+        return markSysNoticesRead(unreadIds);
+      }, state.sysNoticeList.marking);
+      btnAll.classList.add("nsc-chrome-btn");
+      btnAll.dataset.toolbarAction = "mark-all";
       bar.appendChild(sw);
       bar.appendChild(btnAll);
+      restoreToolbarFocus(bar, focusAction);
       return;
     }
 
@@ -2484,8 +2499,10 @@
       if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
       if (_pmListGuard) _pmListGuard.abort();
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
-      ++_unreadFetchSeq;
-      state.totalMessageUnread = 0;
+      _unreadCountGuard.abort();
+      state.totalMessageUnread = null;
+      state.messageCountGeneration = null;
+      state.unassignedMessageUnread = 0;
       state.unreadLoaded = false;
       state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
       state.notifData = {
@@ -2499,7 +2516,7 @@
       state.selectedNotifKey = "";
       try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
       renderLeftNav();
-      syncUserCardNotifyBadge();
+      syncNotificationUserBadge();
       if (["at-me", "reply-me", "pm", "sys-notice"].includes(state.activeChannel)) {
         renderTopicList();
       }
@@ -2631,18 +2648,37 @@
     return true;
   }
 
+  function notificationReadBadgeHtml(row) {
+    return row.viewed ? `<span class="nsc-badge-read">已读</span>` :
+      `<span class="nsc-badge-dot" title="未读" aria-label="未读"></span>`;
+  }
+
   function appendNotificationStatus(container, kind, list = []) {
-    const store = kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
+    const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
     const countKey = _notificationChannels[kind]?.countKey;
-    let message = store.markError || store.error;
-    if (!message && countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
-      message = "角标含当前列表未显示的未读通知";
+    const messages = [];
+    if (store.markError || ((countKey || store.items.length) && store.error)) messages.push(store.markError || store.error);
+    const unknown = !countKey && unassignedMessageNotice();
+    if (unknown) messages.push(unknown);
+    const localOnly = countKey && store.items.some((row) => row.localViewed);
+    if (localOnly) messages.push("仅本机标读，未更改官方读态");
+    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
+      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
     }
-    if (!message) return;
+    if (!messages.length) return;
     const status = document.createElement("div");
     status.className = "nsc-empty-state nsc-notification-status";
     status.setAttribute("role", "status");
-    status.textContent = message;
+    status.textContent = messages.join("；");
+    if (localOnly) {
+      status.textContent += " · ";
+      const link = document.createElement("a");
+      link.href = "/notification";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "官方通知";
+      status.appendChild(link);
+    }
     container.appendChild(status);
   }
 
@@ -2658,6 +2694,7 @@
       }
       if (st.error && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        appendNotificationStatus(scrollEl, "pm");
         return;
       }
       const list = st.items
@@ -2674,7 +2711,6 @@
         return;
       }
       scrollEl.innerHTML = "";
-      appendNotificationStatus(scrollEl, kind, list);
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
@@ -2685,7 +2721,7 @@
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title"></div>
-              ${!it.viewed ? `<span class="nsc-badge-dot" title="未读"></span>` : `<span class="nsc-badge-read">已读</span>`}
+              ${notificationReadBadgeHtml(it)}
             </div>
             <div class="nsc-topic-meta">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -2711,6 +2747,7 @@
         });
         scrollEl.appendChild(row);
       });
+      appendNotificationStatus(scrollEl, kind, list);
       restoreScroll();
       return;
     }
@@ -2723,6 +2760,7 @@
       }
       if (st.error && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        appendNotificationStatus(scrollEl, "pm");
         return;
       }
       const list = st.items
@@ -2735,9 +2773,11 @@
       if (subEl) subEl.textContent = `${list.length} 位`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无站内私信会话</div>`;
+        appendNotificationStatus(scrollEl, "pm");
         return;
       }
       scrollEl.innerHTML = "";
+      appendNotificationStatus(scrollEl, "pm");
       list.forEach((it) => {
         const row = document.createElement("div");
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
@@ -2770,6 +2810,7 @@
       }
       if (st.error && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
       const grouped = groupAndFilterSysNotices(st.items, state.sysNoticeFilter);

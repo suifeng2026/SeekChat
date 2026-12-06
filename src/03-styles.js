@@ -194,21 +194,29 @@
         cursor: pointer; white-space: nowrap; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
       }
       .nsc-chrome-btn[hidden] { display: none; }
-      .nsc-chrome-btn:is(:hover, :focus-visible) { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-chrome-btn:is(:hover, :focus-visible):not([aria-disabled="true"]) { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
       .nsc-chrome-btn svg { width: 12px; height: 12px; flex: 0 0 12px; }
       #nsk-head .nsc-chrome-btn { margin-inline-start: 6px; }
       #nsc-mode-switch-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
       body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
-      .nsc-chrome-icon { width: 28px; padding: 0; }
-      .nsc-chrome-icon svg { width: 16px; height: 16px; flex-basis: 16px; }
+      .nsc-chrome-icon {
+        box-sizing: border-box; inline-size: 28px; flex: 0 0 auto; padding: 0;
+        display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+      }
+      .nsc-chrome-icon > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+      .nsc-chrome-icon[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+      .nsc-chrome-icon[aria-busy="true"] { cursor: progress; }
+      .nsc-chrome-icon:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      @media (prefers-reduced-motion: no-preference) {
+        .nsc-chrome-icon.is-spinning > svg { animation: nscSpin 0.8s linear infinite; }
+      }
       .nsc-chrome-btn:active { background: var(--nsc-active-item); }
       .nsc-chrome-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
       .nsc-head-chevron:not(:is(:hover, :focus-visible, :active)) { background: transparent; border-color: transparent; }
 
       body.nsc-app-active.nsc-head-collapsed :is(#nsk-head, header:has(#nsk-head)) { display: none !important; }
       body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: calc(100vh - 8px); height: calc(100dvh - 8px); }
-      body.nsc-app-active:not(.nsc-head-collapsed) #nsc-chat-native-post-btn,
-      .nsc-mobile-bar, #nsc-mobile-nav-backdrop { display: none; }
+      .nsc-mobile-bar, #nsc-mobile-compose-btn { display: none; }
       .nsc-chat-title-row .nsc-chrome-btn { flex: 0 0 auto; }
 
       html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
@@ -634,6 +642,9 @@
       }
       .nsc-mac-toolbar-group > button svg,
       .nsc-mac-toolbar-group > a svg { width: 12.5px; height: 12.5px; flex: 0 0 12.5px; }
+      .nsc-mac-toolbar-group > .nsc-chrome-icon,
+      .nsc-ns-switch > .nsc-chrome-icon { padding-inline: 0; min-block-size: 25px; }
+      .nsc-mac-toolbar-group > .nsc-chrome-icon > svg { width: 16px; height: 16px; flex: 0 0 16px; }
 
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; }
       .nsc-topic-item {
@@ -774,10 +785,12 @@
         display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0;
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+      .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; min-width: 0; max-width: 100%; }
+      .nsc-chat-action-group.nsc-mac-toolbar-group { flex-wrap: wrap; max-width: 100%; }
       .nsc-chat-action-group.nsc-mac-toolbar-group > .nsc-chat-action-btn {
         min-height: 23px; padding: 2px 6px; font-size: 11px;
       }
+      #nsc-open-original-post-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
       .nsc-chat-action-btn.is-collect.is-active svg { fill: currentColor; }
       .nsc-vote-tip { align-self: center; font-size: 11px; line-height: 1.4; color: var(--nsc-text); }
 
@@ -2862,14 +2875,24 @@
       .nsc-profile-transfer-form:not([hidden]) { display: grid; gap: 6px; margin: 8px 0; }
       .nsc-profile-transfer-form input { min-width: 0; padding: 6px 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius); background: var(--nsc-bg-card); color: var(--nsc-text); }
       .nsc-profile-transfer-actions { display: flex; justify-content: flex-end; gap: 6px; }
+      .nsc-profile-transfer-actions [hidden] { display: none; }
+      .nsc-profile-transfer-actions [data-transfer-confirm]:not(:disabled) {
+        color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
       .nsc-profile-recent-speech {
         margin: 10px 0; padding: 8px 0; border-block: 1px solid var(--nsc-border);
-        font-size: 13px; line-height: 1.5; color: var(--nsc-text); overflow-wrap: anywhere;
+        font-size: 13px; line-height: 1.5; color: var(--nsc-text);
       }
-      .nsc-profile-recent-speech h3 { margin: 0 0 3px; font-size: 13px; font-weight: 700; }
-      .nsc-profile-recent-speech button {
-        max-width: 100%; min-height: 32px; padding: 3px 0; border: 0; background: none;
-        color: var(--nsc-accent); font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer;
+      .nsc-profile-recent-heading { display: flex; align-items: baseline; gap: 8px; }
+      .nsc-profile-recent-heading h3 { flex: none; margin: 0; font-size: 13px; font-weight: 700; }
+      .nsc-profile-recent-heading [role="status"] {
+        color: var(--nsc-muted); font-size: 12px; min-width: 0;
+        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      }
+      .nsc-profile-recent-speech button:not([hidden]) {
+        display: block; max-width: 100%; padding: 2px 0; border: 0; background: none;
+        color: inherit; font: inherit; text-align: start; cursor: pointer;
+        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
       }
       .nsc-profile-recent-speech button:hover { text-decoration: underline; }
       .nsc-profile-recent-speech button:focus-visible { outline: 2px solid var(--nsc-accent); }
@@ -2887,9 +2910,10 @@
         color: var(--nsc-text); font-size: 12px; overflow-wrap: anywhere;
       }
       .nsc-profile-stats strong { font-size: 15px; font-variant-numeric: tabular-nums; }
-      .nsc-profile-stats button { border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); }
+      .nsc-profile-stats button { border: 0; background: transparent; }
       .nsc-profile-stats button:not(:disabled) { cursor: pointer; }
-      .nsc-profile-stats button:hover:not(:disabled) { background: var(--nsc-accent-soft); }
+      .nsc-profile-stats button:hover:not(:disabled) > span { text-decoration: underline; }
+      .nsc-profile-stats button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
       #nsc-space-backdrop {
         position: fixed; inset: 0; z-index: 9420;
         background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px);
@@ -3325,10 +3349,14 @@
         padding: 8px 16px; border-bottom: 1px solid var(--nsc-border);
         background: var(--nsc-bg-chat); flex-wrap: wrap;
       }
+      .nsc-hub-notif-tools {
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;
+      }
       .nsc-subbar-search {
         display: flex; align-items: center; gap: 6px;
-        flex: 1 1 240px; min-width: 200px; max-width: 460px;
+        flex: 1 1 240px; min-width: 0; max-width: 560px;
       }
+      .nsc-subbar-search > .nsc-search-wrap { flex: 1 1 0; }
       mark.nsc-hl {
         background: rgba(250, 204, 21, 0.45); color: inherit;
         padding: 0 2px; border-radius: 3px; font-weight: 600;
@@ -3449,42 +3477,50 @@
           height: calc(100vh - 40px); height: calc(100dvh - 40px);
         }
         body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: 100vh; height: 100dvh; }
-        #nsc-app-shell :is(.nsc-pane-nav, .nsc-pane-right, .nsc-pane-divider, .nsc-pane-chat),
-        #nsc-app-shell.is-mobile-reading .nsc-pane-list { display: none; }
-        #nsc-app-shell.is-mobile-reading .nsc-pane-chat { display: flex; }
-        #nsc-app-shell .nsc-pane-list {
+        #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-right, .nsc-pane-divider),
+        #nsc-app-shell:not(.is-mobile-reading) #nsc-shell-chat,
+        #nsc-app-shell.is-mobile-reading #nsc-shell-list { display: none; }
+        #nsc-app-shell :is(#nsc-shell-list, #nsc-shell-chat) {
           width: 100% !important; flex: 1 1 0% !important; min-width: 0;
-          opacity: 1; pointer-events: auto;
+          opacity: 1; pointer-events: auto; box-sizing: border-box;
         }
+        #nsc-app-shell #nsc-shell-chat > :is(.nsc-chat-header, .nsc-chat-stage) { min-width: 0; }
+        #nsc-app-shell #nsc-shell-list { border-inline-end: 0; transition: none; }
         .nsc-mobile-bar {
           display: flex; align-items: center; justify-content: space-between;
-          flex: 0 0 auto; min-height: 48px; padding: 0 6px; gap: 4px;
+          flex: 0 0 auto; min-height: 48px; padding: 0 6px; gap: 4px; flex-wrap: wrap;
           background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
         }
         .nsc-mobile-actions { display: flex; align-items: center; gap: 4px; }
         #nsc-mobile-back-btn,
         #nsc-app-shell :is(#nsc-chat-head-expand-btn, #nsc-head-native-fallback-btn),
-        body.nsc-app-active #nsk-head :is(#nsc-mode-switch-btn, #nsc-head-native-post-btn, #nsc-head-collapse-btn) { display: none; }
+        body.nsc-app-active #nsk-head :is(#nsc-mode-switch-btn, #nsc-head-collapse-btn) { display: none; }
         #nsc-app-shell.is-mobile-reading #nsc-mobile-back-btn { display: inline-flex; }
         #nsc-mobile-post-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
         .nsc-mobile-bar .nsc-chrome-btn, #nsk-head .nsc-chrome-icon { min-width: 44px; }
         .nsc-mobile-bar .nsc-chrome-btn { height: 44px; }
-        #nsc-app-shell.is-mobile-nav-open #nsc-mobile-nav-backdrop {
-          display: block; position: absolute; inset: 0; z-index: 49;
-          border: 0; padding: 0; background: rgba(0, 0, 0, 0.35);
+        #nsc-app-shell .nsc-mobile-bar [aria-expanded="true"]:is(#nsc-mobile-nav-btn, #nsc-mobile-right-btn) {
+          background: var(--nsc-accent-soft); color: var(--nsc-accent);
         }
-        #nsc-app-shell.is-mobile-nav-open .nsc-pane-nav {
-          display: flex; position: absolute; inset: 0 auto 0 0; z-index: 50;
-          width: min(260px, 85%) !important; padding: 8px 7px 6px !important;
-          background: var(--nsc-bg-card); border-right: 1px solid var(--nsc-border) !important;
-          opacity: 1; pointer-events: auto; transition: none;
+        #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav,
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
+          display: flex; position: absolute; top: 0; bottom: 0; z-index: 60;
+          width: min(320px, 78%) !important; box-sizing: border-box;
+          background: var(--nsc-bg-card); opacity: 1; pointer-events: auto; transition: none;
+          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
         }
+        #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav {
+          left: 0; padding: 8px 7px 6px !important; border-right: 1px solid var(--nsc-border) !important;
+        }
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
+          right: 0; border-left: 1px solid var(--nsc-border) !important;
+        }
+        #nsc-mobile-compose-btn:not([hidden]) { display: inline-flex; min-height: 44px; }
         .nsc-chat-header { padding: 6px 8px; }
         .nsc-chat-title { white-space: normal; overflow-wrap: anywhere; }
         #nsc-app-shell .nsc-chat-messages { padding-inline: 8px; }
         #nsc-app-shell .nsc-chat-stage .nsc-page-rail { display: none !important; }
         #nsc-app-shell .nsc-chat-stage.has-page-rail .nsc-chat-messages { padding-right: 8px; }
-        body.nsc-app-active:not(.nsc-head-collapsed) #nsc-chat-native-post-btn:not([hidden]) { display: inline-flex; }
         #nsc-newpost-backdrop { padding: 8px; box-sizing: border-box; }
         #nsc-newpost-backdrop .nsc-newpost-modal { width: 100%; max-height: 100%; max-height: calc(100dvh - 16px); }
         #nsc-newpost-backdrop :is(.nsc-newpost-head, .nsc-newpost-foot) { flex: 0 0 auto; padding: 8px; flex-wrap: wrap; }

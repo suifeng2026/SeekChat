@@ -16,7 +16,14 @@ test("profile mounts one flat action group only on open, with recent speech outs
   assert.match(profileModal, /previousInfo \? "" : `<div class="nsc-profile-actions" role="group"/);
   assert.deepEqual(Array.from(profileModal.matchAll(/\$\{actionButton\("(\w+)"/g), ([, id]) => id),
     ["follow", "friend", "black", "only", "pm", "space", "transfer"]);
-  assert.match(profileModal, /else \{\s*modal\.replaceChildren\(next\.content\);\s*syncRecentSpeech = bindProfileRecentSpeech/);
+  assert.match(profileModal, /else \{\s*modal\.replaceChildren\(next\.content\);\s*syncRecentSpeech = _openProfileSpeech = bindProfileRecentSpeech/);
+  assert.match(profileModal, /id="nsc-p-ruling-strip"[\s\S]*class="nsc-profile-stats"[\s\S]*🍗[\s\S]*📚[\s\S]*💬/);
+  assert.match(profileModal, /class="nsc-profile-recent-heading">\s*<h3[^>]*>最近发言<\/h3>\s*<span role="status"><\/span>/);
+  assert.match(styles, /\.nsc-profile-recent-speech button:not\(\[hidden\]\) \{[^}]*white-space: nowrap; text-overflow: ellipsis;/);
+  assert.match(styles, /\.nsc-profile-stats button \{ border: 0; background: transparent; \}/);
+  assert.match(styles, /\.nsc-profile-stats button:focus-visible \{[^}]*outline:/);
+  assert.match(source[1], /\{ id: "posts", label: "主题帖" \},\s*\{ id: "comments", label: "历史评论" \}/);
+  assert.doesNotMatch(source[1], /条历史回复（点击|篇主题帖（点击/);
   assert.match(profileModal, /<section class="nsc-profile-recent-speech"[^>]+>[\s\S]*?<button type="button" hidden><\/button>\s*<\/section>[\s\S]*?<div class="nsc-profile-sig">/);
   assert.doesNotMatch(profileModal + styles, /nsc-last-speak-inline/);
   assert.match(profileModal, /class="nsc-profile-stats"[\s\S]*🍗[\s\S]*⭐[\s\S]*class="nsc-profile-recent-speech"/);
@@ -34,19 +41,24 @@ test("recent speech automatically reads once when UID arrives and opens the exac
   ctx.closeUserProfileModal = () => { current = false; };
   ctx.fetchUserLastSpeak = uid => new Promise(resolve => reads.push({ uid, resolve }));
   const sync = ctx.bindProfileRecentSpeech(section, () => current);
-  sync({ uid: "" });
+  for (const uid of ["", true, "17&x=1", "2e1", "0", "9007199254740993", [17]]) sync({ uid });
   assert.deepEqual(reads, []);
   assert.match(status.textContent, /待识别/);
   const pending = sync({ uid: 17, name: "initial" });
   assert.equal(sync({ uid: "17", name: "resolved", avatar: "/avatar/17.png" }), pending);
   assert.deepEqual(reads.map(r => r.uid), ["17"]);
   assert.equal(status.textContent, "查询中…");
-  reads[0].resolve({ ts: now, timeStr: "1小时前", title: "主题", postId: "12", postUrl: "/post-12-2", floorId: 11 });
+  reads[0].resolve({ ts: now, timeStr: "2小时前", timestampMs: now - 3600_000, title: "主题", postId: "12",
+    postUrl: "/post-12-2", floorId: 11, replyVerified: true, replyText: "<img onerror=alert(1)> 真实回复" });
   await pending;
   assert.equal(status.textContent, "1小时前");
   assert.equal(resultButton.hidden, false);
+  assert.equal(resultButton.textContent, "<img onerror=alert(1)> 真实回复");
+  assert.equal(resultButton.innerHTML, undefined);
   resultButton.onclick();
   assert.equal(opened[0].targetFloor, "11");
+  assert.equal(opened[0].url, "/post-12-2");
+  assert.equal(opened[0].title, "主题");
   assert.equal(opened[0].author, "resolved");
   assert.equal(current, false);
 });
@@ -129,17 +141,122 @@ test("content timestamps prefer valid API dates, then old cache fields", () => {
 
 test("last speak accepts createdAt without requesting a post page", async () => {
   const calls = [];
-  const ctx = load({ async fetch(url) {
+  const ctx = load();
+  ctx.apiGetJson = async url => {
     calls.push(url);
-    return { ok: true, async json() {
-      return { success: true, comments: [{ post_id: 12, floor_id: 11, createdAt: hourAgo }] };
-    } };
-  } });
+    return { success: true, comments: [{ post_id: 12, floor_id: 11, createdAt: hourAgo }] };
+  };
   ctx.scheduleSaveJson = () => {};
   const result = await ctx.fetchUserLastSpeak(5);
   assert.equal(result.timeStr, "1小时前");
   assert.equal(result.timestampMs, now - 3600_000);
   assert.deepEqual(calls, ["/api/content/list-comments?uid=5&page=1"]);
+});
+
+function speechHarness(ctx) {
+  const status = {}, button = {};
+  let visible = true;
+  const sync = ctx.bindProfileRecentSpeech({ querySelector: s => s === "button" ? button : status }, () => visible);
+  return { status, button, sync, hide() { visible = false; sync.pause(); }, show() { visible = true; sync.resume(); } };
+}
+
+function replyPageNode(id, uid, text) {
+  return { id: String(id), querySelector(selector) {
+    if (selector.endsWith(".author-name")) return { getAttribute: () => `/space/${uid}` };
+    if (selector === ":scope > article.post-content") return { cloneNode() {
+      const leftovers = new Set(["引用", "脚本"]);
+      return { querySelectorAll: () => Array.from(leftovers, value => ({ remove: () => leftovers.delete(value) })),
+        get textContent() { return [...leftovers, text].join(" "); } };
+    } };
+    return null;
+  } };
+}
+
+function setupSpeechReads(rows, pageNodes, overrides = {}) {
+  const calls = [];
+  const ctx = load({ AbortController, setTimeout, clearTimeout, URL,
+    DOMParser: class { parseFromString() { return { querySelector: () => null, querySelectorAll: () => pageNodes }; } }, ...overrides });
+  ctx.apiGetJson = async url => { calls.push(url); return { success: true, comments: rows }; };
+  ctx.fetchWithTimeout = async url => { calls.push(url); return { ok: true, text: async () => "" }; };
+  ctx.scheduleSaveJson = () => {};
+  return { ctx, calls };
+}
+
+test("recent speech shares space's comment page, skips main posts, and reads only the matched reply body", async () => {
+  const rows = [{ post_id: 99, floor_id: 0, title: "不是评论", text: "主楼正文" },
+    { post_id: 12, floor_id: 11, title: "主题标题", created_at: hourAgo },
+    { post_id: 12, floor_id: 10, title: "较早评论", text: "较早回复" }];
+  const { ctx, calls } = setupSpeechReads(rows, [replyPageNode(12, 17, "另一楼"), replyPageNode(11, 17, "目标\n 正文")]);
+  const first = speechHarness(ctx);
+  const [list, legacy] = await Promise.all([ctx.readContentPage("17", "comments", 1), ctx.fetchUserLastSpeak(17), first.sync({ uid: 17 })]);
+  assert.equal(list, rows);
+  assert.equal(legacy.title, "不是评论", "existing consumers still receive the first list row");
+  assert.equal(legacy.link, "/post-99-1#0");
+  assert.equal(legacy.timeStr, "近期发言");
+  assert.equal(first.status.textContent, "1小时前");
+  assert.equal(first.button.textContent, "目标 正文");
+  const reopened = speechHarness(ctx);
+  await reopened.sync({ uid: 17 });
+  assert.equal(reopened.button.textContent, first.button.textContent);
+  assert.deepEqual(calls, ["/api/content/list-comments?uid=17&page=1", "/post-12-2"]);
+});
+
+test("latest comment with an unverified floor never falls back to an older reply", async () => {
+  const { ctx, calls } = setupSpeechReads([
+    { post_id: 12, title: "主题", created_at: hourAgo },
+    { post_id: 13, floor_id: 11, text: "较早回复" },
+  ], []);
+  const { button, status, sync } = speechHarness(ctx);
+  await sync({ uid: 17 });
+  assert.equal(button.hidden, true);
+  assert.equal(status.textContent, "1小时前 · 正文不可用");
+  assert.deepEqual(calls, ["/api/content/list-comments?uid=17&page=1"]);
+});
+
+test("recent speech never reads another author's or a duplicate floor, and missing detail is not retried on reopen", async () => {
+  for (const pageNodes of [[replyPageNode(11, 99, "他人正文"), replyPageNode(12, 17, "同人错楼")],
+    [replyPageNode(11, 17, "疑似正文"), replyPageNode(11, 17, "重复楼层")], []]) {
+    const { ctx, calls } = setupSpeechReads([{ post_id: 12, floor_id: 11, title: "不可用标题", created_at: hourAgo }], pageNodes);
+    for (let n = 0; n < 2; n++) {
+      const { button, sync } = speechHarness(ctx);
+      await sync({ uid: 17 });
+      assert.equal(button.textContent, "正文不可用");
+      assert.equal(button.hidden, false);
+    }
+    assert.deepEqual(calls, ["/api/content/list-comments?uid=17&page=1", "/post-12-2"]);
+  }
+});
+
+test("recent speech uses the loaded exact floor and jumps without reopening that post", async () => {
+  const jumps = [];
+  const { ctx, calls } = setupSpeechReads([{ post_id: 12, floor_id: 11, title: "主题", created_at: hourAgo }], [], {
+    document: { createElement() { return { content: replyPageNode(11, 17, "已加载正文").querySelector(":scope > article.post-content") }; } },
+    state: { lastSpeakCache: {}, currentPostId: "12", currentRoom: { pid: "12", flatComments: [{ floorId: "11", uid: "17", bodyHtml: "<p>已加载正文</p>" }] } },
+    jumpToFloor: floor => jumps.push(floor), openPostInChat: () => assert.fail("openPostInChat would reload the room"),
+  });
+  ctx.closeUserProfileModal = () => {};
+  const { button, sync } = speechHarness(ctx);
+  await sync({ uid: 17 });
+  assert.equal(button.textContent, "已加载正文");
+  button.onclick();
+  assert.deepEqual(jumps, ["11"]);
+  assert.deepEqual(calls, ["/api/content/list-comments?uid=17&page=1"]);
+});
+
+test("hiding the profile aborts its detail and cannot refill it with a stale reply", async () => {
+  const { ctx, calls } = setupSpeechReads([{ post_id: 12, floor_id: 11, created_at: hourAgo }], []);
+  let signal, finish, started;
+  const start = new Promise(resolve => { started = resolve; });
+  ctx.fetchWithTimeout = (_url, opts) => new Promise(resolve => { signal = opts.signal; finish = resolve; started(); });
+  const view = speechHarness(ctx);
+  const pending = view.sync({ uid: 17 });
+  await start;
+  view.hide();
+  assert.equal(signal.aborted, true);
+  finish({ ok: false });
+  await pending;
+  assert.equal(view.button.hidden, true);
+  assert.deepEqual(calls, ["/api/content/list-comments?uid=17&page=1"]);
 });
 
 test("space rows show only time on the right and keep known reply floors on the left", () => {
@@ -522,8 +639,7 @@ test("missing API dates share a page fetch across direct floors and last speak",
   const calls = [];
   const time = { textContent: "", getAttribute: name => name === "datetime" ? hourAgo : "" };
   const node = id => ({ id, querySelector(selector) {
-    assert.equal(selector, ":scope > .nsk-content-meta-info .date-created time");
-    return time;
+    return selector === ":scope > .nsk-content-meta-info .date-created time" ? time : null;
   } });
   const ctx = load({ AbortController, setTimeout, clearTimeout,
     DOMParser: class { parseFromString() { return {
@@ -531,7 +647,7 @@ test("missing API dates share a page fetch across direct floors and last speak",
     }; } },
     async fetch(url) {
       calls.push(url);
-      return { ok: true, text: async () => "", json: async () => ({ success: true, comments: [{ post_id: 12, floor_id: 2 }] }) };
+      return { ok: true, text: async () => url.startsWith("/api/") ? JSON.stringify({ success: true, comments: [{ post_id: 12, floor_id: 2 }] }) : "" };
     },
   });
   ctx.scheduleSaveJson = () => {};

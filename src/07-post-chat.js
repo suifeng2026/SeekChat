@@ -639,6 +639,7 @@
       state.currentRoom = null;
       state.currentPostId = null;
       state.currentPostUrl = null;
+      document.getElementById("nsc-chat-actions")?.replaceChildren();
       state.loadedPages.clear();
       state.opAuthor = "";
       state.members = [];
@@ -755,6 +756,7 @@
       return;
     }
 
+    document.getElementById("nsc-chat-actions")?.replaceChildren();
     if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
     hideChatPager();
     hidePageRail();
@@ -1572,7 +1574,7 @@
     const titleEl = document.getElementById("nsc-chat-title");
     const actionsEl = document.getElementById("nsc-chat-actions");
     const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!titleEl || !msgsEl) return;
+    if (!titleEl || !actionsEl || !msgsEl) return;
 
     titleEl.textContent = room.title;
     titleEl.classList.add("is-copyable");
@@ -1669,7 +1671,7 @@
     colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
     actionGroup.appendChild(colBtn);
 
-    const shareIcon = ICONS.share || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>';
+    const shareIcon = ICONS.share;
     const shareBtn = document.createElement("button");
     shareBtn.type = "button";
     shareBtn.id = "nsc-share-post-btn";
@@ -1691,7 +1693,23 @@
         }, 1500);
       }
     });
-    actionGroup.appendChild(shareBtn);
+    // Keep the two link actions together even when the reading toolbar wraps.
+    const linkGroup = document.createElement("div");
+    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
+    linkGroup.appendChild(shareBtn);
+    if (room.pid) {
+      const originalBtn = document.createElement("button");
+      originalBtn.type = "button";
+      originalBtn.id = "nsc-open-original-post-btn";
+      originalBtn.className = "nsc-chat-action-btn";
+      originalBtn.innerHTML = `${ICONS.external}<span>原帖</span>`;
+      originalBtn.title = "打开原帖";
+      originalBtn.addEventListener("click", () => {
+        if (state.currentRoom === room) openCurrentPostInNative();
+      });
+      linkGroup.appendChild(originalBtn);
+    }
+    actionsEl.appendChild(linkGroup);
 
     syncComposerMode("post");
 
@@ -2778,7 +2796,7 @@
             <span id="nsc-edit-head-title" style="font-size:14.5px;font-weight:700;">编辑内容</span>
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">${typeof screenSegButtonsHtml === "function" ? screenSegButtonsHtml() : `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">${ICONS.screenDefault}</button><button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">${ICONS.screenMedium}</button><button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏">${ICONS.screenWide}</button>`}</div>
-              <a id="nsc-edit-orig-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原帖查看<span class="nsc-ext-ico">${ICONS.external}</span></a>
+              <a id="nsc-edit-orig-link" class="nsc-chrome-btn nsc-chrome-icon" href="#" target="_blank" rel="noopener noreferrer" ${chromeIconLabel("原帖查看")}>${ICONS.doorOut}</a>
               <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
             </div>
           </div>
@@ -2928,7 +2946,7 @@
           return;
         }
         if (!curIsTopic && !curObj.commentId) {
-          edStatus.textContent = "未获取到 commentId，请点击右上角「原帖查看」修改";
+          edStatus.textContent = "缺少评论编号，请用右上角门图标打开原帖编辑";
           return;
         }
         edSubmit.disabled = true;

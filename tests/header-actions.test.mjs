@@ -42,15 +42,18 @@ test("desktop recovery lives in the existing reading title and mobile reuses its
   assert.match(mobileBar, /<button[^>]+id="nsc-mobile-post-btn"/);
   assert.match(titleRow, /id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden/);
   assert.match(titleRow, /id="nsc-head-native-fallback-btn"[^>]+aria-label="切回原版"/);
-  assert.match(titleRow, /id="nsc-chat-native-post-btn"/);
-  assert.match(styles, /\.nsc-mobile-bar, #nsc-mobile-nav-backdrop \{ display: none; \}/);
+  assert.doesNotMatch(source + styles, /nsc-(?:head|chat)-native-post-btn|syncHeaderNativePostBtn/);
+  assert.match(styles, /\.nsc-mobile-bar, #nsc-mobile-compose-btn \{ display: none; \}/);
+  assert.match(mobileBar, /id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false"/);
+  assert.doesNotMatch(source + styles, /nsc-mobile-nav-backdrop|is-mobile-nav-open/);
   const mobileStyles = styles.split("@media (max-width: 768px)")[1].split("@media")[0];
   assert.match(mobileStyles, /\.nsc-mobile-bar \{\s*display: flex/);
+  assert.match(mobileStyles, /data-mobile-drawer="nav"[^{}]+data-mobile-drawer="right"[^{}]+\{[^}]+position: absolute;[^}]+width: min\(320px, 78%\)/);
+  const reader = source.match(/<main class="nsc-pane-chat"[\s\S]*?<\/main>/)?.[0];
+  assert.match(reader, /id="nsc-chat-title"[\s\S]*?id="nsc-mobile-compose-btn"[\s\S]*?id="nsc-chat-messages"[\s\S]*?id="nsc-composer-body"/);
   assert.match(mobileStyles, /:is\(#nsc-chat-head-expand-btn, #nsc-head-native-fallback-btn\)/);
   assert.doesNotMatch(source + styles, /nsc-head-grip|nsc-shell-actions/);
   assert.match(source, /\["#nsc-qb-post", "#nsc-mobile-post-btn"\][\s\S]*?addEventListener\("click", openNewPostModal\)/);
-  assert.match(source, /nativeBtn\.addEventListener\("click", openCurrentPostInNative\)/);
-  assert.match(source, /chatNativePostBtn\.addEventListener\("click", openCurrentPostInNative\)/);
   assert.match(styles, /body\.nsc-app-active #nsk-head :is\(\.search-box, #search-site2, \.search-hint\) \{ display: none !important; \}/);
   assert.match(styles, /#nsc-composer-dock\.is-compact :is\(\.topic-select, \.nsc-composer-footer\) \{ display: flex !important; \}/);
   assert.doesNotMatch(source, /nscSearchBound|hint\.style\.display/);
@@ -86,15 +89,15 @@ function setupHeader(matches) {
   });
   ctx.ensureHeaderSwitch();
   ctx.ensureHeaderSwitch();
-  const [, mode, nativePost, collapse] = children;
-  assert.deepEqual(children.map((el) => el.id), [undefined, "nsc-mode-switch-btn", "nsc-head-native-post-btn", "nsc-head-collapse-btn", undefined]);
+  const [, mode, collapse] = children;
+  assert.deepEqual(children.map((el) => el.id), [undefined, "nsc-mode-switch-btn", "nsc-head-collapse-btn", undefined]);
   assert.equal(children[0], search);
   assert.equal(search.parentNode, head);
   ctx.bindHeadCollapseButton(expand);
   ctx.bindHeadCollapseButton(mobile);
   fallback.addEventListener("click", ctx.switchHeaderModeFromShell);
   mobileFallback.addEventListener("click", ctx.switchHeaderModeFromShell);
-  return { body, mode, nativePost, collapse, expand, mobile, fallback, mobileFallback, state, writes, toggles };
+  return { body, mode, collapse, expand, mobile, fallback, mobileFallback, state, writes, toggles };
 }
 
 test("desktop chevrons move focus to the visible control and preserve the fold on mode exit", () => {
@@ -158,50 +161,101 @@ test("mobile selection follows existing reading intents, preserves the list on l
   const body = element();
   body.classList.toggle("nsc-app-active", true);
   const media = Object.assign(element(), { matches: true });
-  const ids = ["shell-nav", "mobile-nav-btn", "mobile-nav-backdrop", "shell-list", "shell-chat", "mobile-back-btn"];
+  const ids = ["shell-nav", "mobile-nav-btn", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "mobile-back-btn", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages"];
   const nodes = Object.fromEntries(ids.map((id) => [`#nsc-${id}`, element()]));
-  const [nav, navBtn, backdrop, list, chat, back] = Object.values(nodes);
+  const [nav, navBtn, right, rightBtn, list, chat, back, compose, title, copyTip, messages] = Object.values(nodes);
   const selectedBoard = element();
-  nav.querySelector = () => selectedBoard;
+  const doc = Object.assign(element(), { body, getElementById: (id) => id === "nsc-app-shell" ? shell : nodes[`#${id}`] });
+  doc.removeEventListener = (name) => doc.addEventListener(name, undefined);
+  for (const node of Object.values(nodes)) {
+    node.focus = () => { doc.activeElement = node; node.focused = true; };
+    node.contains = (target) => node === target;
+    node.classList.remove = (name) => node.classList.toggle(name, false);
+    node.removeAttribute = (name) => node.setAttribute(name, null);
+  }
   shell.querySelector = (id) => nodes[id];
+  shell.contains = (node) => Object.values(nodes).includes(node);
   const paneCollapsed = { nav: true, list: true, right: false };
   const state = { chatViewSeq: 0, paneCollapsed };
-  const ctx = load({ state, queueMicrotask, document: { body }, window: { matchMedia: (query) => {
+  const ctx = load({ state, queueMicrotask, document: doc, window: { matchMedia: (query) => {
     assert.equal(query, "(max-width: 768px)");
     return media;
   } } });
   ctx.bindMobileShell(shell);
   const reading = () => shell.classList.contains("is-mobile-reading");
   assert.equal(reading(), false);
-  list.fire("click"); // filters and unrelated buttons do not select a view
+  const click = { target: { closest: () => null } };
+  const rowClick = { target: { closest: (selector) => selector === ".nsc-topic-item" ? { querySelector: () => ({ textContent: "新帖子" }) } : null } };
+  list.fire("click", click); // filters and unrelated buttons do not select a view
   await Promise.resolve();
   assert.equal(reading(), false);
-  list.fire("click");
+  title.textContent = "旧帖子";
+  title.classList.toggle("is-copyable", true);
+  copyTip.classList.toggle("is-show", true);
+  messages.innerHTML = "旧帖正文";
+  messages.classList.toggle("is-switching", true);
+  list.fire("click", rowClick);
   state.currentPostId = "17";
   state.chatViewSeq++;
   await Promise.resolve();
   assert.equal(reading(), true);
   assert.ok(back.focused);
+  assert.equal(title.textContent, "新帖子");
+  assert.equal(title.classList.contains("is-copyable"), false);
+  assert.equal(copyTip.classList.contains("is-show"), false);
+  assert.match(messages.innerHTML, /正在载入帖子/);
+  assert.equal(messages.classList.contains("is-switching"), false);
   back.fire("click");
-  shell._nscSyncMobileReading(); // a pending post load finishes after the user went back
+  state.currentRoom = { pid: "17" };
+  ctx.syncComposerMode("post"); // a pending post load finishes after the user went back
   assert.equal(reading(), false);
   assert.equal(state.currentPostId, "17");
   assert.ok(list.focused);
-  list.fire("click");
+  list.fire("click", rowClick);
   state.chatViewSeq++; // reopening the same post still enters reading
   await Promise.resolve();
   assert.equal(reading(), true);
+  const input = element();
+  input.focus = () => { doc.activeElement = input; input.focused = true; };
+  const dock = Object.assign(element(), { querySelector: () => null });
+  dock.classList.toggle("is-compact", true);
+  dock.classList.remove = (name) => dock.classList.toggle(name, false);
+  let writeMode = false;
+  nodes["#nsc-composer-dock"] = dock;
+  nodes["#nsc-composer-body"] = { querySelector: () => null };
+  nodes["#nsc-unified-composer"] = { style: {}, _ensureWriteMode: () => { writeMode = true; }, querySelector: () => input };
   navBtn.fire("click");
-  assert.ok(list.inert && chat.inert && selectedBoard.focused);
+  assert.ok(!list.inert && !chat.inert && nav.focused);
   assert.equal(navBtn.getAttribute("aria-expanded"), "true");
-  nav.fire("click", { target: { closest: () => selectedBoard } });
-  assert.ok(!list.inert && !chat.inert && navBtn.focused);
-  assert.equal(reading(), false);
-  navBtn.fire("click");
-  backdrop.fire("click");
+  doc.fire("click", { target: rightBtn });
+  rightBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "right");
   assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(doc.activeElement, right);
+  assert.equal(reading(), true);
+  doc.fire("click", { target: right });
+  assert.equal(shell.dataset.mobileDrawer, "right");
+  doc.fire("keydown", { key: "Escape", target: right, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
+  assert.equal(doc.activeElement, rightBtn);
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+  rightBtn.fire("click");
+  compose.focus();
+  doc.fire("click", { target: compose });
+  compose.click();
+  assert.equal(writeMode, true);
+  assert.equal(input.focused, true);
+  assert.equal(dock.classList.contains("is-compact"), false);
+  assert.equal(doc.activeElement, input);
+  delete nodes["#nsc-composer-body"];
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(reading(), true);
+  navBtn.fire("click");
+  nav.fire("click", { target: { closest: () => selectedBoard } });
+  assert.equal(doc.activeElement, list);
+  assert.equal(reading(), false);
   // A system notification can open a reading view without any post or PM.
-  list.fire("click");
+  list.fire("click", click);
   state.currentPostId = null;
   state.chatViewSeq++;
   shell._nscSyncMobileReading();
@@ -209,7 +263,7 @@ test("mobile selection follows existing reading intents, preserves the list on l
   assert.equal(reading(), true);
   back.fire("click");
   state.activePmPeer = { uid: "8" };
-  shell._nscSyncMobileReading();
+  ctx.syncComposerMode("pm");
   assert.equal(reading(), true);
   navBtn.fire("click");
   media.matches = false;
@@ -219,32 +273,68 @@ test("mobile selection follows existing reading intents, preserves the list on l
   assert.equal(state.paneCollapsed, paneCollapsed);
 });
 
-test("both original-post buttons follow the same post context regardless of folding", () => {
-  const buttons = { "nsc-head-native-post-btn": {}, "nsc-chat-native-post-btn": {} };
-  const state = { enabled: true, currentPostId: "17", headCollapsed: false };
-  let active = true;
+test("reading toolbar keeps Original after Share across redraws, but drops it for PMs and failed post loads", async () => {
+  const makeNode = () => {
+    const el = element();
+    el.children = [];
+    el.appendChild = (child) => el.children.push(child);
+    el.replaceChildren = () => { el.children = []; };
+    el.classList.add = el.classList.remove = () => {};
+    el.removeAttribute = () => {};
+    el.querySelector = (sel) => sel === "input" || sel === "button" ? element() : null;
+    Object.defineProperty(el, "innerHTML", {
+      get: () => el.html,
+      set: (html) => { el.html = html; el.replaceChildren(); },
+    });
+    return el;
+  };
+  const actions = makeNode(), messages = makeNode(), title = makeNode();
+  const nodes = { "nsc-chat-actions": actions, "nsc-chat-messages": messages, "nsc-chat-title": title };
+  const room = { pid: "17", title: "Post", currentPageNum: 3, pages: [], flatComments: [] };
+  const state = { enabled: true, currentRoom: room, currentPostId: room.pid, chatViewSeq: 0, collectedSet: new Set(), loadedPages: new Set([3]) };
+  const location = { origin: "https://www.nodeseek.com", pathname: "/", href: "/" };
   const ctx = load({
-    state,
-    document: {
-      getElementById: (id) => buttons[id],
-      body: { classList: { contains: (cls) => cls === "nsc-app-active" && active } },
-    },
+    state, location, isPostPath: () => false, createLatestGuard: () => ({}),
+    LS: {}, ICONS: { share: "<share/>", external: "<external/>", doorOut: "<door/>" },
+    escHtml: String, detectCurrentUser() {}, markPostOpenedAsRead() {}, apiGetJson: async () => ({}),
+    document: { createElement: makeNode, getElementById: (id) => nodes[id], querySelector: () => null,
+      body: { classList: { contains: (cls) => cls === "nsc-app-active" } } },
   });
-  function check(hidden) {
-    ctx.syncHeaderNativePostBtn();
-    assert.deepEqual(Object.values(buttons).map((btn) => btn.hidden), [hidden, hidden]);
+  for (const file of ["06-channels-messages", "07-post-chat"]) {
+    vm.runInContext(readFileSync(new URL(`../src/${file}.js`, import.meta.url), "utf8"), ctx);
   }
-  check(false);
-  state.headCollapsed = true;
-  check(false);
-  state.activePmPeer = {};
-  check(true);
-  state.activePmPeer = null;
-  state.currentPostId = null;
-  check(true);
-  state.currentPostId = "17";
-  active = false;
-  check(true);
+  for (const fn of ["syncChatSubtitleStats", "syncChatPagerUi", "syncPageRailUi", "applyMessageFilters", "enrichVisibleMemberBadges", "renderPmMessages"]) ctx[fn] = () => {};
+  const buttons = () => actions.children.flatMap((group) => group.children);
+  assert.equal(buttons().length, 0);
+  let original;
+  for (const collapsed of [false, true]) {
+    state.headCollapsed = collapsed;
+    ctx.renderChatRoom(room);
+    const next = buttons().filter((el) => el.id === "nsc-open-original-post-btn");
+    assert.equal(next.length, 1);
+    assert.notEqual(next[0], original);
+    original = next[0];
+    assert.deepEqual(actions.children.at(-1).children.map((el) => el.id), ["nsc-share-post-btn", original.id]);
+    assert.equal(original.innerHTML, "<external/><span>原帖</span>");
+    assert.equal(original.title, "打开原帖");
+  }
+  room.currentPageNum = 4;
+  original.click();
+  assert.equal(location.href, "/post-17-4");
+  location.href = "/";
+  await ctx.openPmConversation({ uid: "8" }, { silent: true });
+  assert.equal(buttons().some((el) => el.id === original.id), false);
+  original.click();
+  assert.equal(location.href, "/");
+
+  Object.assign(state, { activePmPeer: null, currentRoom: room, currentPostId: room.pid });
+  ctx.renderChatRoom(room);
+  ctx.fetchPostPageDoc = async () => { throw new Error("offline"); };
+  const opening = ctx.openPostInChat({ postId: "18" });
+  assert.deepEqual(actions.children, []);
+  await opening;
+  assert.match(messages.innerHTML, /加载失败/);
+  assert.deepEqual(actions.children, []);
 });
 
 test("the shared original-post action reads the current page only from the matching room", () => {
@@ -266,4 +356,22 @@ test("the shared original-post action reads the current page only from the match
   location.href = "/";
   ctx.openCurrentPostInNative();
   assert.equal(location.href, "/");
+});
+
+test("native navigation preserves temporary mode and explicit page and floor targets", () => {
+  const location = { pathname: "/post-17-3", href: "/post-17-3", hash: "#27" };
+  const storage = [], mode = [], scroll = [];
+  const ctx = load({
+    location, LS: { TEMP_NATIVE_PID: "temp" }, sessionStorage: { setItem: (...args) => storage.push(args) },
+    isPostPath: (path) => path.startsWith("/post-"), getPostIdFromPath: () => "17",
+    toggleAppMode: (active) => mode.push(active), document: { getElementById: (id) => ({ scrollIntoView: () => scroll.push(id) }) },
+  });
+  ctx.ensureHeaderSwitch = () => {};
+  ctx.triggerNativePostView("17", { page: 3, floorId: 27 });
+  assert.equal(location.href, "/post-17-3");
+  assert.deepEqual(mode, [false]);
+  assert.deepEqual(scroll, ["27"]);
+  ctx.triggerNativePostView("17", { page: 4, floorId: 37 });
+  assert.equal(location.href, "/post-17-4#37");
+  assert.deepEqual(storage, [["temp", "17"], ["temp", "17"]]);
 });

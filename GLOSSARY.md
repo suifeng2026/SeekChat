@@ -13,6 +13,8 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **已读足迹 (Read History)**: Persistent record (`state.readMap`) of opened posts (`postId`, `title`, `author`, `category`, `replies`, `ts`), used to compute unread dots (`未读`), new-reply deltas (`+N`), and `已读` status.
 - **未读增量 (`+N` Delta)**: Number of replies added since the user last opened a post (`currentReplies - readMap[postId].replies`).
 - **较早未读 (Server-Side Older Unread)**: Unread notification count reported by `/api/notification/unread-count` that exceeds the locally loaded notification pages.
+- **星辰赠送 (Direct Stardust Gift)**: A transfer from a user's profile to its verified UID, with separate amount review and explicit confirmation. Distinct from paying a posted receipt link.
+- **本地已读 (Local Read)**: Device-local state scoped to the current account and an individual `@我` or `回复我` record. The row label is `已读`; it never implies an official read. Bulk actions cover loaded rows only.
 - **通知合并组 (Merged Notification Group)**: Two or more UID `5230` system notifications from the same actor targeting the same post or comment (specifically `⭐ 点赞` + `🍗 鸡腿`) collapsed into a single card whose click marks all member notification IDs read.
 
 ## Search & Indexing
@@ -27,7 +29,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 ## Right Info Panel
 
-- **右栏功能区 (Right Panel Mode)**: Top-level mode switch in the right column (`社交 | 监控 | 邮箱 | 书签`) sharing space below the user identity card; `书签` supports category filtering (`全部 | 常用 | 教程 | 工具 | 其他`), pinning, and hover-only compact actions.
+- **右栏功能区 (Right Panel Mode)**: Top-level mode switch in the right column (`社交 | 监控 | 邮箱 | 书签`) sharing space below the user identity card; `书签` supports category filtering (`全部 | 常用 | 教程 | 工具 | 其他`), pinning, and compact actions. A single shared Markdown link pasted in the URL field fills the URL and, if blank, the name.
 - **Seek.li 邮箱联动 (Seek.li Mail Integration)**: Quick launch (`✉` icon in `.user-head .menu`) and isolated OpenAPI (`https://seek.li/openapi/v1`) multi-mailbox inbox with OTP auto-extraction.
 - **官方中介助手 (Official Agent Assistant)**: Lightweight modal (`#nsc-agent-backdrop`) integrating `https://agent-api.nodeseek.org` via HMAC-SHA256 request signing and `ns-connect` auth for browsing online agents, initiating trades/DMs, and checking user risk.
 - **UI 样式预设系统 (UI Preset System)**: Configurable level KPI presets (`minimal` / `card` / `glass` / `neon`, segmented cell progress bars), credit/stardust feed presets (`feedStyle` / `feedLayout`, defaulting to `minimal` + `grid`), leaderboard layout presets (`center` / `compact` / `grid`), left-nav section tuning (`navTuning`), and 6-axis contrast-checked custom theme color combinations (`light` / `dusk` / `dark` bases).
@@ -37,6 +39,6 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **顶栏全局折叠 (`nsc-head-collapsed`)**: Collapses the native `<header>` (`LS.HEAD_COLLAPSED`) to maximize vertical reading space while using a chevron in the native toolbar to collapse; the existing reading header (desktop) or navigation row (mobile) keeps a recovery control and mode exit accessible.
 - **沉浸式操作 (Immersive Action)**: SeekChat initiates explicit user actions without opening the native UI, using verified API contracts first or the shared background `runNativeToggle` adapter; actual target state determines success, not a click or dialog dismissal.
 - **官方关注 (Official Follow)**: Server-side relationship reflected in `state.followData`, distinct from local friend management and local hiding preferences.
-- **名片动作栏 (Profile Action Bar)**: Fixed, compact icon toolbar separate from profile data. The recent-speech section loads automatically below the four metrics. The official follow and block states are distinct from local friends.
+- **名片动作栏 (Profile Action Bar)**: Fixed, compact icon toolbar separate from profile data. Recent speech shows the time next to its heading and one line from the latest comment below it, not a topic title. The ruling strip sits above the four metrics. The official follow and block states are distinct from local friends.
 - **空间时间列 (Space Time Column)**: The right column shows creation time only. Known comment floors are labeled below the title; topic IDs are hidden.
 - **十二栏工作台 (`12-Section Workbench`)**: Lazy-mounted configuration modal (`core-workbench-base.js`) organized into 12 four-character sections (`外观主题`..`社区鸣谢`).

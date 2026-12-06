@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.10`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.13`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -106,7 +106,7 @@ node build.mjs --local
 | 视觉令牌层 | `03-styles.js` | 通过 `injectStyles()` 注入全局样式、三套主题变量、自适应布局及卡片/弹窗皮肤 | 不包含运行时逻辑或静态业务数据 |
 | 独立服务层 | `04-nodeimage.js` | 封装 `NodeImage` 上传、鉴权、图库弹窗及剪贴板/拖拽监听 | 不操作帖子楼层或频道列表状态 |
 | 工作台与增强层 | `05-shell-composer.js` | 构建 `#nsc-app-shell`、主题开关、编辑器调度、发帖弹窗、缩放灯箱及气泡内容增强管线 | 不直接管理板块拉取或私信列表分页 |
-| 频道与消息流层 | `06-channels-messages.js` | 左侧导航、版块瀑布流、未读计数同步、`markViewed` 探测与持久化、私信收发及 UID 5230 系统通知格式化 | 不解析帖子楼层树与楼中楼互动 |
+| 频道与消息流层 | `06-channels-messages.js` | 左侧导航、版块瀑布流、未读计数投影、按账号的通知本地读态、私信收发及 UID 5230 系统通知格式化 | 不解析帖子楼层树与楼中楼互动 |
 | 群聊阅读核心层 | `07-post-chat.js` | 帖子解析、楼中楼建树、双向瀑布流、楼层直达、悬停/胶囊互动与无刷新编辑弹窗 | 不负责左侧栏目切换或右侧社交面板 |
 | 个人空间与右栏层 | `08-profile-right.js` | 用户名片弹窗、右侧热榜/好友/粉丝/黑名单、眼睛查发言、悬浮个人中心（`#nsc-hub-backdrop`）及每日签到 | 不修改帖子楼层数据模型 |
 | 生命周期入口层 | `09-main.js` | 劫持 `history.pushState` / `replaceState` 与 `popstate`，监听 DOM 变化并调度 `toggleAppMode` | 不承担具体视图渲染实现 |
@@ -140,11 +140,13 @@ node build.mjs --local
 | 全局搜索与匹配 | `createSearchDispatcher` / `parseSearchTerms` / `matchSearchTarget` / `highlightSearchMatch` | `02-utils-api.js` | 在 `05`/`06`/`08` 中各自实现分词高亮或直接改写 `channelData` |
 | 日期解析 | `parseFlexibleDate` / `formatChineseTime` | `02-utils-api.js` | 各自手写日期兼容或 `-` 替换触发 Safari `Invalid Date` |
 | UID 解析 | `resolveUidByUsername` | `02-utils-api.js` | 插件内自建 `/space/:name` 爬虫或误读 `.user-card` |
-| 安全净化 | `escHtml` / `safeUrl` / `sanitizeExternalHttpUrl` / `sanitizePluginCss` / `scanMarkdownFences` | `02-utils-api.js` | 在插件中局部重定义 `safeUrl` 或在 HTML 拼接后再做字符串 `.replace()` |
+| 安全净化 | `escHtml` / `safeUrl` / `sanitizeExternalHttpUrl` / `sanitizePluginCss` / `scanMarkdownFences` / `parseSingleMarkdownLink` | `02-utils-api.js` | 在插件中局部重定义 `safeUrl` 或在 HTML 拼接后再做字符串 `.replace()` |
 | 帖子 HTML 白名单 | `sanitizePostHtml` / `sanitizeSignatureHtml` 共用 `_sanitizeHtmlWithWhitelist` | `07-post-chat.js` | 在预览或正文路径绕开白名单或另写净化器 |
 | 账号重置 | `registerAuthResetHook` / `registerAuthLoginHook` | `02-utils-api.js` & `09-main.js` | `09-main.js` 硬编码直接操作插件内部私有变量 |
 | 官方屏蔽 | `fetchServerBlockList` / `isOfficiallyBlocked` / `setOfficialBlock(member, desired)` | `02-utils-api.js` | 名片、空间和右栏只传目标与期望状态；不按缓存反转写入，不复用写前读取核验写后状态 |
-| 通知读态与角标 | `fetchNotifications` / `markNotificationViewed` / `markAllNotificationsViewed` / `markSysNoticesRead` | `06-channels-messages.js` | 列表和个人中心不直接改读态、不按读态重排、不因显示不一致自动全清 |
+| 通知读态与角标 | `fetchUnreadCounts` / `rememberNotificationReads` / `projectMessageUnread` / `markMessageRowsRead` | `06-channels-messages.js` | 同一投影供列表与个人中心使用；聚合计数的未核实归属不转给私信，标读仅处理有归属的具体 ID |
+| 名片赠送星辰 | `bindProfileStardustGift` → `prepareStardustGift` / `sendStardustGift` | `08-profile-right.js`（确认状态）→ `02-utils-api.js`（请求协议） | 单次显式确认；不能把准备当扣款、把超时当失败重试，收款卡保持独立 |
+| 紧凑工具栏 | `setChromeIcon` / `chromeIconLabel` / `createToolbarIconButton` | `05-shell-composer.js` | 可信 SVG 用图标库；不省略可访问名称、提示和焦点反馈，不把门与外链箭头混为一谈 |
 
 ### 3.4 四栏组件通信与状态管理契约（零依赖架构）
 
@@ -161,10 +163,9 @@ SeekChat 在零运行时框架约束下，四栏之间严格采用 **Single Stat
 body.nsc-app-active [.nsc-head-collapsed]
 ├── <header> (#nsk-head)                         // 原站顶栏：Logo / .nav-menu / form.search-box(#search-site2)
 │     ├── #nsc-mode-switch-btn                   // 门图标：切回原版 / 回到 SeekChat
-│     ├── #nsc-head-native-post-btn              // 当前帖子直达原帖
 │     └── #nsc-head-collapse-btn                // 桌面收起顶栏
 └── #nsc-app-shell
-      ├── .nsc-mobile-bar                       // 手机导航、顶栏尖括号、原版与发帖
+      ├── .nsc-mobile-bar                       // 手机左右抽屉、返回、顶栏尖括号、原版与发帖
       └── .nsc-shell-panes                       // 窄屏布局见 §3.6
           ├── <nav class="nsc-pane-nav">          // #nsc-shell-nav：桌面左栏 / 手机抽屉
           │   ├── .nsc-mac-traffic                // 红绿灯 + 主题三态
@@ -178,7 +179,8 @@ body.nsc-app-active [.nsc-head-collapsed]
           │   └── #nsc-topic-scroll               // 频道、消息或混合搜索结果
           ├── <main class="nsc-pane-chat">        // #nsc-shell-chat：阅读区
           │   ├── .nsc-chat-header                // 标题、顶部分页、楼层操作
-          │   │   └── .nsc-chat-head-controls     // 「原帖」及桌面折叠后的展开尖括号、模式切换
+          │   │   ├── 展开尖括号与模式切换       // 桌面顶栏折叠时可达
+          │   │   └── #nsc-chat-actions           // 帖子阅读时「分享 | ↗ 原帖」
           │   ├── #nsc-chat-stage                 // #nsc-chat-messages + #nsc-page-rail
           │   └── #nsc-composer-dock              // 原生 .md-editor 或 buildUnifiedComposer
           └── <aside class="nsc-pane-right">      // 右信息生态区
@@ -191,14 +193,16 @@ body.nsc-app-active [.nsc-head-collapsed]
 
 ### 3.6 窄屏、顶栏与回复定位契约
 
-- **窄屏 `<= 768px`（CSS 视口宽度，含 768）**：群聊模式列表与阅读按状态切换，同屏只占一块主栏宽度；左右侧栏及其分隔条不占横向空间。列表可打开线程，阅读有明确的返回列表入口；版块/消息导航仍可达，不依赖被隐藏侧栏或仅悬停入口。阅读中能直接打开评论编辑器。
+- **窄屏 `<= 768px`（CSS 视口宽度，含 768）**：群聊模式列表与阅读按状态切换，同屏只占一块主栏宽度。顶部左右按钮分别打开导航和信息抽屉，一次只开一个，覆盖 `min(320px, 78%)`，不移动主栏或遮断余下区域的操作；关闭、点击外部和 Escape 不改桌面折叠偏好。标题、正文和评论入口属同一栏；切帖加载不能展示上一帖的标题或正文。回归覆盖宽窄切换、长标题、抽屉互斥与阅读态保留；真实小屏仍需安装后验证。
 - **顶栏尖括号**：桌面在原站顶栏收起，在阅读标题区展开；手机复用现有导航行。不得新增桌面工具行；展开、切回原版不依赖左栏或悬停，键盘焦点返回仍可见的控件。
-- **门图标是行动，不是状态**：SeekChat 态表示「切回原版」，原版态表示「回到 SeekChat」；可访问名称与提示说清下一步动作。模式切换与「原帖」直达分开，后者仅在有当前帖子时出现，不误把私信当帖子。
+- **门图标是行动，不是状态**：SeekChat 态表示「切回原版」，原版态表示「回到 SeekChat」；可访问名称与提示说清下一步动作。阅读区「分享」右侧固定为线性外链图标＋「原帖」，复用当前帖子导航入口。顶栏不再重复挂载「原帖」；私信及空阅读态不显示它。
 - **原站搜索只在原版**：原站顶栏搜索在原版可见且保持原生提交；群聊只从 SeekChat 列表搜索，不转接原站表单。列表仍为输入筛本地、回车查官方，搜索会话与频道缓存隔离。
 - **回复定位**：`05` 提交评论并报告结果，`07` 独占楼层刷新与定位。引用某楼时优先展开该线程，只有读回能唯一确认作者、引用楼层和内容时才定位到新回复，否则回到被回复楼层。跨页新回复可以挂到已加载父楼，不把远页计入连续阅读窗口。普通评论仍到尾页。写入失败留草稿；写入成功但同步失败单独提示；过期响应不得拉回旧阅读区。
-- **名片与版规**：固定工具栏内显示关注、本地好友、官方屏蔽三种独立状态。关注只原位显示忙碌，不新增进度行。资料有 UID 后自动查一条「最近发言」，排在鸡腿、星辰、主题、评论之后；过期结果不得回填。点击处罚标签才打开固定弹层，关闭后焦点返回原标签。盾牌与「版规」文字由同一控件对齐。
+- **名片与版规**：固定工具栏内显示关注、本地好友、官方屏蔽三种独立状态。关注只原位显示忙碌，不新增进度行。资料有 UID 后复用评论列表首屏；「最近发言」标题同行显示时间，下一行最多一行评论正文。若列表不带正文，仅用准确楼层和作者 UID 的缓存或限速详情查询补齐，不以帖子标题或更早楼层冒充。过期结果不得回填。管理记录在四项指标上方，点击处罚标签才打开固定弹层，关闭后焦点返回原标签。盾牌与「版规」文字由同一控件对齐。
 - **空间与进度**：空间列表右列只展示真实时间，已知评论楼层保留在标题下，主题不重复显示 ID。空间与个人中心共用门图标直达 NodeSeek。发帖奖励以 `4 帖 × 5 鸡腿` 归一为 20 鸡腿，复用五格进度卡；未核实的当日值显示 `— / 20`，不伪造为零。
-- **通知**：按时间展示。单条写后读回确认才更新对应行与角标，不将其移到列表底部；旧轮询不得覆盖新状态。若服务端计数大于当前展示的未读数，提示有未展示的通知，不自动清零。全清只接受显式入口。
+- **通知**：`@我` 与 `回复我` 按时间展示；点击后在当前账号本地标读，在原位置把红点换成「已读」。勾选图标只处理已加载的通知；只在列表与计数可以对应时从角标扣除本地已读且远端明确未读的记录，不清未展示项。刷新后仅为有本机读记录且官方计数非零的频道匹配列表；证据不足保留官方计数。私信和 UID 5230 系统通知依据具体入站未读 ID 拆分，未核实余量只计入总角标；批量标读发送已知 ID 并读回，不发送 `all=true`。状态区标明本机标读不改官方读态。
+- **右栏书签**：添加、编辑共用输入绑定；把单条 `[标题](https://链接)` 粘贴到网址栏，自动拆分并填入空白标题。保留已填名称、查询和楼层锚点；只在显式保存时写入，继续校验网址和重复项。
+- **紧凑操作**：原版私信及空间直达使用门图标；阅读区「原帖」独用外链箭头加文字。工具栏重复动作保留 `title`、可访问名称及忙碌／焦点反馈；表单、导航和需读清后果的主动作不只靠悬停。
 
 浏览器验收使用新构建覆盖本地脚本，检查 768px、一个更窄视口及 769px 边界，并验证列表 → 阅读 → 评论、折叠恢复、模式切换和原生搜索恢复。离线回归覆盖视图切换、回复定位、过期响应与失败反馈；不等于手机实机或生产写入已验收。
 
@@ -234,7 +238,9 @@ body.nsc-app-active [.nsc-head-collapsed]
 | 投票协议 | `GET /api/vote/info/:voteId` | `signedApiFetchJson`（带 `x-dynamic-sign`） | 读取投票配置与实时票数 |
 | 投票协议 | `POST /api/vote/voteforitem` | `signedApiFetchJson`，`{ ids: number[] }` | 提交单选/多选投票 |
 | 星辰体系 | `GET /api/stardust/list` | `member_id`、`peer_id`、`ref_id`、`before_id`、`count` | 星辰账簿与收款卡片状态校验 |
-| 星辰付款页 | `GET /stardust/payment` | 须保留 `window.opener` 与 `callback-origin` | 拉起官方星辰打赏弹窗 |
+| 星辰转账准备 | `POST /api/stardust/payment-prepare` | 用户手动样本：JSON `{ receiver_id: number, origin: string }` → `{ success: boolean, allowedOrigin: boolean, receiver_name: string }` | 确认收款人和来源，不扣款；失败、未允许来源或缺少收款人时禁用发送。 |
+| 星辰赠送提交 | `POST /api/stardust/send` | 用户手动样本：`{ member_id: number, diff: string, ref_id: number }`，该赠送样本 `ref_id=100`；响应 `{ success, message, stardust }` | 仅在独立确认按钮触发；成功需 `success === true`，未知结果不自动重试。未验证站点对 `ref_id` 的一般语义或去重规则。 |
+| 星辰付款页 | `GET /stardust/payment` | 已有收款链接流程保留 `window.opener` 与 `callback-origin` | 从 `nsapp://` 收款链接打开官方付款确认。不能由此推断按 UID 赠送时的弹窗参数。 |
 | 账号与额度 | `GET /api/account/getInfo/:uid?readme=1` | Cookie 会话 | 用户资料、余额与签名/README |
 | 鸡腿账簿 | `GET /api/account/credit/page-:page` | Cookie 会话 | 分页鸡腿收支明细 |
 | 每日额度 | `GET /api/progress/today?scope=freelike` | Cookie 会话 | 查询当日免费投喂鸡腿额度 |
@@ -242,7 +248,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 | 签到与榜单 | `GET /api/attendance/board?page=` | Cookie 会话 | 今日签到排行榜 |
 | 通知与私信 | `GET /api/notification/unread-count` | `cache: "no-store"` | 获取各通道未读计数 |
 | 通知与私信 | `GET /api/notification/(at-me\|reply-to-me)/list` | Cookie 会话 | 获取艾特与回复通知列表 |
-| 通知与私信 | `POST /api/notification/(at-me\|reply-to-me)/markViewed` | 历史固定请求 `{ atMe: [id] }` / `{ replyToMe: [id] }`；`?all=true` 仅显式全清 | 列表及计数读回核验；源码证据，未实测写契约 |
+| 通知与私信 | `POST /api/notification/(at-me\|reply-to-me)/markViewed` | 仅见历史请求与脱敏工具静态白名单；未核实真实写入参数或结果 | SeekChat 不调用、不探测、不以全清回退；当前只标本地已读 |
 | 通知与私信 | `GET /api/notification/message/list?page=1` | Cookie 会话 | 私信会话列表 |
 | 通知与私信 | `GET /api/notification/message/with/:uid` | Cookie 会话 | 与指定用户对话（`5230` 为系统通知） |
 | 通知与私信 | `POST /api/notification/message/send` | `{ receiverUid, content, markdown: true }` | 发送站内私信 |
@@ -322,7 +328,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.10`）
+### 6.1 已完成能力清单（基线：`v7.29.13`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -344,7 +350,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - [x] **NodeImage 图床直传**：授权检测、拖拽/粘贴上传、最近 12 张分页图库、对角防误触删除/插入图标与批量插删（`04`）
 
 #### 消息中心、社交、个人中心与更新
-- [x] **全通道消息中心**：`@我`、`回复我` 多页同步与 `markViewed` 探测、站内私信（含预览）及 UID 5230 系统通知结构化标签（`06`）
+- [x] **全通道消息中心**：`@我`、`回复我` 多页加载与本地标读、站内私信（含预览）及 UID 5230 系统通知结构化标签（`06`）
 - [x] **右栏与社交关系**：热榜（实时/日/周榜）、关注/粉丝、黑名单同步与单人/批量最后发言查询（`02`、`06`、`08`）
 - [x] **名片与空间系统**：名片预加载、双源管理记录查询（`api.xxboxx.de` + `nodeseek-rulings.898252.xyz` 限流回退、UTC+8 换算、关键字高亮与悬停/锁定浮层直达关联内容）、查最后发言自动定位与 macOS 二级空间弹窗（`02`、`03`、`08`）
 - [x] **个人资产与签到**：百页鸡腿统计与全量星辰账本分析（`core-hub-analytics.js`）、固定/随机/每日自动签到与信用账簿今日收益同步（`08`）
@@ -381,11 +387,7 @@ body.nsc-app-active [.nsc-head-collapsed]
     - 服务端接口：`<待补充：关注/取关接口路径、载荷格式与响应校验>`
     - 挂载位置：`<待补充：气泡作者旁 / 悬停条 / 右栏列表行内>`
 
-- [ ] **全路由星辰主动转账面板**
-  - **现状与约束**：非帖子页原站未挂载转账弹窗组件，导致名片内原生转账入口无响应。
-  - **目标范围**：在个人中心或用户名片内提供不依赖原站隐藏组件的星辰主动转账面板。
-  - **实现方式（待补充）**：
-    - 转账路径：`<待补充：拉起 /stardust/payment 弹窗或直连转账接口>`
+- [x] **名片赠送星辰**：在名片确认收款人、金额后调用官方赠送接口；不依赖官方弹窗，也不动收款码付款。用户样本提供准备与发送参数；脚本覆盖离线替身的确认、成功、拒绝、不明结果和切号，不代做登录态扣款。
 
 - [x] **纯函数回归测试套件（`node:test`）基础落地（`tests/core.test.mjs`）**
   - **已实现**：通过 `node:test` + `node:vm` 沙箱直接对 `src/02-utils-api.js` 运行回归测试（`npm test`），已覆盖分页窗口、索引锚点与安全净化函数；后续可继续扩展覆盖 `06`/`07`/`08` 内格式化与建树逻辑。

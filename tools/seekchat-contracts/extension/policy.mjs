@@ -9,6 +9,14 @@ function route(method, path, { match = path, query = [], request, response } = {
   routes.push({ method, path, match, query, request, response });
 }
 route('GET', '/stardust/payment', { query: ['member_id', 'ref_id', 'diff', 'onetime', 'callback-origin', 'description'] });
+route('POST', '/api/stardust/payment-prepare', {
+  request: { receiver_id: leaf, origin: leaf },
+  response: { success: leaf, allowedOrigin: leaf, receiver_name: leaf },
+});
+route('POST', '/api/stardust/send', {
+  request: { member_id: leaf, diff: leaf, ref_id: leaf },
+  response: { success: leaf, message: leaf, stardust: leaf },
+});
 route('GET', '/api/stardust/list', {
   query: ['member_id', 'peer_id', 'ref_id', 'before_id', 'count'],
   response: { records: [{ diff: leaf, amount: leaf, stardust: leaf, peer_id: leaf }], exist_more: leaf, cursor: leaf },

@@ -186,6 +186,18 @@
     }
   }
 
+  // Parse one pasted link, leaving protocol and destination rules to its consumer.
+  function parseSingleMarkdownLink(text) {
+    const match = /^\[([^\[\]\r\n]*)\]\(([^\s<>\\]+)\)$/.exec(text);
+    if (!match || match[0] !== text || /\]\(/.test(match[2])) return null;
+    let depth = 0;
+    for (const ch of match[2]) {
+      if (ch === "(") depth++;
+      else if (ch === ")" && --depth < 0) return null;
+    }
+    return depth === 0 ? { title: match[1].trim(), url: match[2] } : null;
+  }
+
   function openExternalUrl(raw) {
     const url = safeUrl(raw, true);
     if (!url) return false;
@@ -684,6 +696,36 @@
       throw new Error(json.message || "请求失败");
     }
     return json;
+  }
+
+  // ref_id=100 is the direct gift reference in the observed official payload, not a receipt ID.
+  const STARDUST_GIFT_REF = 100;
+
+  async function prepareStardustGift(receiverId, { signal } = {}) {
+    const result = await apiPostJson("/api/stardust/payment-prepare", {
+      receiver_id: receiverId, origin: location.origin,
+    }, { signal });
+    if (result?.success !== true || result.allowedOrigin !== true ||
+        typeof result.receiver_name !== "string" || !result.receiver_name.trim()) {
+      throw new Error("无法核实官方收款人");
+    }
+    return result.receiver_name.trim();
+  }
+
+  async function sendStardustGift(receiverId, amount) {
+    try {
+      const result = await fetchJsonWithTimeout("/api/stardust/send", {
+        method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(),
+        body: JSON.stringify({ member_id: receiverId, diff: String(amount), ref_id: STARDUST_GIFT_REF }),
+      });
+      if (result?.success === true) return { status: "sent" };
+      if (result?.success === false) return { status: "rejected", message: "转账未成功" };
+    } catch (err) {
+      if (err?.status >= 400 && err.status < 500 && err.data?.success === false) {
+        return { status: "rejected", message: "转账未成功" };
+      }
+    }
+    return { status: "unknown" };
   }
 
   async function computeDynamicSign(method, absUrl, bodyText = "") {

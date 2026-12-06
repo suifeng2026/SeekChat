@@ -71,6 +71,71 @@ test('only schema paths at their exact location and direction survive; no values
   assert.equal(prepareEntry(event, origin).entry.responseType, null);
 });
 
+test('payment preparation matches only the exact POST route and exports only field types', () => {
+  const path = '/api/stardust/payment-prepare';
+  for (const [candidate, method] of [[path, 'GET'], [path, 'post'], [`${path}/`, 'POST'],
+    [`${path}-extra`, 'POST'], ['/api/stardust/payment%2Dprepare', 'POST'], ['/api/stardust/payment', 'POST']]) {
+    assert.equal(prepareEntry(har(candidate, method), origin), null);
+  }
+  const event = har(`${path}?origin=${secret}&token=${secret}`, 'POST', {
+    receiver_id: 987654321, origin: `https://${secret}.invalid`, token: secret, [secret]: secret,
+    success: true, allowedOrigin: secret, receiver_name: secret,
+  });
+  event.request.headers = [...json, { name: 'Authorization', value: `Bearer ${secret}` }];
+  const { entry, summarizeResponse } = prepareEntry(event, origin);
+  entry.response = summarizeResponse(JSON.stringify({
+    success: true, allowedOrigin: `https://${secret}.invalid`, receiver_name: secret,
+    receiver_id: 987654321, origin: secret, token: secret, [secret]: secret,
+  }));
+  assert.deepEqual(entry, {
+    method: 'POST', path, status: 200, query: {}, requestType: 'application/json', responseType: 'application/json',
+    request: { receiver_id: ['number'], origin: ['string'] },
+    response: { success: ['boolean'], allowedOrigin: ['string'], receiver_name: ['string'] },
+  });
+  const sample = { version: 1, entries: [entry] };
+  assert.deepEqual(validateSample(sample), sample);
+  const exported = JSON.stringify(sample);
+  for (const raw of [secret, '987654321', event.request.url]) assert.equal(exported.includes(raw), false);
+  for (const changed of [{ method: 'GET' }, { path: `${path}/` }, { rawUrl: event.request.url },
+    { request: { origin: [`https://${secret}.invalid`] } }, { response: { token: ['string'] } }]) {
+    assert.throws(() => validateSample({ version: 1, entries: [{ ...entry, ...changed }] }), /Invalid sample/);
+  }
+});
+
+test('stardust send exports only top-level field types for the exact POST route', () => {
+  const path = '/api/stardust/send';
+  const memberId = 987654321;
+  const refId = 123456789;
+  const balance = 246813579;
+  const diff = '314159265';
+  const message = `payment-${secret}`;
+  for (const [candidate, method] of [[path, 'GET'], [path, 'post'], [`${path}/`, 'POST'],
+    [`${path}-extra`, 'POST'], ['/api/stardust/%73end', 'POST']]) {
+    assert.equal(prepareEntry(har(candidate, method), origin), null);
+  }
+  const event = har(`${path}?diff=${diff}&token=${secret}`, 'POST', {
+    member_id: memberId, diff, ref_id: refId, message, success: true, stardust: balance, [secret]: secret,
+  });
+  const { entry, summarizeResponse } = prepareEntry(event, origin);
+  entry.response = summarizeResponse(JSON.stringify({
+    success: false, message, stardust: balance, member_id: memberId, diff, ref_id: refId, [secret]: secret,
+  }));
+  assert.deepEqual(entry, {
+    method: 'POST', path, status: 200, query: {}, requestType: 'application/json', responseType: 'application/json',
+    request: { member_id: ['number'], diff: ['string'], ref_id: ['number'] },
+    response: { success: ['boolean'], message: ['string'], stardust: ['number'] },
+  });
+  assert.deepEqual(summarizeResponse(JSON.stringify({ message: { detail: secret } })), { message: ['object'] });
+  const sample = { version: 1, entries: [entry] };
+  assert.deepEqual(validateSample(sample), sample);
+  const exported = JSON.stringify(sample);
+  for (const raw of [secret, memberId, refId, balance, diff, event.request.url]) assert.equal(exported.includes(raw), false);
+  for (const changed of [{ query: { diff: 'string' } }, { request: { message: ['string'] } },
+    { response: { message: [message] } }, { response: { message: ['object'], 'message.detail': ['string'] } }]) {
+    assert.throws(() => validateSample({ version: 1, entries: [{ ...entry, ...changed }] }), /Invalid sample/);
+  }
+});
+
 test('follow GET summarizes only fixed fields used by the existing list parser', () => {
   const { entry, summarizeResponse } = prepareEntry(har('/api/fans/follow'), origin);
   entry.response = summarizeResponse(JSON.stringify({ success: true, memberList: [

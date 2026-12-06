@@ -1,13 +1,13 @@
 {
   "name": "nodeseek-chat-ui",
-  "version": "7.29.10",
+  "version": "7.29.13",
   "description": "SeekChat — NodeSeek 零依赖模块化 macOS 四栏群聊工作台油猴脚本",
   "author": "80hou",
   "scripts": {
     "build": "node build.mjs",
     "build:local": "node build.mjs --local",
     "check": "node --check dist/nodeseek-chat-ui.user.js",
-    "lint": "node --test tests/tampermonkey-lint.test.mjs",
+    "lint": "node build.mjs --check && node --test tests/tampermonkey-lint.test.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "license": "MIT"

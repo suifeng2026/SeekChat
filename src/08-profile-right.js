@@ -251,24 +251,36 @@
   const _spaceTimePages = new Map();
   const _spaceTimePending = new Map();
   const _spaceTimeScopes = new Map();
-  let _spaceTimeNext = 0, _spaceTimeGeneration = 0, _spaceTimeTimer = null;
+  let _spaceTimeNext = 0, _spaceTimeGeneration = 0, _spaceTimeTimer = null, _spaceTimeCooldownUntil = 0;
   const _spaceTimeRunning = new Set();
 
   function getSpaceCommentFloor(row) {
     const raw = row.floor_id;
     const floor = Number(raw);
-    return (typeof raw === "number" || typeof raw === "string") && Number.isInteger(floor) && floor > 0 ? floor : null;
+    return (typeof raw === "number" || (typeof raw === "string" && /^[1-9]\d*$/.test(raw))) &&
+      Number.isSafeInteger(floor) && floor > 0 ? floor : null;
   }
 
   function spaceTimeTarget(row, kind) {
-    const pid = String(row.post_id || row.postId || (kind === "posts" && row.id) || "");
+    const pid = validContentId(row.post_id || row.postId || (kind === "posts" && row.id));
     const floor = kind === "posts" ? 0 : getSpaceCommentFloor(row);
-    if (!/^\d+$/.test(pid) || floor === null) return null;
+    if (!pid || floor === null) return null;
     return { url: `/post-${pid}-${Math.max(1, Math.ceil(floor / 10))}`, floor };
   }
 
-  function extractSpacePageTimes(doc) {
-    const times = new Map();
+  function compactReplyText(text) {
+    return typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  }
+
+  function readReplyArticle(article) {
+    if (!article) return "";
+    const copy = article.cloneNode(true);
+    for (const el of copy.querySelectorAll("blockquote, script, style, template, [hidden]")) el.remove();
+    return compactReplyText(copy.textContent);
+  }
+
+  function extractSpacePage(doc) {
+    const times = new Map(), replies = new Map();
     const add = (floor, node) => {
       const el = node?.querySelector(":scope > .nsk-content-meta-info .date-created time");
       if (!el) return;
@@ -279,9 +291,17 @@
     };
     add(0, doc.querySelector(".nsk-post .content-item"));
     for (const li of doc.querySelectorAll("ul.comments > li.content-item[id]")) {
-      if (/^\d+$/.test(li.id) && Number(li.id) > 0) add(Number(li.id), li);
+      const floor = /^[1-9]\d*$/.test(li.id) ? Number(li.id) : 0;
+      if (!Number.isSafeInteger(floor) || floor <= 0) continue;
+      add(floor, li);
+      // Retain only compact text and identity; never keep the parsed page or scan it again.
+      const href = li.querySelector(':scope > .nsk-content-meta-info .author-name')?.getAttribute("href");
+      const uid = href?.match(/^\/space\/([1-9]\d*)\/?$/)?.[1];
+      replies.set(floor, !replies.has(floor) && uid ? {
+        uid, text: readReplyArticle(li.querySelector(":scope > article.post-content")),
+      } : null);
     }
-    return times;
+    return { times, replies };
   }
 
   function cachedSpacePage(url) {
@@ -289,19 +309,20 @@
     return cached && cached.until > Date.now() ? cached : null;
   }
 
+  function loadedSpaceFloors(target) {
+    const pid = getPostIdFromPath(target.url);
+    const rooms = [state.currentRoom, typeof _postRoomCache !== "undefined" ? _postRoomCache.get(pid)?.room : null];
+    const floor = String(target.floor);
+    return rooms.filter(room => String(room?.pid) === pid).map(room => target.floor === 0 ? room.opObj :
+      room.flatComments?.find(c => String(c.floorId) === floor) || room.threadReplyCache?.get(floor)).filter(Boolean);
+  }
+
   function loadedSpaceTime(target) {
     if (!target) return null;
-    const pid = getPostIdFromPath(target.url);
-    // Room objects come from .date-created time, unlike channel list time
-    // which may represent activity rather than creation.
-    const rooms = [state.currentRoom, typeof _postRoomCache !== "undefined" ? _postRoomCache.get(pid)?.room : null];
-    for (const room of rooms) {
-      if (String(room?.pid) !== pid) continue;
-      const obj = target.floor === 0 ? room.opObj : room.flatComments?.find(c => String(c.floorId) === String(target.floor));
-      if (obj) {
-        const timestampMs = parseFlexibleDate(obj.timeTitle) || 0;
-        if (timestampMs > 0 || obj.timeText) return { timestampMs, text: obj.timeText };
-      }
+    // Room time is creation time; channel list time can represent activity instead.
+    for (const obj of loadedSpaceFloors(target)) {
+      const timestampMs = parseFlexibleDate(obj.timeTitle) || 0;
+      if (timestampMs > 0 || obj.timeText) return { timestampMs, text: obj.timeText };
     }
     return cachedSpacePage(target.url)?.times?.get(target.floor) || null;
   }
@@ -335,7 +356,7 @@
     job.controller = new AbortController();
     _spaceTimeRunning.add(job);
     (async () => {
-      let times = null, throttled = false;
+      let page = null, throttled = false;
       try {
         const res = await fetchWithTimeout(job.url, { credentials: "include", timeoutMs: 10000, signal: job.controller.signal });
         if (job.generation !== _spaceTimeGeneration || job.controller.signal.aborted) return;
@@ -343,16 +364,21 @@
           throttled = true;
           const retry = res.headers?.get("Retry-After");
           const delay = retry == null ? 0 : /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
-          _spaceTimeNext = Math.max(_spaceTimeNext, Date.now() + Math.max(10000, delay || 0));
-        } else if (res.ok) times = extractSpacePageTimes(new DOMParser().parseFromString(await res.text(), "text/html"));
+          _spaceTimeCooldownUntil = Date.now() + Math.max(10000, delay || 0);
+          _spaceTimeNext = Math.max(_spaceTimeNext, _spaceTimeCooldownUntil);
+        } else if (res.ok && (!res.url || new URL(res.url).pathname === job.url)) {
+          const html = await res.text();
+          if (job.generation !== _spaceTimeGeneration || job.controller.signal.aborted) return;
+          page = extractSpacePage(new DOMParser().parseFromString(html, "text/html"));
+        }
       } catch (_) {} finally {
         _spaceTimeRunning.delete(job);
         if (!job.controller.signal.aborted && job.generation === _spaceTimeGeneration && !throttled) {
           _spaceTimePages.delete(job.url);
-          _spaceTimePages.set(job.url, { times, until: Date.now() + (times?.size ? 3600000 : 60000) });
+          _spaceTimePages.set(job.url, { ...page, until: Date.now() + (page?.times.size || page?.replies.size ? 3600000 : 60000) });
           while (_spaceTimePages.size > 160) _spaceTimePages.delete(_spaceTimePages.keys().next().value);
         }
-        finishSpaceTime(job, job.controller.signal.aborted || job.generation !== _spaceTimeGeneration ? null : times);
+        finishSpaceTime(job, job.controller.signal.aborted || job.generation !== _spaceTimeGeneration ? null : page?.times || null);
         pumpSpaceTimes();
       }
     })();
@@ -361,7 +387,7 @@
 
   function fetchSpacePageTimes(url, wanted = () => true) {
     const cached = cachedSpacePage(url);
-    if (cached) return Promise.resolve(cached.times);
+    if (cached) return Promise.resolve(cached.times || null);
     const pending = _spaceTimePending.get(url);
     if (pending) { pending.wants.push(wanted); return pending.promise; }
     const job = { url, wants: [wanted], generation: _spaceTimeGeneration };
@@ -429,33 +455,37 @@
     for (const row of body.querySelectorAll(".nsc-hub-row")) if (row._spaceTimeTarget) scope.observer.observe(row);
   }
 
-  async function fetchUserLastSpeak(uid) {
+  function validContentId(value) {
+    return (typeof value === "number" || typeof value === "string") &&
+      /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? String(value) : "";
+  }
+
+  async function fetchUserLastSpeak(uid, { forProfile = false, wanted = () => true } = {}) {
+    uid = validContentId(uid);
     if (!uid) return null;
     const generation = _spaceTimeGeneration;
     const cached = state.lastSpeakCache[uid];
-    if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+    const maxAge = forProfile ? 60000 : 30 * 60000;
+    if (cached && (!forProfile || cached.replyVerified || cached.replyVerified === false && !cached.postId) &&
+        Date.now() - cached.ts < maxAge) {
       return cached;
     }
 
     try {
-      const res = await fetch(`/api/content/list-comments?uid=${uid}&page=1`, {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (generation !== _spaceTimeGeneration) return null;
-      if (!data || !data.success || !Array.isArray(data.comments) || data.comments.length === 0) {
-        const emptyObj = { timeStr: "暂无发言", timestampMs: 0, title: "", link: "", postId: "", ts: Date.now() };
+      const rows = await readContentPage(uid, "comments", 1);
+      if (generation !== _spaceTimeGeneration || !wanted()) return null;
+      const first = forProfile ? rows.find(row => row && row.floor_id !== 0 && row.floor_id !== "0") : rows[0];
+      const target = first && spaceTimeTarget(first, "comments");
+      if (!first) {
+        const emptyObj = { timeStr: "暂无发言", timestampMs: 0, title: "", link: "", postId: "", replyVerified: false, ts: Date.now() };
         state.lastSpeakCache[uid] = emptyObj;
         pruneTimedCache(state.lastSpeakCache, 500, 350);
         scheduleSaveJson(LS.LAST_SPEAK_CACHE, state.lastSpeakCache);
         return emptyObj;
       }
 
-      const first = data.comments[0];
-      const postId = String(first.post_id || "");
-      const floorId = Number(first.floor_id) || 0;
+      const postId = String(first.post_id || first.postId || "");
+      const floorId = getSpaceCommentFloor(first) || 0;
       const title = first.title || `帖子 #${postId}`;
       const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
       const postUrl = `/post-${postId}-${pageIndex}`;
@@ -463,16 +493,20 @@
       let { text: timeStr, timestampMs } = getContentRowTime(first);
       if (!timeStr) timeStr = "近期发言";
 
+      let pageTimeRequested = false;
       if (!timestampMs) {
-        const target = spaceTimeTarget(first, "comments");
-        const value = loadedSpaceTime(target) || (target && (await fetchSpacePageTimes(target.url))?.get(target.floor));
+        let value = loadedSpaceTime(target);
+        if (!value && target && (!forProfile || Date.now() >= _spaceTimeCooldownUntil)) {
+          pageTimeRequested = true;
+          value = (await fetchSpacePageTimes(target.url, wanted))?.get(target.floor);
+        }
         if (value) {
           timestampMs = value.timestampMs;
           timeStr = timestampMs ? formatRelativeFromMs(timestampMs) : value.text;
         }
       }
 
-      if (generation !== _spaceTimeGeneration) return null;
+      if (generation !== _spaceTimeGeneration || !wanted()) return null;
       const result = {
         timeStr,
         timestampMs,
@@ -481,11 +515,17 @@
         floorId,
         link: `${postUrl}#${floorId}`,
         postUrl,
+        replyVerified: Boolean(target),
+        replyText: target ? compactReplyText(first.text) : "",
+        pageTimeRequested,
         ts: Date.now(),
       };
-      state.lastSpeakCache[uid] = result;
-      pruneTimedCache(state.lastSpeakCache, 500, 350);
-      scheduleSaveJson(LS.LAST_SPEAK_CACHE, state.lastSpeakCache);
+      // Other consumers keep the original first-row semantics (including topic metadata).
+      if (first === rows[0]) {
+        state.lastSpeakCache[uid] = result;
+        pruneTimedCache(state.lastSpeakCache, 500, 350);
+        scheduleSaveJson(LS.LAST_SPEAK_CACHE, state.lastSpeakCache);
+      }
       return result;
     } catch (_) {
       return { timeStr: "查询失败", timestampMs: 0, title: "", link: "", postId: "", ts: 0 };
@@ -570,6 +610,32 @@
     return json.discussions || json.data || json.list || [];
   }
 
+  // Space lists and recent speech share the first comments page, not a partial IDB index.
+  const _firstCommentReads = createKeyedInFlight();
+  const _firstCommentPages = new Map();
+  let _firstCommentController;
+
+  function readContentPage(uid, kind, page, refresh = false) {
+    const url = buildContentListUrl(uid, kind, page);
+    if (kind !== "comments" || page !== 1) return apiGetJson(url).then(json => extractContentRows(json, kind));
+    const cached = _firstCommentPages.get(url);
+    if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
+    const generation = _spaceTimeGeneration;
+    const signal = (_firstCommentController ||= typeof AbortController === "function" ? new AbortController() : null)?.signal;
+    return _firstCommentReads.run(url, async () => {
+      const json = await apiGetJson(url, { signal });
+      const rows = extractContentRows(json, kind);
+      if (generation !== _spaceTimeGeneration || json?.success === false ||
+          ![json?.comments, json?.data, json?.list].some(Array.isArray) || !Array.isArray(rows)) {
+        throw new Error("评论列表读取失败");
+      }
+      _firstCommentPages.delete(url);
+      _firstCommentPages.set(url, { rows, until: Date.now() + 60000 });
+      while (_firstCommentPages.size > 100) _firstCommentPages.delete(_firstCommentPages.keys().next().value);
+      return rows;
+    });
+  }
+
   function syncCollectionsCacheIfNeeded(kind, items) {
     if (kind !== "collections") return;
     for (const r of items || []) {
@@ -599,8 +665,7 @@
         let newlyTotal = 0;
         let page = 1;
         while (!isStale()) {
-          const json = await apiGetJson(buildContentListUrl(uid, kind, page));
-          const rows = extractContentRows(json, kind);
+          const rows = await readContentPage(uid, kind, page, true);
           if (!Array.isArray(rows) || rows.length === 0) {
             if (existingKeys.size === 0 && !isStale()) {
               st.noMore = true;
@@ -671,8 +736,7 @@
           while (!done && !isStale()) {
             const curPage = nextPage++;
             try {
-              const json = await apiGetJson(buildContentListUrl(uid, kind, curPage));
-              const rows = extractContentRows(json, kind);
+              const rows = await readContentPage(uid, kind, curPage, mode === "full");
               if (!Array.isArray(rows) || rows.length === 0) {
                 done = true;
                 break;
@@ -859,10 +923,8 @@
     renderUserSpaceIfOpen(store.uid);
     try {
       const nextPage = st.page + 1;
-      const endpoint = buildContentListUrl(store.uid, kind, nextPage);
-      const json = await apiGetJson(endpoint);
+      const rows = await readContentPage(store.uid, kind, nextPage, reset);
       if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid && st._pageSeq !== reqSeq) return;
-      const rows = extractContentRows(json, kind);
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
       } else {
@@ -887,13 +949,6 @@
         renderUserSpaceIfOpen(store.uid);
       }
     }
-  }
-
-  function preloadUserSpace(info) {
-    const store = getOrCreateUserSpaceStore(info);
-    if (!store) return;
-    ensureSpaceContentLoaded(store, "posts");
-    ensureSpaceContentLoaded(store, "comments");
   }
 
   function renderUserSpaceIfOpen(uid) {
@@ -955,8 +1010,8 @@
         statusEl.textContent = `匹配 ${filtered.length} / 已载 ${st.items.length} ${kind === "comments" ? "条评论" : "篇主题"}${st.fullIndexed || st.noMore ? "（全量）" : ""}`;
       } else {
         statusEl.textContent = kind === "comments"
-          ? `已载入 ${st.items.length} 条历史回复（点击可直达对应楼层）`
-          : `已载入 ${st.items.length} 篇主题帖（点击可在工作台阅读）`;
+          ? `已载入 ${st.items.length} 条历史回复`
+          : `已载入 ${st.items.length} 篇主题帖`;
       }
     }
 
@@ -1060,6 +1115,7 @@
         bd.classList.remove("is-open");
         const pBd = document.getElementById("nsc-profile-backdrop");
         if (pBd) pBd.classList.add("is-open");
+        _openProfileSpeech?.resume();
       });
       const bodyEl = modal.querySelector("#nsc-space-body");
       let spaceScrollRaf = 0;
@@ -1118,8 +1174,8 @@
 
     const tabsHost = modal.querySelector("#nsc-space-tabs");
     const tabDefs = [
-      { id: "posts", label: `主题帖${info.posts !== "--" && info.posts !== undefined ? ` (${info.posts})` : ""}` },
-      { id: "comments", label: `历史评论${info.comments !== "--" && info.comments !== undefined ? ` (${info.comments})` : ""}` },
+      { id: "posts", label: "主题帖" },
+      { id: "comments", label: "历史评论" },
       { id: "overview", label: "主页资料 / README" },
       { id: "native", label: "原版空间 (换肤)" },
     ];
@@ -1236,14 +1292,14 @@
         subbar.dataset.nscSubbarKey = subbarKey;
         subbar.innerHTML = `
           <span id="nsc-space-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
-          <div class="nsc-subbar-search" style="max-width:560px;">
+          <div class="nsc-subbar-search">
             <div class="nsc-search-wrap">
               <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
-              <button type="button" class="nsc-ns-switch-item" id="nsc-space-full-btn" title="从头或断点全量索引全部历史">全量索引</button>
-              <button type="button" class="nsc-ns-switch-item" id="nsc-space-sync-btn" title="从第1页增量同步最新内容">增量同步</button>
+              <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-space-full-btn" ${chromeIconLabel("全量索引")}>${ICONS.layers}</button>
+              <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-space-sync-btn" ${chromeIconLabel("增量同步")}>${ICONS.update}</button>
             </div>
             <button type="button" class="nsc-icon-refresh-btn" id="nsc-space-ref-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
           </div>
@@ -1298,10 +1354,12 @@
           inputEl.focus();
         });
         fullBtn.addEventListener("click", () => {
+          if (fullBtn.getAttribute("aria-disabled") === "true") return;
           const { curStore } = resolveCurrent();
           if (curStore) runSpaceFullIndex(curStore, tab, "full");
         });
         syncBtn.addEventListener("click", () => {
+          if (syncBtn.getAttribute("aria-disabled") === "true") return;
           const { curStore } = resolveCurrent();
           if (curStore) runSpaceFullIndex(curStore, tab, "sync");
         });
@@ -1323,14 +1381,12 @@
       const syncBtn = subbar.querySelector("#nsc-space-sync-btn");
       const isIndexed = Boolean(st.fullIndexed || st.noMore);
       if (fullBtn) {
-        fullBtn.textContent = st.fullLoading && st._indexMode !== "sync" ? "索引中..." : "全量索引";
         fullBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode !== "sync" : !isIndexed);
-        fullBtn.disabled = Boolean(st.fullLoading);
+        setToolbarActionBusy(fullBtn, st.fullLoading && st._indexMode !== "sync", st.fullLoading || st.loading);
       }
       if (syncBtn) {
-        syncBtn.textContent = st.fullLoading && st._indexMode === "sync" ? "同步中..." : "增量同步";
         syncBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode === "sync" : isIndexed);
-        syncBtn.disabled = Boolean(st.fullLoading);
+        setToolbarActionBusy(syncBtn, st.fullLoading && st._indexMode === "sync", st.fullLoading || st.loading);
       }
       const refBtn = subbar.querySelector("#nsc-space-ref-btn");
       if (refBtn) {
@@ -1373,6 +1429,7 @@
     }
     const pBd = document.getElementById("nsc-profile-backdrop");
     if (pBd) pBd.classList.remove("is-open");
+    _openProfileSpeech?.pause();
 
     _spaceModalState.uid = String(info.uid);
     _spaceModalState.info = info;
@@ -1391,18 +1448,21 @@
 
   let _profileModalSeq = 0;
   let _nativeFollowController = null;
+  let _openProfileSpeech = null;
+  let _openProfileGift = null;
+  const _profileGiftLock = createActionLock();
+  const _unconfirmedProfileGifts = new Set();
 
   function closeUserProfileModal() {
     ++_profileModalSeq;
+    _openProfileSpeech?.pause();
+    _openProfileSpeech = null;
     _nativeFollowController?.abort();
     _syncOpenProfileFollow = null;
     const backdrop = document.getElementById("nsc-profile-backdrop");
     backdrop?.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
-    const transferForm = backdrop?.querySelector(".nsc-profile-transfer-form");
-    if (transferForm) {
-      transferForm.reset();
-      transferForm.hidden = true;
-    }
+    _openProfileGift?.close();
+    _openProfileGift = null;
     backdrop?.classList.remove("is-open");
   }
 
@@ -1528,39 +1588,208 @@
     }
   }
 
+  async function readProfileReplyText(entry, target, uid, wanted) {
+    if (entry.replyText) return entry.replyText;
+    for (const obj of loadedSpaceFloors(target)) {
+      if (String(obj.uid) !== uid || !obj.bodyHtml) continue;
+      const template = document.createElement("template");
+      template.innerHTML = obj.bodyHtml; // Already sanitized by the room parser; never mounted.
+      const text = readReplyArticle(template.content);
+      if (text) return text;
+    }
+    if (!cachedSpacePage(target.url) && !entry.pageTimeRequested && wanted() && Date.now() >= _spaceTimeCooldownUntil) {
+      await fetchSpacePageTimes(target.url, wanted);
+    }
+    const reply = cachedSpacePage(target.url)?.replies?.get(target.floor);
+    return reply?.uid === uid ? reply.text : "";
+  }
+
   function bindProfileRecentSpeech(section, current) {
     const status = section.querySelector("[role=status]");
     const resultButton = section.querySelector("button");
+    const latest = createLatestGuard();
+    const generation = _spaceTimeGeneration;
     let info, request;
-    return (nextInfo) => {
+    const sync = (nextInfo) => {
       if (!current()) return;
       info = nextInfo;
-      const uid = String(info?.uid || "");
+      const uid = validContentId(info?.uid);
       if (request?.uid === uid) return request.promise;
+      const { seq, signal } = latest.next();
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+      const wanted = () => current() && latest.isCurrent(seq) && !signal?.aborted && generation === _spaceTimeGeneration;
       const pending = { uid };
       request = pending;
       resultButton.hidden = true;
       resultButton.onclick = null;
-      status.textContent = /^[1-9]\d*$/.test(uid) ? "查询中…" : "待识别用户 ID";
-      if (status.textContent !== "查询中…") return;
+      resultButton.textContent = "";
+      status.textContent = uid ? "查询中…" : "待识别用户 ID";
+      if (!uid) return;
       pending.promise = (async () => {
-        const entry = await fetchUserLastSpeak(uid).catch(() => null);
-        if (!current() || request !== pending) return;
-        status.textContent = entry && entry.ts !== 0 ? entry.timeStr : "最近发言读取失败";
-        if (!entry?.postUrl) return;
-        const title = entry.title || `帖子 #${entry.postId}`;
-        resultButton.textContent = title;
+        const entry = await fetchUserLastSpeak(uid, { forProfile: true, wanted }).catch(() => null);
+        if (!wanted()) return;
+        if (!entry || entry.ts === 0) { status.textContent = "读取失败"; return; }
+        if (!entry.postId) { status.textContent = "暂无发言"; return; }
+        status.textContent = entry.timestampMs ? formatRelativeFromMs(entry.timestampMs) :
+          entry.timeStr === "近期发言" ? "时间不可用" : entry.timeStr;
+        const target = entry.replyVerified && spaceTimeTarget({ post_id: entry.postId, floor_id: entry.floorId }, "comments");
+        if (!target) {
+          status.textContent = `${status.textContent} · 正文不可用`;
+          return;
+        }
+        const text = await readProfileReplyText(entry, target, uid, wanted).catch(() => "");
+        if (!wanted()) return;
+        resultButton.textContent = text || "正文不可用";
         resultButton.hidden = false;
         resultButton.onclick = () => {
-          if (!current() || request !== pending) return;
+          if (!wanted()) return;
+          const targetFloor = String(target.floor);
           closeUserProfileModal();
-          openPostInChat({
-            postId: entry.postId, url: entry.postUrl, title,
-            author: info.name, avatar: info.avatar, targetFloor: entry.floorId ? String(entry.floorId) : "",
-          });
+          if (!state.activePmPeer && state.currentRoom?.pid === entry.postId &&
+              state.currentPostId === entry.postId && state.currentRoom.flatComments?.some(c => String(c.floorId) === targetFloor)) {
+            jumpToFloor(targetFloor, { instant: true, expandThread: true });
+          } else {
+            openPostInChat({
+              postId: entry.postId, url: target.url, title: entry.title,
+              author: info.name, avatar: info.avatar, targetFloor,
+            });
+          }
         };
-      })();
+      })().finally(() => { pending.done = true; });
       return pending.promise;
+    };
+    sync.pause = () => {
+      if (request?.done) return;
+      latest.abort();
+      request = null;
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+    };
+    sync.resume = () => { if (info) sync(info); };
+    return sync;
+  }
+
+  function bindProfileStardustGift(modal, current) {
+    const button = modal.querySelector("#nsc-p-transfer");
+    const form = modal.querySelector(".nsc-profile-transfer-form");
+    const input = form.querySelector("#nsc-p-gift-amount");
+    const submit = form.querySelector("[data-transfer-submit]");
+    const confirm = form.querySelector("[data-transfer-confirm]");
+    const back = form.querySelector("[data-transfer-cancel]");
+    const status = modal.querySelector(".nsc-profile-action-status");
+    const prepareGuard = createLatestGuard();
+    const account = validContentId(state.currentUserId);
+    const unknownMessage = "结果未确认，请先核对星辰账单，勿重复转账";
+    let uid = "", phase = "closed", receiver = "", amount = 0;
+    const eligible = () => account && uid && account !== uid && validContentId(state.currentUserId) === account;
+    const sync = () => {
+      form.hidden = phase === "closed";
+      button.disabled = !eligible() || phase === "sending";
+      button.setAttribute("aria-expanded", String(!form.hidden));
+      form.setAttribute("aria-busy", String(phase === "preparing" || phase === "sending"));
+      input.disabled = phase === "preparing" || phase === "unknown";
+      input.readOnly = phase === "confirm" || phase === "sending";
+      submit.disabled = phase !== "amount";
+      confirm.hidden = phase !== "confirm" && phase !== "sending";
+      confirm.disabled = phase !== "confirm";
+      confirm.textContent = phase === "sending" ? "转账中…" : "确认转账";
+      back.disabled = phase === "sending";
+    };
+    const close = (message = "", focus = false) => {
+      prepareGuard.abort();
+      phase = "closed";
+      receiver = "";
+      amount = 0;
+      form.reset();
+      status.textContent = message;
+      sync();
+      if (focus) button.focus();
+    };
+    const currentTarget = (target) => current() && eligible() && uid === target;
+    button.onclick = async () => {
+      if (!current() || !eligible() || phase === "sending") return;
+      if (phase !== "closed") return close("", true);
+      if (_profileGiftLock.isLocked(account)) {
+        status.textContent = "上笔转账仍在确认，请稍候";
+        return;
+      }
+      if (_unconfirmedProfileGifts.has(`${account}:${uid}`)) {
+        phase = "unknown";
+        status.textContent = unknownMessage;
+        sync();
+        return;
+      }
+      const target = uid;
+      const { seq, signal } = prepareGuard.next();
+      const valid = () => currentTarget(target) && prepareGuard.isCurrent(seq);
+      phase = "preparing";
+      status.textContent = "正在核实收款人…";
+      sync();
+      try {
+        const name = await prepareStardustGift(Number(target), { signal });
+        if (!valid()) return;
+        receiver = name;
+        phase = "amount";
+        status.textContent = `收款人：${receiver}（UID ${target}）`;
+        sync();
+        input.focus();
+      } catch (_) {
+        if (valid()) close("未能核实收款人，未转账", true);
+      }
+    };
+    back.onclick = () => { if (phase !== "sending") close("", true); };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!current() || !eligible() || phase !== "amount") return;
+      const raw = input.value.trim();
+      amount = Number(raw);
+      if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(amount)) {
+        status.textContent = "请输入正整数星辰";
+        return;
+      }
+      phase = "confirm";
+      status.textContent = `确认赠送 ${amount} 星辰给 ${receiver}（UID ${uid}）？`;
+      sync();
+      input.focus();
+    };
+    confirm.onclick = async () => {
+      if (!current() || !eligible() || phase !== "confirm") return;
+      const target = uid;
+      const key = `${account}:${target}`;
+      if (_unconfirmedProfileGifts.has(key)) {
+        phase = "unknown";
+        status.textContent = unknownMessage;
+        sync();
+        return;
+      }
+      const seq = prepareGuard.next().seq;
+      phase = "sending";
+      sync();
+      const result = await _profileGiftLock.run(account, () => sendStardustGift(Number(target), amount));
+      if (result.status === "unknown") _unconfirmedProfileGifts.add(key);
+      if (!currentTarget(target) || !prepareGuard.isCurrent(seq)) return;
+      if (result.status === "sent") {
+        close("转账成功", true);
+      } else if (result.status === "unknown") {
+        phase = "unknown";
+        status.textContent = unknownMessage;
+        sync();
+        back.focus();
+      } else {
+        phase = "amount";
+        status.textContent = result.locked ? "另一笔转账正在处理" : "转账未成功，请核对后重试";
+        sync();
+        input.focus();
+      }
+    };
+    return {
+      close,
+      setTarget(value) {
+        const next = validContentId(value);
+        if (uid !== next) { uid = next; close(); }
+        else sync();
+      },
     };
   }
 
@@ -1570,8 +1799,12 @@
     if (!backdrop || !modal) return;
     _nativeFollowController?.abort();
     _nativeFollowController = null;
+    _openProfileGift?.close();
+    _openProfileGift = null;
     modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
     const modalSeq = ++_profileModalSeq;
+    _openProfileSpeech?.pause();
+    _openProfileSpeech = null;
 
     const cachedSigHtml =
       userObj.signatureHtml ||
@@ -1780,10 +2013,6 @@
     let currentInfo, profileLoading, syncRecentSpeech;
     const profileAccount = String(state.currentUserId);
     const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
-    const setActionStatus = (text) => {
-      const status = modal.querySelector(".nsc-profile-action-status");
-      if (status) status.textContent = text;
-    };
     const syncProfileFollowButton = () => {
       if (!profileCurrent()) return;
       const btn = modal.querySelector("#nsc-p-follow");
@@ -1839,31 +2068,34 @@
             ${actionButton("only", "只看", ICONS.eye)}
             ${actionButton("pm", "私信", ICONS.pm)}
             ${actionButton("space", "空间", ICONS.home)}
-            ${actionButton("transfer", "转账", ICONS.trade, "星辰转账", "nsc-p-transfer-form")}
+            ${actionButton("transfer", "转账", ICONS.trade, "赠送星辰", "nsc-p-transfer-form")}
           </div>`}
           <div class="nsc-profile-action-status" role="status"></div>
           <div id="nsc-profile-follow-result" class="nsc-profile-sr-status" role="status"></div>
           <div id="nsc-profile-black-result" class="nsc-profile-sr-status" role="status"></div>
           <form class="nsc-profile-transfer-form" id="nsc-p-transfer-form" hidden>
-            <label for="nsc-p-receipt">粘贴收款人的星辰收款链接</label>
-            <input id="nsc-p-receipt" type="text" autocomplete="off" spellcheck="false" placeholder="nsapp://stardust-receive?…" />
+            <label for="nsc-p-gift-amount">星辰金额</label>
+            <input id="nsc-p-gift-amount" type="text" inputmode="numeric" autocomplete="off" />
             <div class="nsc-profile-transfer-actions">
               <button type="button" class="nsc-chrome-btn" data-transfer-cancel>取消</button>
-              <button type="submit" class="nsc-chrome-btn">打开官方付款页</button>
+              <button type="button" class="nsc-chrome-btn" data-transfer-confirm hidden>确认转账</button>
+              <button type="submit" class="nsc-chrome-btn" data-transfer-submit>核对转账</button>
             </div>
           </form>
+          <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           <div class="nsc-profile-stats" role="group" aria-label="用户指标">
             <div><strong>${escHtml(info.legs)}</strong><span><span aria-hidden="true">🍗 </span>鸡腿</span></div>
             <div><strong>${escHtml(info.stars)}</strong><span><span aria-hidden="true">⭐ </span>星辰</span></div>
-            <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span>主题</span></button>
-            <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span>评论</span></button>
+            <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span><span aria-hidden="true">📚 </span>主题</span></button>
+            <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span><span aria-hidden="true">💬 </span>评论</span></button>
           </div>
           <section class="nsc-profile-recent-speech" id="nsc-p-recent-speech" aria-labelledby="nsc-p-recent-title">
-            <h3 id="nsc-p-recent-title">最近发言</h3>
-            <div role="status"></div>
+            <div class="nsc-profile-recent-heading">
+              <h3 id="nsc-p-recent-title">最近发言</h3>
+              <span role="status"></span>
+            </div>
             <button type="button" hidden></button>
           </section>
-          <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           ${info.bio ? `<div class="nsc-profile-bio">简介：${escHtml(info.bio)}</div>` : ""}
           <div class="nsc-profile-sig">
             <div class="nsc-profile-sig-label">个性签名</div>
@@ -1890,7 +2122,7 @@
         }
       } else {
         modal.replaceChildren(next.content);
-        syncRecentSpeech = bindProfileRecentSpeech(modal.querySelector("#nsc-p-recent-speech"), profileCurrent);
+        syncRecentSpeech = _openProfileSpeech = bindProfileRecentSpeech(modal.querySelector("#nsc-p-recent-speech"), profileCurrent);
       }
       syncRecentSpeech(info);
       const btnsEl = modal.querySelector(".nsc-profile-btns");
@@ -1977,38 +2209,8 @@
           syncProfileFollowButton();
         });
       };
-      const transferButton = modal.querySelector("#nsc-p-transfer");
-      transferButton.disabled = !canReadProfileFollow(info.uid);
-      const transferForm = modal.querySelector(".nsc-profile-transfer-form");
-      if (!transferForm.hidden && (transferButton.disabled || String(previousInfo?.uid) !== String(info.uid))) {
-        transferForm.reset();
-        transferForm.hidden = true;
-      }
-      const receiptInput = transferForm.querySelector("#nsc-p-receipt");
-      const closeTransfer = () => {
-        transferForm.hidden = true;
-        receiptInput.value = "";
-        transferButton.setAttribute("aria-expanded", "false");
-        transferButton.focus();
-      };
-      transferButton.setAttribute("aria-expanded", String(!transferForm.hidden));
-      transferButton.onclick = () => {
-        if (!profileCurrent() || !canReadProfileFollow(info.uid)) return;
-        if (!transferForm.hidden) return closeTransfer();
-        transferForm.hidden = false;
-        transferButton.setAttribute("aria-expanded", "true");
-        receiptInput.focus();
-      };
-      transferForm.querySelector("[data-transfer-cancel]").onclick = closeTransfer;
-      transferForm.onsubmit = (e) => {
-        e.preventDefault();
-        if (!profileCurrent() || transferForm.hidden) return;
-        const receipt = parseProfileStardustReceipt(info.uid, receiptInput.value);
-        if (!receipt) return setActionStatus("收款链接无效，或收款人不是这张名片的用户");
-        if (!openStardustPayment(receipt)) return setActionStatus("浏览器拦截了付款窗口");
-        closeTransfer();
-        setActionStatus("已打开官方付款页，请核对后确认");
-      };
+      if (!previousInfo) _openProfileGift = bindProfileStardustGift(modal, profileCurrent);
+      _openProfileGift?.setTarget(info.uid);
       const setToggle = (button, label, pressed) => {
         button.title = label;
         button.setAttribute("aria-label", label);
@@ -2101,9 +2303,6 @@
       renderModal(fullInfo, false);
       if (state.rulingAutoQuery && fullInfo && fullInfo.name && fullInfo.name !== "Seeker" && rulingState.targetName !== fullInfo.name.trim()) {
         triggerRulingQuery(fullInfo.name, false);
-      }
-      if (fullInfo && fullInfo.uid) {
-        preloadUserSpace(fullInfo);
       }
     } else if (fullInfo && fullInfo.uid && String(_spaceModalState.uid) === String(fullInfo.uid)) {
       getOrCreateUserSpaceStore(fullInfo);
@@ -2447,12 +2646,83 @@
     `;
   }
 
-  function normalizeBookmarkUrl(rawUrl) {
-    const raw = String(rawUrl || "").trim();
-    if (!raw) return { ok: true, url: "" };
-    const clean = sanitizeExternalHttpUrl(raw, true);
-    if (!clean) return { ok: false, url: "" };
-    return { ok: true, url: clean };
+  function parseBookmarkUrl(value) {
+    const raw = value.trim();
+    if (!raw) return { url: "" };
+    if (/[\r\n]/.test(raw)) return null;
+    const link = parseSingleMarkdownLink(raw);
+    const target = link?.url || raw;
+    if (/[\s<>\\]|\]\(/.test(target) || target.replace(_CTRL_CHARS_RE, "") !== target) return null;
+    const hasHttpPrefix = /^https?:\/\/[^/?#]/i.test(target);
+    if (link) {
+      if (!hasHttpPrefix || /^https?:\/\/https?:\/\//i.test(target)) return null;
+    } else {
+      // Don't send malformed Markdown or another scheme through the bare-host fallback.
+      if (/^!?\[/.test(raw)) return null;
+      if (/^[a-z][a-z\d+.-]*:/i.test(raw) && !hasHttpPrefix &&
+          !/^(?:localhost|[^:/?#@]+\.[^:/?#@]+):\d+(?:[/?#]|$)/i.test(raw)) return null;
+    }
+    const url = sanitizeExternalHttpUrl(target, !link);
+    return url ? { url, markdownTitle: link?.title } : null;
+  }
+
+  function bindBookmarkForm({ nameInput, urlInput, errEl, button, shops, excludeIdx = -1, commit, cancel }) {
+    const invalidUrl = "网址格式无效（请输入网址或单条 Markdown 链接）";
+    const showError = (message = "") => {
+      errEl.textContent = message;
+      errEl.style.display = message ? "block" : "none";
+    };
+    let autoTitle = null;
+    const readDraft = () => {
+      const parsed = parseBookmarkUrl(urlInput.value);
+      if (parsed?.markdownTitle !== undefined) {
+        urlInput.value = parsed.url;
+        // An existing or manually entered title wins over the link label.
+        if (!nameInput.value.trim() || nameInput.value === autoTitle) {
+          nameInput.value = autoTitle = parsed.markdownTitle;
+        }
+      }
+      return parsed;
+    };
+    const submit = () => {
+      const parsed = readDraft();
+      if (!parsed) return showError(invalidUrl);
+      const { url } = parsed;
+      const name = nameInput.value.trim() || (url ? new URL(url, location.origin).hostname : "");
+      if (!name) return showError("请至少填写名称或网址");
+      const urlKey = (value) => value ? new URL(value, location.origin).href : "";
+      const key = urlKey(url);
+      const duplicate = shops.some((shop, idx) => {
+        if (idx === excludeIdx || !shop) return false;
+        const other = urlKey(sanitizeExternalHttpUrl(shop.url, true));
+        return key ? key === other : !other && String(shop.name || "").trim().toLowerCase() === name.toLowerCase();
+      });
+      if (duplicate) return showError(url ? "已存在相同网址" : "已存在同名书签");
+      commit({ name, url });
+    };
+    nameInput.addEventListener("input", () => { autoTitle = null; showError(); });
+    const updateDraft = (event) => {
+      if (event.isComposing) return;
+      showError();
+      readDraft();
+    };
+    urlInput.addEventListener("input", updateDraft);
+    urlInput.addEventListener("compositionend", updateDraft);
+    urlInput.addEventListener("paste", (event) => {
+      // A single-line input strips line breaks on paste; don't let that merge multiple lines.
+      if (/[\r\n]/.test(event.clipboardData?.getData("text/plain").trim() || "")) {
+        event.preventDefault();
+        showError(invalidUrl);
+      }
+    });
+    button.addEventListener("click", submit);
+    [nameInput, urlInput].forEach((input) => {
+      input.addEventListener("keydown", (event) => {
+        if (event.isComposing) return;
+        if (event.key === "Enter") { event.preventDefault(); submit(); }
+        else if (event.key === "Escape" && cancel) cancel();
+      });
+    });
   }
 
   let _editingBookmarkIdx = -1;
@@ -2506,7 +2776,7 @@
           </select>
         </div>
         <div style="display:flex;align-items:center;gap:5px;">
-          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选，自动去重）" style="flex:1;height:25px;font-size:11.5px;" />
+          <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址或 Markdown 链接（可选）" title="可粘贴一条 Markdown 链接；已填写的名称优先" style="flex:1;height:25px;font-size:11.5px;" />
           <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:25px;padding:0 10px;font-size:11.5px;">添加</button>
         </div>
         <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
@@ -2522,55 +2792,15 @@
       const urlInput = formBox.querySelector("#nsc-card-url");
       const groupSelect = formBox.querySelector("#nsc-card-group");
       const errEl = formBox.querySelector("#nsc-card-err");
-      const isDuplicateBookmark = (name, url, excludeIdx = -1) => {
-        const normUrl = url ? url.replace(/\/+$/, "").toLowerCase() : "";
-        const normName = String(name || "").trim().toLowerCase();
-        return shops.some((s, i) => {
-          if (i === excludeIdx || !s) return false;
-          const sUrl = sanitizeExternalHttpUrl(s.url, true).replace(/\/+$/, "").toLowerCase();
-          if (normUrl && sUrl) return normUrl === sUrl;
-          if (!normUrl && !sUrl) return String(s.name || "").trim().toLowerCase() === normName;
-          return false;
-        });
-      };
-      const doAddShop = () => {
-        const nm = nameInput.value.trim();
-        const urlRes = normalizeBookmarkUrl(urlInput.value);
-        if (!urlRes.ok) {
-          errEl.textContent = "网址格式无效（可留空或输入如 example.com）";
-          errEl.style.display = "block";
-          return;
-        }
-        const cleanUrl = urlRes.url;
-        if (!nm && !cleanUrl) {
-          errEl.textContent = "请至少填写名称或网址";
-          errEl.style.display = "block";
-          return;
-        }
-        let hostLabel = nm;
-        if (!hostLabel) {
-          try { hostLabel = new URL(cleanUrl, location.origin).hostname; } catch (_) { hostLabel = cleanUrl; }
-        }
-        if (isDuplicateBookmark(hostLabel, cleanUrl, -1)) {
-          errEl.textContent = cleanUrl ? "该网址已存在" : "该名称已存在";
-          errEl.style.display = "block";
-          return;
-        }
-        errEl.style.display = "none";
-        _editingBookmarkIdx = -1;
-        const chosenGroup = normGroup(groupSelect ? groupSelect.value : defaultAddGroup);
-        state.cardShops = [{ name: hostLabel, url: cleanUrl, group: chosenGroup, pinned: false }, ...shops];
-        saveJson(LS.CARD_SHOPS, state.cardShops);
-        renderRightBody();
-      };
-      formBox.querySelector("#nsc-card-add").addEventListener("click", doAddShop);
-      [nameInput, urlInput].forEach((inp) => {
-        inp.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            doAddShop();
-          }
-        });
+      bindBookmarkForm({
+        nameInput, urlInput, errEl, shops, button: formBox.querySelector("#nsc-card-add"),
+        commit: ({ name, url }) => {
+          const group = normGroup(groupSelect ? groupSelect.value : defaultAddGroup);
+          state.cardShops = [{ name, url, group, pinned: false }, ...shops];
+          _editingBookmarkIdx = -1;
+          saveJson(LS.CARD_SHOPS, state.cardShops);
+          renderRightBody();
+        },
       });
       scrollEl.appendChild(formBox);
 
@@ -2602,7 +2832,7 @@
                   ${BOOKMARK_GROUPS.map((g) => `<option value="${g.id}" ${group === g.id ? "selected" : ""}>${g.label}</option>`).join("")}
                 </select>
               </div>
-              <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址（可选）..." style="height:25px;font-size:11.5px;" />
+              <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址或 Markdown 链接（可选）" title="可粘贴一条 Markdown 链接；已填写的名称优先" style="height:25px;font-size:11.5px;" />
               <div class="nsc-bm-edit-err" style="display:none;font-size:10.5px;color:#ff3b30;"></div>
               <div style="display:flex;justify-content:flex-end;gap:5px;">
                 <button type="button" class="nsc-mini-btn nsc-bm-edit-cancel">取消</button>
@@ -2616,46 +2846,22 @@
           const eErr = row.querySelector(".nsc-bm-edit-err");
           eName.value = shop.name || "";
           eUrl.value = safeHref || "";
-          const saveEdit = () => {
-            const nextNm = eName.value.trim();
-            const res = normalizeBookmarkUrl(eUrl.value);
-            if (!res.ok) {
-              eErr.textContent = "网址格式无效";
-              eErr.style.display = "block";
-              return;
-            }
-            const nextUrl = res.url;
-            if (!nextNm && !nextUrl) {
-              eErr.textContent = "请至少填写名称或网址";
-              eErr.style.display = "block";
-              return;
-            }
-            let finalName = nextNm;
-            if (!finalName) {
-              try { finalName = new URL(nextUrl, location.origin).hostname; } catch (_) { finalName = nextUrl; }
-            }
-            if (isDuplicateBookmark(finalName, nextUrl, idx)) {
-              eErr.textContent = nextUrl ? "已存在相同网址" : "已存在同名书签";
-              eErr.style.display = "block";
-              return;
-            }
-            const nextList = [...shops];
-            nextList[idx] = { ...shop, name: finalName, url: nextUrl, group: normGroup(eGrp ? eGrp.value : group), pinned };
-            state.cardShops = nextList;
+          const cancel = () => {
             _editingBookmarkIdx = -1;
-            saveJson(LS.CARD_SHOPS, state.cardShops);
             renderRightBody();
           };
-          row.querySelector(".nsc-bm-edit-cancel").addEventListener("click", () => {
-            _editingBookmarkIdx = -1;
-            renderRightBody();
-          });
-          row.querySelector(".nsc-bm-edit-save").addEventListener("click", saveEdit);
-          [eName, eUrl].forEach((inp) => {
-            inp.addEventListener("keydown", (e) => {
-              if (e.key === "Enter") { e.preventDefault(); saveEdit(); }
-              else if (e.key === "Escape") { _editingBookmarkIdx = -1; renderRightBody(); }
-            });
+          row.querySelector(".nsc-bm-edit-cancel").addEventListener("click", cancel);
+          bindBookmarkForm({
+            nameInput: eName, urlInput: eUrl, errEl: eErr, shops, excludeIdx: idx, cancel,
+            button: row.querySelector(".nsc-bm-edit-save"),
+            commit: ({ name, url }) => {
+              const nextList = [...shops];
+              nextList[idx] = { ...shop, name, url, group: normGroup(eGrp ? eGrp.value : group), pinned };
+              state.cardShops = nextList;
+              _editingBookmarkIdx = -1;
+              saveJson(LS.CARD_SHOPS, state.cardShops);
+              renderRightBody();
+            },
           });
           scrollEl.appendChild(row);
           return;
@@ -4126,8 +4332,9 @@
     if (uSubEl) uSubEl.textContent = `UID: ${uid || "-"} · SeekChat 空间`;
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
-    const nativeHref = customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
-    const nativeTabLabel = nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
+    const viewingPm = state.hubTab === "notif" && state.hubNotifSub === "pm";
+    const nativeHref = viewingPm ? "/notification#/message" : customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
+    const nativeTabLabel = viewingPm ? "私信" : nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
     setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"));
 
     modal.querySelectorAll("[data-htab]").forEach((btn) => {
@@ -4159,6 +4366,8 @@
     const body = modal.querySelector("#nsc-hub-body");
     const isHubListTab = state.hubTab === "posts" || state.hubTab === "comments" || state.hubTab === "collections";
     subbar.style.display = (state.hubTab === "attendance" || state.hubTab === "progress") ? "none" : "";
+    const focused = document.activeElement;
+    const focusAction = sameTab && focused && subbar.contains(focused) ? focused.dataset.toolbarAction : null;
     if (!isHubListTab) {
       delete subbar.dataset.nscSubbarKey;
       subbar.innerHTML = "";
@@ -4194,6 +4403,7 @@
         b.type = "button";
         b.className = "nsc-ns-switch-item" + (state.hubNotifSub === st.id ? " is-active" : "");
         b.textContent = st.cnt > 0 ? `${st.label} (${st.cnt})` : st.label;
+        b.dataset.toolbarAction = `tab-${st.id}`;
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
           if ((st.id === "at-me" || st.id === "reply-me") && !state.notifData[st.id].loaded) fetchNotifications(st.id);
@@ -4204,7 +4414,7 @@
         seg.appendChild(b);
       });
       const ops = document.createElement("div");
-      ops.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      ops.className = "nsc-hub-notif-tools";
       if (state.hubNotifSub === "sys-notice") {
         const rawFilter = state.sysNoticeFilter;
         const normFilter = rawFilter === "upvote" || rawFilter === "reward" ? "feed" : rawFilter;
@@ -4226,6 +4436,7 @@
           b.type = "button";
           b.className = "nsc-ns-switch-item" + (curFilter === opt.id ? " is-active" : "");
           b.textContent = opt.label;
+          b.dataset.toolbarAction = `sys-filter-${opt.id}`;
           b.addEventListener("click", () => {
             state.sysNoticeFilter = opt.id;
             safeSetLs(LS.SYS_NOTICE_FILTER, opt.id);
@@ -4234,66 +4445,30 @@
           filterSeg.appendChild(b);
         });
         ops.appendChild(filterSeg);
-
-        const actGrp = document.createElement("div");
-        actGrp.className = "nsc-mac-toolbar-group";
-        const readAllBtn = document.createElement("button");
-        readAllBtn.type = "button";
-        readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
-        readAllBtn.addEventListener("click", () => {
-          const ids = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
-          markSysNoticesRead(ids);
-        });
-        const sysRefBtn = document.createElement("button");
-        sysRefBtn.type = "button";
-        sysRefBtn.className = state.sysNoticeList.loading ? "is-spinning" : "";
-        sysRefBtn.disabled = Boolean(state.sysNoticeList.loading);
-        sysRefBtn.title = "刷新系统通知";
-        sysRefBtn.setAttribute("aria-label", "刷新");
-        sysRefBtn.innerHTML = ICONS.refresh;
-        sysRefBtn.addEventListener("click", () => {
-          fetchUnreadCounts();
-          fetchSysNotices(false);
-        });
-        actGrp.appendChild(readAllBtn);
-        actGrp.appendChild(sysRefBtn);
-        ops.appendChild(actGrp);
-      } else {
-        const isNotifLoading = state.hubNotifSub === "pm"
-          ? Boolean(state.pmList.loading)
-          : Boolean(state.notifData[state.hubNotifSub] && state.notifData[state.hubNotifSub].loading);
-        const actGrp = document.createElement("div");
-        actGrp.className = "nsc-mac-toolbar-group";
-        if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-          const readAllBtn = document.createElement("button");
-          readAllBtn.type = "button";
-          readAllBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
-          readAllBtn.addEventListener("click", () => markAllNotificationsViewed(state.hubNotifSub));
-          actGrp.appendChild(readAllBtn);
-        } else if (state.hubNotifSub === "pm") {
-          const readAllPmBtn = document.createElement("button");
-          readAllPmBtn.type = "button";
-          readAllPmBtn.innerHTML = `${ICONS.check}<span>全部标为已读</span>`;
-          readAllPmBtn.addEventListener("click", () => markAllPmRead());
-          actGrp.appendChild(readAllPmBtn);
-        }
-        const refBtn = document.createElement("button");
-        refBtn.type = "button";
-        refBtn.className = isNotifLoading ? "is-spinning" : "";
-        refBtn.disabled = isNotifLoading;
-        refBtn.title = "刷新";
-        refBtn.setAttribute("aria-label", "刷新");
-        refBtn.innerHTML = ICONS.refresh;
-        refBtn.addEventListener("click", () => {
-          fetchUnreadCounts();
-          if (state.hubNotifSub === "pm") fetchPmList();
-          else fetchNotifications(state.hubNotifSub);
-        });
-        actGrp.appendChild(refBtn);
-        ops.appendChild(actGrp);
       }
-      subbar.appendChild(seg);
-      subbar.appendChild(ops);
+      const kind = state.hubNotifSub;
+      const store = kind === "pm" ? state.pmList : kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
+      const actGrp = document.createElement("div");
+      actGrp.className = "nsc-mac-toolbar-group";
+      const readAllBtn = kind === "pm" ? createPmToolbarMarkButton() : kind === "sys-notice"
+        ? createToolbarIconButton(ICONS.check, "已加载通知标为已读", () => {
+          const ids = store.items.filter((x) => x.unread && x.id).map((x) => x.id);
+          return markSysNoticesRead(ids);
+        }, store.marking)
+        : createNotificationBulkReadButton(kind);
+      readAllBtn.dataset.toolbarAction = `mark-all-${kind}`;
+      const refBtn = createToolbarIconButton(ICONS.refresh, kind === "pm" ? "刷新会话" : kind === "sys-notice" ? "刷新系统通知" : "刷新通知", () => {
+        fetchUnreadCounts();
+        if (kind === "pm") fetchPmList();
+        else if (kind === "sys-notice") fetchSysNotices(false);
+        else fetchNotifications(kind);
+      }, store?.loading);
+      refBtn.classList.toggle("is-spinning", Boolean(store?.loading));
+      refBtn.dataset.toolbarAction = `refresh-${kind}`;
+      actGrp.append(readAllBtn, refBtn);
+      ops.appendChild(actGrp);
+      subbar.append(seg, ops);
+      restoreToolbarFocus(subbar, focusAction);
 
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
         const notifKind = state.hubNotifSub;
@@ -4302,8 +4477,8 @@
           body.innerHTML = `<div class="nsc-empty-state">正在加载通知...</div>`;
           return;
         }
-        appendNotificationStatus(body, notifKind, st.items);
         if (st.items.length === 0) {
+          appendNotificationStatus(body, notifKind);
           const empty = document.createElement("div");
           empty.className = "nsc-empty-state";
           empty.textContent = "暂无通知";
@@ -4323,7 +4498,7 @@
                 ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
               </div>
             </div>
-            ${!it.viewed ? `<span class="nsc-badge-dot" style="margin-top:0;"></span>` : `<span class="nsc-badge-read">已读</span>`}
+            ${notificationReadBadgeHtml(it)}
           `;
           row.addEventListener("click", () => {
             if (!it.viewed) markNotificationViewed(notifKind, it);
@@ -4340,6 +4515,7 @@
           });
           body.appendChild(row);
         });
+        appendNotificationStatus(body, notifKind, st.items);
       } else if (state.hubNotifSub === "pm") {
         const st = state.pmList;
         if (st.loading && st.items.length === 0) {
@@ -4489,14 +4665,14 @@
           : `搜索标题${kind === "comments" ? "或评论内容" : ""}（支持空格多词）...`;
         subbar.innerHTML = `
           <span id="nsc-hub-subbar-status" style="font-size:12px;color:var(--nsc-muted);"></span>
-          <div class="nsc-subbar-search" style="max-width:560px;">
+          <div class="nsc-subbar-search">
             <div class="nsc-search-wrap">
               <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="${escHtml(placeholderText)}" />
               <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
-              <button type="button" class="nsc-ns-switch-item" id="nsc-hub-full-btn" title="从头或断点全量索引全部历史">全量索引</button>
-              <button type="button" class="nsc-ns-switch-item" id="nsc-hub-sync-btn" title="从第1页增量同步最新内容">增量同步</button>
+              <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-hub-full-btn" ${chromeIconLabel("全量索引")}>${ICONS.layers}</button>
+              <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-hub-sync-btn" ${chromeIconLabel("增量同步")}>${ICONS.update}</button>
             </div>
             <button type="button" class="nsc-icon-refresh-btn" id="nsc-hub-ref-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
           </div>
@@ -4549,8 +4725,12 @@
           renderHubListResults(kind, body, subbar, closeHub, 0);
           inputEl.focus();
         });
-        fullBtn.addEventListener("click", () => runHubFullIndex(kind, "full"));
-        syncBtn.addEventListener("click", () => runHubFullIndex(kind, "sync"));
+        fullBtn.addEventListener("click", () => {
+          if (fullBtn.getAttribute("aria-disabled") !== "true") runHubFullIndex(kind, "full");
+        });
+        syncBtn.addEventListener("click", () => {
+          if (syncBtn.getAttribute("aria-disabled") !== "true") runHubFullIndex(kind, "sync");
+        });
         refBtn.addEventListener("click", () => {
           if (kind === "comments") loadHubComments(true);
           else if (kind === "collections") loadHubCollections(true);
@@ -4570,14 +4750,12 @@
       const syncBtn = subbar.querySelector("#nsc-hub-sync-btn");
       const isIndexed = Boolean(st.fullIndexed || st.noMore);
       if (fullBtn) {
-        fullBtn.textContent = st.fullLoading && st._indexMode !== "sync" ? "索引中..." : "全量索引";
         fullBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode !== "sync" : !isIndexed);
-        fullBtn.disabled = Boolean(st.fullLoading);
+        setToolbarActionBusy(fullBtn, st.fullLoading && st._indexMode !== "sync", st.fullLoading || st.loading);
       }
       if (syncBtn) {
-        syncBtn.textContent = st.fullLoading && st._indexMode === "sync" ? "同步中..." : "增量同步";
         syncBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode === "sync" : isIndexed);
-        syncBtn.disabled = Boolean(st.fullLoading);
+        setToolbarActionBusy(syncBtn, st.fullLoading && st._indexMode === "sync", st.fullLoading || st.loading);
       }
       const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
       if (refBtn) {
@@ -5517,11 +5695,16 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("profile-right", () => {
       _spaceTimeGeneration++;
+      _firstCommentController?.abort();
+      _firstCommentController = null;
+      _firstCommentReads.clear();
+      _firstCommentPages.clear();
       for (const job of _spaceTimePending.values()) { job.controller?.abort(); finishSpaceTime(job, null); }
       for (const body of _spaceTimeScopes.keys()) clearSpaceTimeScope(body);
       if (_spaceTimeTimer !== null) clearTimeout(_spaceTimeTimer);
       _spaceTimeTimer = null;
       _spaceTimeNext = 0;
+      _spaceTimeCooldownUntil = 0;
       _spaceTimePages.clear();
       if (_fansGuards.fans) _fansGuards.fans.abort();
       if (_fansGuards.follow) _fansGuards.follow.abort();

@@ -10,7 +10,8 @@ const DIST_DIR = path.join(ROOT, "dist");
 const TEMP_SYNC = process.env.SEEKCHAT_TEMP_SYNC || "";
 const isLocalBuild = process.argv.includes("--local") || process.env.SEEKCHAT_LOCAL === "1";
 
-fs.mkdirSync(DIST_DIR, { recursive: true });
+const checkOnly = process.argv.includes("--check");
+if (!checkOnly) fs.mkdirSync(DIST_DIR, { recursive: true });
 
 // 构建前版本三端一致性校验（00-meta.js / package.json / 01-config-icons.js）
 const pkgVer = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
@@ -20,8 +21,9 @@ const cfgRawForVer = fs.readFileSync(path.join(SRC_DIR, "01-config-icons.js"), "
 if (!metaVerMatch || metaVerMatch[1] !== pkgVer) {
   throw new Error(`Version mismatch: package.json=${pkgVer}, 00-meta.js=${metaVerMatch ? metaVerMatch[1] : "missing"}`);
 }
-if (!cfgRawForVer.includes(`"${pkgVer}"`)) {
-  throw new Error(`Version mismatch: 01-config-icons.js fallback version does not contain "${pkgVer}"`);
+const fallback = cfgRawForVer.match(/\bcurrent:\s*\(typeof GM_info[^\r\n]*\)\s*\|\|\s*"([^"]+)"/);
+if (fallback?.[1] !== pkgVer) {
+  throw new Error(`Version mismatch: 01-config-icons.js fallback=${fallback?.[1] ?? "missing"}, expected ${pkgVer}`);
 }
 
 function readDirJsOrdered(dirPath, prefix = "") {
@@ -98,18 +100,20 @@ for (const { label, fullPath } of mainFile) {
 const output = `${meta}\n\n(function () {\n  "use strict";\n\n${parts.join("\n\n")}\n})();\n`;
 
 const outUserJs = path.join(DIST_DIR, isLocalBuild ? "nodeseek-chat-ui.local.user.js" : "nodeseek-chat-ui.user.js");
-fs.writeFileSync(outUserJs, output, "utf8");
-
-if (!isLocalBuild) {
-  const outMetaJs = path.join(DIST_DIR, "nodeseek-chat-ui.meta.js");
-  fs.writeFileSync(outMetaJs, `${meta}\n`, "utf8");
+const artifacts = [[outUserJs, output]];
+if (!isLocalBuild) artifacts.push([path.join(DIST_DIR, "nodeseek-chat-ui.meta.js"), `${meta}\n`]);
+for (const [file, content] of artifacts) {
+  if (!checkOnly) fs.writeFileSync(file, content, "utf8");
+  else if (fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") !== content.replace(/\r\n/g, "\n")) {
+    throw new Error(`${path.relative(ROOT, file)} differs from the current build; run node build.mjs`);
+  }
 }
 
-if (TEMP_SYNC && fs.existsSync(path.dirname(TEMP_SYNC))) {
+if (!checkOnly && TEMP_SYNC && fs.existsSync(path.dirname(TEMP_SYNC))) {
   fs.writeFileSync(TEMP_SYNC, output, "utf8");
 }
 
 execFileSync(process.execPath, ["--check", outUserJs], { stdio: "inherit" });
 console.log(
-  `Built ${outUserJs} (${output.split("\n").length} lines, mode=${isLocalBuild ? "local" : "release"}) from ${coreFiles.length} core + ${themeFiles.length} themes + ${pluginFiles.length} plugins + ${mainFile.length} main.`
+  `${checkOnly ? "Verified" : "Built"} ${outUserJs} (${output.split("\n").length} lines, mode=${isLocalBuild ? "local" : "release"}) from ${coreFiles.length} core + ${themeFiles.length} themes + ${pluginFiles.length} plugins + ${mainFile.length} main.`
 );

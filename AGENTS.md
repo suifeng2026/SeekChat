@@ -44,7 +44,7 @@
 ```bash
 node build.mjs && npm test && npm run lint
 ```
-- 严禁手改 `dist/` 产物，所有发布产物必须由 `node build.mjs` 生成。
+- 严禁手改 `dist/` 产物，所有发布产物必须由 `node build.mjs` 生成。`npm run lint` 先以内存重建校验正式产物和源码一致（不写文件），再执行用户脚本静态规则。
 - 必须同时符合 Tampermonkey 静态规则（零 `no-useless-call`、`no-control-regex`、`no-loop-func`、`no-dupe-keys`）。纯文档改动不触发上述代码门禁。
 
 ## 6. `dev` 同批文档同步（强制）
