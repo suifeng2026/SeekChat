@@ -375,8 +375,9 @@
     try {
       sessionStorage.setItem(LS.TEMP_NATIVE_PID, safePid);
     } catch (_) {}
-    const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
-    if (curPostId && String(curPostId) === safePid && (!targetPage || location.pathname === `/post-${safePid}-${targetPage}`)) {
+    const domPath = (typeof state !== "undefined" && state && state.nativeDomPath) ? state.nativeDomPath : location.pathname;
+    const curPostId = isPostPath(domPath) ? getPostIdFromPath(domPath) : "";
+    if (curPostId && String(curPostId) === safePid && (!targetPage || domPath === `/post-${safePid}-${targetPage}`)) {
       toggleAppMode(false);
       ensureHeaderSwitch();
       if (targetFloor) {
@@ -483,17 +484,18 @@
     const head = document.getElementById("nsk-head");
     if (!head) return;
 
-    if (head.dataset.nscCatBound !== "1") {
-      head.dataset.nscCatBound = "1";
-      head.addEventListener("click", (e) => {
+    const catHost = (typeof head.closest === "function" && head.closest("header")) || head;
+    if (catHost.dataset.nscCatBound !== "1") {
+      catHost.dataset.nscCatBound = "1";
+      catHost.addEventListener("click", (e) => {
         if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        const excludedSel = "#nsc-mode-switch-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-collapse-btn, .color-theme-switcher, .user-card, .user-head, .user-info";
         if (target.closest(excludedSel)) return;
         const a = target.closest("a[href]");
-        if (!a || !head.contains(a) || a.closest(excludedSel)) return;
+        if (!a || !catHost.contains(a) || a.closest(excludedSel)) return;
         let url;
         try {
           url = new URL(a.href, location.origin);
@@ -501,15 +503,19 @@
           return;
         }
         if (url.origin !== location.origin) return;
+        const cleanPath = url.pathname.replace(/\/+$/, "") || "/";
         const ch = CHANNELS.find(
-          (c) => !c.path.startsWith("__") && (c.path === url.pathname || (c.path === "/" && /^\/page-\d+/.test(url.pathname)))
+          (c) => !c.path.startsWith("__") && (c.path === cleanPath || (c.path === "/" && /^\/page-\d+/.test(cleanPath)))
         );
         if (!ch) return;
         e.preventDefault();
-        e.stopPropagation();
-        try {
-          history.pushState(null, "", url.pathname);
-        } catch (_) {}
+        if (typeof syncBrowserUrl === "function") {
+          syncBrowserUrl(cleanPath);
+        } else {
+          try {
+            history.pushState(null, "", cleanPath);
+          } catch (_) {}
+        }
         document.getElementById("nsc-app-shell")?._nscShowMobileList?.();
         if (typeof switchChannel === "function") switchChannel(ch.id, false);
       }, true);
@@ -684,21 +690,42 @@
     const mobile = window.matchMedia("(max-width: 768px)");
     const nav = shell.querySelector("#nsc-shell-nav");
     const navBtn = shell.querySelector("#nsc-mobile-nav-btn");
+    const listBtn = shell.querySelector("#nsc-mobile-list-btn");
     const rightBtn = shell.querySelector("#nsc-mobile-right-btn");
     const drawers = {
       nav: { pane: nav, button: navBtn },
       right: { pane: shell.querySelector("#nsc-shell-right"), button: rightBtn },
     };
     const list = shell.querySelector("#nsc-shell-list");
+    const listToggleBtn = shell.querySelector("#nsc-pane-toggle-list");
     const title = shell.querySelector("#nsc-chat-title");
     const copyTip = shell.querySelector("#nsc-chat-copy-tip");
     const messages = shell.querySelector("#nsc-chat-messages");
-    const backBtn = shell.querySelector("#nsc-mobile-back-btn");
     const composeBtn = shell.querySelector("#nsc-mobile-compose-btn");
     const isActive = () => document.body.classList.contains("nsc-app-active");
     const readingKey = () => state.activePmPeer ? `pm:${state.activePmPeer.uid}` : state.currentPostId ? `post:${state.currentPostId}` : "";
     let lastReading = "";
     let drawer = "";
+    let listCollapsed = false;
+
+    const syncListGrabberUi = () => {
+      shell.classList.toggle("is-mobile-list-collapsed", mobile.matches && listCollapsed);
+      if (listBtn) {
+        const expanded = !listCollapsed;
+        listBtn.setAttribute("aria-expanded", String(expanded));
+        listBtn.title = expanded ? "收起帖子列表" : "展开帖子列表";
+      }
+      if (mobile.matches && listToggleBtn) {
+        listToggleBtn.classList.toggle("is-collapsed", listCollapsed);
+        listToggleBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCollapsed ? "▾" : "▴"}</span>`;
+        listToggleBtn.title = listCollapsed ? "展开帖子列表" : "收起帖子列表";
+      }
+    };
+
+    const setMobileListCollapsed = (collapsed) => {
+      listCollapsed = Boolean(collapsed);
+      syncListGrabberUi();
+    };
 
     const dismissOutside = (e) => {
       if (drawers[drawer].pane.contains(e.target) || navBtn.contains(e.target) || rightBtn.contains(e.target)) return;
@@ -737,43 +764,51 @@
         else button.focus({ preventScroll: true });
       });
     }
-    const showReading = (show) => shell.classList.toggle("is-mobile-reading", show);
+    if (listBtn) {
+      listBtn.addEventListener("click", () => {
+        if (!mobile.matches || !isActive()) return;
+        setDrawer("");
+        setMobileListCollapsed(!listCollapsed);
+        if (!listCollapsed) list.focus({ preventScroll: true });
+      });
+    }
     const showList = () => {
       setDrawer("");
-      showReading(false);
+      setMobileListCollapsed(false);
     };
     shell._nscShowMobileList = showList;
+    shell._nscToggleMobileList = () => setMobileListCollapsed(!listCollapsed);
     shell._nscIsNarrow = () => mobile.matches;
-    shell._nscIsReadingVisible = () => !mobile.matches || shell.classList.contains("is-mobile-reading");
+    shell._nscIsReadingVisible = () => true;
     shell._nscSyncMobileReading = () => {
       if (!isActive()) return;
       const key = readingKey();
       if (key === lastReading) return;
       lastReading = key;
       if (key) setDrawer("", true);
-      showReading(Boolean(key));
     };
     shell._nscSyncMobileLayout = (active) => {
       if (!active) {
         lastReading = readingKey();
-        showList();
+        setDrawer("");
       } else if (!mobile.matches) {
         setDrawer("");
       }
+      syncListGrabberUi();
     };
 
-    mobile.addEventListener("change", () => setDrawer(""));
+    mobile.addEventListener("change", () => {
+      setDrawer("");
+      syncListGrabberUi();
+      shell._nscSyncPaneToggles?.();
+    });
     nav.addEventListener("click", (e) => {
       if (drawer !== "nav" || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
       showList();
       list.focus({ preventScroll: true });
     }, true);
-    backBtn.addEventListener("click", () => {
-      showList();
-      list.focus({ preventScroll: true });
-    });
     composeBtn.addEventListener("click", () => {
-      if (!mobile.matches || !isActive() || !shell._nscIsReadingVisible()) return;
+      if (!mobile.matches || !isActive()) return;
       focusMobileComposer();
     });
     // Selection handlers run synchronously up to their first fetch. Capture also sees
@@ -786,8 +821,7 @@
       queueMicrotask(() => {
         if (!mobile.matches || !isActive() || seq === state.chatViewSeq) return;
         const key = readingKey();
-        // Mobile reveals the reader before the fetch completes. A pending post has no
-        // room yet; the dimmed switching content still belongs to the previous view.
+        // Mobile keeps list and reader visible together. Clear stale reader DOM immediately.
         if (key.startsWith("post:") && !state.currentRoom && (key !== previousKey || messages.classList.contains("is-switching"))) {
           title.textContent = topicTitle || "帖子详情";
           title.classList.remove("is-copyable");
@@ -804,10 +838,9 @@
         }
         lastReading = key;
         setDrawer("");
-        showReading(true);
-        backBtn.focus({ preventScroll: true });
       });
     }, true);
+    syncListGrabberUi();
     shell._nscSyncMobileReading();
   }
 
@@ -821,13 +854,13 @@
       <div class="nsc-mobile-bar" role="group" aria-label="工作台操作">
         <div class="nsc-mobile-actions">
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false" aria-label="板块与导航" title="板块与导航">${ICONS.sidebarNav}</button>
-          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-back-btn" aria-controls="nsc-shell-list" aria-label="返回列表" title="返回列表">${ICONS.chevronLeft}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="true" aria-label="帖子列表" title="收起帖子列表">${ICONS.sidebarList}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false" aria-label="右侧信息区" title="右侧信息区">${ICONS.sidebarRight}</button>
         </div>
         <div class="nsc-mobile-actions">
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-mobile-head-toggle-btn" aria-controls="nsk-head"></button>
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-native-fallback-btn" aria-label="切回原版" title="切回原版">${ICONS.doorOut}</button>
           <button type="button" class="nsc-chrome-btn" id="nsc-mobile-post-btn" title="发布主题">+ 发帖</button>
-          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false" aria-label="右侧信息区" title="右侧信息区">${ICONS.sidebarRight}</button>
         </div>
       </div>
       <div class="nsc-shell-panes">
@@ -878,7 +911,7 @@
           </div>
           <div class="nsc-search-wrap">
             <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="过滤列表，回车搜全站帖子..." />
-            <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索">${ICONS.eraser}</button>
+            <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>
           </div>
           <div class="nsc-search-history-bar" id="nsc-search-history-bar"></div>
           <div class="nsc-list-toolbar" id="nsc-list-toolbar"></div>
@@ -959,9 +992,13 @@
         navBtn.title = navCol ? "展开左侧导航" : "收缩左侧导航";
       }
       if (listBtn) {
-        listBtn.classList.toggle("is-collapsed", listCol);
-        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCol ? "›" : "‹"}</span>`;
-        listBtn.title = listCol ? "展开帖子列表" : "收缩帖子列表";
+        if (shell._nscIsNarrow?.()) {
+          shell._nscSyncMobileLayout?.(document.body.classList.contains("nsc-app-active"));
+        } else {
+          listBtn.classList.toggle("is-collapsed", listCol);
+          listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCol ? "›" : "‹"}</span>`;
+          listBtn.title = listCol ? "展开帖子列表" : "收缩帖子列表";
+        }
       }
       if (rightBtn) {
         rightBtn.classList.toggle("is-collapsed", rightCol);
@@ -980,11 +1017,15 @@
         triggerNativePostView(state.currentPostId);
       }
     };
+    shell._nscSyncPaneToggles = () => applyPaneCollapsedToDom(false);
     const bindPaneToggle = (sel, key) => {
       const btn = shell.querySelector(sel);
       if (!btn) return;
       btn.addEventListener("click", () => {
-        if (shell._nscIsNarrow?.()) return;
+        if (shell._nscIsNarrow?.()) {
+          if (key === "list") shell._nscToggleMobileList?.();
+          return;
+        }
         const nextVal = !(state.paneCollapsed && state.paneCollapsed[key]);
         state.paneCollapsed = { ...(state.paneCollapsed || {}), [key]: nextVal };
         saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
@@ -1139,7 +1180,7 @@
         closeLightbox();
         return;
       }
-      if (e.target && e.target.closest && e.target.closest("#nsc-lb-topbar, .nsc-lb-nav, .nsc-lightbox-btn")) {
+      if (e.target && e.target.closest && e.target.closest("#nsc-lb-topbar, .nsc-lb-nav, .nsc-lightbox-icon-btn")) {
         return;
       }
       closeLightbox();
@@ -1339,7 +1380,7 @@
       <div class="nsc-jump-modal" role="dialog" aria-label="外链跳转提醒">
         <div class="nsc-jump-head">
           <span class="nsc-jump-title">外链跳转提醒</span>
-          <button type="button" class="nsc-jump-close" id="nsc-jump-close" title="关闭 (Esc)">✕</button>
+          <button type="button" class="nsc-jump-close" id="nsc-jump-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
         </div>
         <div class="nsc-jump-body">
           <div class="nsc-jump-hint">即将离开 NodeSeek 前往以下外部站点，请确认目标域名与地址安全：</div>
@@ -1448,7 +1489,7 @@
           <div style="display:flex;align-items:center;gap:8px;">
             <div class="nsc-ns-switch nsc-screen-seg" id="nsc-np-screen-seg" role="group" aria-label="编辑器屏宽">${screenSegButtonsHtml()}</div>
             <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" id="nsc-np-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
+            <button type="button" class="nsc-jump-close" id="nsc-np-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
           </div>
         </div>
         <div class="nsc-newpost-body">
@@ -2339,10 +2380,8 @@
     const canUpdateComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
     const room = state.currentRoom;
     const viewSeq = state.chatViewSeq;
-    const route = location.pathname;
-    const shell = document.getElementById("nsc-app-shell");
-    const currentView = () => canUpdateComposer() && state.chatViewSeq === viewSeq && state.currentRoom === room &&
-      location.pathname === route && shell?._nscIsReadingVisible?.() !== false;
+    const currentView = () => canUpdateComposer() && state.chatViewSeq === viewSeq &&
+      state.currentRoom === room && String(state.currentPostId) === String(pid) && !state.activePmPeer;
     const refreshPost = room && String(room.pid) === String(pid) && typeof preparePostedCommentRefresh === "function"
       ? preparePostedCommentRefresh(room, content, uid, currentView)
       : null;
@@ -2430,7 +2469,7 @@
               <span class="nsc-app-modal-title-ico">${_APP_STARDUST_ICON_HTML}</span>
               <span>生成 Stardust 收款码</span>
             </span>
-            <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)">✕</button>
+            <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
           </div>
           <div class="nsc-app-modal-body">
             <div class="nsc-app-field">
@@ -2545,7 +2584,7 @@
                 <button type="button" class="nsc-ns-switch-item is-active" data-vmode="create">新建投票</button>
                 <button type="button" class="nsc-ns-switch-item" data-vmode="existing">已有 ID</button>
               </div>
-              <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
             </div>
           </div>
           <div class="nsc-app-modal-body">

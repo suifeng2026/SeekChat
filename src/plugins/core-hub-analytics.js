@@ -396,7 +396,7 @@
       if (!val) return "-";
       const ms = typeof parseFlexibleDate === "function"
         ? parseFlexibleDate(val)
-        : (typeof val === "number" ? (val > 1e11 ? val : val * 1000) : new Date(val).getTime());
+        : (typeof val === "number" ? (val > 1e11 ? val : val * 1000) : 0);
       if (!ms || Number.isNaN(ms)) return String(val);
       const d = new Date(ms);
       const pad = (n) => String(n).padStart(2, "0");
@@ -452,7 +452,7 @@
       const side = r._querySide || "recv";
       const rawCreatedAt = typeof parseFlexibleDate === "function"
         ? parseFlexibleDate(r.created_at)
-        : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : new Date(r.created_at).getTime());
+        : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : 0);
       const base = (r.id !== undefined && r.id !== null && r.id !== "")
         ? String(r.id)
         : `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
@@ -472,7 +472,7 @@
 
         const rawCreatedAt = typeof parseFlexibleDate === "function"
           ? parseFlexibleDate(r.created_at)
-          : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : new Date(r.created_at).getTime());
+          : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : 0);
         const mId = r.member_id ? parseInt(r.member_id, 10) : 0;
         const pId = r.peer_id ? parseInt(r.peer_id, 10) : 0;
         const rawType = String(r.type || "").toLowerCase();
@@ -1814,7 +1814,7 @@
       const searchWrap = document.createElement("div");
       searchWrap.className = "nsc-search-wrap";
       searchWrap.style.cssText = "width:auto;min-width:220px;";
-      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>`;
+      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>`;
       const searchInput = searchWrap.querySelector(".nsc-search-input");
       const searchClearBtn = searchWrap.querySelector(".nsc-search-clear");
       const syncSearchClear = () => {

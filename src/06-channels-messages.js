@@ -406,6 +406,14 @@
     }, true);
   }
 
+  function resolveChannelIdFromPath(pathname) {
+    if (typeof CHANNELS === "undefined" || !Array.isArray(CHANNELS)) return null;
+    const clean = String(pathname || "/").replace(/\/+$/, "") || "/";
+    if (/^\/page-\d+$/.test(clean)) return "home";
+    const hit = CHANNELS.find((c) => !c.path.startsWith("__") && c.path === clean);
+    return hit ? hit.id : null;
+  }
+
   function toggleAppMode(enable) {
     ensureTempNativeModeSwitchHook();
     let isTempNativePost = false;
@@ -428,6 +436,7 @@
         if (document.body) document.body.scrollTop = 0;
       } catch (_) {}
       const firstInit = !state.shellBuilt;
+      if (firstInit) state.nativeDomPath = location.pathname;
       buildShellIfNeeded();
       detectCurrentUser();
       if (typeof hydrateReadMapFromIdb === "function") {
@@ -439,8 +448,9 @@
       }
       mountNativeWidgetsIntoApp();
       startUnreadPoller();
+      const routeChannel = resolveChannelIdFromPath(location.pathname);
       if (firstInit || !wasActive) {
-        switchChannel("home", false);
+        switchChannel(routeChannel || "home", false);
         if (state.currentUserId > 0) {
           fetchUnreadCounts();
           setTimeout(() => fetchServerBlockList(true, false), 900);
@@ -453,13 +463,16 @@
             if (typeof checkSeekChatUpdate === "function") checkSeekChatUpdate(false);
           }, 5000);
         }
+      } else if (routeChannel && routeChannel !== state.activeChannel) {
+        switchChannel(routeChannel, false);
       }
 
-      if (isPostPath(location.pathname)) {
-        const pid = getPostIdFromPath(location.pathname);
+      const domPath = state.nativeDomPath || location.pathname;
+      if (isPostPath(domPath)) {
+        const pid = getPostIdFromPath(domPath);
         state.nativePostId = pid;
         if (!state.activePmPeer && (!state.currentPostId || (firstInit && state.currentPostId === pid))) {
-          renderPostDocument(document, location.pathname, true);
+          renderPostDocument(document, domPath, true);
         } else if (state.currentPostId === pid && typeof refreshNativeFloorCountsIfNeeded === "function") {
           refreshNativeFloorCountsIfNeeded();
         }
@@ -2101,10 +2114,8 @@
       btnRef.dataset.toolbarAction = "refresh";
 
       const linkOrig = document.createElement("a");
-      linkOrig.href = "/notification#/message";
-      linkOrig.target = "_blank";
-      linkOrig.rel = "noopener noreferrer";
-      setChromeIcon(linkOrig, ICONS.doorOut, "原版私信（新标签页）");
+      linkOrig.href = "/notification#/message?mode=list";
+      setChromeIcon(linkOrig, ICONS.doorOut, "返回原版私信");
       linkOrig.dataset.toolbarAction = "native-pm";
 
       grp.appendChild(btnAllPm);
@@ -2667,7 +2678,7 @@
     }
     if (!messages.length) return;
     const status = document.createElement("div");
-    status.className = "nsc-empty-state nsc-notification-status";
+    status.className = "nsc-notification-status";
     status.setAttribute("role", "status");
     status.textContent = messages.join("；");
     if (localOnly) {
@@ -2694,7 +2705,7 @@
       }
       if (st.error && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
-        appendNotificationStatus(scrollEl, "pm");
+        appendNotificationStatus(scrollEl, kind);
         return;
       }
       const list = st.items
@@ -2777,7 +2788,6 @@
         return;
       }
       scrollEl.innerHTML = "";
-      appendNotificationStatus(scrollEl, "pm");
       list.forEach((it) => {
         const row = document.createElement("div");
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
@@ -2798,6 +2808,7 @@
         row.addEventListener("click", () => openPmConversation(it));
         scrollEl.appendChild(row);
       });
+      appendNotificationStatus(scrollEl, "pm");
       restoreScroll();
       return;
     }
@@ -2830,7 +2841,6 @@
         return;
       }
       scrollEl.innerHTML = "";
-      appendNotificationStatus(scrollEl, "sys-notice");
       list.forEach((it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         const rowKey = `sys:${ids.join(",") || it.id}`;
@@ -2941,6 +2951,7 @@
         });
         scrollEl.appendChild(card);
       });
+      appendNotificationStatus(scrollEl, "sys-notice");
       restoreScroll();
       return;
     }

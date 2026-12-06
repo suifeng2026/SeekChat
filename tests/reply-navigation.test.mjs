@@ -147,3 +147,13 @@ test("self-reactions show a short reason before any write, including the native 
   await ctx.triggerReplyOrVote({ uid: "9" }, "点赞", false);
   assert.deepEqual(tips, ["不能给自己加鸡腿", "不能给自己点赞"]);
 });
+
+test("reply to #0 on multi-page post navigates to tail and tolerates slight server clock skew", async () => {
+  const { ctx, room, calls, replies } = load();
+  const opReply = "@Author #0 顶一下";
+  ctx.parseFlexibleDate = () => Date.now() - 2500;
+  replies.push({ id: "65", md: opReply, uid: "9", querySelector: () => ({ getAttribute: () => "date" }) });
+  ctx.extractCommentObject = (el) => ({ floorId: el.id, uid: el.uid, replyToFloor: "0", pageNum: 7 });
+  await ctx.preparePostedCommentRefresh(room, opReply, 9, () => true)();
+  assert.deepEqual(calls.at(-1), ["navigate", 7]);
+});

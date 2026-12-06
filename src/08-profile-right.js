@@ -1103,7 +1103,7 @@
           </div>
           <div class="nsc-mac-toolbar-group">
             ${renderNativeViewLink("nsc-space-native-link", `/space/${uid}`, "用户空间")}
-            <button type="button" id="nsc-space-close" title="关闭 (Esc)" aria-label="关闭用户空间">✕</button>
+            <button type="button" id="nsc-space-close" title="关闭 (Esc)" aria-label="关闭用户空间">${ICONS.close}</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-space-tabs"></div>
@@ -1295,7 +1295,7 @@
           <div class="nsc-subbar-search">
             <div class="nsc-search-wrap">
               <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
-              <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
+              <button type="button" class="nsc-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
               <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-space-full-btn" ${chromeIconLabel("全量索引")}>${ICONS.layers}</button>
@@ -1679,6 +1679,7 @@
     const back = form.querySelector("[data-transfer-cancel]");
     const status = modal.querySelector(".nsc-profile-action-status");
     const prepareGuard = createLatestGuard();
+    if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
     const account = validContentId(state.currentUserId);
     const unknownMessage = "结果未确认，请先核对星辰账单，勿重复转账";
     let uid = "", phase = "closed", receiver = "", amount = 0;
@@ -1734,8 +1735,11 @@
         status.textContent = `收款人：${receiver}（UID ${target}）`;
         sync();
         input.focus();
-      } catch (_) {
-        if (valid()) close("未能核实收款人，未转账", true);
+      } catch (err) {
+        if (valid()) {
+          const reason = err && err.message ? `（${err.message}）` : "";
+          close(`未能核实收款人，未转账${reason}`, true);
+        }
       }
     };
     back.onclick = () => { if (phase !== "sending") close("", true); };
@@ -2025,6 +2029,14 @@
       const label = followBusy ? (active ? "正在取消关注" : "正在关注") : loading ? "正在读取关注" :
         !eligible ? "无法关注" : active === null ? "重试读取关注状态" : active ? "已关注，点击取消关注" : "关注";
       btn.querySelector(".nsc-profile-action-label").textContent = active ? "取消关注" : "关注";
+      const icoHost = btn.querySelector(".nsc-profile-action-ico");
+      if (icoHost && typeof ICONS !== "undefined") {
+        const nextIco = active ? (ICONS.userFollowing || ICONS.bell) : (ICONS.userFollow || ICONS.bell);
+        if (icoHost.dataset.nscIcoState !== String(Boolean(active))) {
+          icoHost.dataset.nscIcoState = String(Boolean(active));
+          icoHost.innerHTML = nextIco;
+        }
+      }
       btn.disabled = !eligible;
       btn.setAttribute("aria-disabled", String(busy || !eligible));
       btn.setAttribute("aria-busy", String(busy));
@@ -2037,7 +2049,7 @@
       modal.querySelector(`#nsc-profile-${id}-result`).textContent = text || "";
     };
     _syncOpenProfileFollow = syncProfileFollowButton;
-    const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true">${icon}<span class="nsc-profile-action-label">${caption}</span></span></button>`;
+    const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true"><span class="nsc-profile-action-ico">${icon}</span><span class="nsc-profile-action-label">${caption}</span></span></button>`;
     const renderModal = (info, loading) => {
       const previousInfo = currentInfo;
       currentInfo = info;
@@ -2051,7 +2063,7 @@
       const next = document.createElement("template");
       next.innerHTML = `
         <div class="nsc-profile-banner">
-          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片">✕</button>
+          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
         </div>
         <div class="nsc-profile-body">
           <div class="nsc-profile-head">
@@ -2062,20 +2074,20 @@
             </div>
           </div>
           ${previousInfo ? "" : `<div class="nsc-profile-actions" role="group" aria-label="名片操作">
-            ${actionButton("follow", "关注", `${ICONS.bell}<span class="nsc-profile-follow-check">✓</span>`)}
+            ${actionButton("follow", "关注", ICONS.userFollow || ICONS.bell)}
             ${actionButton("friend", "好友", ICONS.carpool)}
-            ${actionButton("black", "屏蔽", ICONS.inside, "官方屏蔽")}
+            ${actionButton("black", "屏蔽", ICONS.shieldOff || ICONS.inside, "官方屏蔽")}
             ${actionButton("only", "只看", ICONS.eye)}
             ${actionButton("pm", "私信", ICONS.pm)}
             ${actionButton("space", "空间", ICONS.home)}
-            ${actionButton("transfer", "转账", ICONS.trade, "赠送星辰", "nsc-p-transfer-form")}
+            ${actionButton("transfer", "转账", ICONS.stardust || ICONS.trade, "赠送星辰", "nsc-p-transfer-form")}
           </div>`}
           <div class="nsc-profile-action-status" role="status"></div>
           <div id="nsc-profile-follow-result" class="nsc-profile-sr-status" role="status"></div>
           <div id="nsc-profile-black-result" class="nsc-profile-sr-status" role="status"></div>
           <form class="nsc-profile-transfer-form" id="nsc-p-transfer-form" hidden>
             <label for="nsc-p-gift-amount">星辰金额</label>
-            <input id="nsc-p-gift-amount" type="text" inputmode="numeric" autocomplete="off" />
+            <input id="nsc-p-gift-amount" type="text" inputmode="numeric" autocomplete="off" placeholder="请输入赠送星辰数量（正整数）" />
             <div class="nsc-profile-transfer-actions">
               <button type="button" class="nsc-chrome-btn" data-transfer-cancel>取消</button>
               <button type="button" class="nsc-chrome-btn" data-transfer-confirm hidden>确认转账</button>
@@ -4172,10 +4184,17 @@
     return `<a id="${escHtml(id)}" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
   }
 
-  function setNativeViewDestination(link, href, destination) {
+  function setNativeViewDestination(link, href, destination, newTab = true) {
     if (!link) return;
     link.href = href;
-    link.title = nativeViewLabel(destination);
+    if (newTab) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    } else if (typeof link.removeAttribute === "function") {
+      link.removeAttribute("target");
+      link.removeAttribute("rel");
+    }
+    link.title = newTab ? nativeViewLabel(destination) : `在 NodeSeek 查看${destination}`;
     link.setAttribute("aria-label", link.title);
   }
 
@@ -4249,7 +4268,7 @@
           </div>
           <div class="nsc-mac-toolbar-group">
             ${renderNativeViewLink("nsc-hub-native-link", "/notification", "通知")}
-            <button type="button" id="nsc-hub-close" title="关闭 (Esc)" style="padding:4px 10px;">✕</button>
+            <button type="button" id="nsc-hub-close" title="关闭 (Esc)" aria-label="关闭个人中心">${ICONS.close}</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-hub-tabs"></div>
@@ -4333,9 +4352,9 @@
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
     const viewingPm = state.hubTab === "notif" && state.hubNotifSub === "pm";
-    const nativeHref = viewingPm ? "/notification#/message" : customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
+    const nativeHref = viewingPm ? "/notification#/message?mode=list" : customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
     const nativeTabLabel = viewingPm ? "私信" : nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
-    setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"));
+    setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"), !viewingPm);
 
     modal.querySelectorAll("[data-htab]").forEach((btn) => {
       const tid = btn.dataset.htab;
@@ -4523,7 +4542,11 @@
           return;
         }
         if (st.items.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">暂无私信记录</div>`;
+          const empty = document.createElement("div");
+          empty.className = "nsc-empty-state";
+          empty.textContent = "暂无私信记录";
+          body.appendChild(empty);
+          appendNotificationStatus(body, "pm");
           return;
         }
         const sortedPms = [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
@@ -4545,6 +4568,7 @@
           });
           body.appendChild(row);
         });
+        appendNotificationStatus(body, "pm");
       } else {
         const st = state.sysNoticeList;
         if (st.loading && st.items.length === 0) {
@@ -4552,7 +4576,11 @@
           return;
         }
         if (st.items.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">暂无系统通知</div>`;
+          const empty = document.createElement("div");
+          empty.className = "nsc-empty-state";
+          empty.textContent = "暂无系统通知";
+          body.appendChild(empty);
+          appendNotificationStatus(body, "sys-notice");
           return;
         }
         const grouped = typeof groupAndFilterSysNotices === "function"
@@ -4561,7 +4589,6 @@
         if (grouped.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
-        appendNotificationStatus(body, "sys-notice");
         grouped.slice(0, 100).forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
           const actorAvatar = it.actorAvatar || "/avatar/5230.png";
@@ -4646,6 +4673,7 @@
           });
           body.appendChild(card);
         });
+        appendNotificationStatus(body, "sys-notice");
       }
       return;
     }

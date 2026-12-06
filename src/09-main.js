@@ -31,29 +31,49 @@
     const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     let lastPath = location.pathname;
     let routeTimer = 0;
-    const onRouteCheck = () => {
+    const onRouteCheck = (fromPopState = false) => {
+      if (state._internalRouteSync) {
+        lastPath = location.pathname;
+        return;
+      }
       if (routeTimer) clearTimeout(routeTimer);
       routeTimer = setTimeout(() => {
         routeTimer = 0;
         ensureHeaderSwitch();
         if (location.pathname !== lastPath) {
           lastPath = location.pathname;
-          toggleAppMode(state.enabled);
+          if (!fromPopState) state.nativeDomPath = location.pathname;
+          if (fromPopState && state.enabled && document.body.classList.contains("nsc-app-active") && isBrowsePath(location.pathname)) {
+            if (isPostPath(location.pathname)) {
+              const pid = getPostIdFromPath(location.pathname);
+              const page = typeof parsePageNumFromUrl === "function" ? parsePageNumFromUrl(location.pathname) : 1;
+              if (pid && (String(pid) !== String(state.currentPostId) || page !== (state.currentRoom && state.currentRoom.currentPageNum))) {
+                if (typeof openPostInChat === "function") openPostInChat({ postId: pid, url: location.pathname, skipUrlSync: true });
+              }
+            } else if (typeof resolveChannelIdFromPath === "function") {
+              const chId = resolveChannelIdFromPath(location.pathname);
+              if (chId && chId !== state.activeChannel && typeof switchChannel === "function") {
+                switchChannel(chId, false);
+              }
+            }
+          } else {
+            toggleAppMode(state.enabled);
+          }
         }
         checkAuthStateChange();
       }, 120);
     };
-    window.addEventListener("popstate", onRouteCheck);
+    window.addEventListener("popstate", () => onRouteCheck(true));
     const origPush = pageWin.history.pushState;
     const origReplace = pageWin.history.replaceState;
     pageWin.history.pushState = function () {
       const r = origPush.apply(this, arguments);
-      onRouteCheck();
+      onRouteCheck(false);
       return r;
     };
     pageWin.history.replaceState = function () {
       const r = origReplace.apply(this, arguments);
-      onRouteCheck();
+      onRouteCheck(false);
       return r;
     };
   }

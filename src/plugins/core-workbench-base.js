@@ -2572,7 +2572,7 @@ sdk.registerUserAction({
                 <div id="nsc-base-sec-title" style="font-size:14px;font-weight:700;color:var(--nsc-text);"></div>
                 <div id="nsc-base-sec-desc" style="font-size:11.5px;color:var(--nsc-muted);margin-top:2px;"></div>
               </div>
-              <button type="button" class="nsc-mini-btn" id="nsc-base-close" style="padding:3px 9px;">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-base-close" title="关闭 (Esc)" aria-label="关闭工作台">${ICONS.close}</button>
             </div>
             <div class="nsc-base-scroll" id="nsc-base-scroll"></div>
           </section>

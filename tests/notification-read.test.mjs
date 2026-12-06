@@ -428,3 +428,26 @@ test("PM bulk writes only verified IDs and requires explicit readback, never an 
   await ctx.markAllPmRead();
   assert.deepEqual(writes, Array.from({ length: 4 }, () => [`${path}/message/markViewed`, { messages: [1] }]));
 });
+
+test("notification status renders compactly at the bottom of PM/sys-notice lists and errors stay scoped", () => {
+  const { ctx, state } = harness({}, true);
+  state.activeChannel = "pm";
+  state.unassignedMessageUnread = 126;
+  state.pmList.items = [{ uid: "22", name: "User", content: "hi", unread: true, ts: 1 }];
+  const host = { children: [], appendChild(c) { this.children.push(c); }, querySelector() { return null; } };
+  ctx.renderTopicListInner(host, null, () => {});
+  assert.equal(host.children.length, 2);
+  assert.equal(host.children[0].className.includes("nsc-topic-item"), true);
+  assert.equal(host.children[1].className, "nsc-notification-status");
+  assert.match(host.children[1].textContent, /126 条/);
+
+  state.activeChannel = "at-me";
+  state.notifData["at-me"].error = "timeout";
+  state.notifData["at-me"].items = [];
+  const errHost = { children: [], appendChild(c) { this.children.push(c); }, querySelector() { return null; } };
+  ctx.renderTopicListInner(errHost, null, () => {});
+  assert.equal(errHost.children.length, 1);
+  assert.equal(errHost.children[0].className, "nsc-notification-status");
+  assert.match(errHost.children[0].textContent, /timeout/);
+  assert.doesNotMatch(errHost.children[0].textContent, /126 条/);
+});

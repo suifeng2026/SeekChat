@@ -29,7 +29,7 @@ test("profile mounts one flat action group only on open, with recent speech outs
   assert.match(profileModal, /class="nsc-profile-stats"[\s\S]*🍗[\s\S]*⭐[\s\S]*class="nsc-profile-recent-speech"/);
   assert.doesNotMatch(profileModal, /nsc-p-last|查询最近发言/);
   assert.match(styles, /\.nsc-profile-actions \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
-  assert.match(styles, /\.nsc-profile-actions button svg \{[^}]*width: 17px; height: 17px; stroke-width: 1\.9;/);
+  assert.match(styles, /\.nsc-profile-actions button svg \{[^}]*width: 14\.5px; height: 14\.5px; stroke-width: 1\.75;/);
 });
 
 test("recent speech automatically reads once when UID arrives and opens the exact floor after hydration", async () => {

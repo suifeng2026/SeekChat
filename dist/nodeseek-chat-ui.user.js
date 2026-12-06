@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.13
+// @version      7.29.14
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -210,9 +210,9 @@
     screenMedium: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><polyline points="9 9 12 6 15 9"/><polyline points="9 15 12 18 15 15"/></svg>`,
     screenWide: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/></svg>`,
     command: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>`,
-    sidebarNav: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="5.5" y1="9" x2="6.8" y2="9"/><line x1="5.5" y1="12" x2="6.8" y2="12"/><line x1="5.5" y1="15" x2="6.8" y2="15"/></svg>`,
-    sidebarList: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><line x1="8" y1="16" x2="13" y2="16"/></svg>`,
-    sidebarRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.2" y1="9.5" x2="18.5" y2="9.5"/><line x1="17.2" y1="13" x2="18.5" y2="13"/></svg>`,
+    sidebarNav: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="5.5" y1="9" x2="6.8" y2="9"/><line x1="5.5" y1="12" x2="6.8" y2="12"/><line x1="5.5" y1="15" x2="6.8" y2="15"/></svg>`,
+    sidebarList: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><line x1="8" y1="16" x2="13" y2="16"/></svg>`,
+    sidebarRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.2" y1="9.5" x2="18.5" y2="9.5"/><line x1="17.2" y1="13" x2="18.5" y2="13"/></svg>`,
     eraser: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21h10"/><path d="M5.5 13.5l8-8a2.1 2.1 0 0 1 3 0l3 3a2.1 2.1 0 0 1 0 3l-6.5 6.5a2 2 0 0 1-1.4.6H7.2a2 2 0 0 1-1.4-.6l-1.3-1.3a2.1 2.1 0 0 1 0-3z"/><path d="M10.5 8.5l5 5"/></svg>`,
     bold: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/></svg>`,
     italic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="4" x2="10" y2="4"/><line x1="14" y1="20" x2="5" y2="20"/><line x1="15" y1="4" x2="9" y2="20"/></svg>`,
@@ -237,23 +237,26 @@
     plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
     pinSolid: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
     imgLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 17l4.5-4.5a1.5 1.5 0 0 1 2.1 0L13 15"/><path d="M14 14l2-2a2 2 0 0 1 2.8 2.8l-1.8 1.8"/></svg>`,
-    chevronLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
-    chevronRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
-    chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
-    chevronUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
-    share: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
-    close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-    doorOut: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6M10 12h10m-4-4 4 4-4 4"/></svg>`,
-    doorIn: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6M4 12h11m-4-4 4 4-4 4"/></svg>`,
+    chevronLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+    chevronRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+    chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+    chevronUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
+    share: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+    close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+    doorOut: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6M10 12h10m-4-4 4 4-4 4"/></svg>`,
+    doorIn: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6M4 12h11m-4-4 4 4-4 4"/></svg>`,
     external: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 13.5v5a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13.5 3.5h7v7m0-7L10 14"/></svg>`,
     server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
     creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
     shieldCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
     key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
     puzzle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
-    bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
-    heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
-    search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+    bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+    heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
+    search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+    userFollow: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>`,
+    userFollowing: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
+    shieldOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/></svg>`,
   });
 
   const STICKER_GROUPS = [
@@ -375,6 +378,8 @@
     currentPostId: null,
     currentPostUrl: null,
     nativePostId: null,
+    nativeDomPath: "",
+    _internalRouteSync: false,
     opAuthor: "",
     currentUser: "",
     currentUserId: 0,
@@ -512,7 +517,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.13",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.14",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -734,6 +739,31 @@
       else if (ch === ")" && --depth < 0) return null;
     }
     return depth === 0 ? { title: match[1].trim(), url: match[2] } : null;
+  }
+
+  function syncBrowserUrl(targetPath, { replace = false } = {}) {
+    try {
+      if (typeof history === "undefined" || typeof location === "undefined") return false;
+      const u = new URL(String(targetPath || "/"), location.origin);
+      if (u.origin !== location.origin) return false;
+      const next = `${u.pathname}${u.search}${u.hash}`;
+      const cur = `${location.pathname}${location.search}${location.hash}`;
+      if (next === cur) return false;
+      state._internalRouteSync = true;
+      try {
+        if (replace && typeof history.replaceState === "function") {
+          history.replaceState(null, "", next);
+        } else if (typeof history.pushState === "function") {
+          history.pushState(null, "", next);
+        }
+      } finally {
+        state._internalRouteSync = false;
+      }
+      return true;
+    } catch (_) {
+      state._internalRouteSync = false;
+      return false;
+    }
   }
 
   function openExternalUrl(raw) {
@@ -4377,8 +4407,8 @@
     if (req.reason) reasonParts.push(String(req.reason).trim());
     if (rec && rec.adminName) actions.push(String(rec.adminName).trim());
 
-    const utcMs = rec && rec.createdAt ? new Date(rec.createdAt).getTime() : 0;
-    const validMs = utcMs && !Number.isNaN(utcMs) ? utcMs : 0;
+    const utcMs = rec && rec.createdAt ? parseFlexibleDate(rec.createdAt) : 0;
+    const validMs = Number.isFinite(utcMs) && utcMs > 0 ? utcMs : 0;
     const pidNum = Number(rec && rec.postId);
     const floorRaw = rec && rec.floorIndex;
     const hasFloor = typeof floorRaw === "number" && floorRaw >= 0;
@@ -5690,10 +5720,10 @@
       #nsc-mode-switch-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
       body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
       .nsc-chrome-icon {
-        box-sizing: border-box; inline-size: 28px; flex: 0 0 auto; padding: 0;
+        box-sizing: border-box; inline-size: 25px; flex: 0 0 auto; padding: 0;
         display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
       }
-      .nsc-chrome-icon > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+      .nsc-chrome-icon > svg { width: 13px; height: 13px; flex: 0 0 13px; }
       .nsc-chrome-icon[aria-disabled="true"] { opacity: 0.55; cursor: default; }
       .nsc-chrome-icon[aria-busy="true"] { cursor: progress; }
       .nsc-chrome-icon:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
@@ -5949,7 +5979,12 @@
       .nsc-sn-kw-comment, .nsc-sn-kw-reward {
         display: inline; flex: 0 0 auto; font-size: 11px;
       }
-      .nsc-notification-status { padding: 6px 8px; }
+      .nsc-notification-status {
+        padding: 7px 10px; margin: 4px 2px 2px; font-size: 11px; line-height: 1.45;
+        color: var(--nsc-muted); text-align: center; border-top: 1px dashed var(--nsc-border);
+      }
+      .nsc-notification-status a { color: var(--nsc-accent); text-decoration: none; }
+      .nsc-notification-status a:hover { text-decoration: underline; }
       .nsc-sn-kw-warn {
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
@@ -6056,7 +6091,7 @@
       }
       .nsc-search-clear.is-visible { display: inline-flex; }
       .nsc-search-clear:hover { color: var(--nsc-text); background: var(--nsc-hover); }
-      .nsc-search-clear svg { width: 13px; height: 13px; }
+      .nsc-search-clear svg { width: 11.5px; height: 11.5px; }
       .nsc-list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap; min-width: 0; }
       .nsc-ns-switch {
         display: inline-flex; align-items: stretch; flex-wrap: nowrap; border-radius: 6px; overflow: hidden;
@@ -6134,7 +6169,8 @@
       .nsc-mac-toolbar-group > a svg { width: 12.5px; height: 12.5px; flex: 0 0 12.5px; }
       .nsc-mac-toolbar-group > .nsc-chrome-icon,
       .nsc-ns-switch > .nsc-chrome-icon { padding-inline: 0; min-block-size: 25px; }
-      .nsc-mac-toolbar-group > .nsc-chrome-icon > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+      .nsc-mac-toolbar-group > .nsc-chrome-icon > svg,
+      .nsc-ns-switch > .nsc-chrome-icon > svg { width: 13px; height: 13px; flex: 0 0 13px; }
 
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; }
       .nsc-topic-item {
@@ -8199,7 +8235,7 @@
       .nsc-bm-act-btn.danger:hover { background: rgba(255, 59, 48, 0.14); color: #ff3b30; }
       .nsc-eye-btn,
       .nsc-icon-btn {
-        width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 1px solid var(--nsc-border);
+        width: 24px; height: 24px; padding: 0; border-radius: var(--nsc-control-radius); border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-muted); cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px;
         transition: all 0.12s ease;
@@ -8318,9 +8354,11 @@
       }
       .nsc-profile-banner { height: 54px; flex-shrink: 0; background: linear-gradient(135deg, #007aff, #5ac8fa); position: relative; }
       .nsc-profile-close {
-        position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: 6px;
+        position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
         border: none; background: rgba(0,0,0,0.28); color: #fff; cursor: pointer; font-size: 13px;
+        display: inline-flex; align-items: center; justify-content: center; padding: 0;
       }
+      .nsc-profile-close svg { width: 13px; height: 13px; }
       .nsc-profile-body {
         padding: 0 clamp(8px, 3vw, 18px) 20px; margin-top: -24px; position: relative;
         overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px; flex: 1; min-height: 0;
@@ -8332,24 +8370,23 @@
         padding: 3px; border-radius: 10px; background: var(--nsc-hover); border: 1px solid var(--nsc-border);
       }
       .nsc-profile-actions > button {
-        position: relative; flex: 1 0 36px; min-width: 36px; height: 44px; padding: 0 2px; border: 0; box-shadow: none;
-        border-radius: 6px; background: transparent; color: var(--nsc-text); cursor: pointer;
+        position: relative; flex: 1 0 36px; min-width: 36px; height: 40px; padding: 0 2px; border: 0; box-shadow: none;
+        border-radius: var(--nsc-control-radius); background: transparent; color: var(--nsc-text); cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
       }
       .nsc-profile-actions > button > span { display: flex; flex-direction: column; align-items: center; gap: 3px; }
-      .nsc-profile-actions button svg { display: block; width: 17px; height: 17px; stroke-width: 1.9; pointer-events: none; }
-      .nsc-profile-action-label { font-size: 11px; line-height: 1; white-space: nowrap; }
-      .nsc-profile-follow-check { display: none; position: absolute; inset: 4px 3px auto auto; font-size: 11px; }
-      #nsc-p-follow[aria-pressed="true"]:not([aria-busy="true"]) .nsc-profile-follow-check { display: block; }
-      .nsc-profile-actions button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--nsc-bg-card); }
+      .nsc-profile-actions button svg { display: block; width: 14.5px; height: 14.5px; stroke-width: 1.75; pointer-events: none; }
+      .nsc-profile-action-label { font-size: 10.5px; font-weight: 500; line-height: 1; white-space: nowrap; }
+      .nsc-profile-follow-check { display: none; }
+      .nsc-profile-actions button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--nsc-bg-card); color: var(--nsc-accent); }
       .nsc-profile-actions button[aria-pressed="true"] {
-        background: var(--nsc-bg-card); color: var(--nsc-text); font-weight: 700;
-        box-shadow: inset 0 0 0 1px currentColor, 0 1px 3px rgba(0,0,0,.18);
+        background: var(--nsc-accent-soft); color: var(--nsc-accent); font-weight: 600;
       }
       .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.65; cursor: default; }
       .nsc-profile-actions button[aria-busy="true"] { cursor: progress; }
       .nsc-profile-actions button[aria-busy="true"] > span::before {
-        content: ""; width: 17px; height: 17px; box-sizing: border-box;
-        border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+        content: ""; width: 14.5px; height: 14.5px; box-sizing: border-box;
+        border: 1.75px solid currentColor; border-right-color: transparent; border-radius: 50%;
       }
       .nsc-profile-actions button[aria-busy="true"] svg { display: none; }
       .nsc-profile-sr-status {
@@ -8452,7 +8489,7 @@
         display: block; width: 13px; height: 13px; flex: 0 0 13px;
       }
       #nsc-rules-toggle-btn, #nsc-rule-add-btn {
-        justify-content: center; white-space: nowrap; border: 1px solid var(--nsc-border); border-radius: 6px;
+        justify-content: center; white-space: nowrap; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius);
         background: var(--nsc-bg-card); color: var(--nsc-text); font-size: 11.5px; font-weight: 600;
         padding: 0 9px; min-height: 24px; box-shadow: none; cursor: pointer;
       }
@@ -8936,12 +8973,12 @@
       @keyframes nsc-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       .nsc-icon-refresh-btn {
         width: 26px; height: 26px; padding: 0; border: none !important; background: transparent !important;
-        color: var(--nsc-muted); border-radius: 6px;
+        color: var(--nsc-muted); border-radius: var(--nsc-control-radius);
         display: inline-flex; align-items: center; justify-content: center;
         cursor: pointer; flex: 0 0 auto; box-shadow: none !important;
         transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
       }
-      .nsc-icon-refresh-btn svg { width: 15px; height: 15px; }
+      .nsc-icon-refresh-btn svg { width: 13.5px; height: 13.5px; }
       .nsc-icon-refresh-btn:hover:not(:disabled) { background: var(--nsc-hover) !important; color: var(--nsc-accent); }
       .nsc-icon-refresh-btn:active:not(:disabled) { transform: scale(0.92); }
       .nsc-icon-refresh-btn:disabled { opacity: 0.7; cursor: wait; }
@@ -8962,35 +8999,61 @@
         .nsc-pane-divider.for-right { display: none; }
       }
       @media (max-width: 768px) {
+        body.nsc-app-active {
+          display: flex !important; flex-direction: column !important;
+          height: 100vh !important; height: 100dvh !important;
+        }
+        body.nsc-app-active header {
+          flex: 0 0 auto !important; width: 100% !important;
+          height: auto !important; min-height: 40px !important; z-index: 70 !important;
+        }
+        body.nsc-app-active #nsk-head {
+          min-height: 40px; padding-inline: 8px; box-sizing: border-box;
+        }
         body.nsc-app-active #nsc-app-shell {
           width: 100%; margin: 0; border-radius: 0;
-          height: calc(100vh - 40px); height: calc(100dvh - 40px);
+          flex: 1 1 0% !important; height: auto !important; min-height: 0 !important;
         }
         body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: 100vh; height: 100dvh; }
-        #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-right, .nsc-pane-divider),
-        #nsc-app-shell:not(.is-mobile-reading) #nsc-shell-chat,
-        #nsc-app-shell.is-mobile-reading #nsc-shell-list { display: none; }
-        #nsc-app-shell :is(#nsc-shell-list, #nsc-shell-chat) {
-          width: 100% !important; flex: 1 1 0% !important; min-width: 0;
+        .nsc-shell-panes { flex-direction: column; }
+        #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-right, .nsc-pane-divider.for-nav, .nsc-pane-divider.for-right) { display: none; }
+        #nsc-app-shell #nsc-shell-list {
+          width: 100% !important; flex: 0 0 auto !important;
+          height: 36dvh; min-height: 150px; max-height: 44dvh;
+          opacity: 1; pointer-events: auto; box-sizing: border-box;
+          border-inline-end: 0; border-bottom: 1px solid var(--nsc-border); transition: none;
+        }
+        #nsc-app-shell.is-mobile-list-collapsed #nsc-shell-list { display: none !important; }
+        #nsc-app-shell .nsc-pane-divider.for-list {
+          display: flex; width: 100%; height: 14px; flex: 0 0 14px;
+          align-items: center; justify-content: center;
+          background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
+        }
+        #nsc-app-shell .nsc-pane-divider.for-list .nsc-pane-toggle {
+          position: static; transform: none !important;
+          width: 56px; height: 12px; padding: 0; border-radius: 999px;
+          flex-direction: row; gap: 3px; opacity: 0.9; box-shadow: none;
+        }
+        #nsc-app-shell #nsc-shell-chat {
+          width: 100% !important; flex: 1 1 0% !important; min-width: 0; min-height: 0;
           opacity: 1; pointer-events: auto; box-sizing: border-box;
         }
         #nsc-app-shell #nsc-shell-chat > :is(.nsc-chat-header, .nsc-chat-stage) { min-width: 0; }
-        #nsc-app-shell #nsc-shell-list { border-inline-end: 0; transition: none; }
         .nsc-mobile-bar {
           display: flex; align-items: center; justify-content: space-between;
-          flex: 0 0 auto; min-height: 48px; padding: 0 6px; gap: 4px; flex-wrap: wrap;
+          flex: 0 0 auto; min-height: 38px; padding: 3px 8px; gap: 4px; flex-wrap: nowrap;
           background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
+          position: relative; z-index: 30;
         }
-        .nsc-mobile-actions { display: flex; align-items: center; gap: 4px; }
-        #nsc-mobile-back-btn,
+        .nsc-mobile-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
         #nsc-app-shell :is(#nsc-chat-head-expand-btn, #nsc-head-native-fallback-btn),
         body.nsc-app-active #nsk-head :is(#nsc-mode-switch-btn, #nsc-head-collapse-btn) { display: none; }
-        #nsc-app-shell.is-mobile-reading #nsc-mobile-back-btn { display: inline-flex; }
-        #nsc-mobile-post-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
-        .nsc-mobile-bar .nsc-chrome-btn, #nsk-head .nsc-chrome-icon { min-width: 44px; }
-        .nsc-mobile-bar .nsc-chrome-btn { height: 44px; }
-        #nsc-app-shell .nsc-mobile-bar [aria-expanded="true"]:is(#nsc-mobile-nav-btn, #nsc-mobile-right-btn) {
-          background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        #nsc-mobile-post-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); padding: 0 9px; }
+        .nsc-mobile-bar .nsc-chrome-btn { height: 30px; min-width: 30px; border-radius: 7px; }
+        .nsc-mobile-bar .nsc-chrome-icon { width: 32px; padding: 0; }
+        .nsc-mobile-bar .nsc-chrome-icon > svg { width: 14px; height: 14px; flex: 0 0 14px; }
+        #nsc-app-shell .nsc-mobile-bar [aria-expanded="true"]:is(#nsc-mobile-nav-btn, #nsc-mobile-list-btn, #nsc-mobile-right-btn) {
+          background: var(--nsc-accent-soft); color: var(--nsc-accent); border-color: var(--nsc-accent);
         }
         #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav,
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
@@ -9005,7 +9068,7 @@
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           right: 0; border-left: 1px solid var(--nsc-border) !important;
         }
-        #nsc-mobile-compose-btn:not([hidden]) { display: inline-flex; min-height: 44px; }
+        #nsc-mobile-compose-btn:not([hidden]) { display: inline-flex; min-height: 28px; }
         .nsc-chat-header { padding: 6px 8px; }
         .nsc-chat-title { white-space: normal; overflow-wrap: anywhere; }
         #nsc-app-shell .nsc-chat-messages { padding-inline: 8px; }
@@ -9948,9 +10011,11 @@
       }
       .nsc-jump-title { font-size: 13.5px; font-weight: 700; color: var(--nsc-text); }
       .nsc-jump-close {
-        width: 24px; height: 24px; border-radius: 6px; border: none;
+        width: 24px; height: 24px; border-radius: var(--nsc-control-radius); border: none;
         background: transparent; color: var(--nsc-muted); cursor: pointer; font-size: 14px;
+        display: inline-flex; align-items: center; justify-content: center; padding: 0;
       }
+      .nsc-jump-close svg { width: 13px; height: 13px; }
       .nsc-jump-close:hover { background: var(--nsc-border); color: var(--nsc-text); }
       .nsc-jump-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
       .nsc-jump-hint { font-size: 12px; color: var(--nsc-muted); line-height: 1.5; }
@@ -9979,7 +10044,7 @@
       }
       .nsc-jump-skip-label input { accent-color: var(--nsc-accent); cursor: pointer; }
       .nsc-mac-btn {
-        height: 28px; padding: 0 12px; border-radius: 6px;
+        height: 28px; padding: 0 12px; border-radius: var(--nsc-control-radius);
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
         font-size: 12px; font-weight: 600; cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -10447,7 +10512,7 @@
             <div style="display:flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-mini-btn" id="nsc-ni-toggle-settings">设置</button>
               <button type="button" class="nsc-icon-refresh-btn" id="nsc-ni-load-list" title="刷新图库" aria-label="刷新图库">${ICONS.refresh}</button>
-              <button type="button" id="nsc-ni-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-ni-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
             </div>
           </div>
           <div class="nsc-newpost-body" style="gap:9px;overflow:hidden;">
@@ -11349,8 +11414,9 @@
     try {
       sessionStorage.setItem(LS.TEMP_NATIVE_PID, safePid);
     } catch (_) {}
-    const curPostId = isPostPath(location.pathname) ? getPostIdFromPath(location.pathname) : "";
-    if (curPostId && String(curPostId) === safePid && (!targetPage || location.pathname === `/post-${safePid}-${targetPage}`)) {
+    const domPath = (typeof state !== "undefined" && state && state.nativeDomPath) ? state.nativeDomPath : location.pathname;
+    const curPostId = isPostPath(domPath) ? getPostIdFromPath(domPath) : "";
+    if (curPostId && String(curPostId) === safePid && (!targetPage || domPath === `/post-${safePid}-${targetPage}`)) {
       toggleAppMode(false);
       ensureHeaderSwitch();
       if (targetFloor) {
@@ -11457,17 +11523,18 @@
     const head = document.getElementById("nsk-head");
     if (!head) return;
 
-    if (head.dataset.nscCatBound !== "1") {
-      head.dataset.nscCatBound = "1";
-      head.addEventListener("click", (e) => {
+    const catHost = (typeof head.closest === "function" && head.closest("header")) || head;
+    if (catHost.dataset.nscCatBound !== "1") {
+      catHost.dataset.nscCatBound = "1";
+      catHost.addEventListener("click", (e) => {
         if (!state.enabled || !document.body.classList.contains("nsc-app-active")) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        const excludedSel = "#nsc-mode-switch-btn, .color-theme-switcher, .user-card, .user-head, .menu, .dropdown, [class*='dropdown'], [class*='popover'], .user-info";
+        const excludedSel = "#nsc-mode-switch-btn, #nsc-head-collapse-btn, .color-theme-switcher, .user-card, .user-head, .user-info";
         if (target.closest(excludedSel)) return;
         const a = target.closest("a[href]");
-        if (!a || !head.contains(a) || a.closest(excludedSel)) return;
+        if (!a || !catHost.contains(a) || a.closest(excludedSel)) return;
         let url;
         try {
           url = new URL(a.href, location.origin);
@@ -11475,15 +11542,19 @@
           return;
         }
         if (url.origin !== location.origin) return;
+        const cleanPath = url.pathname.replace(/\/+$/, "") || "/";
         const ch = CHANNELS.find(
-          (c) => !c.path.startsWith("__") && (c.path === url.pathname || (c.path === "/" && /^\/page-\d+/.test(url.pathname)))
+          (c) => !c.path.startsWith("__") && (c.path === cleanPath || (c.path === "/" && /^\/page-\d+/.test(cleanPath)))
         );
         if (!ch) return;
         e.preventDefault();
-        e.stopPropagation();
-        try {
-          history.pushState(null, "", url.pathname);
-        } catch (_) {}
+        if (typeof syncBrowserUrl === "function") {
+          syncBrowserUrl(cleanPath);
+        } else {
+          try {
+            history.pushState(null, "", cleanPath);
+          } catch (_) {}
+        }
         document.getElementById("nsc-app-shell")?._nscShowMobileList?.();
         if (typeof switchChannel === "function") switchChannel(ch.id, false);
       }, true);
@@ -11658,21 +11729,42 @@
     const mobile = window.matchMedia("(max-width: 768px)");
     const nav = shell.querySelector("#nsc-shell-nav");
     const navBtn = shell.querySelector("#nsc-mobile-nav-btn");
+    const listBtn = shell.querySelector("#nsc-mobile-list-btn");
     const rightBtn = shell.querySelector("#nsc-mobile-right-btn");
     const drawers = {
       nav: { pane: nav, button: navBtn },
       right: { pane: shell.querySelector("#nsc-shell-right"), button: rightBtn },
     };
     const list = shell.querySelector("#nsc-shell-list");
+    const listToggleBtn = shell.querySelector("#nsc-pane-toggle-list");
     const title = shell.querySelector("#nsc-chat-title");
     const copyTip = shell.querySelector("#nsc-chat-copy-tip");
     const messages = shell.querySelector("#nsc-chat-messages");
-    const backBtn = shell.querySelector("#nsc-mobile-back-btn");
     const composeBtn = shell.querySelector("#nsc-mobile-compose-btn");
     const isActive = () => document.body.classList.contains("nsc-app-active");
     const readingKey = () => state.activePmPeer ? `pm:${state.activePmPeer.uid}` : state.currentPostId ? `post:${state.currentPostId}` : "";
     let lastReading = "";
     let drawer = "";
+    let listCollapsed = false;
+
+    const syncListGrabberUi = () => {
+      shell.classList.toggle("is-mobile-list-collapsed", mobile.matches && listCollapsed);
+      if (listBtn) {
+        const expanded = !listCollapsed;
+        listBtn.setAttribute("aria-expanded", String(expanded));
+        listBtn.title = expanded ? "收起帖子列表" : "展开帖子列表";
+      }
+      if (mobile.matches && listToggleBtn) {
+        listToggleBtn.classList.toggle("is-collapsed", listCollapsed);
+        listToggleBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCollapsed ? "▾" : "▴"}</span>`;
+        listToggleBtn.title = listCollapsed ? "展开帖子列表" : "收起帖子列表";
+      }
+    };
+
+    const setMobileListCollapsed = (collapsed) => {
+      listCollapsed = Boolean(collapsed);
+      syncListGrabberUi();
+    };
 
     const dismissOutside = (e) => {
       if (drawers[drawer].pane.contains(e.target) || navBtn.contains(e.target) || rightBtn.contains(e.target)) return;
@@ -11711,43 +11803,51 @@
         else button.focus({ preventScroll: true });
       });
     }
-    const showReading = (show) => shell.classList.toggle("is-mobile-reading", show);
+    if (listBtn) {
+      listBtn.addEventListener("click", () => {
+        if (!mobile.matches || !isActive()) return;
+        setDrawer("");
+        setMobileListCollapsed(!listCollapsed);
+        if (!listCollapsed) list.focus({ preventScroll: true });
+      });
+    }
     const showList = () => {
       setDrawer("");
-      showReading(false);
+      setMobileListCollapsed(false);
     };
     shell._nscShowMobileList = showList;
+    shell._nscToggleMobileList = () => setMobileListCollapsed(!listCollapsed);
     shell._nscIsNarrow = () => mobile.matches;
-    shell._nscIsReadingVisible = () => !mobile.matches || shell.classList.contains("is-mobile-reading");
+    shell._nscIsReadingVisible = () => true;
     shell._nscSyncMobileReading = () => {
       if (!isActive()) return;
       const key = readingKey();
       if (key === lastReading) return;
       lastReading = key;
       if (key) setDrawer("", true);
-      showReading(Boolean(key));
     };
     shell._nscSyncMobileLayout = (active) => {
       if (!active) {
         lastReading = readingKey();
-        showList();
+        setDrawer("");
       } else if (!mobile.matches) {
         setDrawer("");
       }
+      syncListGrabberUi();
     };
 
-    mobile.addEventListener("change", () => setDrawer(""));
+    mobile.addEventListener("change", () => {
+      setDrawer("");
+      syncListGrabberUi();
+      shell._nscSyncPaneToggles?.();
+    });
     nav.addEventListener("click", (e) => {
       if (drawer !== "nav" || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
       showList();
       list.focus({ preventScroll: true });
     }, true);
-    backBtn.addEventListener("click", () => {
-      showList();
-      list.focus({ preventScroll: true });
-    });
     composeBtn.addEventListener("click", () => {
-      if (!mobile.matches || !isActive() || !shell._nscIsReadingVisible()) return;
+      if (!mobile.matches || !isActive()) return;
       focusMobileComposer();
     });
     // Selection handlers run synchronously up to their first fetch. Capture also sees
@@ -11760,8 +11860,7 @@
       queueMicrotask(() => {
         if (!mobile.matches || !isActive() || seq === state.chatViewSeq) return;
         const key = readingKey();
-        // Mobile reveals the reader before the fetch completes. A pending post has no
-        // room yet; the dimmed switching content still belongs to the previous view.
+        // Mobile keeps list and reader visible together. Clear stale reader DOM immediately.
         if (key.startsWith("post:") && !state.currentRoom && (key !== previousKey || messages.classList.contains("is-switching"))) {
           title.textContent = topicTitle || "帖子详情";
           title.classList.remove("is-copyable");
@@ -11778,10 +11877,9 @@
         }
         lastReading = key;
         setDrawer("");
-        showReading(true);
-        backBtn.focus({ preventScroll: true });
       });
     }, true);
+    syncListGrabberUi();
     shell._nscSyncMobileReading();
   }
 
@@ -11795,13 +11893,13 @@
       <div class="nsc-mobile-bar" role="group" aria-label="工作台操作">
         <div class="nsc-mobile-actions">
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false" aria-label="板块与导航" title="板块与导航">${ICONS.sidebarNav}</button>
-          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-back-btn" aria-controls="nsc-shell-list" aria-label="返回列表" title="返回列表">${ICONS.chevronLeft}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="true" aria-label="帖子列表" title="收起帖子列表">${ICONS.sidebarList}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false" aria-label="右侧信息区" title="右侧信息区">${ICONS.sidebarRight}</button>
         </div>
         <div class="nsc-mobile-actions">
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-mobile-head-toggle-btn" aria-controls="nsk-head"></button>
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-native-fallback-btn" aria-label="切回原版" title="切回原版">${ICONS.doorOut}</button>
           <button type="button" class="nsc-chrome-btn" id="nsc-mobile-post-btn" title="发布主题">+ 发帖</button>
-          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false" aria-label="右侧信息区" title="右侧信息区">${ICONS.sidebarRight}</button>
         </div>
       </div>
       <div class="nsc-shell-panes">
@@ -11852,7 +11950,7 @@
           </div>
           <div class="nsc-search-wrap">
             <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="过滤列表，回车搜全站帖子..." />
-            <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索">${ICONS.eraser}</button>
+            <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>
           </div>
           <div class="nsc-search-history-bar" id="nsc-search-history-bar"></div>
           <div class="nsc-list-toolbar" id="nsc-list-toolbar"></div>
@@ -11933,9 +12031,13 @@
         navBtn.title = navCol ? "展开左侧导航" : "收缩左侧导航";
       }
       if (listBtn) {
-        listBtn.classList.toggle("is-collapsed", listCol);
-        listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCol ? "›" : "‹"}</span>`;
-        listBtn.title = listCol ? "展开帖子列表" : "收缩帖子列表";
+        if (shell._nscIsNarrow?.()) {
+          shell._nscSyncMobileLayout?.(document.body.classList.contains("nsc-app-active"));
+        } else {
+          listBtn.classList.toggle("is-collapsed", listCol);
+          listBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCol ? "›" : "‹"}</span>`;
+          listBtn.title = listCol ? "展开帖子列表" : "收缩帖子列表";
+        }
       }
       if (rightBtn) {
         rightBtn.classList.toggle("is-collapsed", rightCol);
@@ -11954,11 +12056,15 @@
         triggerNativePostView(state.currentPostId);
       }
     };
+    shell._nscSyncPaneToggles = () => applyPaneCollapsedToDom(false);
     const bindPaneToggle = (sel, key) => {
       const btn = shell.querySelector(sel);
       if (!btn) return;
       btn.addEventListener("click", () => {
-        if (shell._nscIsNarrow?.()) return;
+        if (shell._nscIsNarrow?.()) {
+          if (key === "list") shell._nscToggleMobileList?.();
+          return;
+        }
         const nextVal = !(state.paneCollapsed && state.paneCollapsed[key]);
         state.paneCollapsed = { ...(state.paneCollapsed || {}), [key]: nextVal };
         saveJson(LS.PANE_COLLAPSED, state.paneCollapsed);
@@ -12113,7 +12219,7 @@
         closeLightbox();
         return;
       }
-      if (e.target && e.target.closest && e.target.closest("#nsc-lb-topbar, .nsc-lb-nav, .nsc-lightbox-btn")) {
+      if (e.target && e.target.closest && e.target.closest("#nsc-lb-topbar, .nsc-lb-nav, .nsc-lightbox-icon-btn")) {
         return;
       }
       closeLightbox();
@@ -12313,7 +12419,7 @@
       <div class="nsc-jump-modal" role="dialog" aria-label="外链跳转提醒">
         <div class="nsc-jump-head">
           <span class="nsc-jump-title">外链跳转提醒</span>
-          <button type="button" class="nsc-jump-close" id="nsc-jump-close" title="关闭 (Esc)">✕</button>
+          <button type="button" class="nsc-jump-close" id="nsc-jump-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
         </div>
         <div class="nsc-jump-body">
           <div class="nsc-jump-hint">即将离开 NodeSeek 前往以下外部站点，请确认目标域名与地址安全：</div>
@@ -12422,7 +12528,7 @@
           <div style="display:flex;align-items:center;gap:8px;">
             <div class="nsc-ns-switch nsc-screen-seg" id="nsc-np-screen-seg" role="group" aria-label="编辑器屏宽">${screenSegButtonsHtml()}</div>
             <a id="nsc-np-native-link" href="/new-discussion?category=daily" style="font-size:12px;color:var(--nsc-accent);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;">原版编辑器<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" id="nsc-np-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
+            <button type="button" class="nsc-jump-close" id="nsc-np-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
           </div>
         </div>
         <div class="nsc-newpost-body">
@@ -13313,10 +13419,8 @@
     const canUpdateComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
     const room = state.currentRoom;
     const viewSeq = state.chatViewSeq;
-    const route = location.pathname;
-    const shell = document.getElementById("nsc-app-shell");
-    const currentView = () => canUpdateComposer() && state.chatViewSeq === viewSeq && state.currentRoom === room &&
-      location.pathname === route && shell?._nscIsReadingVisible?.() !== false;
+    const currentView = () => canUpdateComposer() && state.chatViewSeq === viewSeq &&
+      state.currentRoom === room && String(state.currentPostId) === String(pid) && !state.activePmPeer;
     const refreshPost = room && String(room.pid) === String(pid) && typeof preparePostedCommentRefresh === "function"
       ? preparePostedCommentRefresh(room, content, uid, currentView)
       : null;
@@ -13404,7 +13508,7 @@
               <span class="nsc-app-modal-title-ico">${_APP_STARDUST_ICON_HTML}</span>
               <span>生成 Stardust 收款码</span>
             </span>
-            <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)">✕</button>
+            <button type="button" class="nsc-jump-close" id="nsc-app-sd-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
           </div>
           <div class="nsc-app-modal-body">
             <div class="nsc-app-field">
@@ -13519,7 +13623,7 @@
                 <button type="button" class="nsc-ns-switch-item is-active" data-vmode="create">新建投票</button>
                 <button type="button" class="nsc-ns-switch-item" data-vmode="existing">已有 ID</button>
               </div>
-              <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-app-vote-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
             </div>
           </div>
           <div class="nsc-app-modal-body">
@@ -16611,6 +16715,14 @@
     }, true);
   }
 
+  function resolveChannelIdFromPath(pathname) {
+    if (typeof CHANNELS === "undefined" || !Array.isArray(CHANNELS)) return null;
+    const clean = String(pathname || "/").replace(/\/+$/, "") || "/";
+    if (/^\/page-\d+$/.test(clean)) return "home";
+    const hit = CHANNELS.find((c) => !c.path.startsWith("__") && c.path === clean);
+    return hit ? hit.id : null;
+  }
+
   function toggleAppMode(enable) {
     ensureTempNativeModeSwitchHook();
     let isTempNativePost = false;
@@ -16633,6 +16745,7 @@
         if (document.body) document.body.scrollTop = 0;
       } catch (_) {}
       const firstInit = !state.shellBuilt;
+      if (firstInit) state.nativeDomPath = location.pathname;
       buildShellIfNeeded();
       detectCurrentUser();
       if (typeof hydrateReadMapFromIdb === "function") {
@@ -16644,8 +16757,9 @@
       }
       mountNativeWidgetsIntoApp();
       startUnreadPoller();
+      const routeChannel = resolveChannelIdFromPath(location.pathname);
       if (firstInit || !wasActive) {
-        switchChannel("home", false);
+        switchChannel(routeChannel || "home", false);
         if (state.currentUserId > 0) {
           fetchUnreadCounts();
           setTimeout(() => fetchServerBlockList(true, false), 900);
@@ -16658,13 +16772,16 @@
             if (typeof checkSeekChatUpdate === "function") checkSeekChatUpdate(false);
           }, 5000);
         }
+      } else if (routeChannel && routeChannel !== state.activeChannel) {
+        switchChannel(routeChannel, false);
       }
 
-      if (isPostPath(location.pathname)) {
-        const pid = getPostIdFromPath(location.pathname);
+      const domPath = state.nativeDomPath || location.pathname;
+      if (isPostPath(domPath)) {
+        const pid = getPostIdFromPath(domPath);
         state.nativePostId = pid;
         if (!state.activePmPeer && (!state.currentPostId || (firstInit && state.currentPostId === pid))) {
-          renderPostDocument(document, location.pathname, true);
+          renderPostDocument(document, domPath, true);
         } else if (state.currentPostId === pid && typeof refreshNativeFloorCountsIfNeeded === "function") {
           refreshNativeFloorCountsIfNeeded();
         }
@@ -18306,10 +18423,8 @@
       btnRef.dataset.toolbarAction = "refresh";
 
       const linkOrig = document.createElement("a");
-      linkOrig.href = "/notification#/message";
-      linkOrig.target = "_blank";
-      linkOrig.rel = "noopener noreferrer";
-      setChromeIcon(linkOrig, ICONS.doorOut, "原版私信（新标签页）");
+      linkOrig.href = "/notification#/message?mode=list";
+      setChromeIcon(linkOrig, ICONS.doorOut, "返回原版私信");
       linkOrig.dataset.toolbarAction = "native-pm";
 
       grp.appendChild(btnAllPm);
@@ -18872,7 +18987,7 @@
     }
     if (!messages.length) return;
     const status = document.createElement("div");
-    status.className = "nsc-empty-state nsc-notification-status";
+    status.className = "nsc-notification-status";
     status.setAttribute("role", "status");
     status.textContent = messages.join("；");
     if (localOnly) {
@@ -18899,7 +19014,7 @@
       }
       if (st.error && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
-        appendNotificationStatus(scrollEl, "pm");
+        appendNotificationStatus(scrollEl, kind);
         return;
       }
       const list = st.items
@@ -18982,7 +19097,6 @@
         return;
       }
       scrollEl.innerHTML = "";
-      appendNotificationStatus(scrollEl, "pm");
       list.forEach((it) => {
         const row = document.createElement("div");
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
@@ -19003,6 +19117,7 @@
         row.addEventListener("click", () => openPmConversation(it));
         scrollEl.appendChild(row);
       });
+      appendNotificationStatus(scrollEl, "pm");
       restoreScroll();
       return;
     }
@@ -19035,7 +19150,6 @@
         return;
       }
       scrollEl.innerHTML = "";
-      appendNotificationStatus(scrollEl, "sys-notice");
       list.forEach((it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         const rowKey = `sys:${ids.join(",") || it.id}`;
@@ -19146,6 +19260,7 @@
         });
         scrollEl.appendChild(card);
       });
+      appendNotificationStatus(scrollEl, "sys-notice");
       restoreScroll();
       return;
     }
@@ -19541,6 +19656,7 @@
     const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
     const firstTail = getRoomTotalPages(room);
     const startedAt = Date.now();
+    const minCreatedAt = Math.floor((startedAt - 5000) / 1000) * 1000;
     const submittedFrom = _activeJumpTarget;
     const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
     const matches = new Map();
@@ -19555,13 +19671,13 @@
           if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
           const time = el.querySelector(".date-created time");
           const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
-          if (!Number.isFinite(createdAt) || createdAt < Math.floor(startedAt / 1000) * 1000) continue;
+          if (!Number.isFinite(createdAt) || createdAt < minCreatedAt) continue;
           const md = meta.get(el.id)?.rawMarkdown;
           if (md) {
             if (md.replace(/\r\n?/g, "\n").trim() !== content) continue;
-          } else {
+          } else if (plainReply) {
             // Without source Markdown only match a plain one-paragraph reply verbatim.
-            const p = plainReply && el.querySelector("article.post-content > p:only-child");
+            const p = el.querySelector("article.post-content > p:only-child");
             if (!p || p.querySelector(":not(a)") || p.textContent.trim() !== content) continue;
           }
           const obj = extractCommentObject(el, false, page, meta);
@@ -19573,14 +19689,29 @@
     return async () => {
       if (!canRefresh()) return;
       let refreshError;
+      let tail = firstTail;
+      let tailDoc = null;
       try {
         const doc = await fetchPage(firstTail);
         if (!doc || !canRefresh()) return;
-        const tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
-        const tailDoc = tail === firstTail ? doc : await fetchPage(tail);
+        tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
+        tailDoc = tail === firstTail ? doc : await fetchPage(tail);
         if (!tailDoc || !canRefresh()) return;
-        appendRoomCommentsIncrementally(room, doc, firstTail);
-        if (tail !== firstTail) appendRoomCommentsIncrementally(room, tailDoc, tail);
+        let added = Number(appendRoomCommentsIncrementally(room, doc, firstTail)) || 0;
+        if (tail !== firstTail) added += Number(appendRoomCommentsIncrementally(room, tailDoc, tail)) || 0;
+        if (((!ref && state.loadedPages.has(tail) && added === 0) || (ref && matches.size === 0)) && typeof setTimeout === "function") {
+          await new Promise((r) => setTimeout(r, 360));
+          if (!canRefresh()) return;
+          const retryDoc = await fetchPage(tail);
+          if (!retryDoc || !canRefresh()) return;
+          const nextTail = Math.max(tail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
+          const nextTailDoc = nextTail === tail ? retryDoc : await fetchPage(nextTail);
+          if (!nextTailDoc || !canRefresh()) return;
+          tail = nextTail;
+          tailDoc = nextTailDoc;
+          added += Number(appendRoomCommentsIncrementally(room, retryDoc, tail)) || 0;
+          if (nextTail !== tail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
+        }
         if (!ref) {
           if (!state.loadedPages.has(tail)) {
             await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
@@ -19596,8 +19727,14 @@
       if (ref && canRefresh()) {
         const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
         if (match) {
-          // A verified remote reply can appear in its thread without claiming its page is loaded.
-          if (ref !== "0" && room.flatComments.some((c) => c.floorId === ref)) {
+          if (ref === "0") {
+            if (!state.loadedPages.has(tail) && tailDoc) {
+              await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+              return;
+            }
+            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          } else if (room.flatComments.some((c) => c.floorId === ref)) {
+            // A verified remote reply can appear in its thread without claiming its page is loaded.
             if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
               room.threadReplyCache ??= new Map();
               match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
@@ -20053,6 +20190,9 @@
       abortInFlightPageLoads();
       state._suppressWaterfallUntil = Date.now() + 900;
       room.currentPageNum = pageNum;
+      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+        syncBrowserUrl(`/post-${room.pid}-${pageNum}`, { replace: true });
+      }
       syncChatPagerUi(room);
       syncPageRailUi(room);
       if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
@@ -20130,6 +20270,9 @@
         { title: room.title, category: room.catName, author: state.opAuthor },
         { bumpSeq: false, preservePages: preservedPages }
       );
+      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+        syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+      }
       if (toBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
       saveCurrentRoomToCache();
     } catch (err) {
@@ -20242,6 +20385,9 @@
     state.currentPostUrl = url;
     state.onlyOp = false;
     state.onlyMember = "";
+    if (!itemMeta?.skipUrlSync && pid && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+      syncBrowserUrl(`/post-${pid}-${reqPage}`, { replace: false });
+    }
 
     markPostOpenedAsRead({
       postId: pid,
@@ -22324,7 +22470,7 @@
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">${typeof screenSegButtonsHtml === "function" ? screenSegButtonsHtml() : `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">${ICONS.screenDefault}</button><button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">${ICONS.screenMedium}</button><button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏">${ICONS.screenWide}</button>`}</div>
               <a id="nsc-edit-orig-link" class="nsc-chrome-btn nsc-chrome-icon" href="#" target="_blank" rel="noopener noreferrer" ${chromeIconLabel("原帖查看")}>${ICONS.doorOut}</a>
-              <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-edit-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
             </div>
           </div>
           <div class="nsc-newpost-body">
@@ -24409,7 +24555,7 @@
           </div>
           <div class="nsc-mac-toolbar-group">
             ${renderNativeViewLink("nsc-space-native-link", `/space/${uid}`, "用户空间")}
-            <button type="button" id="nsc-space-close" title="关闭 (Esc)" aria-label="关闭用户空间">✕</button>
+            <button type="button" id="nsc-space-close" title="关闭 (Esc)" aria-label="关闭用户空间">${ICONS.close}</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-space-tabs"></div>
@@ -24601,7 +24747,7 @@
           <div class="nsc-subbar-search">
             <div class="nsc-search-wrap">
               <input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索标题${tab === "comments" ? "或评论内容" : ""}（支持空格多词）..." />
-              <button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>
+              <button type="button" class="nsc-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>
             </div>
             <div class="nsc-ns-switch" role="group" aria-label="索引模式">
               <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-space-full-btn" ${chromeIconLabel("全量索引")}>${ICONS.layers}</button>
@@ -24985,6 +25131,7 @@
     const back = form.querySelector("[data-transfer-cancel]");
     const status = modal.querySelector(".nsc-profile-action-status");
     const prepareGuard = createLatestGuard();
+    if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
     const account = validContentId(state.currentUserId);
     const unknownMessage = "结果未确认，请先核对星辰账单，勿重复转账";
     let uid = "", phase = "closed", receiver = "", amount = 0;
@@ -25040,8 +25187,11 @@
         status.textContent = `收款人：${receiver}（UID ${target}）`;
         sync();
         input.focus();
-      } catch (_) {
-        if (valid()) close("未能核实收款人，未转账", true);
+      } catch (err) {
+        if (valid()) {
+          const reason = err && err.message ? `（${err.message}）` : "";
+          close(`未能核实收款人，未转账${reason}`, true);
+        }
       }
     };
     back.onclick = () => { if (phase !== "sending") close("", true); };
@@ -25331,6 +25481,14 @@
       const label = followBusy ? (active ? "正在取消关注" : "正在关注") : loading ? "正在读取关注" :
         !eligible ? "无法关注" : active === null ? "重试读取关注状态" : active ? "已关注，点击取消关注" : "关注";
       btn.querySelector(".nsc-profile-action-label").textContent = active ? "取消关注" : "关注";
+      const icoHost = btn.querySelector(".nsc-profile-action-ico");
+      if (icoHost && typeof ICONS !== "undefined") {
+        const nextIco = active ? (ICONS.userFollowing || ICONS.bell) : (ICONS.userFollow || ICONS.bell);
+        if (icoHost.dataset.nscIcoState !== String(Boolean(active))) {
+          icoHost.dataset.nscIcoState = String(Boolean(active));
+          icoHost.innerHTML = nextIco;
+        }
+      }
       btn.disabled = !eligible;
       btn.setAttribute("aria-disabled", String(busy || !eligible));
       btn.setAttribute("aria-busy", String(busy));
@@ -25343,7 +25501,7 @@
       modal.querySelector(`#nsc-profile-${id}-result`).textContent = text || "";
     };
     _syncOpenProfileFollow = syncProfileFollowButton;
-    const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true">${icon}<span class="nsc-profile-action-label">${caption}</span></span></button>`;
+    const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true"><span class="nsc-profile-action-ico">${icon}</span><span class="nsc-profile-action-label">${caption}</span></span></button>`;
     const renderModal = (info, loading) => {
       const previousInfo = currentInfo;
       currentInfo = info;
@@ -25357,7 +25515,7 @@
       const next = document.createElement("template");
       next.innerHTML = `
         <div class="nsc-profile-banner">
-          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片">✕</button>
+          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
         </div>
         <div class="nsc-profile-body">
           <div class="nsc-profile-head">
@@ -25368,20 +25526,20 @@
             </div>
           </div>
           ${previousInfo ? "" : `<div class="nsc-profile-actions" role="group" aria-label="名片操作">
-            ${actionButton("follow", "关注", `${ICONS.bell}<span class="nsc-profile-follow-check">✓</span>`)}
+            ${actionButton("follow", "关注", ICONS.userFollow || ICONS.bell)}
             ${actionButton("friend", "好友", ICONS.carpool)}
-            ${actionButton("black", "屏蔽", ICONS.inside, "官方屏蔽")}
+            ${actionButton("black", "屏蔽", ICONS.shieldOff || ICONS.inside, "官方屏蔽")}
             ${actionButton("only", "只看", ICONS.eye)}
             ${actionButton("pm", "私信", ICONS.pm)}
             ${actionButton("space", "空间", ICONS.home)}
-            ${actionButton("transfer", "转账", ICONS.trade, "赠送星辰", "nsc-p-transfer-form")}
+            ${actionButton("transfer", "转账", ICONS.stardust || ICONS.trade, "赠送星辰", "nsc-p-transfer-form")}
           </div>`}
           <div class="nsc-profile-action-status" role="status"></div>
           <div id="nsc-profile-follow-result" class="nsc-profile-sr-status" role="status"></div>
           <div id="nsc-profile-black-result" class="nsc-profile-sr-status" role="status"></div>
           <form class="nsc-profile-transfer-form" id="nsc-p-transfer-form" hidden>
             <label for="nsc-p-gift-amount">星辰金额</label>
-            <input id="nsc-p-gift-amount" type="text" inputmode="numeric" autocomplete="off" />
+            <input id="nsc-p-gift-amount" type="text" inputmode="numeric" autocomplete="off" placeholder="请输入赠送星辰数量（正整数）" />
             <div class="nsc-profile-transfer-actions">
               <button type="button" class="nsc-chrome-btn" data-transfer-cancel>取消</button>
               <button type="button" class="nsc-chrome-btn" data-transfer-confirm hidden>确认转账</button>
@@ -27478,10 +27636,17 @@
     return `<a id="${escHtml(id)}" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
   }
 
-  function setNativeViewDestination(link, href, destination) {
+  function setNativeViewDestination(link, href, destination, newTab = true) {
     if (!link) return;
     link.href = href;
-    link.title = nativeViewLabel(destination);
+    if (newTab) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    } else if (typeof link.removeAttribute === "function") {
+      link.removeAttribute("target");
+      link.removeAttribute("rel");
+    }
+    link.title = newTab ? nativeViewLabel(destination) : `在 NodeSeek 查看${destination}`;
     link.setAttribute("aria-label", link.title);
   }
 
@@ -27555,7 +27720,7 @@
           </div>
           <div class="nsc-mac-toolbar-group">
             ${renderNativeViewLink("nsc-hub-native-link", "/notification", "通知")}
-            <button type="button" id="nsc-hub-close" title="关闭 (Esc)" style="padding:4px 10px;">✕</button>
+            <button type="button" id="nsc-hub-close" title="关闭 (Esc)" aria-label="关闭个人中心">${ICONS.close}</button>
           </div>
         </div>
         <div class="nsc-hub-tabs" id="nsc-hub-tabs"></div>
@@ -27639,9 +27804,9 @@
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
     const viewingPm = state.hubTab === "notif" && state.hubNotifSub === "pm";
-    const nativeHref = viewingPm ? "/notification#/message" : customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
+    const nativeHref = viewingPm ? "/notification#/message?mode=list" : customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
     const nativeTabLabel = viewingPm ? "私信" : nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
-    setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"));
+    setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"), !viewingPm);
 
     modal.querySelectorAll("[data-htab]").forEach((btn) => {
       const tid = btn.dataset.htab;
@@ -27829,7 +27994,11 @@
           return;
         }
         if (st.items.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">暂无私信记录</div>`;
+          const empty = document.createElement("div");
+          empty.className = "nsc-empty-state";
+          empty.textContent = "暂无私信记录";
+          body.appendChild(empty);
+          appendNotificationStatus(body, "pm");
           return;
         }
         const sortedPms = [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
@@ -27851,6 +28020,7 @@
           });
           body.appendChild(row);
         });
+        appendNotificationStatus(body, "pm");
       } else {
         const st = state.sysNoticeList;
         if (st.loading && st.items.length === 0) {
@@ -27858,7 +28028,11 @@
           return;
         }
         if (st.items.length === 0) {
-          body.innerHTML = `<div class="nsc-empty-state">暂无系统通知</div>`;
+          const empty = document.createElement("div");
+          empty.className = "nsc-empty-state";
+          empty.textContent = "暂无系统通知";
+          body.appendChild(empty);
+          appendNotificationStatus(body, "sys-notice");
           return;
         }
         const grouped = typeof groupAndFilterSysNotices === "function"
@@ -27867,7 +28041,6 @@
         if (grouped.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
-        appendNotificationStatus(body, "sys-notice");
         grouped.slice(0, 100).forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
           const actorAvatar = it.actorAvatar || "/avatar/5230.png";
@@ -27952,6 +28125,7 @@
           });
           body.appendChild(card);
         });
+        appendNotificationStatus(body, "sys-notice");
       }
       return;
     }
@@ -29515,7 +29689,7 @@
       if (!val) return "-";
       const ms = typeof parseFlexibleDate === "function"
         ? parseFlexibleDate(val)
-        : (typeof val === "number" ? (val > 1e11 ? val : val * 1000) : new Date(val).getTime());
+        : (typeof val === "number" ? (val > 1e11 ? val : val * 1000) : 0);
       if (!ms || Number.isNaN(ms)) return String(val);
       const d = new Date(ms);
       const pad = (n) => String(n).padStart(2, "0");
@@ -29571,7 +29745,7 @@
       const side = r._querySide || "recv";
       const rawCreatedAt = typeof parseFlexibleDate === "function"
         ? parseFlexibleDate(r.created_at)
-        : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : new Date(r.created_at).getTime());
+        : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : 0);
       const base = (r.id !== undefined && r.id !== null && r.id !== "")
         ? String(r.id)
         : `${rawCreatedAt || 0}_${r.peer_id || ""}_${r.member_id || ""}`;
@@ -29591,7 +29765,7 @@
 
         const rawCreatedAt = typeof parseFlexibleDate === "function"
           ? parseFlexibleDate(r.created_at)
-          : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : new Date(r.created_at).getTime());
+          : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : 0);
         const mId = r.member_id ? parseInt(r.member_id, 10) : 0;
         const pId = r.peer_id ? parseInt(r.peer_id, 10) : 0;
         const rawType = String(r.type || "").toLowerCase();
@@ -30933,7 +31107,7 @@
       const searchWrap = document.createElement("div");
       searchWrap.className = "nsc-search-wrap";
       searchWrap.style.cssText = "width:auto;min-width:220px;";
-      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索">${ICONS.eraser}</button>`;
+      searchWrap.innerHTML = `<input type="text" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="搜索 UID / 用户名 / 留言 / 时间..." /><button type="button" class="nsc-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>`;
       const searchInput = searchWrap.querySelector(".nsc-search-input");
       const searchClearBtn = searchWrap.querySelector(".nsc-search-clear");
       const syncSearchClear = () => {
@@ -36839,7 +37013,7 @@ sdk.registerUserAction({
                 <div id="nsc-base-sec-title" style="font-size:14px;font-weight:700;color:var(--nsc-text);"></div>
                 <div id="nsc-base-sec-desc" style="font-size:11.5px;color:var(--nsc-muted);margin-top:2px;"></div>
               </div>
-              <button type="button" class="nsc-mini-btn" id="nsc-base-close" style="padding:3px 9px;">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-base-close" title="关闭 (Esc)" aria-label="关闭工作台">${ICONS.close}</button>
             </div>
             <div class="nsc-base-scroll" id="nsc-base-scroll"></div>
           </section>
@@ -37114,29 +37288,49 @@ sdk.registerUserAction({
     const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     let lastPath = location.pathname;
     let routeTimer = 0;
-    const onRouteCheck = () => {
+    const onRouteCheck = (fromPopState = false) => {
+      if (state._internalRouteSync) {
+        lastPath = location.pathname;
+        return;
+      }
       if (routeTimer) clearTimeout(routeTimer);
       routeTimer = setTimeout(() => {
         routeTimer = 0;
         ensureHeaderSwitch();
         if (location.pathname !== lastPath) {
           lastPath = location.pathname;
-          toggleAppMode(state.enabled);
+          if (!fromPopState) state.nativeDomPath = location.pathname;
+          if (fromPopState && state.enabled && document.body.classList.contains("nsc-app-active") && isBrowsePath(location.pathname)) {
+            if (isPostPath(location.pathname)) {
+              const pid = getPostIdFromPath(location.pathname);
+              const page = typeof parsePageNumFromUrl === "function" ? parsePageNumFromUrl(location.pathname) : 1;
+              if (pid && (String(pid) !== String(state.currentPostId) || page !== (state.currentRoom && state.currentRoom.currentPageNum))) {
+                if (typeof openPostInChat === "function") openPostInChat({ postId: pid, url: location.pathname, skipUrlSync: true });
+              }
+            } else if (typeof resolveChannelIdFromPath === "function") {
+              const chId = resolveChannelIdFromPath(location.pathname);
+              if (chId && chId !== state.activeChannel && typeof switchChannel === "function") {
+                switchChannel(chId, false);
+              }
+            }
+          } else {
+            toggleAppMode(state.enabled);
+          }
         }
         checkAuthStateChange();
       }, 120);
     };
-    window.addEventListener("popstate", onRouteCheck);
+    window.addEventListener("popstate", () => onRouteCheck(true));
     const origPush = pageWin.history.pushState;
     const origReplace = pageWin.history.replaceState;
     pageWin.history.pushState = function () {
       const r = origPush.apply(this, arguments);
-      onRouteCheck();
+      onRouteCheck(false);
       return r;
     };
     pageWin.history.replaceState = function () {
       const r = origReplace.apply(this, arguments);
-      onRouteCheck();
+      onRouteCheck(false);
       return r;
     };
   }

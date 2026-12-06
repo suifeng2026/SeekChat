@@ -38,7 +38,8 @@ test("desktop recovery lives in the existing reading title and mobile reuses its
   assert.ok(mobileBar && titleRow);
   assert.match(mobileBar, /id="nsc-mobile-head-toggle-btn" aria-controls="nsk-head"/);
   assert.match(mobileBar, /id="nsc-mobile-native-fallback-btn"[^>]+aria-label="切回原版"/);
-  assert.match(mobileBar, /id="nsc-mobile-back-btn" aria-controls="nsc-shell-list"/);
+  assert.match(mobileBar, /id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false"/);
+  assert.match(mobileBar, /id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="true"/);
   assert.match(mobileBar, /<button[^>]+id="nsc-mobile-post-btn"/);
   assert.match(titleRow, /id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden/);
   assert.match(titleRow, /id="nsc-head-native-fallback-btn"[^>]+aria-label="切回原版"/);
@@ -48,6 +49,8 @@ test("desktop recovery lives in the existing reading title and mobile reuses its
   assert.doesNotMatch(source + styles, /nsc-mobile-nav-backdrop|is-mobile-nav-open/);
   const mobileStyles = styles.split("@media (max-width: 768px)")[1].split("@media")[0];
   assert.match(mobileStyles, /\.nsc-mobile-bar \{\s*display: flex/);
+  assert.match(mobileStyles, /#nsc-app-shell\.is-mobile-list-collapsed #nsc-shell-list \{ display: none !important; \}/);
+  assert.match(mobileStyles, /\.nsc-pane-divider\.for-list \{\s*display: flex;/);
   assert.match(mobileStyles, /data-mobile-drawer="nav"[^{}]+data-mobile-drawer="right"[^{}]+\{[^}]+position: absolute;[^}]+width: min\(320px, 78%\)/);
   const reader = source.match(/<main class="nsc-pane-chat"[\s\S]*?<\/main>/)?.[0];
   assert.match(reader, /id="nsc-chat-title"[\s\S]*?id="nsc-mobile-compose-btn"[\s\S]*?id="nsc-chat-messages"[\s\S]*?id="nsc-composer-body"/);
@@ -156,14 +159,14 @@ test("mobile uses one toggle and focuses the navigation-row mode exit on re-entr
   assert.deepEqual(toggles, [true, false]);
 });
 
-test("mobile selection follows existing reading intents, preserves the list on late renders, and reuses navigation", async () => {
+test("mobile supports collapsible list + reader split, three persistent grabbers, and exclusive drawers", async () => {
   const shell = element();
   const body = element();
   body.classList.toggle("nsc-app-active", true);
   const media = Object.assign(element(), { matches: true });
-  const ids = ["shell-nav", "mobile-nav-btn", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "mobile-back-btn", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages"];
+  const ids = ["shell-nav", "mobile-nav-btn", "mobile-list-btn", "pane-toggle-list", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages"];
   const nodes = Object.fromEntries(ids.map((id) => [`#nsc-${id}`, element()]));
-  const [nav, navBtn, right, rightBtn, list, chat, back, compose, title, copyTip, messages] = Object.values(nodes);
+  const [nav, navBtn, listBtn, listToggleBtn, right, rightBtn, list, chat, compose, title, copyTip, messages] = Object.values(nodes);
   const selectedBoard = element();
   const doc = Object.assign(element(), { body, getElementById: (id) => id === "nsc-app-shell" ? shell : nodes[`#${id}`] });
   doc.removeEventListener = (name) => doc.addEventListener(name, undefined);
@@ -177,18 +180,29 @@ test("mobile selection follows existing reading intents, preserves the list on l
   shell.contains = (node) => Object.values(nodes).includes(node);
   const paneCollapsed = { nav: true, list: true, right: false };
   const state = { chatViewSeq: 0, paneCollapsed };
-  const ctx = load({ state, queueMicrotask, document: doc, window: { matchMedia: (query) => {
+  const ctx = load({ state, queueMicrotask, ICONS: { sidebarList: "<list/>" }, document: doc, window: { matchMedia: (query) => {
     assert.equal(query, "(max-width: 768px)");
     return media;
   } } });
   ctx.bindMobileShell(shell);
-  const reading = () => shell.classList.contains("is-mobile-reading");
-  assert.equal(reading(), false);
+  const listCollapsed = () => shell.classList.contains("is-mobile-list-collapsed");
+  assert.equal(listCollapsed(), false);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(shell._nscIsReadingVisible(), true);
+  listBtn.fire("click");
+  assert.equal(listCollapsed(), true);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+  assert.match(listToggleBtn.innerHTML, /▾/);
+  listBtn.fire("click");
+  assert.equal(listCollapsed(), false);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
+  assert.match(listToggleBtn.innerHTML, /▴/);
+
   const click = { target: { closest: () => null } };
   const rowClick = { target: { closest: (selector) => selector === ".nsc-topic-item" ? { querySelector: () => ({ textContent: "新帖子" }) } : null } };
-  list.fire("click", click); // filters and unrelated buttons do not select a view
+  list.fire("click", click);
   await Promise.resolve();
-  assert.equal(reading(), false);
+  assert.equal(listCollapsed(), false);
   title.textContent = "旧帖子";
   title.classList.toggle("is-copyable", true);
   copyTip.classList.toggle("is-show", true);
@@ -198,23 +212,13 @@ test("mobile selection follows existing reading intents, preserves the list on l
   state.currentPostId = "17";
   state.chatViewSeq++;
   await Promise.resolve();
-  assert.equal(reading(), true);
-  assert.ok(back.focused);
+  assert.equal(listCollapsed(), false);
   assert.equal(title.textContent, "新帖子");
   assert.equal(title.classList.contains("is-copyable"), false);
   assert.equal(copyTip.classList.contains("is-show"), false);
   assert.match(messages.innerHTML, /正在载入帖子/);
   assert.equal(messages.classList.contains("is-switching"), false);
-  back.fire("click");
-  state.currentRoom = { pid: "17" };
-  ctx.syncComposerMode("post"); // a pending post load finishes after the user went back
-  assert.equal(reading(), false);
-  assert.equal(state.currentPostId, "17");
-  assert.ok(list.focused);
-  list.fire("click", rowClick);
-  state.chatViewSeq++; // reopening the same post still enters reading
-  await Promise.resolve();
-  assert.equal(reading(), true);
+
   const input = element();
   input.focus = () => { doc.activeElement = input; input.focused = true; };
   const dock = Object.assign(element(), { querySelector: () => null });
@@ -233,7 +237,6 @@ test("mobile selection follows existing reading intents, preserves the list on l
   assert.equal(navBtn.getAttribute("aria-expanded"), "false");
   assert.equal(rightBtn.getAttribute("aria-expanded"), "true");
   assert.equal(doc.activeElement, right);
-  assert.equal(reading(), true);
   doc.fire("click", { target: right });
   assert.equal(shell.dataset.mobileDrawer, "right");
   doc.fire("keydown", { key: "Escape", target: right, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
@@ -249,26 +252,19 @@ test("mobile selection follows existing reading intents, preserves the list on l
   assert.equal(doc.activeElement, input);
   delete nodes["#nsc-composer-body"];
   assert.equal(shell.dataset.mobileDrawer, undefined);
-  assert.equal(reading(), true);
+
+  listBtn.fire("click");
+  assert.equal(listCollapsed(), true);
   navBtn.fire("click");
   nav.fire("click", { target: { closest: () => selectedBoard } });
   assert.equal(doc.activeElement, list);
-  assert.equal(reading(), false);
-  // A system notification can open a reading view without any post or PM.
-  list.fire("click", click);
-  state.currentPostId = null;
-  state.chatViewSeq++;
-  shell._nscSyncMobileReading();
-  await Promise.resolve();
-  assert.equal(reading(), true);
-  back.fire("click");
-  state.activePmPeer = { uid: "8" };
-  ctx.syncComposerMode("pm");
-  assert.equal(reading(), true);
+  assert.equal(listCollapsed(), false);
+
   navBtn.fire("click");
   media.matches = false;
   media.fire("change");
   assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listCollapsed(), false);
   assert.deepEqual(state.paneCollapsed, { nav: true, list: true, right: false });
   assert.equal(state.paneCollapsed, paneCollapsed);
 });
@@ -374,4 +370,20 @@ test("native navigation preserves temporary mode and explicit page and floor tar
   ctx.triggerNativePostView("17", { page: 4, floorId: 37 });
   assert.equal(location.href, "/post-17-4#37");
   assert.deepEqual(storage, [["temp", "17"], ["temp", "17"]]);
+});
+
+test("resolveChannelIdFromPath maps category routes including trailing slashes", () => {
+  const ctx = load({
+    CHANNELS: [
+      { id: "home", path: "/" },
+      { id: "tech", path: "/categories/tech" },
+      { id: "history", path: "__history__" },
+    ],
+    createLatestGuard: () => ({}), createKeyedInFlight: () => ({}), createActionLock: () => ({}),
+    registerAuthResetHook() {}, LS: {},
+  });
+  vm.runInContext(readFileSync(new URL("../src/06-channels-messages.js", import.meta.url), "utf8"), ctx);
+  assert.equal(ctx.resolveChannelIdFromPath("/categories/tech/"), "tech");
+  assert.equal(ctx.resolveChannelIdFromPath("/page-3"), "home");
+  assert.equal(ctx.resolveChannelIdFromPath("/post-100-1"), null);
 });

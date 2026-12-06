@@ -4,7 +4,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 ## Core Modes & Navigation
 
-- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面多栏，窄屏列表与阅读单栏切换。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
+- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面四栏，窄屏（`<= 768px`）支持标题列表与阅读区上下可折叠并排及三抓手抽屉控制。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
 - **原版模式 (Native Mode)**: NodeSeek's native forum layout (`#nsk-frame`), entered either via the mode switch button or via double-collapse header linkage when reading a post.
 - **双收缩联动 (Double-Collapse Linkage)**: Automatically or manually switching the active post view to Native Mode when both the left navigation pane and topic list pane are collapsed.
 

@@ -119,8 +119,8 @@ test("PM uses the native door and a rejected bulk action unlocks both toolbars",
   ctx.renderListToolbar();
   ctx.renderUserHub();
   const door = control(list, "native-pm");
-  assertIcon(door, icons.doorOut, "原版私信（新标签页）");
-  assert.equal(door.href, "/notification#/message");
+  assertIcon(door, icons.doorOut, "返回原版私信");
+  assert.equal(door.href, "/notification#/message?mode=list");
   assert.equal(nativeLink.href, door.href);
   assert.equal(nativeLink.getAttribute("aria-label"), nativeLink.title);
   const getListBtn = () => control(list, "mark-all");

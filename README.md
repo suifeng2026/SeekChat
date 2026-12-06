@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.13-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.14-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -38,8 +38,8 @@
 - **桌面个性化悬浮球**：支持按住拖拽记忆位置，并可切换默认图标、任意 UID 头像或自定义图片。
 - **独立十二栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `分区微调` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件开关` / `动态插槽` / `流水管线` / `环境兼容` / `社区鸣谢`，全面收口高级配置与扩展开关，并支持帖子区右上角「版规 / 隐藏」快速切换阅读。
 
-- **手机阅读**：`<= 768px` 时，帖子列表和阅读区全宽切换。顶部左右按钮打开导航或信息抽屉，一次只开一侧，不挤窄阅读区；标题、正文和「发布评论」仍在同一栏。
-- **顶栏与模式**：用尖括号收起或展开顶栏，不额外占桌面一行；门图标在 SeekChat 中是「切回原版」，在原版中是「回到 SeekChat」。阅读区「分享」右侧的「↗ 原帖」打开当前帖子，不是全局模式开关。原站顶栏搜索只在原版显示；SeekChat 用帖子列表上方的搜索。详见 [DEVELOPMENT §3.6](DEVELOPMENT.md#36-窄屏顶栏与回复定位契约)。
+- **手机阅读**：`<= 768px` 时，竖屏支持帖子列表与阅读区上下可折叠并排显示，顶部常驻「左导航 / 帖子列表 / 右信息」三个抓手开关，抽屉互斥展开不遮断操作；选择顶栏分区自动同步左侧频道与列表。
+- **顶栏与模式**：用尖括号收起或展开顶栏，不额外占桌面一行；门图标在 SeekChat 中是「切回原版」，在原版中是「回到 SeekChat」。阅读区「分享」右侧的「↗ 原帖」打开当前帖子，不是全局模式开关；切帖与翻页同步更新浏览器地址，刷新保留当前帖子。私信工具栏门图标直接在当前页返回 `https://www.nodeseek.com/notification#/message?mode=list`。原站顶栏搜索只在原版显示；SeekChat 用帖子列表上方的搜索。详见 [DEVELOPMENT §3.6](DEVELOPMENT.md#36-窄屏顶栏与回复定位契约)。
 
 ### 2. 群聊级沉浸阅读与智能编辑器
 - **智能楼中楼与楼层#同色追踪**：双向瀑布流无反弹加载，同主题楼层引用（`#N` / `N#`）与所在楼层标签自动分配 8 色语义色板，悬停即联动高亮上下文对话链；阅读区配备 macOS 首页/纯数字/尾页分页栏与超过 5 页自适应右侧磨砂页码快速索引条。

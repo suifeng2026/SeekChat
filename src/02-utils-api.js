@@ -198,6 +198,31 @@
     return depth === 0 ? { title: match[1].trim(), url: match[2] } : null;
   }
 
+  function syncBrowserUrl(targetPath, { replace = false } = {}) {
+    try {
+      if (typeof history === "undefined" || typeof location === "undefined") return false;
+      const u = new URL(String(targetPath || "/"), location.origin);
+      if (u.origin !== location.origin) return false;
+      const next = `${u.pathname}${u.search}${u.hash}`;
+      const cur = `${location.pathname}${location.search}${location.hash}`;
+      if (next === cur) return false;
+      state._internalRouteSync = true;
+      try {
+        if (replace && typeof history.replaceState === "function") {
+          history.replaceState(null, "", next);
+        } else if (typeof history.pushState === "function") {
+          history.pushState(null, "", next);
+        }
+      } finally {
+        state._internalRouteSync = false;
+      }
+      return true;
+    } catch (_) {
+      state._internalRouteSync = false;
+      return false;
+    }
+  }
+
   function openExternalUrl(raw) {
     const url = safeUrl(raw, true);
     if (!url) return false;
@@ -3839,8 +3864,8 @@
     if (req.reason) reasonParts.push(String(req.reason).trim());
     if (rec && rec.adminName) actions.push(String(rec.adminName).trim());
 
-    const utcMs = rec && rec.createdAt ? new Date(rec.createdAt).getTime() : 0;
-    const validMs = utcMs && !Number.isNaN(utcMs) ? utcMs : 0;
+    const utcMs = rec && rec.createdAt ? parseFlexibleDate(rec.createdAt) : 0;
+    const validMs = Number.isFinite(utcMs) && utcMs > 0 ? utcMs : 0;
     const pidNum = Number(rec && rec.postId);
     const floorRaw = rec && rec.floorIndex;
     const hasFloor = typeof floorRaw === "number" && floorRaw >= 0;

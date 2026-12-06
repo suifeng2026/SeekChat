@@ -14,6 +14,7 @@
     const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
     const firstTail = getRoomTotalPages(room);
     const startedAt = Date.now();
+    const minCreatedAt = Math.floor((startedAt - 5000) / 1000) * 1000;
     const submittedFrom = _activeJumpTarget;
     const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
     const matches = new Map();
@@ -28,13 +29,13 @@
           if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
           const time = el.querySelector(".date-created time");
           const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
-          if (!Number.isFinite(createdAt) || createdAt < Math.floor(startedAt / 1000) * 1000) continue;
+          if (!Number.isFinite(createdAt) || createdAt < minCreatedAt) continue;
           const md = meta.get(el.id)?.rawMarkdown;
           if (md) {
             if (md.replace(/\r\n?/g, "\n").trim() !== content) continue;
-          } else {
+          } else if (plainReply) {
             // Without source Markdown only match a plain one-paragraph reply verbatim.
-            const p = plainReply && el.querySelector("article.post-content > p:only-child");
+            const p = el.querySelector("article.post-content > p:only-child");
             if (!p || p.querySelector(":not(a)") || p.textContent.trim() !== content) continue;
           }
           const obj = extractCommentObject(el, false, page, meta);
@@ -46,14 +47,29 @@
     return async () => {
       if (!canRefresh()) return;
       let refreshError;
+      let tail = firstTail;
+      let tailDoc = null;
       try {
         const doc = await fetchPage(firstTail);
         if (!doc || !canRefresh()) return;
-        const tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
-        const tailDoc = tail === firstTail ? doc : await fetchPage(tail);
+        tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
+        tailDoc = tail === firstTail ? doc : await fetchPage(tail);
         if (!tailDoc || !canRefresh()) return;
-        appendRoomCommentsIncrementally(room, doc, firstTail);
-        if (tail !== firstTail) appendRoomCommentsIncrementally(room, tailDoc, tail);
+        let added = Number(appendRoomCommentsIncrementally(room, doc, firstTail)) || 0;
+        if (tail !== firstTail) added += Number(appendRoomCommentsIncrementally(room, tailDoc, tail)) || 0;
+        if (((!ref && state.loadedPages.has(tail) && added === 0) || (ref && matches.size === 0)) && typeof setTimeout === "function") {
+          await new Promise((r) => setTimeout(r, 360));
+          if (!canRefresh()) return;
+          const retryDoc = await fetchPage(tail);
+          if (!retryDoc || !canRefresh()) return;
+          const nextTail = Math.max(tail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
+          const nextTailDoc = nextTail === tail ? retryDoc : await fetchPage(nextTail);
+          if (!nextTailDoc || !canRefresh()) return;
+          tail = nextTail;
+          tailDoc = nextTailDoc;
+          added += Number(appendRoomCommentsIncrementally(room, retryDoc, tail)) || 0;
+          if (nextTail !== tail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
+        }
         if (!ref) {
           if (!state.loadedPages.has(tail)) {
             await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
@@ -69,8 +85,14 @@
       if (ref && canRefresh()) {
         const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
         if (match) {
-          // A verified remote reply can appear in its thread without claiming its page is loaded.
-          if (ref !== "0" && room.flatComments.some((c) => c.floorId === ref)) {
+          if (ref === "0") {
+            if (!state.loadedPages.has(tail) && tailDoc) {
+              await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+              return;
+            }
+            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          } else if (room.flatComments.some((c) => c.floorId === ref)) {
+            // A verified remote reply can appear in its thread without claiming its page is loaded.
             if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
               room.threadReplyCache ??= new Map();
               match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
@@ -526,6 +548,9 @@
       abortInFlightPageLoads();
       state._suppressWaterfallUntil = Date.now() + 900;
       room.currentPageNum = pageNum;
+      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+        syncBrowserUrl(`/post-${room.pid}-${pageNum}`, { replace: true });
+      }
       syncChatPagerUi(room);
       syncPageRailUi(room);
       if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
@@ -603,6 +628,9 @@
         { title: room.title, category: room.catName, author: state.opAuthor },
         { bumpSeq: false, preservePages: preservedPages }
       );
+      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+        syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+      }
       if (toBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
       saveCurrentRoomToCache();
     } catch (err) {
@@ -715,6 +743,9 @@
     state.currentPostUrl = url;
     state.onlyOp = false;
     state.onlyMember = "";
+    if (!itemMeta?.skipUrlSync && pid && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+      syncBrowserUrl(`/post-${pid}-${reqPage}`, { replace: false });
+    }
 
     markPostOpenedAsRead({
       postId: pid,
@@ -2797,7 +2828,7 @@
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="nsc-ns-switch nsc-screen-seg" id="nsc-edit-screen-seg" role="group" aria-label="编辑器屏宽">${typeof screenSegButtonsHtml === "function" ? screenSegButtonsHtml() : `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸">${ICONS.screenDefault}</button><button type="button" class="nsc-ns-switch-item" data-screen="medium" title="切换中屏">${ICONS.screenMedium}</button><button type="button" class="nsc-ns-switch-item" data-screen="wide" title="切换宽屏">${ICONS.screenWide}</button>`}</div>
               <a id="nsc-edit-orig-link" class="nsc-chrome-btn nsc-chrome-icon" href="#" target="_blank" rel="noopener noreferrer" ${chromeIconLabel("原帖查看")}>${ICONS.doorOut}</a>
-              <button type="button" id="nsc-edit-close" style="border:none;background:transparent;color:var(--nsc-muted);font-size:16px;cursor:pointer;padding:0 4px;">✕</button>
+              <button type="button" class="nsc-jump-close" id="nsc-edit-close" title="关闭 (Esc)" aria-label="关闭">${ICONS.close}</button>
             </div>
           </div>
           <div class="nsc-newpost-body">
