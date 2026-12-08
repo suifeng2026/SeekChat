@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.20
+// @version      7.29.21
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -517,7 +517,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.20",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.21",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -25646,20 +25646,6 @@
     backdrop?.classList.remove("is-open");
   }
 
-  function findNativeFollowControl(doc, uid) {
-    for (const card of doc.querySelectorAll(".member-list.nsk-container .user-card-wrapper .user-card")) {
-      const link = card.querySelector(".user-head .Username");
-      if (link?.getAttribute("href") !== `/space/${uid}`) continue;
-      // Only the existing member-card action is evidenced; never click an unrelated confirmation.
-      const actions = Array.from(card.querySelectorAll(".usercard-button-group > a.btn"))
-        .filter((el) => el.getAttribute("aria-disabled") !== "true" && !el.hasAttribute("disabled"));
-      const action = actions.find((el) => el.textContent.trim() === "取消关注") ||
-        actions.find((el) => /^(关注|已关注)$/.test(el.textContent.trim()));
-      if (action) return action;
-    }
-    return null;
-  }
-
   function canReadProfileFollow(uid) {
     return /^[1-9]\d*$/.test(String(uid || "")) && !!state.currentUserId && String(state.currentUserId) !== String(uid);
   }
@@ -25674,16 +25660,12 @@
     return listHasFollow(store.items, uid);
   }
 
-  function locateNativeFollow(doc, uid) {
-    if (doc.location.pathname !== "/member") return null;
-    const control = findNativeFollowControl(doc, uid);
-    if (!control) return null;
-    return { control, active: control.textContent.trim() !== "关注" };
-  }
-
   async function toggleNativeFollow(info, desired, current, update) {
     const uid = String(info.uid || "");
-    if (!canReadProfileFollow(uid) || !info.name || info.name === "Seeker") return update(false, "无法识别关注目标");
+    const targetUid = Number(uid);
+    if (!canReadProfileFollow(uid) || !Number.isSafeInteger(targetUid) || !info.name || info.name === "Seeker") {
+      return update(false, "无法识别关注目标");
+    }
     if (!current()) return;
     if (_nativeFollowController) return update(false, "关注操作正在进行，请稍后重试");
     const before = officialFollowActive(uid);
@@ -25694,8 +25676,8 @@
     _nativeFollowController = ctrl;
     const sameStore = () => state.currentUserId === account && state.followData === store;
     const valid = () => !ctrl.signal.aborted && sameStore() && current();
-    let found = false, submitted = false, readback = null, settleReadback, verified = null;
-    let message = "未找到该用户的官方关注按钮，未提交";
+    let submitted = false, readback = null, settleReadback, verified = null;
+    let message = desired ? "关注请求失败，请重试" : "取消关注请求失败，请重试";
     const beginReadback = () => {
       if (readback) return;
       readback = { store, account, promise: new Promise((resolve) => { settleReadback = resolve; }) };
@@ -25707,52 +25689,51 @@
       store.error = null;
     };
     try {
-      update(true);
-      const result = await runNativeToggle(`/member?q=${encodeURIComponent(info.name)}`, {
-        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500, pollMs: 120,
-        locate(doc) {
-          const target = locateNativeFollow(doc, uid);
-          if (target) found = true;
-          return target;
-        },
-        onSubmitted() {
-          submitted = true;
-          if (sameStore()) beginReadback();
-          if (valid()) update(true, "正在同步官方关注状态...");
-        },
-        async verify({ submitted: clicked, signal }) {
-          if (!valid() || signal?.aborted) return null;
-          beginReadback();
-          for (let attempt = 0; attempt < (clicked ? 2 : 1); attempt++) {
-            if (!valid() || signal?.aborted) return null;
-            try {
-              const list = await readOfficialSocialList("follow", signal, 1400);
-              if (!valid() || signal?.aborted) return null;
-              verified = list;
-              if (listHasFollow(list, uid) === desired) break;
-            } catch (_) {
-              if (!valid() || signal?.aborted) return null;
-            }
-            if (clicked && attempt === 0) await new Promise((resolve) => setTimeout(resolve, 550));
-          }
-          return !valid() || signal?.aborted || verified === null ? null : listHasFollow(verified, uid);
-        },
+      update(true, "正在同步官方关注状态...");
+      const endpoint = desired ? "/api/fans/add" : "/api/fans/del";
+      const res = await apiPostJson(endpoint, { followed_member_id: targetUid }, {
+        signal: ctrl.signal,
+        timeoutMs: 8000,
       });
       if (!valid()) return;
-      if (readback && verified !== null && result?.active === listHasFollow(verified, uid)) {
+      if (res?.success !== true) {
+        message = res?.message || message;
+        return;
+      }
+      submitted = true;
+      if (sameStore()) beginReadback();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!valid() || ctrl.signal.aborted) return;
+        try {
+          const list = await readOfficialSocialList("follow", ctrl.signal, 2500);
+          if (!valid() || ctrl.signal.aborted) return;
+          verified = list;
+          if (listHasFollow(list, uid) === desired) break;
+        } catch (_) {
+          if (!valid() || ctrl.signal.aborted) return;
+        }
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!valid()) return;
+      if (verified !== null) {
         store.items = verified;
         store.loaded = true;
-        message = result.active === desired ? (desired ? "已关注" : "已取消关注") :
-          submitted ? "已点击，但官方列表未确认变更；可前往原站完成操作" : "未提交，官方列表与按钮状态不一致";
+        const actual = listHasFollow(verified, uid);
+        message = actual === desired
+          ? (desired ? "已关注" : "已取消关注")
+          : "已提交，但官方列表未确认变更；请刷新核对";
+      } else {
+        store.error = "读取官方关注列表失败";
+        message = "已提交，但读取官方关注状态失败；请重试读取";
+      }
+    } catch (err) {
+      if (ctrl.signal.aborted || err?.name === "AbortError" || !valid()) return;
+      if (!submitted) {
+        message = err?.message || message;
       } else if (readback) {
         store.error = "读取官方关注列表失败";
-        message = submitted ? "已点击，但读取官方关注状态失败；请重试读取" : "读取官方关注状态失败；请重试读取";
-      } else if (found) {
-        message = "已找到官方按钮，但未能提交";
+        message = "已提交，但读取官方关注状态失败；请重试读取";
       }
-    } catch (_) {
-      message = submitted ? "已点击，但读取官方关注状态失败；请重试读取" : "未能提交关注操作";
-      if (valid() && readback) store.error = "读取官方关注列表失败";
     } finally {
       if (_nativeFollowController === ctrl) _nativeFollowController = null;
       if (readback && _followReadback === readback) {

@@ -17,6 +17,7 @@
 记录最近 64 次同源、已完成的白名单方法/路径匹配，保留状态、已知媒体类型（请求与响应分开，不含参数），以及白名单查询键（线上类型均为 `string`）和 JSON 字段路径与类型。`extension/policy.mjs` 列出基于仓库已知契约的范围；未知接口不进入样本，动态键及未知层级不会显示，账号和私信等无审核 schema 的方向只显示元数据。仅对符合 schema、明确为 JSON 且大小已知且不超过 16 KiB 的回包读取 Chrome 已缓存内容（最多 4 个在途；不发请求）；编码不支持、不可用、超限或非 JSON 时字段摘要为空。数组仅采样前 4 项。样本不含原始 URL、Cookie、令牌、正文、任意字段名或字段值，但仍反映你使用过哪些接口，请按需分享。
 
 - `GET /api/fans/follow`：观察现有解析器支持的 `success`、`memberList`、`list`、`data` 和列表项的固定 ID/名称字段别名，仅输出路径与类型，不输出 ID 或名称值。空数组只显示数组类型，不会出现元素路径；没有字段摘要不代表关注列表为空。
+- `POST /api/fans/add` / `POST /api/fans/del`：根据用户手动关注/取消关注观测登记。请求 JSON 仅汇总 `followed_member_id`（`number`）类型，响应 JSON 仅汇总 `success`（`boolean`）类型，不导出目标 UID 或任何凭据。
 - `GET /stardust/payment`：打开官方付款页；`callback-origin`、`description` 仅报告允许的查询键是否出现（类型标记 `string`），不输出回调源或描述，也不读取付款页正文。
 - `POST /api/stardust/payment-prepare`：根据用户手动观测登记的付款准备请求。请求 JSON 仅汇总 `receiver_id`、`origin` 的类型，响应 JSON 仅汇总 `success`、`allowedOrigin`、`receiver_name` 的类型；不导出字段值、凭据、未知字段或原始 URL。付款准备只用于校验收款人与来源，不等于扣款。
 - `POST /api/stardust/send`：根据用户手动观测登记的扣款／转账请求。请求 JSON 仅汇总 `member_id`（样本为 `number`）、`diff`（`string`）、`ref_id`（`number`）的类型；响应 JSON 仅汇总 `success`、`message`、`stardust` 的类型，不导出消息内容或任何字段值。该手工样本只证明本次观察到的请求和响应形状，不证明扣款成功，也不是 SeekChat 脚本的真实验收；工具不会发起或重放此请求。

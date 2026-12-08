@@ -151,6 +151,21 @@ test('follow GET summarizes only fixed fields used by the existing list parser',
   assert.equal(JSON.stringify(entry).includes(secret), false);
   assert.deepEqual(validateSample({ version: 1, entries: [entry] }).entries, [entry]);
   assert.equal(prepareEntry(har('/api/fans/fans'), origin).summarizeResponse, null);
+  for (const action of ['add', 'del']) {
+    const path = `/api/fans/${action}`;
+    assert.equal(prepareEntry(har(path, 'GET'), origin), null);
+    const ev = har(path, 'POST', { followed_member_id: 987654321, [secret]: secret });
+    const res = prepareEntry(ev, origin);
+    res.entry.response = res.summarizeResponse(JSON.stringify({ success: true, [secret]: secret }));
+    assert.deepEqual(res.entry, {
+      method: 'POST', path, status: 200, query: {}, requestType: 'application/json', responseType: 'application/json',
+      request: { followed_member_id: ['number'] },
+      response: { success: ['boolean'] },
+    });
+    assert.equal(JSON.stringify(res.entry).includes('987654321'), false);
+    assert.equal(JSON.stringify(res.entry).includes(secret), false);
+    assert.deepEqual(validateSample({ version: 1, entries: [res.entry] }).entries, [res.entry]);
+  }
 });
 
 test('body and output bounds, encoding and malformed inputs fail closed', () => {

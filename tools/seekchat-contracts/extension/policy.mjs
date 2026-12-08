@@ -65,6 +65,9 @@ const followRows = [{ member_id: leaf, uid: leaf, user_id: leaf, id: leaf,
   member_name: leaf, username: leaf, name: leaf, nick: leaf }];
 route('GET', '/api/fans/follow', { response: { success: leaf, memberList: followRows, list: followRows, data: followRows } });
 route('GET', '/api/fans/fans');
+for (const action of ['add', 'del']) {
+  route('POST', `/api/fans/${action}`, { request: { followed_member_id: leaf }, response: result });
+}
 route('GET', '/api/block-list/list');
 for (const action of ['add', 'del']) route('POST', `/api/block-list/${action}`, { response: result });
 

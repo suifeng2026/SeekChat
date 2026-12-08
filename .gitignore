@@ -5,3 +5,8 @@ dist/*.local.user.js
 # JeikCode user uploads (not project source)
 .jeikcode_store/
 .jeikcode/codegraph/
+# Local session notes, audit plans, and exported contract samples (never commit to GitHub)
+HANDOFF.md
+PLAN.md
+*.local.md
+tools/seekchat-contracts/*.local.json

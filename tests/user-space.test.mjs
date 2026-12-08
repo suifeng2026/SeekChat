@@ -377,27 +377,27 @@ test("Hub refresh renders one reward card in the common list and ignores a stale
   assert.equal(nodes["#nsc-hub-native-link"].href, "/progress");
 });
 
-const nativeAction = (textContent, disabled = false) => ({ textContent,
-  getAttribute: () => disabled ? "true" : null, hasAttribute: () => false });
-
-test("official follow control is selected only from the matching member search card", () => {
-  const { findNativeFollowControl } = load();
-  const follow = nativeAction(" 关注 ");
-  const unfollow = nativeAction("取消关注");
-  const transfer = nativeAction("转账");
-  const card = (uid, actions) => ({
-    querySelector: () => ({ getAttribute: () => `/space/${uid}` }),
-    querySelectorAll: () => actions,
-  });
-  const doc = { querySelectorAll(selector) {
-    assert.equal(selector, ".member-list.nsk-container .user-card-wrapper .user-card");
-    return [card(99, [follow]), card(17, [transfer, nativeAction("已关注", true), unfollow]), card(33, [nativeAction("确定")])];
-  } };
-  assert.equal(findNativeFollowControl(doc, "17"), unfollow);
-  assert.equal(findNativeFollowControl(doc, "99"), follow);
-  assert.equal(findNativeFollowControl(doc, "5"), null);
-  assert.equal(findNativeFollowControl(doc, "33"), null);
+test("strict social list distinguishes official empty lists from unverifiable replies", () => {
+  const { parseOfficialSocialList } = load();
+  assert.equal(parseOfficialSocialList({ success: true, memberList: [] }).length, 0);
+  for (const data of [null, {}, { success: true }, { success: false, memberList: [] },
+    { memberList: [{ member_name: "no uid" }] }, { memberList: [{ member_id: true }] },
+    { memberList: [{ member_id: 17 }, null] }, { memberList: {} }, { memberList: [{ uid: 0 }] }]) {
+    assert.equal(parseOfficialSocialList(data), null);
+  }
+  assert.deepEqual(Array.from(parseOfficialSocialList({ memberList: [
+    { member_id: 17, member_name: " same " }, { uid: "17" }, { uid: "99", name: "same" },
+  ] }), ({ uid, name }) => [uid, name]), [["17", "same"], ["99", "same"]]);
 });
+
+function loadFollow(overrides = {}) {
+  const ctx = load({ AbortController, setTimeout(fn) { queueMicrotask(fn); }, clearTimeout() {},
+    state: { currentUserId: 1, followData: { items: [{ uid: "99", name: "same" }], loaded: true } }, ...overrides });
+  ctx.renderRightBody = ctx.renderUserHubIfOpen = () => {};
+  return ctx;
+}
+
+const followTarget = { uid: 17, name: "same" };
 
 test("official block waits for the list and never reports unknown or unchanged state as success", async () => {
   const ctx = load({ state: { blacklist: [], blockListState: {}, friends: [{ name: "target" }] } });
@@ -432,47 +432,6 @@ test("official block waits for the list and never reports unknown or unchanged s
   assert.equal((await ctx.setOfficialBlock(target, false)).action, "removed");
   assert.deepEqual(posts.map(path => path.split("/").at(-1)), ["add", "del", "del", "del"]);
 });
-
-test("strict social list distinguishes official empty lists from unverifiable replies", () => {
-  const { parseOfficialSocialList } = load();
-  assert.equal(parseOfficialSocialList({ success: true, memberList: [] }).length, 0);
-  for (const data of [null, {}, { success: true }, { success: false, memberList: [] },
-    { memberList: [{ member_name: "no uid" }] }, { memberList: [{ member_id: true }] },
-    { memberList: [{ member_id: 17 }, null] }, { memberList: {} }, { memberList: [{ uid: 0 }] }]) {
-    assert.equal(parseOfficialSocialList(data), null);
-  }
-  assert.deepEqual(Array.from(parseOfficialSocialList({ memberList: [
-    { member_id: 17, member_name: " same " }, { uid: "17" }, { uid: "99", name: "same" },
-  ] }), ({ uid, name }) => [uid, name]), [["17", "same"], ["99", "same"]]);
-});
-
-function loadFollow(overrides = {}) {
-  const ctx = load({ AbortController, setTimeout(fn) { queueMicrotask(fn); }, clearTimeout() {},
-    state: { currentUserId: 1, followData: { items: [{ uid: "99", name: "same" }], loaded: true } }, ...overrides });
-  ctx.renderRightBody = ctx.renderUserHubIfOpen = () => {};
-  return ctx;
-}
-
-const followTarget = { uid: 17, name: "same" };
-const targetDoc = (label) => ({ location: { pathname: "/member" }, querySelectorAll: () => [{
-  querySelector: () => ({ getAttribute: () => "/space/17" }), querySelectorAll: () => [nativeAction(label)],
-}] });
-
-function followAdapter(ctx, { label = "关注", after } = {}) {
-  let clicks = 0;
-  ctx.runNativeToggle = async (url, opts) => {
-    assert.equal(url, "/member?q=same");
-    assert.equal(opts.confirm, undefined);
-    assert.ok(opts.timeoutMs < 15000);
-    const target = opts.locate(targetDoc(label));
-    const submitted = target.active !== opts.desired;
-    if (submitted) { clicks++; opts.onSubmitted(); }
-    const active = await opts.verify({ submitted, active: target.active, signal: opts.signal });
-    after?.();
-    return active === null ? null : { active };
-  };
-  return () => clicks;
-}
 
 test("follow list deduplicates loading, retries a failed read, and discards stale accounts", async () => {
   const ctx = loadFollow();
@@ -510,37 +469,40 @@ test("follow list deduplicates loading, retries a failed read, and discards stal
   assert.equal(ctx.officialFollowActive(7), true);
 });
 
-test("one submitted click requires independent GET confirmation of the exact UID", async () => {
+test("direct follow/unfollow posts to /api/fans/(add|del) and verifies via GET /api/fans/follow", async () => {
   const ctx = loadFollow();
-  const reads = [], statuses = [];
-  const clicks = followAdapter(ctx);
+  const posts = [], reads = [], statuses = [];
+  ctx.withHiddenIframe = () => { assert.fail("direct follow must not open hidden iframe"); };
+  ctx.apiPostJson = async (url, body, opts) => {
+    posts.push({ url, body, hasSignal: Boolean(opts?.signal) });
+    return { success: true };
+  };
   ctx.apiGetJson = async (url, opts) => {
     reads.push(url);
     assert.equal(opts.method, "GET");
     assert.equal(opts.cache, "no-store");
-    assert.ok(opts.timeoutMs <= 1500);
-    assert.equal(clicks(), 1);
-    assert.equal(ctx.officialFollowActive(17), null);
     const other = { uid: 99, name: "same" };
     return { memberList: reads.length === 1 ? [other] : [other, { uid: 17, name: "same" }] };
   };
   await ctx.toggleNativeFollow(followTarget, true, () => true, (busy, text) => statuses.push([busy, text]));
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/fans/add", body: { followed_member_id: 17 }, hasSignal: true }]);
   assert.deepEqual(reads, ["/api/fans/follow", "/api/fans/follow"]);
-  assert.equal(clicks(), 1);
   assert.equal(ctx.officialFollowActive(17), true);
   assert.equal(ctx.officialFollowActive(99), true);
   assert.deepEqual(statuses.at(-1), [false, "已关注"]);
-  // The same confirmed list drives cancellation, including a valid empty reply.
-  const cancels = followAdapter(ctx, { label: "取消关注" });
+
+  // Unfollow confirms in a single GET when server already reflects removal, including empty list.
+  posts.length = 0;
+  reads.length = 0;
   ctx.apiGetJson = async (url, opts) => {
-    assert.equal(url, "/api/fans/follow");
+    reads.push(url);
     assert.equal(opts.method, "GET");
     assert.equal(opts.cache, "no-store");
-    assert.equal(cancels(), 1);
     return { memberList: [] };
   };
   await ctx.toggleNativeFollow(followTarget, false, () => true, (busy, text) => statuses.push([busy, text]));
-  assert.equal(cancels(), 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/fans/del", body: { followed_member_id: 17 }, hasSignal: true }]);
+  assert.deepEqual(reads, ["/api/fans/follow"]);
   assert.equal(ctx.officialFollowActive(17), false);
   assert.deepEqual(statuses.at(-1), [false, "已取消关注"]);
 });
@@ -549,25 +511,20 @@ test("submission supersedes a pre-click refresh and new readers join the indepen
   const ctx = loadFollow();
   const requests = [];
   ctx.apiGetJson = (_, opts) => new Promise(resolve => requests.push({ opts, resolve }));
-  let run;
-  ctx.runNativeToggle = (_, opts) => new Promise(resolve => {
-    run = async () => {
-      opts.locate(targetDoc("关注"));
-      opts.onSubmitted();
-      resolve({ active: await opts.verify({ submitted: true, active: false, signal: opts.signal }) });
-    };
-  });
+  let resolvePost;
+  ctx.apiPostJson = () => new Promise(resolve => { resolvePost = resolve; });
   const toggle = ctx.toggleNativeFollow(followTarget, true, () => true, () => {});
   const oldRead = ctx.fetchFansOrFollow("follow");
   await Promise.resolve();
-  const verify = run();
+  resolvePost({ success: true });
+  await Promise.resolve();
+  await Promise.resolve();
   assert.equal(requests.length, 2);
   assert.equal(requests[0].opts.signal.aborted, true);
   const joined = ctx.fetchFansOrFollow("follow");
   await Promise.resolve();
   assert.equal(requests.length, 2);
   requests[1].resolve({ memberList: [{ uid: 17 }] });
-  await verify;
   await toggle;
   requests[0].resolve({ memberList: [] });
   assert.equal(await oldRead, null);
@@ -575,45 +532,43 @@ test("submission supersedes a pre-click refresh and new readers join the indepen
   assert.equal(ctx.officialFollowActive(17), true);
 });
 
-test("missing control, unconfirmed submission and failed read have distinct outcomes", async () => {
+test("POST rejection, unconfirmed readback and failed readback have distinct outcomes", async () => {
   const ctx = loadFollow();
   const statuses = [];
   const toggle = () => ctx.toggleNativeFollow(followTarget, true, () => true, (busy, text) => statuses.push([busy, text]));
-  ctx.runNativeToggle = async () => null;
-  ctx.apiGetJson = async () => { assert.fail("no control must not issue a verification read"); };
+  ctx.apiPostJson = async () => { throw new Error("服务器拒绝"); };
+  ctx.apiGetJson = async () => { assert.fail("failed POST must not issue a verification read"); };
   await toggle();
-  assert.match(statuses.at(-1)[1], /未找到.*未提交/);
-  assert.equal(ctx.officialFollowActive(17), false);
-  const clicks = followAdapter(ctx);
+  assert.match(statuses.at(-1)[1], /服务器拒绝/);
+  assert.equal(ctx.officialFollowActive(17), false, "failed POST keeps prior known follow state");
+
+  let postCount = 0;
+  ctx.apiPostJson = async () => { postCount++; return { success: true }; };
   ctx.apiGetJson = async () => ({ memberList: [{ uid: 99, name: "same" }] });
   await toggle();
-  assert.equal(clicks(), 1);
-  assert.match(statuses.at(-1)[1], /已点击.*未确认/);
+  assert.equal(postCount, 1);
+  assert.match(statuses.at(-1)[1], /已提交.*未确认/);
   assert.equal(ctx.officialFollowActive(17), false);
+
   ctx.apiGetJson = async () => ({ success: false, memberList: [] });
   await toggle();
-  assert.equal(clicks(), 2);
-  assert.match(statuses.at(-1)[1], /已点击.*读取.*失败/);
+  assert.equal(postCount, 2);
+  assert.match(statuses.at(-1)[1], /已提交.*读取.*失败/);
   assert.equal(ctx.officialFollowActive(17), null);
   await toggle();
-  assert.equal(clicks(), 2, "unknown relationship must block another write");
+  assert.equal(postCount, 2, "unknown relationship must block another write");
 });
 
-test("DOM already matching still needs a GET; stale verification cannot update the store", async () => {
+test("stale modal close aborts readback and cannot update the store", async () => {
   const ctx = loadFollow();
   const statuses = [];
   let current = true;
-  const toggle = () => ctx.toggleNativeFollow(followTarget, true, () => current, (busy, text) => statuses.push([busy, text]));
-  const clicks = followAdapter(ctx, { label: "已关注" });
-  ctx.apiGetJson = async () => ({ memberList: [{ uid: 17 }] });
-  await toggle();
-  assert.equal(clicks(), 0);
-  assert.equal(ctx.officialFollowActive(17), true);
-  ctx.state.followData.items = [];
-  const staleClicks = followAdapter(ctx, { after() { current = false; } });
-  await toggle();
-  assert.equal(staleClicks(), 1);
-  assert.equal(ctx.state.followData.items.length, 0);
+  ctx.apiPostJson = async () => ({ success: true });
+  ctx.apiGetJson = async () => {
+    current = false;
+    return { memberList: [{ uid: 17 }] };
+  };
+  await ctx.toggleNativeFollow(followTarget, true, () => current, (busy, text) => statuses.push([busy, text]));
   assert.equal(ctx.officialFollowActive(17), null);
   assert.equal(ctx.state.followData.loading, false);
   assert.equal(statuses.at(-1)[0], true, "no final UI callback for a stale modal");
@@ -721,11 +676,11 @@ test("runNativeToggle forwards pollMs option to withHiddenIframe", async () => {
   assert.deepEqual(seen, [120, undefined]);
 });
 
-test("profile follow button awaits in-flight prefetch and chains single-click follow with pollMs: 120, clean abort, and non-layout sync feedback", async () => {
-  function openProfileHarness(userObj, { preloadDelay = true } = {}) {
+test("profile follow button awaits in-flight prefetch and chains single-click direct follow with clean abort and non-layout sync feedback", async () => {
+  function openProfileHarness(userObj) {
     const renderedTemplates = [];
     const followRequests = [];
-    const toggleCalls = [];
+    const followPosts = [];
     const profileRequests = [];
     const statusNode = { textContent: "" };
     const followResult = { textContent: "" };
@@ -869,25 +824,15 @@ test("profile follow button awaits in-flight prefetch and chains single-click fo
       if (url === "/api/fans/follow") return new Promise((resolve) => followRequests.push({ url, opts, resolve }));
       return Promise.resolve({ success: true, comments: [] });
     };
-    ctx.runNativeToggle = (url, opts) => {
-      toggleCalls.push({ url, opts });
-      return new Promise((resolve) => {
-        ctx._finishNativeToggle = async (desiredActive = true) => {
-          const target = opts.locate(targetDoc(desiredActive ? "关注" : "取消关注"));
-          if (target && target.active !== opts.desired) opts.onSubmitted();
-          const verified = await opts.verify({ submitted: true, active: target?.active, signal: opts.signal });
-          resolve(verified === null ? null : { active: verified });
-        };
-      });
-    };
+    ctx.apiPostJson = (url, body, opts) => new Promise((resolve) => followPosts.push({ url, body, opts, resolve }));
     const openPromise = ctx.openUserProfileModal(userObj);
     return {
-      ctx, renderedTemplates, followRequests, toggleCalls, profileRequests,
+      ctx, renderedTemplates, followRequests, followPosts, profileRequests,
       followBtn, followResult, statusNode, backdrop, slots, openPromise,
     };
   }
 
-  // 1. Single click while modal-open prefetch is still in flight chains directly into toggleNativeFollow
+  // 1. Single click while modal-open prefetch is still in flight chains directly into POST /api/fans/add
   {
     const h = openProfileHarness({ uid: "17", name: "same" });
     assert.equal(h.followRequests.length, 1);
@@ -895,32 +840,30 @@ test("profile follow button awaits in-flight prefetch and chains single-click fo
     const clickP = h.followBtn.onclick();
     h.followRequests[0].resolve({ memberList: [] });
     await new Promise((r) => setImmediate(r));
-    assert.equal(h.toggleCalls.length, 1, "single click during loading must chain into toggleNativeFollow");
-    assert.equal(h.toggleCalls[0].url, "/member?q=same");
-    assert.equal(h.toggleCalls[0].opts.desired, true);
-    assert.equal(h.toggleCalls[0].opts.pollMs, 120);
-
-    const finishP = h.ctx._finishNativeToggle(true);
-    await Promise.resolve();
+    assert.equal(h.followPosts.length, 1, "single click during loading must chain into direct follow POST");
+    assert.equal(h.followPosts[0].url, "/api/fans/add");
+    assert.equal(h.followPosts[0].body.followed_member_id, 17);
     assert.equal(h.followResult.textContent, "正在同步官方关注状态...");
     assert.match(h.followBtn.title, /正在同步官方关注状态/);
     assert.match(h.followBtn.getAttribute("aria-label"), /正在同步官方关注状态/);
     assert.equal(h.statusNode.textContent, "", "follow sync feedback must stay out of layout");
 
+    h.followPosts[0].resolve({ success: true });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(h.followRequests.length, 2, "successful POST must issue verification GET /api/fans/follow");
     h.followRequests[1].resolve({ memberList: [{ uid: "17", name: "same" }] });
-    await finishP;
     await clickP;
     assert.equal(h.ctx.officialFollowActive("17"), true);
     assert.equal(h.followResult.textContent, "已关注");
     assert.equal(h.statusNode.textContent, "");
   }
 
-  // 1b. Placeholder name "Seeker" (before profile hydration) keeps follow button disabled and blocks /member?q=Seeker
+  // 1b. Placeholder name "Seeker" (before profile hydration) keeps follow button disabled and blocks follow POST
   {
     const h = openProfileHarness({ uid: "21", name: "Seeker" });
     assert.equal(h.followBtn.disabled, true);
     await h.followBtn.onclick();
-    assert.equal(h.toggleCalls.length, 0, "must never query /member?q=Seeker before real username loads");
+    assert.equal(h.followPosts.length, 0, "must never issue follow POST before real username loads");
   }
 
   // 2. Closing modal while initial fetchFansOrFollow is in flight aborts chaining cleanly
@@ -930,7 +873,7 @@ test("profile follow button awaits in-flight prefetch and chains single-click fo
     h.backdrop.classList.remove("is-open");
     h.followRequests[0].resolve({ memberList: [] });
     await clickP;
-    assert.equal(h.toggleCalls.length, 0);
+    assert.equal(h.followPosts.length, 0);
   }
 
   // 3. Profile modal renders .nsc-role-pill[data-role-tone] and preserves badges across previousInfo hydration

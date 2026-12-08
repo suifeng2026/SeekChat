@@ -34,9 +34,17 @@
 - **编辑器观察器性能死循环**：原生 `.md-editor` 的 `MutationObserver` 只能监听 `.tab-select.window_header` / `.mde-toolbar` 等工具栏容器，严禁对 `.CodeMirror` 内部子树使用 `subtree: true` 观测。
 - **搜索会话数据隔离**：官方搜索（`/search?q=...`、`/member?q=...`）结果必须写入独立的瞬态 `state.searchSession`，严禁混入 `state.channelData[chId].items` 或污染 `readMap`。
 
-## 4. 浏览器调试与 MCP 使用红线
+## 4. 浏览器调试、网络采样与脱敏红线
 
-- DOM 与临时 CSS 走已连接的 `chrome-inspector`（18047），只检查已打开的目标页；网络证据走 `tools/seekchat-contracts` 的用户显式脱敏导出。操作与权限见 [MCP_AGENT_GUIDE.md](MCP_AGENT_GUIDE.md)。不得用任意 Console 请求、另造桥、无登录态浏览器或外网直连替代；工具未挂载或证据不足须如实标注。
+- **DOM 与样式检查**：走已连接的 `chrome-inspector`（18047）检查已打开的目标页。
+- **网络契约采样与脱敏原则（不无故阻塞交付）**：
+  1. **严禁猜接口或盲目探测**：未获得脱敏路由/字段证据前，不得靠猜测路由或无授权脚本批量探测写接口；也不得把真实 UID、Cookie、`csrf-token`、Authorization、私信/帖子正文或敏感字段值写入文档、`policy.mjs`、测试或提交记录。
+  2. **三条合规采样路径（命中任一即可直接推进落地）**：
+     - **本地面板 + MCP 只读采样**：通过 `tools/seekchat-contracts` 面板导出脱敏 JSON，或配合本机配置的 `seekchat-contracts` stdio MCP（绑定被 `.gitignore` 忽略的本地样本文件）直接读取；
+     - **用户授权抓包 / 浏览器调试**：若宿主挂载了支持只读网络观察的浏览器工具，且**经用户明确授权操作范围**，可在仅提取「方法、规范路径、状态码、查询键名与 JSON 字段类型」（严格脱敏剥离 Cookie/Token/值）后直接采样并更新 `policy.mjs`；
+     - **用户直接提供的脱敏结构**：当用户在对话中直接提供抓包得到的请求/响应结构时，Agent **应立即按脱敏格式**（仅保留字段名与类型，剥离具体 UID/正文等敏感值）登记至 `tools/seekchat-contracts/extension/policy.mjs` 与 `DEVELOPMENT.md` §4 并落地代码，不得因“未挂载 stdio 样本文件”而停滞。
+  3. 详见 [MCP_AGENT_GUIDE.md](MCP_AGENT_GUIDE.md)。
+- **本地会话文件不上库**：`HANDOFF.md`、`PLAN.md`、`*.local.md` 与 `tools/seekchat-contracts/*.local.json` 已加入 `.gitignore`，仅留存本地，严禁暂存或推送至 GitHub。
 
 ## 5. 验证门禁（不可跳过）
 
