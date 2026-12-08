@@ -4602,7 +4602,6 @@
         b.dataset.toolbarAction = `tab-${st.id}`;
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
-          if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
           if (st.id === "at-me" || st.id === "reply-me") {
             if (typeof fetchNotifications === "function") fetchNotifications(st.id);
           } else if (st.id === "pm") {
@@ -4610,6 +4609,7 @@
           } else if (st.id === "sys-notice") {
             if (typeof fetchSysNotices === "function") fetchSysNotices(false);
           }
+          if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(st.id);
           renderUserHub();
         });
         seg.appendChild(b);

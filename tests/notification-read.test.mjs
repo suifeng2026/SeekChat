@@ -685,3 +685,58 @@ test("notification status renders compactly at the bottom of PM/sys-notice lists
   const sysBulkBtn = ctx.createNotificationBulkReadButton("sys-notice");
   assert.equal(sysBulkBtn.disabled, false);
 });
+
+test("notification nav preserves button DOM identity across updates, settling keeps counts > 0, and PM foreground refresh does not self-abort", async () => {
+  const { ctx, state, navEl, f } = harness();
+  // Enable DOM querySelectorAll & badge mutation on navEl to test in-place nav update
+  navEl.querySelectorAll = (sel) => (sel === ".nsc-nav-item" ? navEl.children.filter((el) => el.tagName === "BUTTON") : []);
+  const oldElement = ctx.document.createElement;
+  ctx.document.createElement = (tag) => {
+    const el = oldElement(tag);
+    let badgeNode = tag === "button" ? { className: "nsc-nav-badge", textContent: "", remove() { badgeNode = null; } } : null;
+    el.querySelector = (sel) => (sel === ".nsc-nav-badge" ? badgeNode : null);
+    el.appendChild = (child) => {
+      el.children.push(child);
+      if (child?.className === "nsc-nav-badge") badgeNode = child;
+      return child;
+    };
+    return el;
+  };
+  state.unreadCounts = { atMe: 1, reply: 2, message: 3, sysNotice: 1 };
+  ctx.renderLeftNav();
+  const initialButtons = navEl.children.filter((el) => el.tagName === "BUTTON");
+  state.unreadCounts.message = 4;
+  state.activeChannel = "pm";
+  ctx.renderLeftNav();
+  const updatedButtons = navEl.children.filter((el) => el.tagName === "BUTTON");
+  assert.equal(updatedButtons[0], initialButtons[0], "renderLeftNav must update existing channel buttons in-place without DOM teardown");
+  assert.equal(updatedButtons[3].classList.contains("is-active"), true);
+
+  // Foreground switchChannel("pm", true) + fetchUnreadCounts("pm") must not flash message=0 while settling or discard fresh PM rows
+  const countDef = deferred();
+  const pmDef = deferred();
+  const sysDef = deferred();
+  f.read = (url) => {
+    if (url === countUrl) return countDef.promise;
+    if (url.startsWith(pmList)) return pmDef.promise;
+    if (url === sysList) return sysDef.promise;
+    throw new Error(`Unexpected ${url}`);
+  };
+  state.unreadCounts.message = 3;
+  state.unreadCounts.sysNotice = 1;
+  ctx.switchChannel("pm", true);
+  assert.equal(state.pmList.loading, true);
+  countDef.resolve({ unreadCount: { atMe: 1, reply: 2, message: 4 } });
+  await new Promise(setImmediate);
+  assert.equal(state.unreadCounts.message, 3, "settling when total > 0 must preserve prior message badge instead of flashing 0");
+  assert.equal(state.unassignedMessageUnread, 0);
+
+  pmDef.resolve({ msgArray: [{ ...makeRow(21, false), sender_id: 22 }, { ...makeRow(22, false), sender_id: 23 }] });
+  sysDef.resolve({ msgArray: [{ ...makeRow(23, false), sender_id: 5230 }] });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.pmList.items.length, 2, "foreground PM fetch must not be aborted/discarded by unread-count");
+  assert.equal(state.unreadCounts.message, 2);
+  assert.equal(state.unreadCounts.sysNotice, 1);
+  assert.equal(state.unassignedMessageUnread, 1);
+});

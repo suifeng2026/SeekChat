@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.15`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.16`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -329,7 +329,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.15`）
+### 6.1 已完成能力清单（基线：`v7.29.16`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -370,6 +370,8 @@ body.nsc-app-active [.nsc-head-collapsed]
   - `v7.29.9` DDD 骨架契约、全局搜索调度器（`SearchDispatcher`）与沉浸布局开关：完善 `AGENTS.md`（DDD 前置门禁、开发地雷区、JeikCode Inspector MCP 18047 调试红线）与 `DEVELOPMENT.md`（四栏通信契约、DOM 挂载点骨架图、`/search` 与 `/member` 官方搜索契约）；中栏标题右侧落地 macOS `[搜索 | 用户]` 二联开关、聚焦/搜索态自动展开「最近搜索历史胶囊 + `[当前分区 | 全站]` 作用域切换」、顶部导航新增全局收起/展开开关（防失联双恢复入口），并曾打通顶部原生搜索框与中栏混合本地+官方远程检索链路（该历史行为不作为本轮目标，原站搜索边界见 §3.6）。
   - `v7.29.10` – `v7.29.14` 通知核对、名片星辰赠送、评论同步与移动端/图标体系修复：落地按账号隔离的本地通知已读校准、私信与 UID `5230` 入站未读 ID 归属拆分、名片七连操作栏与直赠星辰（`payment-prepare` + `send`）、`.nsc-notification-status` 移至列表底部紧凑展示、修正 `at-me`/`reply-me` 报错频道与 Hub 状态缺失；私信「返回原版私信」改为当前页直接跳转 `/notification#/message?mode=list`；切帖/翻页通过 `syncBrowserUrl` 同步浏览器地址与 `popstate` 前进后退（区分 `state.nativeDomPath` 与当前阅读路由），并修复评论发布后跨页 `#0` 定位、5s 时钟偏差与 SSR 短缓存重读；修复 `<header>` 溢出遮挡与官方三横杠菜单变形及顶栏分区点击同步；全站收敛 `.nsc-chrome-icon`（`13px`）与名片操作栏（`14.5px`、`stroke-width: 1.75`）macOS 线性 SVG 比例，统一关闭/清除图标并收口 `parseFlexibleDate` 规范。
   - `v7.29.15` 移动端浮层抽屉、阅读区 SPA 路由、统一预览对齐、通知/关注与全仓安全生命周期加固：移动端 `<= 768px` 收敛为阅读区默认 100% 全屏展示与顶部「左导航 / 帖子列表 / 右信息」三互斥绝对定位浮层抽屉（选帖、点击外部或 `Escape` 自动收起且不改桌面折叠偏好）；阅读区同站链接（跨帖、分区、空间名片）支持 SPA 内直接跳转并隔离修饰键/外部/`/jump` 链；统一编辑器预览补齐 `:::details` 块、视频/图片/楼层引用/邮箱解码增强管线及 ANSI/标题/列表/代码块主题样式对齐；通知中心改为强制刷新、未读优先统一排序及官方分类 `markViewed`（含 `message?all=true` 双向回读）；名片关注（Step A）支持预取中单次点击串联 `toggleNativeFollow`（`pollMs: 120`、`正在同步官方关注状态...` 无布局反馈），并提取渲染原生角色徽章 `.nsc-role-pill`（三主题配色，过滤 `.nsx-*`）；全面安全与状态生命周期加固（`mountNativeWidgetsIntoApp` / `setNativeViewDestination` / `registerHubTab` `safeUrl` 校验、系统通知回退 HTML 走 `sanitizeSignatureHtml`、`sanitizePluginCss` 收敛剥离嵌套注释/字体与图像函数、`loadHubStardust` / `loadHubProgress` `createLatestGuard` 中止与 `isCurrent` 门控、`runControlledContentIndex` 中止在途分页、收藏锁与切号重置、`performAttendance` / `runBatchLastSpeakQuery` 账号代际校验、眼睛按钮 `finally` 复位、个人中心 `iframe` 定时器与 `about:blank` 清理、`cleanupNativeEditor` 上移 `05` 并在断连后自动清理监听器与观察器、`fetchFromRulingsWeb` 与 `NodeImage.gmRequest` 隐身 Cookie 隔离、以及 `requestServiceJson` 复用 `fetchJsonWithTimeout`）。
+
+  - `v7.29.16` 通知导航防闪烁与消息计数竞态修复：`renderLeftNav` 在导航结构未变时就地更新激活态与角标避免反复拆建 DOM；`projectMessageUnread` 在 `total > 0` 的双端结算期保留已有私信/系统通知未读计数避免 `N -> 0 -> N` 闪零；修复 `switchChannel` / `renderUserHub` 点击切换消息分类时 `fetchUnreadCounts` 与 `fetchPmList`/`fetchSysNotices` 的世代丢弃与自中止竞态，并移除加载中对已有列表的冗余整表重绘。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

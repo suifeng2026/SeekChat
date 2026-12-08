@@ -1,9 +1,37 @@
   function renderLeftNav() {
     const nav = document.getElementById("nsc-pane-nav");
     if (!nav) return;
-    nav.innerHTML = "";
 
     const items = getOrderedChannels(false);
+    const sig = items.map((ch) => `${ch.id}:${ch.group || "board"}:${ch.name || ""}`).join("|");
+    const existingBtns = typeof nav.querySelectorAll === "function"
+      ? Array.from(nav.querySelectorAll(".nsc-nav-item"))
+      : [];
+    if (nav._nscNavSig === sig && existingBtns.length === items.length && items.length > 0) {
+      items.forEach((ch, idx) => {
+        const btn = existingBtns[idx];
+        const unread = getChannelUnreadCount(ch.id);
+        btn.classList.toggle("is-active", state.activeChannel === ch.id);
+        btn._nscChannelItem = ch;
+        let badge = btn.querySelector?.(".nsc-nav-badge");
+        if (unread > 0) {
+          const text = unread > 99 ? "99+" : String(unread);
+          if (!badge && typeof document.createElement === "function") {
+            badge = document.createElement("span");
+            badge.className = "nsc-nav-badge";
+            btn.appendChild?.(badge);
+          }
+          if (badge && badge.textContent !== text) badge.textContent = text;
+        } else if (badge) {
+          badge.remove?.();
+        }
+      });
+      return;
+    }
+
+    nav._nscNavSig = sig;
+    nav.innerHTML = "";
+
     let lastGroup = null;
     items.forEach((ch, idx) => {
       const grp = ch.group || "board";
@@ -17,6 +45,7 @@
       btn.type = "button";
       const grpCls = `group-${grp}`;
       btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
+      if (btn.dataset) btn.dataset.channelId = ch.id;
       const unread = getChannelUnreadCount(ch.id);
       const navIconHtml = typeof sanitizeNavIconHtml === "function"
         ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
@@ -25,9 +54,11 @@
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
         ${unread > 0 ? `<span class="nsc-nav-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
       `;
+      btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
-        if (typeof ch.onClick === "function") ch.onClick();
-        else switchChannel(ch.id, isMessageChannelId(ch.id));
+        const targetCh = btn._nscChannelItem || ch;
+        if (typeof targetCh.onClick === "function") targetCh.onClick();
+        else switchChannel(targetCh.id, isMessageChannelId(targetCh.id));
       });
       nav.appendChild(btn);
     });
@@ -93,28 +124,42 @@
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = tok.seq;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && ((total > 0 && visible) || state.sysNoticeList.loading));
-        if (needPm || needSys) {
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && skipKind !== "pm" && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && skipKind !== "sys-notice" && ((total > 0 && visible) || state.sysNoticeList.loading));
+        const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
+        if (activeSettling) {
           state._messageSettlingGeneration = tok.seq;
           if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
           if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
           projectMessageUnread();
-          const msgAll = Promise.all(msgRefreshes).finally(() => {
-            if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
-            if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
-              projectMessageUnread();
-              updateNotificationViews();
-            }
-          });
-          refreshes.push(msgAll);
+          if (msgRefreshes.length) {
+            const msgAll = Promise.all(msgRefreshes).finally(() => {
+              if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
+              if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
+                projectMessageUnread();
+                updateNotificationViews();
+              }
+            });
+            refreshes.push(msgAll);
+          }
         } else {
           if (!skipMessageRefresh) state._messageSettlingGeneration = null;
           projectMessageUnread();
         }
       }
       state.unreadLoaded = true;
-      updateNotificationViews();
+      const skipListPaint = skipKind && state.activeChannel === skipKind && (
+        state.notifData[skipKind]?.loading ||
+        (skipKind === "pm" && state.pmList.loading) ||
+        (skipKind === "sys-notice" && state.sysNoticeList.loading)
+      );
+      if (skipListPaint) {
+        renderLeftNav();
+        syncNotificationUserBadge();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      } else {
+        updateNotificationViews();
+      }
       if (!skipKind) await Promise.all(refreshes);
     } catch (_) {}
   }
@@ -770,28 +815,33 @@
 
     if (channelId === "at-me" || channelId === "reply-me") {
       const st = state.notifData[channelId];
+      if (st.items.length > 0) renderTopicList();
       if (forceRefresh || !st.loaded) {
         fetchNotifications(channelId);
       } else {
-        renderTopicList();
-        fetchUnreadCounts();
+        fetchUnreadCounts(channelId);
       }
       return;
     }
 
     if (channelId === "pm") {
-      fetchUnreadCounts();
-      if (forceRefresh || !state.pmList.loaded) fetchPmList();
-      else renderTopicList();
+      if (state.pmList.items.length > 0 || (!forceRefresh && state.pmList.loaded)) renderTopicList();
+      if (forceRefresh || !state.pmList.loaded) {
+        fetchPmList();
+        fetchUnreadCounts("pm");
+      } else {
+        fetchUnreadCounts("pm");
+      }
       return;
     }
 
     if (channelId === "sys-notice") {
-      fetchUnreadCounts();
+      if (state.sysNoticeList.items.length > 0 || (!forceRefresh && state.sysNoticeList.loaded)) renderTopicList();
       if (forceRefresh || !state.sysNoticeList.loaded) {
         fetchSysNotices(false);
+        fetchUnreadCounts("sys-notice");
       } else {
-        renderTopicList();
+        fetchUnreadCounts("sys-notice");
         setTimeout(() => enrichSysNoticeTitles(), 120);
       }
       return;
@@ -968,16 +1018,20 @@
       if (pm.delete(id)) sys.delete(id); // Conflicting ownership: don't credit either channel.
     }
     const total = state.totalMessageUnread;
-    // A changing server snapshot may disagree with the lists. Never choose a
-    // winner or turn any unobserved part of the aggregate into a channel count.
-    const consistent = total == null || pm.size + sys.size <= total;
-    state.unreadCounts.message = consistent ? pm.size : 0;
-    state.unreadCounts.sysNotice = consistent ? sys.size : 0;
     const settling = Boolean(
       generation != null &&
       state._messageSettlingGeneration === generation &&
       (state.pmList.loading || state.sysNoticeList.loading)
     );
+    if (settling && total > 0) {
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    // A changing server snapshot may disagree with the lists. Never choose a
+    // winner or turn any unobserved part of the aggregate into a channel count.
+    const consistent = total == null || pm.size + sys.size <= total;
+    state.unreadCounts.message = consistent ? pm.size : 0;
+    state.unreadCounts.sysNotice = consistent ? sys.size : 0;
     state.unassignedMessageUnread = (total == null || settling)
       ? 0
       : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
@@ -1073,7 +1127,7 @@
     const current = () => uid === notificationAccountId() && store === state.notifData[kind] && guard.isCurrent(tok.seq);
     store.loading = true;
     store.error = null;
-    if (!silent && state.activeChannel === kind) renderTopicList();
+    if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     let generation;
     try {
       if (polledCount === null && (!silent || !state.unreadLoaded)) await fetchUnreadCounts(kind);
@@ -1332,22 +1386,26 @@
     const current = () => store === getStore() && uid === notificationAccountId() && guard.isCurrent(tok.seq);
     store.loading = true;
     store.error = null;
-    if (!silent && state.activeChannel === kind) renderTopicList();
+    if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     try {
       const result = await loadMessageRows(peer, uid, tok.signal);
-      if (!current() || generation !== state.messageCountGeneration) return;
+      if (!current() || (silent && generation !== state.messageCountGeneration)) return;
+      const activeGeneration = state.messageCountGeneration;
       applyRows(store, result.rows, uid);
       store.accountId = uid;
-      store.countGeneration = generation;
+      store.countGeneration = activeGeneration;
       store.loaded = true;
       store.error = result.error;
-      projectMessageUnread();
       return true;
     } catch (err) {
-      if (current() && generation === state.messageCountGeneration && err?.name !== "AbortError") store.error = err.message;
+      if (current() && (!silent || generation === state.messageCountGeneration) && err?.name !== "AbortError") store.error = err.message;
     } finally {
       if (current()) {
         store.loading = false;
+        if (state._messageSettlingGeneration === state.messageCountGeneration && !state.pmList.loading && !state.sysNoticeList.loading) {
+          state._messageSettlingGeneration = null;
+        }
+        projectMessageUnread();
         updateNotificationViews(kind);
       }
     }
