@@ -103,6 +103,20 @@
     }
   }
 
+  function refreshNativeCodeMirrorLayout(editor) {
+    if (!editor) return;
+    if (editor.style && editor.style.height) editor.style.height = "";
+    const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
+    if (cmEl && cmEl.style && cmEl.style.height) cmEl.style.height = "";
+    const runRefresh = () => {
+      if (!editor.isConnected) return;
+      const cm = typeof getNativeCodeMirror === "function" ? getNativeCodeMirror(editor) : null;
+      if (cm && typeof cm.refresh === "function") cm.refresh();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(runRefresh);
+    else runRefresh();
+  }
+
   function insertSnippetIntoTextarea(ta, rawTpl) {
     if (!ta) return;
     const s = ta.selectionStart || 0;
@@ -1636,10 +1650,10 @@
         ensureNativeEditorWriteTab(nat);
         setNativeEditorValue(nat, _composerDrafts.get("newpost") || "");
         syncNativeEditorContextUi(nat);
-        requestAnimationFrame(() => {
-          const cm = getNativeCodeMirror(nat);
-          if (cm && typeof cm.refresh === "function") cm.refresh();
+        nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
+          if (typeof s.syncMode === "function") s.syncMode("default");
         });
+        refreshNativeCodeMirrorLayout(nat);
         return;
       }
       if (!npUni) {
@@ -1682,10 +1696,7 @@
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
           if (typeof s.syncMode === "function") s.syncMode(mode);
         });
-        requestAnimationFrame(() => {
-          const cm = getNativeCodeMirror(nat);
-          if (cm && typeof cm.refresh === "function") cm.refresh();
-        });
+        refreshNativeCodeMirrorLayout(nat);
       }
       const uBox = npHost.querySelector(".nsc-composer-box");
       if (uBox && typeof uBox._applyScreenMode === "function") {
@@ -3530,10 +3541,7 @@
                 _composerEngaged = true;
                 syncComposerCompactState(mode !== "default");
               }
-              requestAnimationFrame(() => {
-                const cm = getNativeCodeMirror(editor);
-                if (cm && typeof cm.refresh === "function") cm.refresh();
-              });
+              refreshNativeCodeMirrorLayout(editor);
             },
           });
           mdeScreenSeg.classList.add("nsc-mde-screen-seg");
@@ -4052,11 +4060,13 @@
       preview.className = "nsc-u-preview nsc-native-preview";
       let rendered;
       let frame = 0;
+      let delayedTimer = 0;
       refreshPreview = () => {
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
-          if (!editor.isConnected || !document.body.classList.contains("nsc-app-active") || !nativePreview.getClientRects().length) return;
+          if (!editor.isConnected || !document.body.classList.contains("nsc-app-active")) return;
+          if (nativePreview.style && nativePreview.style.display === "none") return;
           const markdown = cmInst.getValue();
           if (rendered !== markdown) {
             renderUnifiedPreview(preview, markdown);
@@ -4065,14 +4075,27 @@
           if (preview.parentNode !== nativePreview) nativePreview.appendChild(preview);
         });
       };
-      // 只监听原生预览容器本身，不遍历 CodeMirror 行节点，也不调用 cm.refresh()。
+      // 只监听原生预览容器及 split 容器自身属性，严禁对 .CodeMirror 子树使用 subtree 观测。
       const observer = new MutationObserver(refreshPreview);
       observer.observe(nativePreview, { childList: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
-      editor.addEventListener("click", refreshPreview);
+      const splitContainer = editor.querySelector(".split-view-container");
+      if (splitContainer) {
+        observer.observe(splitContainer, { attributes: true, attributeFilter: ["style", "class", "hidden"] });
+      }
+      const onEditorClick = () => {
+        refreshPreview();
+        if (delayedTimer) clearTimeout(delayedTimer);
+        delayedTimer = setTimeout(() => {
+          delayedTimer = 0;
+          refreshPreview();
+        }, 0);
+      };
+      editor.addEventListener("click", onEditorClick);
       refreshPreview();
       cleanups.push(() => {
         observer.disconnect();
-        editor.removeEventListener("click", refreshPreview);
+        editor.removeEventListener("click", onEditorClick);
+        if (delayedTimer) clearTimeout(delayedTimer);
         if (frame) cancelAnimationFrame(frame);
         preview.remove();
       });

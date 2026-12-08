@@ -144,7 +144,19 @@
           }
         } else {
           if (!skipMessageRefresh) state._messageSettlingGeneration = null;
-          projectMessageUnread();
+          if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
+            // Hidden-tab background poll intentionally skips message list refreshes: keep
+            // previously settled channel badges unless they exceed the new total.
+            const prevPm = Number(state.unreadCounts.message) || 0;
+            const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+            if (prevPm + prevSys <= total) {
+              state.unassignedMessageUnread = total - prevPm - prevSys;
+            } else {
+              projectMessageUnread();
+            }
+          } else {
+            projectMessageUnread();
+          }
         }
       }
       state.unreadLoaded = true;

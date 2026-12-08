@@ -739,4 +739,24 @@ test("notification nav preserves button DOM identity across updates, settling ke
   assert.equal(state.unreadCounts.message, 2);
   assert.equal(state.unreadCounts.sysNotice, 1);
   assert.equal(state.unassignedMessageUnread, 1);
+
+  // Hidden-tab background poll preserves settled message/sysNotice counts when total > 0 and drops to 0 when total === 0
+  ctx.document.visibilityState = "hidden";
+  f.read = async (url) => {
+    if (url === countUrl) return { unreadCount: { atMe: 1, reply: 2, message: 5 } };
+    throw new Error(`Hidden poll should not fetch ${url}`);
+  };
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.message, 2);
+  assert.equal(state.unreadCounts.sysNotice, 1);
+  assert.equal(state.unassignedMessageUnread, 2);
+
+  f.read = async (url) => {
+    if (url === countUrl) return { unreadCount: { atMe: 0, reply: 0, message: 0 } };
+    throw new Error(`Hidden poll should not fetch ${url}`);
+  };
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.message, 0);
+  assert.equal(state.unreadCounts.sysNotice, 0);
+  assert.equal(state.unassignedMessageUnread, 0);
 });

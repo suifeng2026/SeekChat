@@ -270,4 +270,8 @@ test("03-styles.js aligns .nsc-u-preview rules with bubbles and isolates ANSI da
   assert.ok(/nsc-theme-dusk[\s\S]{0,200}\.nsc-u-preview code:not\(pre code\)/.test(styles), "expected dusk inline code rule for .nsc-u-preview");
   assert.ok(!/\.nsc-u-preview pre \{\s*padding:\s*7px 9px;/.test(styles), "unscoped .nsc-u-preview pre rule must be scoped to :not(.nsc-ansi-pre)");
   assert.ok(!/body\.dark-layout \.nsc-u-preview pre \{\s*background:\s*rgba\(0,0,0,0\.34\);/.test(styles), "dark-layout .nsc-u-preview pre rule must be scoped to :not(.nsc-ansi-pre)");
+  assert.ok(/\.markHtml-wrapper\s*>\s*\.nsc-u-preview\.nsc-native-preview\s*\{[^}]*display:\s*block;[^}]*height:\s*auto;/.test(styles), "native editor preview must override .nsc-u-preview display:none and fixed 132px height");
+  assert.ok(/\.nsc-composer-dock \.md-editor:not\(\.fullscreen\) \.markHtml-wrapper:not\(\[style\*="display: none"\]\)/.test(styles), "dock native preview wrapper needs default-mode sizing");
+  assert.ok(/\.nsc-composer-dock :is\(\.nsc-composer-box,\s*\.md-editor\):not\(\.fullscreen\):not\(\.is-fullscreen\):not\(\[data-nsc-screen="medium"\]\):not\(\[data-nsc-screen="wide"\]\)\s*\{[^}]*height:\s*auto\s*!important;[^}]*display:\s*block\s*!important;/.test(styles), "dock editor must reset height/display when switching back to default");
+  assert.ok(/\.nsc-newpost-modal:not\(\[data-nsc-screen\]\)\s*\.nsc-newpost-body/.test(styles), "newpost modal must restore default body/editor flex sizing when switching back to default");
 });
