@@ -656,13 +656,28 @@
   const _postRoomCache = new Map();
   const MAX_POST_ROOM_CACHE = 10;
   const _expandedThreadFloors = new Set();
+  const _roleBadgeCache = new Map();
   let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+
+  function getCachedRoleBadges(uid) {
+    const key = String(uid || "").trim();
+    return key ? (_roleBadgeCache.get(key) || []) : [];
+  }
+
+  function renderRoleBadgesHtml(badges) {
+    if (!Array.isArray(badges) || badges.length === 0) return "";
+    return badges
+      .filter((b) => b && b.text)
+      .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
+      .join("");
+  }
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("post-chat", () => {
       if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
       _postRoomCache.clear();
       _expandedThreadFloors.clear();
+      _roleBadgeCache.clear();
       _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
       state.currentRoom = null;
       state.currentPostId = null;
@@ -850,6 +865,38 @@
       ? Array.from(meta.querySelectorAll(".nsk-badge, .role-tag, span")).some((s) => s.textContent.trim() === "楼主")
       : false;
 
+    const badgeNodes = meta ? meta.querySelectorAll(".nsk-badge, .role-tag") : [];
+    const badges = Array.isArray(badgeNodes) ? badgeNodes.slice(0, 0) : [];
+    if (meta) {
+      const seenBadges = new Set();
+      for (const bEl of badgeNodes) {
+        const cls = String(bEl.className || "");
+        if (/(?:^|\s)(?:nsx|nsc)-/.test(cls)) continue;
+        if (typeof bEl.closest === "function" && bEl.closest('[class*="nsx-"], [class*="nsc-"]')) continue;
+        const text = String(bEl.textContent || "").trim();
+        if (!text || text === "楼主" || /^Lv\.?\s*\d+$/i.test(text) || text.length > 48) continue;
+        if (seenBadges.has(text)) continue;
+        seenBadges.add(text);
+        const tone = /管理|版主/.test(text)
+          ? "staff"
+          : /中介/.test(text)
+            ? "mediator"
+            : /认证|官方|商家/.test(text)
+              ? "verified"
+              : "role";
+        badges.push({ text, tone });
+      }
+    }
+    if (uid && badges.length > 0) {
+      if (_roleBadgeCache.has(uid)) _roleBadgeCache.delete(uid);
+      _roleBadgeCache.set(uid, badges);
+      while (_roleBadgeCache.size > 500) {
+        const oldest = _roleBadgeCache.keys().next().value;
+        if (oldest === undefined) break;
+        _roleBadgeCache.delete(oldest);
+      }
+    }
+
     const timeEl = meta ? meta.querySelector(".date-created time") : null;
     const { text: timeText, title: timeTitle } = getTimeFromEl(timeEl);
 
@@ -957,6 +1004,7 @@
       avatar,
       level,
       isOp: isOpFloor || hasOpBadge,
+      badges,
       timeText,
       timeTitle,
       bodyHtml,
@@ -1481,36 +1529,49 @@
   function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
     const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
-    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"]')) {
+    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"]')) {
       const txt = (a.textContent || "").trim();
       if (!txt.startsWith("@")) continue;
+      const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(a.getAttribute("href")) : null;
+      if (!parsed || (!parsed.spaceUid && !parsed.memberName)) continue;
       a.classList.add("nsc-mention-link");
       if (a.dataset.nscMentionBound !== "1") {
         a.dataset.nscMentionBound = "1";
         a.addEventListener("click", (e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-          const href = a.getAttribute("href") || "";
-          const sm = href.match(/\/space\/(\d+)/);
-          const mm = href.match(/\/member\?t=([^&#]+)/);
-          const uname = txt.replace(/^@+/, "").trim() || (mm ? decodeURIComponent(mm[1]) : "");
-          if (typeof openUserProfileModal === "function" && (sm || uname)) {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
+          const uname = txt.replace(/^@+/, "").trim() || parsed.memberName;
+          if (typeof openUserProfileModal === "function" && (parsed.spaceUid || uname)) {
             e.preventDefault();
             e.stopPropagation();
-            const uid = sm ? sm[1] : (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
+            const uid = parsed.spaceUid || (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
             openUserProfileModal({ uid: uid || "", name: uname });
           }
         });
       }
     }
     for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
-      const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
-      if (m) {
-        applyFloorRefMeta(a, m[1], floorColorMap);
+      const rawHref = (a.getAttribute("href") || "").trim();
+      let floorNum = "";
+      if (rawHref.startsWith("#")) {
+        const m = rawHref.match(/^#(\d+)$/);
+        if (m) floorNum = m[1];
+      } else if (rawHref) {
+        const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(rawHref) : null;
+        if (parsed && parsed.postId === String(state.currentPostId || "") && /^\d+$/.test(parsed.floorRef)) {
+          const targetPage = parsed.targetPage;
+          if (!targetPage || !state.loadedPages || state.loadedPages.has(targetPage)) {
+            floorNum = parsed.floorRef;
+          }
+        }
+      }
+      if (floorNum) {
+        applyFloorRefMeta(a, floorNum, floorColorMap);
         if (a.dataset.nscFloorBound !== "1") {
           a.dataset.nscFloorBound = "1";
           a.addEventListener("click", (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
             e.preventDefault();
-            jumpToFloor(m[1]);
+            jumpToFloor(floorNum);
           });
         }
       }
@@ -2166,8 +2227,11 @@
           if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
           const finalHref = node.getAttribute("href") || "";
           if (finalHref && !finalHref.startsWith("#")) {
-            node.setAttribute("target", "_blank");
-            node.setAttribute("rel", "noopener noreferrer");
+            const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(finalHref) : null;
+            if (!parsed || !parsed.isInternalSpa) {
+              node.setAttribute("target", "_blank");
+              node.setAttribute("rel", "noopener noreferrer");
+            }
           }
         }
         if (tag === "PRE") {
@@ -2355,13 +2419,19 @@
     const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
     const details = new Map();
     const stack = [];
+    const colonDetails = new Map();
+    const colonStack = [];
     // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
     const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
     const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
     const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
+    const colonDetailsOpen = /^\s*:::\s*details(?:\s+(.*))?$/i;
+    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
+    const colonClose = /^\s*(:{3,4})\s*$/;
     for (let i = 0; i < lines.length; i++) {
       if (protectedLine(i)) continue;
-      const opening = lines[i].match(detailsOpen);
+      const line = lines[i];
+      const opening = line.match(detailsOpen);
       if (opening) {
         const [, attributes, rest] = opening;
         const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
@@ -2369,13 +2439,33 @@
         const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
         if (inline) details.set(i, { end: i, open, rest: inline[1] });
         else stack.push({ start: i, open, rest });
-      } else if (/^\s*<\/details\s*>\s*$/i.test(lines[i]) && stack.length) {
+      } else if (/^\s*<\/details\s*>\s*$/i.test(line) && stack.length) {
         const { start, open, rest } = stack.pop();
         details.set(start, { end: i, open, rest });
+      } else {
+        const tabsHit = line.match(tabsOpen);
+        if (tabsHit) {
+          colonStack.push({ kind: "tabs", cols: tabsHit[1].length });
+          continue;
+        }
+        const colonDetailHit = line.match(colonDetailsOpen);
+        if (colonDetailHit) {
+          colonStack.push({ kind: "details", start: i, title: (colonDetailHit[1] || "").trim() });
+          continue;
+        }
+        const closeHit = colonStack.length ? line.match(colonClose) : null;
+        if (closeHit) {
+          const top = colonStack[colonStack.length - 1];
+          if (top.kind === "tabs" && closeHit[1].length >= top.cols) {
+            colonStack.pop();
+          } else if (top.kind === "details" && closeHit[1].length === 3) {
+            colonStack.pop();
+            colonDetails.set(top.start, { end: i, title: top.title });
+          }
+        }
       }
     }
 
-    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
     const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
     const chunks = [];
     let start = 0;
@@ -2394,6 +2484,16 @@
         start = i + 1;
         continue;
       }
+      const colonFold = colonDetails.get(i);
+      if (colonFold) {
+        const label = colonFold.title ? _renderPreviewInline(colonFold.title) : "点击展开";
+        const content = lines.slice(i + 1, colonFold.end);
+        flush(i);
+        chunks.push(`<details><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
+        i = colonFold.end;
+        start = i + 1;
+        continue;
+      }
       const tabs = lines[i].match(tabsOpen);
       if (!tabs) continue;
       const cols = tabs[1].length;
@@ -2404,6 +2504,7 @@
       for (; j < lines.length; j++) {
         if (protectedLine(j)) continue;
         if (details.has(j)) { j = details.get(j).end; continue; }
+        if (colonDetails.has(j)) { j = colonDetails.get(j).end; continue; }
         const line = lines[j];
         if (tabsOpen.test(line)) break;
         const next = line.match(tabsItem);
@@ -2425,7 +2526,7 @@
     return chunks.join("\n");
   }
 
-  function renderSimpleMarkdown(md) {
+  function renderSimpleMarkdown(md, opts = {}) {
     if (!md) return "";
     const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
     const renderCore = (chunk) => {
@@ -2444,7 +2545,11 @@
       } catch (_) {}
       return _renderFallbackMarkdown(chunk);
     };
-    return sanitizeSignatureHtml(_renderPreviewBlocks(lines, renderCore));
+    const rendered = _renderPreviewBlocks(lines, renderCore);
+    if (opts && opts.allowVideo === true) {
+      return typeof sanitizePostHtml === "function" ? sanitizePostHtml(rendered) : escHtml(rendered);
+    }
+    return typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(rendered) : escHtml(rendered);
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -3390,6 +3495,7 @@
       <button type="button" class="nsc-msg-author"></button>
       ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${escHtml(String(objLvNum))}"` : ""}>${escHtml(obj.level)}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+      ${renderRoleBadgesHtml(obj.badges)}
       <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
       ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
@@ -3457,6 +3563,7 @@
               <button type="button" class="nsc-msg-author"></button>
               ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+              ${renderRoleBadgesHtml(ch.badges)}
               <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
               <span>${escHtml(ch.timeText || "")}</span>
@@ -3803,4 +3910,4 @@
     }
   }
 
-  registerBubbleEnhancer({ id: "floor-ref", priority: 20, run: linkifyFloorReferences });
+  registerBubbleEnhancer({ id: "floor-ref", priority: 20, preview: true, run: linkifyFloorReferences });

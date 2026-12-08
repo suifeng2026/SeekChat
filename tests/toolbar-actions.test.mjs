@@ -52,13 +52,15 @@ function setup() {
     registry: {}, userCache: {},
   };
   const ctx = vm.createContext({
-    state, document: doc, LS: {}, registerBubbleEnhancer() {}, registerAuthResetHook() {}, detectCurrentUser() {},
+    URL, state, document: doc, LS: {}, registerBubbleEnhancer() {}, registerAuthResetHook() {}, detectCurrentUser() {},
     createLatestGuard: () => ({}), createKeyedInFlight: () => ({}), createActionLock: () => ({}),
   });
   const config = read("01-config-icons");
+  const utils = read("02-utils-api");
   const icons = config.slice(config.indexOf("  const ICONS ="), config.indexOf("  const STICKER_GROUPS"));
-  const escape = read("02-utils-api").match(/  function escHtml\(str\) \{[\s\S]*?\n  \}/)[0];
-  vm.runInContext(icons + escape + shell + channels + profile, ctx);
+  const helpers = utils.slice(utils.indexOf("  const _CTRL_RANGE ="), utils.indexOf("  function parseNodeSeekUrl")) +
+    utils.match(/  function escHtml\(str\) \{[\s\S]*?\n  \}/)[0];
+  vm.runInContext(icons + helpers + shell + channels + profile, ctx);
   ctx.getListSearchSession = () => null;
   ctx.clearSpaceTimeScope = () => {};
   ctx.appendNotificationStatus = () => {};
@@ -74,38 +76,63 @@ function assertIcon(el, icon, title) {
   assert.equal(el.getAttribute("aria-label"), title);
 }
 
-test("list and Hub bulk-read icons retain focus through busy redraws and dispatch only when enabled", () => {
+test("list and Hub bulk-read icons dispatch async official markCategoryNotificationsRead and preserve focus and busy locks", async () => {
   const { ctx, state, doc, list, subbar, icons } = setup();
-  const called = [];
-  ctx.rememberNotificationReads = (kind) => called.push(kind);
-  ctx.markSysNoticesRead = (ids) => called.push(...ids);
+  const deferred = () => { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
   for (const kind of ["reply-me", "at-me", "sys-notice"]) {
     const sys = kind === "sys-notice";
     const store = sys ? state.sysNoticeList : state.notifData[kind];
-    store.items = sys ? [{ id: 23, unread: true }, { id: 24, unread: false }] : [{ viewed: false }];
+    store.items = sys ? [{ id: 23, unread: true }, { id: 24, unread: false }] : [{ id: 11, viewed: false }];
     state.activeChannel = state.hubNotifSub = kind;
     ctx.groupAndFilterSysNotices = () => [];
+    const called = [];
+    let nextOp = null;
+    ctx.markCategoryNotificationsRead = (targetKind, scope) => {
+      called.push([targetKind, scope]);
+      return nextOp.promise;
+    };
     ctx.renderListToolbar();
     ctx.renderUserHub();
-    for (const [host, key, render] of [[list, "mark-all", ctx.renderListToolbar], [subbar, `mark-all-${kind}`, ctx.renderUserHub]]) {
+    for (const [host, key, peerHost, peerKey, render] of [
+      [list, "mark-all", subbar, `mark-all-${kind}`, ctx.renderListToolbar],
+      [subbar, `mark-all-${kind}`, list, "mark-all", ctx.renderUserHub],
+    ]) {
       const get = () => control(host, key);
-      assertIcon(get(), icons.check, sys ? "已加载通知标为已读" : "本机标为已读（仅已加载通知）");
+      const getPeer = () => control(peerHost, peerKey);
+      assert.equal(get().innerHTML, icons.check);
+      assert.ok(get().title && !get().title.includes("本机"), `expected official bulk-read title, got: ${get().title}`);
+      assert.equal(get().getAttribute("aria-label"), get().title);
+
       get().focus();
       if (sys) store.marking = true;
       else store.items[0].viewed = true;
       render();
       assert.equal(doc.activeElement, get());
       assert.equal(get().getAttribute("aria-disabled"), "true");
-      const count = called.length;
+      const countBefore = called.length;
       get().click();
-      assert.equal(called.length, count);
+      assert.equal(called.length, countBefore);
+
       if (sys) store.marking = false;
       else store.items[0].viewed = false;
       render();
       assert.equal(doc.activeElement, get());
       assert.equal(get().getAttribute("aria-busy"), "false");
-      get().click();
-      assert.deepEqual(called.slice(count), [sys ? 23 : kind]);
+
+      nextOp = deferred();
+      const pending = get().click();
+      assert.deepEqual(called.slice(countBefore), [[kind, "all"]]);
+      assert.equal(doc.activeElement, get());
+      assert.equal(get().getAttribute("aria-busy"), "true");
+      assert.equal(getPeer().getAttribute("aria-disabled"), "true");
+      getPeer().click();
+      assert.equal(called.length, countBefore + 1);
+
+      nextOp.reject(new Error("offline"));
+      await assert.rejects(pending, /offline/);
+      assert.equal(doc.activeElement, get());
+      assert.equal(get().getAttribute("aria-busy"), "false");
+      assert.equal(getPeer().getAttribute("aria-disabled"), "false");
     }
   }
 });

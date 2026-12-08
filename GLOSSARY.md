@@ -4,7 +4,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 ## Core Modes & Navigation
 
-- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面四栏，窄屏（`<= 768px`）支持标题列表与阅读区上下可折叠并排及三抓手抽屉控制。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
+- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面四栏，窄屏（`<= 768px`）默认全屏展示阅读区，通过顶部「左导航 / 帖子列表 / 右信息」三互斥绝对定位浮层抽屉切换（点击外部、`Escape` 或选帖自动关闭）。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
 - **原版模式 (Native Mode)**: NodeSeek's native forum layout (`#nsk-frame`), entered either via the mode switch button or via double-collapse header linkage when reading a post.
 - **双收缩联动 (Double-Collapse Linkage)**: Automatically or manually switching the active post view to Native Mode when both the left navigation pane and topic list pane are collapsed.
 
@@ -14,7 +14,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **未读增量 (`+N` Delta)**: Number of replies added since the user last opened a post (`currentReplies - readMap[postId].replies`).
 - **较早未读 (Server-Side Older Unread)**: Unread notification count reported by `/api/notification/unread-count` that exceeds the locally loaded notification pages.
 - **星辰赠送 (Direct Stardust Gift)**: A transfer from a user's profile to its verified UID, with separate amount review and explicit confirmation. Distinct from paying a posted receipt link.
-- **本地已读 (Local Read)**: Device-local state scoped to the current account and an individual `@我` or `回复我` record. The row label is `已读`; it never implies an official read. Bulk actions cover loaded rows only.
+- **本地已读 / 官方通知标读 (Read State & `markViewed`)**: Legacy local-only entries in `state.readNotifs` are pruned once `serverViewed === true` is confirmed. Clicking an unread `@我` or `回复我` row, or clicking the category bulk-read button (`?all=true`), invokes the official `/api/notification/*/markViewed` endpoint, reads back server counts and lists (triggering dual PM + `5230` readback on `message?all=true`), preserves unread state on failure, and sorts unread rows first via `sortNotificationRows` when `state.notifSortUnreadFirst` is enabled.
 - **通知合并组 (Merged Notification Group)**: Two or more UID `5230` system notifications from the same actor targeting the same post or comment (specifically `⭐ 点赞` + `🍗 鸡腿`) collapsed into a single card whose click marks all member notification IDs read.
 
 ## Search & Indexing

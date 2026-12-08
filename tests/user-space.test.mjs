@@ -114,6 +114,9 @@ test("rules shield and label share one inline-flex container", () => {
 
 function load(overrides = {}) {
   const ctx = vm.createContext({
+    URL,
+    setTimeout,
+    clearTimeout,
     Date: class extends Date { static now() { return now; } },
     window: {}, LS: {}, state: { lastSpeakCache: {} }, ...overrides,
   });
@@ -704,4 +707,545 @@ test("page scheduler spaces starts, caps concurrency, cools down on 429 and canc
   pending[1]({ ok: false }); await tick(19999); assert.equal(calls.length, 2);
   await tick(1); assert.equal(calls.length, 3);
   pending[2]({ ok: false }); await c;
+});
+
+test("runNativeToggle forwards pollMs option to withHiddenIframe", async () => {
+  const seen = [];
+  const ctx = load();
+  ctx.withHiddenIframe = async (_url, opts) => {
+    seen.push(opts.pollMs);
+    return { active: true };
+  };
+  await ctx.runNativeToggle("/member?q=same", { current: () => true, locate: () => null, desired: true, pollMs: 120 });
+  await ctx.runNativeToggle("/member?q=same", { current: () => true, locate: () => null, desired: true });
+  assert.deepEqual(seen, [120, undefined]);
+});
+
+test("profile follow button awaits in-flight prefetch and chains single-click follow with pollMs: 120, clean abort, and non-layout sync feedback", async () => {
+  function openProfileHarness(userObj, { preloadDelay = true } = {}) {
+    const renderedTemplates = [];
+    const followRequests = [];
+    const toggleCalls = [];
+    const profileRequests = [];
+    const statusNode = { textContent: "" };
+    const followResult = { textContent: "" };
+    const blackResult = { textContent: "" };
+    const labelSpan = { textContent: "" };
+    const icoSpan = { dataset: {}, innerHTML: "" };
+    const makeBtn = (id) => {
+      const attrs = new Map();
+      return {
+        id,
+        dataset: {},
+        style: {},
+        title: "",
+        disabled: false,
+        children: [],
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute: (k) => attrs.get(k) ?? null,
+        removeAttribute: (k) => attrs.delete(k),
+        querySelector: (s) => (s === ".nsc-profile-action-label" ? labelSpan : s === ".nsc-profile-action-ico" ? icoSpan : { textContent: "" }),
+      };
+    };
+    const followBtn = makeBtn("nsc-p-follow");
+    const friendBtn = makeBtn("nsc-p-friend");
+    const blackBtn = makeBtn("nsc-p-black");
+    const onlyBtn = makeBtn("nsc-p-only");
+    const pmBtn = makeBtn("nsc-p-pm");
+    const spaceBtn = makeBtn("nsc-p-space");
+    const transferBtn = makeBtn("nsc-p-transfer");
+    const closeBtn = makeBtn("nsc-p-close");
+    const statPosts = makeBtn("nsc-p-stat-posts");
+    const statComments = makeBtn("nsc-p-stat-comments");
+    const btnsEl = { children: [], insertBefore() {} };
+    const recentSection = { querySelector: () => ({ textContent: "", hidden: true }) };
+    const rulingStrip = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+    const transferForm = { hidden: true, setAttribute() {}, querySelector: () => makeBtn("sub"), reset() {} };
+
+    const extractSection = (html, cls) => {
+      const m = html.match(new RegExp(`<div class="${cls}"[^>]*>[\\s\\S]*?<\\/div>`));
+      return m ? m[0] : "";
+    };
+    const makeSlot = (cls, initialHtml = "") => ({
+      html: initialHtml,
+      isEqualNode(other) { return this.html === other.html; },
+      replaceWith(other) { this.html = other.html; },
+      remove() { this.html = ""; },
+      before() {},
+    });
+    const slots = {
+      ".nsc-profile-head img": makeSlot("img"),
+      ".nsc-profile-name": makeSlot("nsc-profile-name"),
+      ".nsc-profile-identity": makeSlot("nsc-profile-identity"),
+      ".nsc-profile-stats": makeSlot("nsc-profile-stats"),
+      ".nsc-profile-bio": makeSlot("nsc-profile-bio"),
+      ".nsc-profile-sig": makeSlot("nsc-profile-sig"),
+    };
+    const bodyEl = {
+      querySelector: (sel) => slots[sel] || null,
+    };
+    const modalMap = {
+      "#nsc-p-follow": followBtn,
+      "#nsc-p-friend": friendBtn,
+      "#nsc-p-black": blackBtn,
+      "#nsc-p-only": onlyBtn,
+      "#nsc-p-pm": pmBtn,
+      "#nsc-p-space": spaceBtn,
+      "#nsc-p-transfer": transferBtn,
+      "#nsc-p-close": closeBtn,
+      "#nsc-p-stat-posts": statPosts,
+      "#nsc-p-stat-comments": statComments,
+      "#nsc-p-recent-speech": recentSection,
+      "#nsc-p-ruling-strip": rulingStrip,
+      "#nsc-profile-follow-result": followResult,
+      "#nsc-profile-black-result": blackResult,
+      ".nsc-profile-action-status": statusNode,
+      ".nsc-profile-transfer-form": transferForm,
+      ".nsc-profile-btns": btnsEl,
+      ".nsc-profile-body": bodyEl,
+      "#nsc-profile-ruling-dialog[open]": null,
+    };
+    const modal = {
+      querySelector: (sel) => modalMap[sel] ?? null,
+      replaceChildren() {},
+    };
+    const bdClasses = new Set();
+    const backdrop = {
+      classList: {
+        add: (c) => bdClasses.add(c),
+        remove: (c) => bdClasses.delete(c),
+        contains: (c) => bdClasses.has(c),
+      },
+    };
+    const doc = {
+      getElementById: (id) => (id === "nsc-profile-backdrop" ? backdrop : id === "nsc-profile-modal" ? modal : null),
+      createElement: (tag) => {
+        if (tag === "template") {
+          let raw = "";
+          return {
+            set innerHTML(v) {
+              raw = v;
+              renderedTemplates.push(v);
+              if (renderedTemplates.length === 1) {
+                slots[".nsc-profile-name"].html = extractSection(v, "nsc-profile-name");
+                slots[".nsc-profile-identity"].html = extractSection(v, "nsc-profile-identity");
+              }
+            },
+            get innerHTML() { return raw; },
+            content: {
+              querySelector: (sel) => {
+                if (sel === ".nsc-profile-name") return makeSlot("nsc-profile-name", extractSection(raw, "nsc-profile-name"));
+                if (sel === ".nsc-profile-identity") return makeSlot("nsc-profile-identity", extractSection(raw, "nsc-profile-identity"));
+                return null;
+              },
+            },
+          };
+        }
+        return makeBtn(tag);
+      },
+    };
+    const ctx = load({
+      AbortController,
+      setTimeout(fn) { queueMicrotask(fn); },
+      clearTimeout() {},
+      document: doc,
+      ICONS: { close: "x", userFollow: "uf", userFollowing: "ufing", carpool: "c", shieldOff: "s", eye: "e", pm: "p", home: "h", stardust: "sd" },
+      state: {
+        currentUserId: 1,
+        lastSpeakCache: {},
+        followData: { items: [], loaded: false, loading: false },
+        blacklist: [],
+        blockListState: { items: [], loaded: true },
+        friends: [],
+        signatureCache: {},
+        userCache: {},
+        registry: { userActions: [] },
+      },
+    });
+    ctx.escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    ctx.renderRightBody = ctx.renderUserHubIfOpen = ctx.syncUserBadgeToChatDom = () => {};
+    ctx.fetchUserProfile = (uid, name) => new Promise((resolve) => profileRequests.push({ uid, name, resolve }));
+    ctx.apiGetJson = (url, opts) => {
+      if (url === "/api/fans/follow") return new Promise((resolve) => followRequests.push({ url, opts, resolve }));
+      return Promise.resolve({ success: true, comments: [] });
+    };
+    ctx.runNativeToggle = (url, opts) => {
+      toggleCalls.push({ url, opts });
+      return new Promise((resolve) => {
+        ctx._finishNativeToggle = async (desiredActive = true) => {
+          const target = opts.locate(targetDoc(desiredActive ? "关注" : "取消关注"));
+          if (target && target.active !== opts.desired) opts.onSubmitted();
+          const verified = await opts.verify({ submitted: true, active: target?.active, signal: opts.signal });
+          resolve(verified === null ? null : { active: verified });
+        };
+      });
+    };
+    const openPromise = ctx.openUserProfileModal(userObj);
+    return {
+      ctx, renderedTemplates, followRequests, toggleCalls, profileRequests,
+      followBtn, followResult, statusNode, backdrop, slots, openPromise,
+    };
+  }
+
+  // 1. Single click while modal-open prefetch is still in flight chains directly into toggleNativeFollow
+  {
+    const h = openProfileHarness({ uid: "17", name: "same" });
+    assert.equal(h.followRequests.length, 1);
+    assert.equal(h.ctx.state.followData.loading, true);
+    const clickP = h.followBtn.onclick();
+    h.followRequests[0].resolve({ memberList: [] });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(h.toggleCalls.length, 1, "single click during loading must chain into toggleNativeFollow");
+    assert.equal(h.toggleCalls[0].url, "/member?q=same");
+    assert.equal(h.toggleCalls[0].opts.desired, true);
+    assert.equal(h.toggleCalls[0].opts.pollMs, 120);
+
+    const finishP = h.ctx._finishNativeToggle(true);
+    await Promise.resolve();
+    assert.equal(h.followResult.textContent, "正在同步官方关注状态...");
+    assert.match(h.followBtn.title, /正在同步官方关注状态/);
+    assert.match(h.followBtn.getAttribute("aria-label"), /正在同步官方关注状态/);
+    assert.equal(h.statusNode.textContent, "", "follow sync feedback must stay out of layout");
+
+    h.followRequests[1].resolve({ memberList: [{ uid: "17", name: "same" }] });
+    await finishP;
+    await clickP;
+    assert.equal(h.ctx.officialFollowActive("17"), true);
+    assert.equal(h.followResult.textContent, "已关注");
+    assert.equal(h.statusNode.textContent, "");
+  }
+
+  // 1b. Placeholder name "Seeker" (before profile hydration) keeps follow button disabled and blocks /member?q=Seeker
+  {
+    const h = openProfileHarness({ uid: "21", name: "Seeker" });
+    assert.equal(h.followBtn.disabled, true);
+    await h.followBtn.onclick();
+    assert.equal(h.toggleCalls.length, 0, "must never query /member?q=Seeker before real username loads");
+  }
+
+  // 2. Closing modal while initial fetchFansOrFollow is in flight aborts chaining cleanly
+  {
+    const h = openProfileHarness({ uid: "17", name: "same" });
+    const clickP = h.followBtn.onclick();
+    h.backdrop.classList.remove("is-open");
+    h.followRequests[0].resolve({ memberList: [] });
+    await clickP;
+    assert.equal(h.toggleCalls.length, 0);
+  }
+
+  // 3. Profile modal renders .nsc-role-pill[data-role-tone] and preserves badges across previousInfo hydration
+  {
+    const h = openProfileHarness({
+      uid: "17",
+      name: "StaffUser",
+      badges: [{ text: "管理员", tone: "staff" }, { text: "官方", tone: "verified" }],
+    });
+    assert.match(h.renderedTemplates[0], /<span class="nsc-role-pill" data-role-tone="staff">管理员<\/span>/);
+    assert.match(h.renderedTemplates[0], /<span class="nsc-role-pill" data-role-tone="verified">官方<\/span>/);
+    h.profileRequests[0].resolve({
+      uid: "17", name: "StaffUser", level: "Lv6", days: "100天",
+      legs: 50, stars: 10, posts: 5, comments: 20, bio: "", signature: "", readme: "",
+    });
+    await h.openPromise;
+    assert.equal(h.renderedTemplates.length, 2);
+    assert.match(h.renderedTemplates[1], /<span class="nsc-role-pill" data-role-tone="staff">管理员<\/span>/);
+    assert.match(h.renderedTemplates[1], /<span class="nsc-role-pill" data-role-tone="verified">官方<\/span>/);
+    const hydratedHead = h.slots[".nsc-profile-name"].html + h.slots[".nsc-profile-identity"].html;
+    assert.match(hydratedHead, /data-role-tone="staff"/);
+    assert.match(hydratedHead, /data-role-tone="verified"/);
+  }
+});
+
+test("STATE-2: loadHubStardust cancels stale mode responses, gates loading on isCurrent, and ignores stale accounts", async () => {
+  const requests = [];
+  let hubRenders = 0;
+  const ctx = load({
+    AbortController,
+    fetch: (url, opts) => new Promise((resolve) => requests.push({ url, opts, resolve })),
+    state: {
+      currentUserId: 1,
+      lastSpeakCache: {},
+      hubData: { stardust: { mode: "recv", items: [], cursor: null, loading: false, noMore: false, error: null } },
+    },
+  });
+  ctx.detectCurrentUser = () => {};
+  ctx.renderUserHubIfOpen = () => { hubRenders++; };
+
+  const sentP = ctx.loadHubStardust(true, "sent");
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /peer_id=1/);
+
+  const recvP = ctx.loadHubStardust(true, "recv");
+  assert.equal(requests.length, 2, "rapid mode switch must not be dropped while loading");
+  assert.match(requests[1].url, /member_id=1/);
+
+  requests[1].resolve({ ok: true, json: async () => ({ records: [{ id: "recv-1" }], exist_more: false }) });
+  await recvP;
+
+  // Stale "sent" arrives late and must NOT overwrite "recv" items or reset loading
+  requests[0].resolve({ ok: true, json: async () => ({ records: [{ id: "sent-1" }], exist_more: true }) });
+  await sentP;
+
+  assert.equal(ctx.state.hubData.stardust.mode, "recv");
+  assert.deepEqual(Array.from(ctx.state.hubData.stardust.items, (r) => r.id), ["recv-1"]);
+  assert.equal(ctx.state.hubData.stardust.loading, false);
+
+  // Account switch during in-flight loadHubStardust must not mutate new account state
+  ctx.state.hubData.stardust = { mode: "recv", items: [], cursor: null, loading: false, noMore: false, error: null };
+  const acct1P = ctx.loadHubStardust(true, "recv");
+  ctx.state.currentUserId = 2;
+  ctx.state.hubData.stardust = { mode: "recv", items: [], cursor: null, loading: true, noMore: false, error: null };
+  const rendersBefore = hubRenders;
+  requests[2].resolve({ ok: true, json: async () => ({ records: [{ id: "acct1-row" }], exist_more: false }) });
+  await acct1P;
+  assert.equal(ctx.state.hubData.stardust.items.length, 0);
+  assert.equal(ctx.state.hubData.stardust.loading, true);
+  assert.equal(hubRenders, rendersBefore);
+});
+
+test("STATE-3: loadHubProgress(true) supersedes in-flight load with AbortSignal and gates loading on isCurrent", async () => {
+  const iframeCalls = [];
+  const fetchCalls = [];
+  let hubRenders = 0;
+  const ctx = load({
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    fetch: (url, opts) => new Promise((resolve) => fetchCalls.push({ url, opts, resolve })),
+    state: {
+      currentUserId: 5,
+      currentUser: "Me",
+      lastSpeakCache: {},
+      hubData: { progress: { data: null, loading: false, error: null }, credit: { items: [] } },
+    },
+  });
+  ctx.detectCurrentUser = () => {};
+  ctx.renderUserHubIfOpen = () => { hubRenders++; };
+  ctx.fetchUserProfile = async () => ({ legs: 10, level: "Lv1" });
+  ctx.syncTodayCheckinGainIfNeeded = async () => null;
+  ctx.withHiddenIframe = (_url, opts) => new Promise((resolve) => iframeCalls.push({ opts, resolve }));
+
+  const firstP = ctx.loadHubProgress(false);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(iframeCalls.length, 1);
+  const firstSignal = iframeCalls[0].opts.signal;
+  assert.ok(firstSignal, "withHiddenIframe must receive AbortSignal");
+  assert.equal(firstSignal.aborted, false);
+
+  const forcedP = ctx.loadHubProgress(true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(firstSignal.aborted, true, "loadHubProgress(true) must abort stale non-forced load");
+  assert.equal(iframeCalls.length, 2, "loadHubProgress(true) must not be dropped while loading");
+
+  // Resolve stale first fetches — st.loading must remain true for the second active load
+  for (const fc of fetchCalls.slice(0, 7)) fc.resolve({ ok: true, json: async () => ({}), text: async () => "" });
+  iframeCalls[0].resolve([]);
+  await firstP;
+  assert.equal(ctx.state.hubData.progress.loading, true);
+
+  for (const fc of fetchCalls.slice(7)) fc.resolve({ ok: true, json: async () => ({}), text: async () => "" });
+  iframeCalls[1].resolve([]);
+  await forcedP;
+  assert.equal(ctx.state.hubData.progress.loading, false);
+});
+
+test("STATE-5: eye button removes .is-loading in finally even when fetchUserLastSpeak rejects", async () => {
+  function makeEl(tag = "div") {
+    const qCache = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: "",
+      style: {},
+      dataset: {},
+      children: [],
+      innerHTML: "",
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+      },
+      setAttribute() {},
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(ev, fn) { listeners.set(ev, fn); },
+      async clickAsync(ev) { return listeners.get("click")?.(ev); },
+      querySelector(sel) {
+        if (!qCache.has(sel)) qCache.set(sel, makeEl("span"));
+        return qCache.get(sel);
+      },
+      querySelectorAll: () => [],
+    };
+    return el;
+  }
+  const created = [];
+  const ctx = load({
+    ICONS: { eye: "e", pm: "p", trash: "t", refresh: "r", gauge: "g" },
+    document: {
+      createElement: (tag) => {
+        const el = makeEl(tag);
+        created.push(el);
+        return el;
+      },
+    },
+    state: { lastSpeakCache: {}, batchQuery: { running: false, done: 0, total: 0, delayMs: 2500 } },
+  });
+  ctx.renderRightBody = () => {};
+  ctx.fetchUserLastSpeak = async () => { throw new Error("network down"); };
+
+  const container = makeEl("div");
+  ctx.renderUserListPane(container, [{ uid: "42", name: "Bob" }], { sortByActive: false, loading: false, loaded: true }, "好友");
+  const row = created.find((el) => el.className === "nsc-qq-item");
+  const eyeBtn = row.querySelector(".nsc-eye-btn");
+  await eyeBtn.clickAsync({ stopPropagation() {} }).catch(() => {});
+  assert.equal(eyeBtn.classList.contains("is-loading"), false, ".is-loading must be removed in finally on rejection");
+});
+
+test("LEAK-1: enhanceNativeEditor cleans up pointerdown and MutationObservers when editor becomes disconnected", () => {
+  const composerSrc = readFileSync(new URL("../src/05-shell-composer.js", import.meta.url), "utf8");
+  const docListeners = new Map();
+  const observers = [];
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  }
+  const ctx = vm.createContext({
+    state: { activePmPeer: null },
+    ICONS: {},
+    NodeImage: { syncDots() {} },
+    MutationObserver: FakeMutationObserver,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    registerBubbleEnhancer() {},
+    document: {
+      body: { classList: { contains: () => true } },
+      addEventListener(ev, fn) { docListeners.set(ev, fn); },
+      removeEventListener(ev, fn) { if (docListeners.get(ev) === fn) docListeners.delete(ev); },
+      createElement: () => ({
+        className: "", title: "", innerHTML: "", style: {}, dataset: {},
+        addEventListener() {}, appendChild() {}, querySelectorAll: () => [],
+      }),
+    },
+  });
+  new vm.Script(composerSrc, { filename: "05-shell-composer.js" }).runInContext(ctx);
+  assert.equal(typeof ctx.cleanupNativeEditor, "function", "cleanupNativeEditor must live in 05-shell-composer.js");
+
+  const makeEditor = () => {
+    const expContainer = { className: "", classList: { contains: () => false }, addEventListener() {}, removeEventListener() {} };
+    const editor = {
+      isConnected: true,
+      dataset: {},
+      style: {},
+      classList: { remove() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      closest: () => null,
+      querySelectorAll: () => [],
+      querySelector: (sel) => (sel === ".exp-container" ? expContainer : null),
+    };
+    return editor;
+  };
+
+  // Triggering pointerdown after disconnect cleans up everything
+  const ed1 = makeEditor();
+  ctx.enhanceNativeEditor(ed1);
+  assert.ok(ed1._nscTbObs);
+  assert.ok(ed1._nscAppObs);
+  assert.ok(ed1._nscDocPointerDown);
+  const obs1 = observers.slice(-2);
+  ed1.isConnected = false;
+  ed1._nscDocPointerDown({ target: { closest: () => null } });
+  assert.equal(obs1[0].disconnected, true);
+  assert.equal(obs1[1].disconnected, true);
+  assert.equal(docListeners.has("pointerdown"), false);
+  assert.equal(ed1._nscTbObs, null);
+  assert.equal(ed1._nscAppObs, null);
+  assert.equal(ed1._nscDocPointerDown, null);
+
+  // Triggering MutationObserver after disconnect also cleans up everything
+  const ed2 = makeEditor();
+  ctx.enhanceNativeEditor(ed2);
+  const obs2 = observers.slice(-2);
+  ed2.isConnected = false;
+  obs2[0].cb([]);
+  assert.equal(obs2[0].disconnected, true);
+  assert.equal(obs2[1].disconnected, true);
+  assert.equal(docListeners.has("pointerdown"), false);
+});
+
+test("SEC-2: setNativeViewDestination rejects unsafe URLs and falls back to /notification", () => {
+  const ctx = load({ URL });
+  const link = { setAttribute() {} };
+  ctx.setNativeViewDestination(link, "javascript:alert(1)", "测试");
+  assert.equal(link.href, "/notification");
+});
+
+test("LEAK-2: mountHubThemedIframe and closeUserHubModal clear timers and reset iframe.src to about:blank", () => {
+  const timers = new Map();
+  let nextTimerId = 1;
+  const iframes = [];
+  const bodyEl = {
+    style: {},
+    innerHTML: "",
+    children: [],
+    appendChild(el) { this.children.push(el); },
+    querySelectorAll: (sel) => (sel === "iframe.nsc-hub-iframe" ? iframes.filter((f) => !f._removed) : []),
+  };
+  const modal = { querySelector: (sel) => (sel === "#nsc-hub-body" ? bodyEl : null) };
+  const bd = {
+    classList: { remove() {}, contains: () => false },
+    querySelector: () => modal,
+    querySelectorAll: (sel) => bodyEl.querySelectorAll(sel),
+  };
+  const ctx = load({
+    setTimeout(fn, ms) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame: (fn) => fn(),
+    document: {
+      body: { classList: { contains: () => false } },
+      getElementById: (id) => (id === "nsc-hub-backdrop" ? bd : null),
+      createElement: (tag) => {
+        if (tag === "iframe") {
+          const fr = {
+            className: "",
+            style: {},
+            src: "",
+            _removed: false,
+            addEventListener() {},
+            remove() { this._removed = true; },
+          };
+          iframes.push(fr);
+          return fr;
+        }
+        return { className: "", style: {}, textContent: "", remove() {} };
+      },
+    },
+  });
+
+  ctx.mountHubThemedIframe(bodyEl, "/setting");
+  assert.equal(iframes.length, 1);
+  assert.equal(iframes[0].src, "/setting");
+  assert.ok(timers.size >= 1, "expected reveal timer scheduled");
+
+  // Re-mounting another iframe cleans up the previous iframe and its timer
+  ctx.mountHubThemedIframe(bodyEl, "/lucky");
+  assert.equal(iframes[0].src, "about:blank");
+  assert.equal(iframes[0]._removed, true);
+  assert.equal(iframes[1].src, "/lucky");
+  assert.equal(timers.size, 1);
+
+  // Closing the Hub modal cleans up the active iframe and clears pending timers
+  ctx.closeUserHubModal();
+  assert.equal(iframes[1].src, "about:blank");
+  assert.equal(timers.size, 0);
 });

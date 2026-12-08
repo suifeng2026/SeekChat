@@ -39,19 +39,26 @@ test("desktop recovery lives in the existing reading title and mobile reuses its
   assert.match(mobileBar, /id="nsc-mobile-head-toggle-btn" aria-controls="nsk-head"/);
   assert.match(mobileBar, /id="nsc-mobile-native-fallback-btn"[^>]+aria-label="切回原版"/);
   assert.match(mobileBar, /id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false"/);
-  assert.match(mobileBar, /id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="true"/);
+  assert.match(mobileBar, /id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="false"[^>]*title="展开帖子列表"/);
   assert.match(mobileBar, /<button[^>]+id="nsc-mobile-post-btn"/);
   assert.match(titleRow, /id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden/);
   assert.match(titleRow, /id="nsc-head-native-fallback-btn"[^>]+aria-label="切回原版"/);
   assert.doesNotMatch(source + styles, /nsc-(?:head|chat)-native-post-btn|syncHeaderNativePostBtn/);
   assert.match(styles, /\.nsc-mobile-bar, #nsc-mobile-compose-btn \{ display: none; \}/);
   assert.match(mobileBar, /id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false"/);
-  assert.doesNotMatch(source + styles, /nsc-mobile-nav-backdrop|is-mobile-nav-open/);
+  assert.doesNotMatch(source + styles, /nsc-mobile-nav-backdrop|is-mobile-nav-open|is-mobile-list-collapsed|36dvh/);
   const mobileStyles = styles.split("@media (max-width: 768px)")[1].split("@media")[0];
   assert.match(mobileStyles, /\.nsc-mobile-bar \{\s*display: flex/);
-  assert.match(mobileStyles, /#nsc-app-shell\.is-mobile-list-collapsed #nsc-shell-list \{ display: none !important; \}/);
-  assert.match(mobileStyles, /\.nsc-pane-divider\.for-list \{\s*display: flex;/);
-  assert.match(mobileStyles, /data-mobile-drawer="nav"[^{}]+data-mobile-drawer="right"[^{}]+\{[^}]+position: absolute;[^}]+width: min\(320px, 78%\)/);
+  assert.match(mobileStyles, /#nsc-app-shell \.nsc-shell-panes > :is\([^)]*\.nsc-pane-nav[^)]*\.nsc-pane-list[^)]*\.nsc-pane-right[^)]*\.nsc-pane-divider[^)]*\) \{\s*display: none;\s*\}/);
+  assert.doesNotMatch(mobileStyles, /\.nsc-pane-divider\.for-list\s*\{\s*display:\s*flex/);
+  const mobileChatRule = mobileStyles.match(/#nsc-app-shell #nsc-shell-chat\s*\{[^}]+\}/)?.[0] || "";
+  assert.match(mobileChatRule, /width:\s*100%\s*!important/);
+  assert.match(mobileChatRule, /height:\s*100%\s*!important/);
+  assert.match(mobileChatRule, /flex:\s*1 1 0%\s*!important/);
+  assert.match(mobileStyles, /data-mobile-drawer="nav"[^{}]+data-mobile-drawer="list"[^{}]+data-mobile-drawer="right"[^{}]+\{[^}]+position:\s*absolute;[^}]+z-index:\s*60;/);
+  const listDrawerCss = (mobileStyles.match(/[^{}]*data-mobile-drawer="list"[^{}]*\{[^}]*\}/g) || []).join("\n");
+  assert.match(listDrawerCss, /width:\s*min\(320px,\s*84%\)/);
+  assert.match(listDrawerCss, /left:\s*0/);
   const reader = source.match(/<main class="nsc-pane-chat"[\s\S]*?<\/main>/)?.[0];
   assert.match(reader, /id="nsc-chat-title"[\s\S]*?id="nsc-mobile-compose-btn"[\s\S]*?id="nsc-chat-messages"[\s\S]*?id="nsc-composer-body"/);
   assert.match(mobileStyles, /:is\(#nsc-chat-head-expand-btn, #nsc-head-native-fallback-btn\)/);
@@ -159,15 +166,14 @@ test("mobile uses one toggle and focuses the navigation-row mode exit on re-entr
   assert.deepEqual(toggles, [true, false]);
 });
 
-test("mobile supports collapsible list + reader split, three persistent grabbers, and exclusive drawers", async () => {
+test("mobile defaults to full-screen reader, uses three exclusive overlay drawers, auto-closes list, and preserves desktop collapse state", async () => {
   const shell = element();
   const body = element();
   body.classList.toggle("nsc-app-active", true);
   const media = Object.assign(element(), { matches: true });
-  const ids = ["shell-nav", "mobile-nav-btn", "mobile-list-btn", "pane-toggle-list", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages"];
+  const ids = ["shell-nav", "mobile-nav-btn", "mobile-list-btn", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages"];
   const nodes = Object.fromEntries(ids.map((id) => [`#nsc-${id}`, element()]));
-  const [nav, navBtn, listBtn, listToggleBtn, right, rightBtn, list, chat, compose, title, copyTip, messages] = Object.values(nodes);
-  const selectedBoard = element();
+  const [nav, navBtn, listBtn, right, rightBtn, list, chat, compose, title, copyTip, messages] = Object.values(nodes);
   const doc = Object.assign(element(), { body, getElementById: (id) => id === "nsc-app-shell" ? shell : nodes[`#${id}`] });
   doc.removeEventListener = (name) => doc.addEventListener(name, undefined);
   for (const node of Object.values(nodes)) {
@@ -184,41 +190,75 @@ test("mobile supports collapsible list + reader split, three persistent grabbers
     assert.equal(query, "(max-width: 768px)");
     return media;
   } } });
-  ctx.bindMobileShell(shell);
-  const listCollapsed = () => shell.classList.contains("is-mobile-list-collapsed");
-  assert.equal(listCollapsed(), false);
-  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
-  assert.equal(shell._nscIsReadingVisible(), true);
-  listBtn.fire("click");
-  assert.equal(listCollapsed(), true);
-  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
-  assert.match(listToggleBtn.innerHTML, /▾/);
-  listBtn.fire("click");
-  assert.equal(listCollapsed(), false);
-  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
-  assert.match(listToggleBtn.innerHTML, /▴/);
+  const makeTarget = (matchedSelector, matchedEl = {}) => ({
+    closest: (selector) => selector.split(",").map((s) => s.trim()).includes(matchedSelector) ? matchedEl : null,
+  });
 
-  const click = { target: { closest: () => null } };
-  const rowClick = { target: { closest: (selector) => selector === ".nsc-topic-item" ? { querySelector: () => ({ textContent: "新帖子" }) } : null } };
-  list.fire("click", click);
+  ctx.bindMobileShell(shell);
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(shell.classList.contains("is-mobile-list-collapsed"), false);
+  assert.equal(shell._nscIsReadingVisible(), true);
+  assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listBtn.title, "展开帖子列表");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+
+  // Mutual exclusion across nav <-> list <-> right drawers with synced aria-expanded
+  listBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "list");
+  assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(doc.activeElement, list);
+  listBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(doc.activeElement, listBtn);
+
+  // List drawer auto-closes on topic/notice selection, even when seq === state.chatViewSeq
+  listBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "list");
+  list.fire("click", { target: { closest: () => null } });
   await Promise.resolve();
-  assert.equal(listCollapsed(), false);
+  assert.equal(shell.dataset.mobileDrawer, "list");
+
   title.textContent = "旧帖子";
   title.classList.toggle("is-copyable", true);
   copyTip.classList.toggle("is-show", true);
   messages.innerHTML = "旧帖正文";
   messages.classList.toggle("is-switching", true);
-  list.fire("click", rowClick);
+  list.fire("click", { target: makeTarget(".nsc-topic-item", { querySelector: () => ({ textContent: "新帖子" }) }) });
   state.currentPostId = "17";
   state.chatViewSeq++;
   await Promise.resolve();
-  assert.equal(listCollapsed(), false);
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
   assert.equal(title.textContent, "新帖子");
   assert.equal(title.classList.contains("is-copyable"), false);
   assert.equal(copyTip.classList.contains("is-show"), false);
   assert.match(messages.innerHTML, /正在载入帖子/);
   assert.equal(messages.classList.contains("is-switching"), false);
 
+  for (const selector of [".nsc-topic-item", ".nsc-sn-card", ".nsc-sn-post"]) {
+    listBtn.fire("click");
+    assert.equal(shell.dataset.mobileDrawer, "list");
+    const seqBefore = state.chatViewSeq;
+    list.fire("click", { target: makeTarget(selector, { querySelector: () => null }) });
+    await Promise.resolve();
+    assert.equal(state.chatViewSeq, seqBefore);
+    assert.equal(shell.dataset.mobileDrawer, undefined, `expected ${selector} click to close drawer even when seq is unchanged`);
+    assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+  }
+
+  // _nscSyncMobileReading closes open drawer when reading key changes
+  listBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "list");
+  state.currentPostId = "99";
+  shell._nscSyncMobileReading();
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+
+  // nav <-> list <-> right switching, outside click, Escape, and compose focus
   const input = element();
   input.focus = () => { doc.activeElement = input; input.focused = true; };
   const dock = Object.assign(element(), { querySelector: () => null });
@@ -228,20 +268,40 @@ test("mobile supports collapsible list + reader split, three persistent grabbers
   nodes["#nsc-composer-dock"] = dock;
   nodes["#nsc-composer-body"] = { querySelector: () => null };
   nodes["#nsc-unified-composer"] = { style: {}, _ensureWriteMode: () => { writeMode = true; }, querySelector: () => input };
+
   navBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "nav");
   assert.ok(!list.inert && !chat.inert && nav.focused);
   assert.equal(navBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+
+  doc.fire("click", { target: listBtn });
+  listBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "list");
+  assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+
   doc.fire("click", { target: rightBtn });
   rightBtn.fire("click");
   assert.equal(shell.dataset.mobileDrawer, "right");
   assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
   assert.equal(rightBtn.getAttribute("aria-expanded"), "true");
   assert.equal(doc.activeElement, right);
   doc.fire("click", { target: right });
   assert.equal(shell.dataset.mobileDrawer, "right");
+  doc.fire("click", { target: chat });
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+
+  rightBtn.fire("click");
   doc.fire("keydown", { key: "Escape", target: right, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
+  assert.equal(shell.dataset.mobileDrawer, undefined);
   assert.equal(doc.activeElement, rightBtn);
   assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
+
   rightBtn.fire("click");
   compose.focus();
   doc.fire("click", { target: compose });
@@ -253,18 +313,22 @@ test("mobile supports collapsible list + reader split, three persistent grabbers
   delete nodes["#nsc-composer-body"];
   assert.equal(shell.dataset.mobileDrawer, undefined);
 
-  listBtn.fire("click");
-  assert.equal(listCollapsed(), true);
+  // Clicking a nav item switches nav drawer directly into list drawer
   navBtn.fire("click");
-  nav.fire("click", { target: { closest: () => selectedBoard } });
+  assert.equal(shell.dataset.mobileDrawer, "nav");
+  nav.fire("click", { target: makeTarget("#nsc-pane-nav .nsc-nav-item") });
+  assert.equal(shell.dataset.mobileDrawer, "list");
+  assert.equal(navBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(listBtn.getAttribute("aria-expanded"), "true");
   assert.equal(doc.activeElement, list);
-  assert.equal(listCollapsed(), false);
 
-  navBtn.fire("click");
+  // Crossing 768px boundary clears drawer and preserves desktop state.paneCollapsed
   media.matches = false;
   media.fire("change");
+  assert.equal(shell.dataset.mobileDrawer, undefined);
   assert.equal(navBtn.getAttribute("aria-expanded"), "false");
-  assert.equal(listCollapsed(), false);
+  assert.equal(listBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
   assert.deepEqual(state.paneCollapsed, { nav: true, list: true, right: false });
   assert.equal(state.paneCollapsed, paneCollapsed);
 });

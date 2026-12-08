@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.14
+// @version      7.29.15
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -517,7 +517,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.14",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.15",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -685,9 +685,12 @@
     if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
     if (s.startsWith("//") || s.startsWith("/\\")) return "";
     if (allowRelative && s.startsWith("/")) {
+      const origin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
       try {
-        const u = new URL(s, location.origin);
-        if (u.origin === location.origin) return `${u.pathname}${u.search}${u.hash}`;
+        const u = new URL(s, origin);
+        if (u.origin === origin) return `${u.pathname}${u.search}${u.hash}`;
       } catch (_) {
         return "";
       }
@@ -700,6 +703,44 @@
     } catch (_) {
       return "";
     }
+  }
+
+  function parseNodeSeekUrl(rawHref) {
+    const raw = String(rawHref || "").replace(_CTRL_CHARS_RE, "").trim();
+    if (!raw || /^(?:javascript|data|vbscript|file|blob):/i.test(raw) || raw.startsWith("//") || raw.startsWith("/\\")) {
+      return null;
+    }
+    const baseOrigin = (typeof location !== "undefined" && location?.origin && location.origin !== "null")
+      ? location.origin
+      : "https://www.nodeseek.com";
+    let url;
+    try {
+      url = new URL(raw, baseOrigin);
+    } catch (_) {
+      return null;
+    }
+    const isNodeSeekHost = url.origin === baseOrigin || /^https?:\/\/(?:www\.)?nodeseek\.com$/i.test(url.origin);
+    if (!isNodeSeekHost) return null;
+    const postMatch = url.pathname.match(/^\/post-(\d+)(?:-(\d+))?$/);
+    const spaceMatch = url.pathname.match(/^\/space\/(\d+)\/?$/);
+    const floorMatch = url.hash ? url.hash.match(/^#(-?\d+)$/) : null;
+    const isJump = url.pathname === "/jump" || url.pathname.startsWith("/jump/");
+    const isStaticOrDownload = /\.(?:zip|tar|gz|7z|rar|exe|dmg|apk|iso|pdf|png|jpe?g|gif|webp|svg|ico|mp4|webm|mp3|wav|json|xml|txt|csv)$/i.test(url.pathname);
+    return {
+      url,
+      pathname: url.pathname,
+      search: url.search,
+      searchParams: url.searchParams,
+      hash: url.hash,
+      isJump,
+      isStaticOrDownload,
+      isInternalSpa: !isJump && !isStaticOrDownload,
+      postId: postMatch ? postMatch[1] : "",
+      targetPage: postMatch && postMatch[2] ? Number(postMatch[2]) : 0,
+      spaceUid: spaceMatch ? spaceMatch[1] : "",
+      memberName: url.pathname === "/member" ? (url.searchParams.get("t") || "").trim() : "",
+      floorRef: floorMatch ? floorMatch[1] : "",
+    };
   }
 
   function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
@@ -1088,7 +1129,7 @@
   }
 
   // 后台操作适配器：一次意图只触发一次，只有目标状态实际匹配才返回成功。
-  async function runNativeToggle(url, { signal, current, locate, desired, confirm, verify, onSubmitted, timeoutMs = 15000 }) {
+  async function runNativeToggle(url, { signal, current, locate, desired, confirm, verify, onSubmitted, timeoutMs = 15000, pollMs }) {
     let started = false;
     let verification = null;
     let confirmationSent = false;
@@ -1100,7 +1141,7 @@
     };
     try {
       return await withHiddenIframe(url, {
-        signal, timeoutMs,
+        signal, timeoutMs, pollMs,
         onPoll(doc, _attempt, finish) {
           if (!current()) return finish(null);
           if (verification) return;
@@ -2388,23 +2429,42 @@
     }
   }
 
+  const _collectionActionLock = createActionLock();
   let _collectionsPromise = null;
+  let _collectionsAbortCtrl = null;
   async function ensureCollectionsLoaded(force = false) {
+    const uid = String(state.currentUserId || "");
     if (state.collectionsLoaded && !force) return;
-    if (_collectionsPromise) return _collectionsPromise;
-    _collectionsPromise = (async () => {
+    if (_collectionsPromise && !force) return _collectionsPromise;
+    if (force && _collectionsAbortCtrl) {
+      try { _collectionsAbortCtrl.abort(); } catch (_) {}
+      _collectionsAbortCtrl = null;
+      _collectionsPromise = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    _collectionsAbortCtrl = ctrl;
+    const myPromise = (async () => {
       try {
         const nextSet = new Set();
         let complete = true;
         for (let page = 1; page <= 50; page++) {
+          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
+            complete = false;
+            return;
+          }
           const json = await fetchJsonWithTimeout(`/api/statistics/list-collection?page=${page}`, {
             headers: { Accept: "application/json, text/plain, */*" },
             credentials: "include",
             timeoutMs: 12000,
+            ...(ctrl ? { signal: ctrl.signal } : {}),
           }).catch(() => {
             complete = false;
             return null;
           });
+          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
+            complete = false;
+            return;
+          }
           if (!json) {
             complete = false;
             break;
@@ -2421,6 +2481,7 @@
           }
           if (rows.length < 15 || addedOnPage === 0) break;
         }
+        if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) return;
         if (complete) {
           state.collectedSet = nextSet;
           state.collectionsLoaded = true;
@@ -2439,56 +2500,75 @@
         }
       } catch (_) {
       } finally {
-        _collectionsPromise = null;
+        if (_collectionsPromise === myPromise) _collectionsPromise = null;
+        if (_collectionsAbortCtrl === ctrl) _collectionsAbortCtrl = null;
       }
     })();
-    return _collectionsPromise;
+    _collectionsPromise = myPromise;
+    return myPromise;
   }
 
   async function togglePostCollection(postId, btnEl = null) {
     const pid = String(postId || "").trim();
     if (!pid) return { ok: false };
-    if (btnEl) btnEl.disabled = true;
-    try {
-      if (!state.collectionsLoaded) {
-        await ensureCollectionsLoaded(false);
-      }
-      const isCollected = state.collectedSet.has(pid);
-      const action = isCollected ? "remove" : "add";
-      const resp = await fetch("/api/statistics/collection", {
-        method: "POST",
-        credentials: "include",
-        headers: getNodeSeekPostHeaders(),
-        body: JSON.stringify({ action, postId: Number(pid) }),
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || json.success === false) {
-        throw new Error(json.message || `HTTP ${resp.status}`);
-      }
-      if (action === "add") state.collectedSet.add(pid);
-      else state.collectedSet.delete(pid);
-      saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
-      state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
-
-      if (btnEl) {
-        const on = state.collectedSet.has(pid);
-        btnEl.classList.toggle("is-active", on);
-        btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
-      }
-      const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
-      if (colStatSpan) {
-        const m = colStatSpan.textContent.match(/(\d+)/);
-        if (m) {
-          const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
-          colStatSpan.textContent = `收藏 ${nextCnt}`;
+    const uid = String(state.currentUserId || "");
+    const res = await _collectionActionLock.run(pid, async () => {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        if (!state.collectionsLoaded) {
+          await ensureCollectionsLoaded(false);
+          if (!state.collectionsLoaded && _collectionsPromise) {
+            await _collectionsPromise;
+          }
+          if (String(state.currentUserId || "") !== uid) {
+            return { ok: false, aborted: true };
+          }
+          if (!state.collectionsLoaded) {
+            return { ok: false, message: "收藏列表尚未完成同步，请重试" };
+          }
         }
+        const isCollected = state.collectedSet.has(pid);
+        const action = isCollected ? "remove" : "add";
+        const resp = await fetchWithTimeout("/api/statistics/collection", {
+          method: "POST",
+          credentials: "include",
+          headers: getNodeSeekPostHeaders(),
+          body: JSON.stringify({ action, postId: Number(pid) }),
+          timeoutMs: 12000,
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (String(state.currentUserId || "") !== uid) {
+          return { ok: false, aborted: true };
+        }
+        if (!resp.ok || json.success === false) {
+          throw new Error(json.message || `HTTP ${resp.status}`);
+        }
+        if (action === "add") state.collectedSet.add(pid);
+        else state.collectedSet.delete(pid);
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
+
+        if (btnEl) {
+          const on = state.collectedSet.has(pid);
+          btnEl.classList.toggle("is-active", on);
+          btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
+        }
+        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
+        if (colStatSpan) {
+          const m = colStatSpan.textContent.match(/(\d+)/);
+          if (m) {
+            const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
+            colStatSpan.textContent = `收藏 ${nextCnt}`;
+          }
+        }
+        return { ok: true, collected: action === "add" };
+      } catch (err) {
+        return { ok: false, message: err.message };
+      } finally {
+        if (btnEl) btnEl.disabled = false;
       }
-      return { ok: true, collected: action === "add" };
-    } catch (err) {
-      return { ok: false, message: err.message };
-    } finally {
-      if (btnEl) btnEl.disabled = false;
-    }
+    });
+    return res && res.skipped ? { ok: false, skipped: true } : res;
   }
 
   function getScriptUpdateTargets() {
@@ -2791,7 +2871,7 @@
     // 1. 迭代剥除 CSS 注释与 CSS 转义（含十六进制 \hh 与非十六进制单字符转义 \i/\r 等），防止拆分绕过
     let prev = "";
     let guardSteps = 0;
-    while (s !== prev && guardSteps < 6) {
+    while (s !== prev && guardSteps < 64) {
       prev = s;
       guardSteps++;
       s = s.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -2802,20 +2882,27 @@
       });
       s = s.replace(/\\([^0-9a-fA-F\r\n])/g, "$1");
     }
-    // 2. 拦截危险指令与外部侧信道资源加载（含厂商前缀 -webkit-/-moz-image-set）
+    s = s.replace(/\/\*|\*\//g, "").replace(/\\/g, "");
+    // 2. 拦截危险指令与外部侧信道资源加载（含 @font-face、src:、image()、cross-fade() 与厂商前缀 image-set）
     s = s
       .replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, "/* blocked-at-rule */")
-      .replace(/expression\s*\(/gi, "/* blocked */(")
-      .replace(/(?:behavior|-moz-binding)\s*:/gi, "/* blocked */:")
-      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
-      .replace(/(?:-[a-z]+-)?image-set\s*\([^)]*\)/gi, "none")
+      .replace(/@font-face\b[^{;]*(?:\{[^}]*\}|;|$)/gi, "/* blocked-at-rule */")
+      .replace(/@font-face\b/gi, "/* blocked-at-rule */")
       .replace(/url\s*\(\s*(?:(["'])(.*?)\1|([^)]*?))\s*\)/gi, (_, __, qUrl, uUrl) => {
         const inner = String(qUrl !== undefined ? qUrl : uUrl || "").trim();
         if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(inner)) {
           return `url("${inner}")`;
         }
         return "/* blocked-url */none";
-      });
+      })
+      .replace(/expression\s*\(/gi, "/* blocked */(")
+      .replace(/(?:behavior|-moz-binding|\bsrc)\s*:/gi, "/* blocked */:")
+      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
+      .replace(/(?:-[a-z]+-)?image-set\s*\([^)]*\)/gi, "none")
+      .replace(/(?:-[a-z]+-)?image-set\s*\(/gi, "/* blocked */(")
+      .replace(/\bimage\s*\([^)]*\)/gi, "none")
+      .replace(/\bimage\s*\(/gi, "/* blocked */(")
+      .replace(/\bcross-fade\s*\(/gi, "/* blocked */(");
     return s;
   }
 
@@ -3041,7 +3128,13 @@
 
   function registerHubTab(tabSpec) {
     if (!tabSpec || !tabSpec.id || !tabSpec.label) return;
-    upsertRegistryItem(state.registry.hubTabs, { order: 80, ...tabSpec }, (a, b) => (a.order ?? 80) - (b.order ?? 80));
+    const nextSpec = { order: 80, ...tabSpec };
+    if (tabSpec.nativeHref != null && tabSpec.nativeHref !== "") {
+      nextSpec.nativeHref = safeUrl(tabSpec.nativeHref, true) || "/notification";
+    } else {
+      delete nextSpec.nativeHref;
+    }
+    upsertRegistryItem(state.registry.hubTabs, nextSpec, (a, b) => (a.order ?? 80) - (b.order ?? 80));
   }
 
   function registerHubSubView(tabId, handler) {
@@ -4481,12 +4574,26 @@
 
   function extractCookiePairFromHeaders(rawHeaders, cookieName) {
     if (!rawHeaders) return "";
-    const lines = String(rawHeaders).split(/\r?\n/);
-    for (const ln of lines) {
-      const m = ln.match(new RegExp(`^set-cookie:\\s*(${cookieName}=[^;\\s]+)`, "i"));
-      if (m) return m[1];
+    const pairs = [];
+    const seen = new Set();
+    const targetName = cookieName ? String(cookieName).trim().toLowerCase() : "";
+    const escName = targetName ? targetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[a-zA-Z0-9_.-]+";
+    const pairRe = new RegExp(`^(${escName})=([^;\\s]+)`, "i");
+    for (const ln of String(rawHeaders).split(/\r?\n/)) {
+      const headerMatch = ln.match(/^set-cookie:\s*(.+)$/i);
+      if (!headerMatch) continue;
+      const segments = headerMatch[1].split(/,\s*(?=[a-zA-Z0-9_.-]+=)/);
+      for (const seg of segments) {
+        const m = seg.trim().match(pairRe);
+        if (!m) continue;
+        const pair = `${m[1]}=${m[2]}`;
+        if (!seen.has(pair)) {
+          seen.add(pair);
+          pairs.push(pair);
+        }
+      }
     }
-    return "";
+    return pairs.join("; ");
   }
 
   const _rulingSessionCoalescer = createKeyedInFlight();
@@ -4558,6 +4665,7 @@
         headers,
         data: JSON.stringify({ target: username }),
         timeout: 12000,
+        anonymous: Boolean(s.cookiePair),
       });
     };
 
@@ -5443,8 +5551,16 @@
     safeRemoveLs(LS.RULING_CACHE);
     state.lastSpeakCache = {};
     safeRemoveLs(LS.LAST_SPEAK_CACHE);
+    if (_collectionsAbortCtrl) {
+      try { _collectionsAbortCtrl.abort(); } catch (_) {}
+      _collectionsAbortCtrl = null;
+    }
+    _collectionsPromise = null;
     state.collectedSet = new Set();
     state.collectionsLoaded = false;
+    if (state.hubData && typeof state.hubData === "object") {
+      state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
+    }
     safeRemoveLs(LS.COLLECTIONS);
     ++_blockListRevision;
     state.blockListState = { items: [], loading: false, loaded: false, error: null };
@@ -5623,6 +5739,10 @@
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
       }
       body.nsc-app-active.dark-layout .nsc-op-pill { background: rgba(255, 159, 10, 0.18); color: #ffb340; }
+      body.nsc-app-active.dark-layout .nsc-role-pill { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="staff"] { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="mediator"] { background: rgba(167, 139, 250, 0.18); color: #c4b5fd; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="verified"] { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
       body.nsc-app-active.dark-layout .nsc-pin-pill { background: rgba(255, 69, 58, 0.18); color: #ff6961; }
       body.nsc-app-active.dark-layout .nsc-react-pill.is-leg { color: #ffb340; }
       body.nsc-app-active.dark-layout .nsc-react-pill.is-dislike { color: #ff6961; }
@@ -5706,6 +5826,10 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin { color: var(--nsc-nav-admin-fg, #6e5942); }
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: var(--nsc-nav-admin-fg, #9c4e12); }
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: transparent; color: #3d6094; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill { background: rgba(120, 88, 52, 0.13); color: #594a3a; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="staff"] { background: rgba(194, 59, 43, 0.14); color: #b91c1c; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="mediator"] { background: rgba(109, 40, 217, 0.13); color: #6d28d9; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="verified"] { background: rgba(4, 120, 87, 0.13); color: #047857; }
 
       .nsc-chrome-btn {
         display: inline-flex; align-items: center; justify-content: center; gap: 4px;
@@ -6424,6 +6548,14 @@
       body.dark-layout .nsc-lv-pill[data-lv="5"] { color: #fbbf24 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="6"] { color: #a78bfa !important; }
       .nsc-op-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(245, 158, 11, 0.14); color: #d97706; font-weight: 700; }
+      .nsc-role-pill {
+        display: inline-flex; align-items: center; font-size: 10px; line-height: 1.35;
+        padding: 1px 6px; border-radius: 5px; font-weight: 700; white-space: nowrap;
+        background: rgba(100, 116, 139, 0.13); color: #475569;
+      }
+      .nsc-role-pill[data-role-tone="staff"] { background: rgba(220, 38, 38, 0.12); color: #dc2626; }
+      .nsc-role-pill[data-role-tone="mediator"] { background: rgba(124, 58, 237, 0.12); color: #7c3aed; }
+      .nsc-role-pill[data-role-tone="verified"] { background: rgba(5, 150, 105, 0.13); color: #059669; }
       .nsc-pin-pill {
         font-size: 10px; padding: 1px 6px; border-radius: 5px;
         background: rgba(255, 59, 48, 0.13); color: #ff3b30; font-weight: 700;
@@ -6749,25 +6881,30 @@
         border-top: 1px solid var(--nsc-border) !important;
       }
       .nsc-bubble .nsk-magic-tab-body > :first-child,
-      .nsc-thread-content .nsk-magic-tab-body > :first-child {
+      .nsc-thread-content .nsk-magic-tab-body > :first-child,
+      .nsc-u-preview .nsk-magic-tab-body > :first-child {
         margin-top: 0 !important;
       }
       .nsc-bubble .nsk-magic-tab-body > :last-child,
-      .nsc-thread-content .nsk-magic-tab-body > :last-child {
+      .nsc-thread-content .nsk-magic-tab-body > :last-child,
+      .nsc-u-preview .nsk-magic-tab-body > :last-child {
         margin-bottom: 0 !important;
       }
       .nsc-bubble .nsk-magic-tab-body > p:empty,
-      .nsc-thread-content .nsk-magic-tab-body > p:empty {
+      .nsc-thread-content .nsk-magic-tab-body > p:empty,
+      .nsc-u-preview .nsk-magic-tab-body > p:empty {
         display: none !important;
       }
       .nsc-bubble .nsk-magic-tab-body img.nsc-zoomable-img,
-      .nsc-thread-content .nsk-magic-tab-body img.nsc-zoomable-img {
+      .nsc-thread-content .nsk-magic-tab-body img.nsc-zoomable-img,
+      .nsc-u-preview .nsk-magic-tab-body img.nsc-zoomable-img {
         margin: 4px auto !important;
         width: auto !important; max-width: 100% !important;
         height: auto !important; max-height: none !important;
       }
       .nsc-bubble .nsk-magic-tab-body img.nsc-zoomable-img.nsc-magic-tab-img-full,
-      .nsc-thread-content .nsk-magic-tab-body img.nsc-zoomable-img.nsc-magic-tab-img-full {
+      .nsc-thread-content .nsk-magic-tab-body img.nsc-zoomable-img.nsc-magic-tab-img-full,
+      .nsc-u-preview .nsk-magic-tab-body img.nsc-zoomable-img.nsc-magic-tab-img-full {
         width: 100% !important;
       }
 
@@ -6777,7 +6914,8 @@
         border: 1px solid var(--nsc-border);
       }
       body.dark-layout .nsc-bubble pre { background: rgba(0,0,0,0.34); }
-      .nsc-bubble pre.has-copy-btn { padding-top: 28px; }
+      .nsc-bubble pre.has-copy-btn,
+      .nsc-u-preview pre.has-copy-btn { padding-top: 28px; }
       .nsc-copy-code-btn {
         position: absolute; top: 6px; right: 6px; z-index: 2;
         display: inline-flex; align-items: center; gap: 4px;
@@ -6789,7 +6927,8 @@
       }
       .nsc-copy-code-btn svg { width: 11px; height: 11px; }
       .nsc-bubble pre:hover .nsc-copy-code-btn,
-      .nsc-thread-content pre:hover .nsc-copy-code-btn { opacity: 1; }
+      .nsc-thread-content pre:hover .nsc-copy-code-btn,
+      .nsc-u-preview pre:hover .nsc-copy-code-btn { opacity: 1; }
       .nsc-copy-code-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); }
       .nsc-copy-code-btn.is-copied { color: var(--nsc-green); border-color: var(--nsc-green); opacity: 1; }
       .nsc-thread-content pre {
@@ -6801,23 +6940,27 @@
       .nsc-thread-content pre.has-copy-btn { padding-top: 26px; }
 
       .nsc-bubble pre:not(.nsc-ansi-pre),
-      .nsc-thread-content pre:not(.nsc-ansi-pre) {
+      .nsc-thread-content pre:not(.nsc-ansi-pre),
+      .nsc-u-preview pre:not(.nsc-ansi-pre) {
         background: var(--nsc-code-bg, #f1f5f9) !important;
         color: var(--nsc-code-text, #1e293b) !important;
         border: 1px solid var(--nsc-border);
       }
       body.nsc-theme-dusk .nsc-bubble pre:not(.nsc-ansi-pre),
-      body.nsc-theme-dusk .nsc-thread-content pre:not(.nsc-ansi-pre) {
+      body.nsc-theme-dusk .nsc-thread-content pre:not(.nsc-ansi-pre),
+      body.nsc-theme-dusk .nsc-u-preview pre:not(.nsc-ansi-pre) {
         background: var(--nsc-code-bg, #e9e4d9) !important;
         color: var(--nsc-code-text, #2d2926) !important;
       }
       body.dark-layout .nsc-bubble pre:not(.nsc-ansi-pre),
-      body.dark-layout .nsc-thread-content pre:not(.nsc-ansi-pre) {
+      body.dark-layout .nsc-thread-content pre:not(.nsc-ansi-pre),
+      body.dark-layout .nsc-u-preview pre:not(.nsc-ansi-pre) {
         background: var(--nsc-code-bg, rgba(15, 23, 42, 0.72)) !important;
         color: var(--nsc-code-text, #e2e8f0) !important;
       }
       body.nsc-custom-theme-on .nsc-bubble pre:not(.nsc-ansi-pre),
       body.nsc-custom-theme-on .nsc-thread-content pre:not(.nsc-ansi-pre),
+      body.nsc-custom-theme-on .nsc-u-preview pre:not(.nsc-ansi-pre),
       body.nsc-custom-theme-on .nsc-msg.is-self .nsc-bubble pre:not(.nsc-ansi-pre),
       body.nsc-custom-theme-on .nsc-thread-item.is-self-thread .nsc-thread-content pre:not(.nsc-ansi-pre) {
         background: var(--nsc-code-bg, #f1f5f9) !important;
@@ -6825,8 +6968,10 @@
       }
       .nsc-bubble pre:not(.nsc-ansi-pre) code,
       .nsc-thread-content pre:not(.nsc-ansi-pre) code,
+      .nsc-u-preview pre:not(.nsc-ansi-pre) code,
       .nsc-bubble pre:not(.nsc-ansi-pre) .hljs,
-      .nsc-thread-content pre:not(.nsc-ansi-pre) .hljs {
+      .nsc-thread-content pre:not(.nsc-ansi-pre) .hljs,
+      .nsc-u-preview pre:not(.nsc-ansi-pre) .hljs {
         background: transparent !important;
         color: inherit !important;
         padding: 0 !important;
@@ -6838,7 +6983,10 @@
 
       /* ANSI 终端代码块渲染样式 */
       .nsc-bubble pre.nsc-ansi-pre,
-      .nsc-thread-content pre.nsc-ansi-pre {
+      .nsc-thread-content pre.nsc-ansi-pre,
+      .nsc-u-preview pre.nsc-ansi-pre {
+        position: relative;
+        padding: 10px 10px 8px;
         background: #181b22 !important;
         color: #e5e7eb !important;
         border: 1px solid rgba(255, 255, 255, 0.12) !important;
@@ -6851,7 +6999,8 @@
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
       }
       .nsc-bubble pre.nsc-ansi-pre code,
-      .nsc-thread-content pre.nsc-ansi-pre code {
+      .nsc-thread-content pre.nsc-ansi-pre code,
+      .nsc-u-preview pre.nsc-ansi-pre code {
         background: transparent !important;
         color: inherit;
         padding: 0;
@@ -7001,19 +7150,26 @@
         font-size: 1em; color: var(--nsc-text);
       }
       .nsc-bubble h1, .nsc-bubble h2, .nsc-bubble h3,
-      .nsc-thread-content h1, .nsc-thread-content h2, .nsc-thread-content h3 { color: #0e8a4d; }
+      .nsc-thread-content h1, .nsc-thread-content h2, .nsc-thread-content h3,
+      .nsc-u-preview h1, .nsc-u-preview h2, .nsc-u-preview h3 { color: #0e8a4d; }
       body.nsc-app-active.nsc-theme-dusk .nsc-bubble h1,
       body.nsc-app-active.nsc-theme-dusk .nsc-bubble h2,
       body.nsc-app-active.nsc-theme-dusk .nsc-bubble h3,
       body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h1,
       body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h2,
-      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h3 { color: #15803d; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h3,
+      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview h1,
+      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview h2,
+      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview h3 { color: #15803d; }
       body.nsc-app-active.dark-layout .nsc-bubble h1,
       body.nsc-app-active.dark-layout .nsc-bubble h2,
       body.nsc-app-active.dark-layout .nsc-bubble h3,
       body.nsc-app-active.dark-layout .nsc-thread-content h1,
       body.nsc-app-active.dark-layout .nsc-thread-content h2,
-      body.nsc-app-active.dark-layout .nsc-thread-content h3 { color: #34d399; }
+      body.nsc-app-active.dark-layout .nsc-thread-content h3,
+      body.nsc-app-active.dark-layout .nsc-u-preview h1,
+      body.nsc-app-active.dark-layout .nsc-u-preview h2,
+      body.nsc-app-active.dark-layout .nsc-u-preview h3 { color: #34d399; }
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h3,
@@ -7051,8 +7207,8 @@
       .nsc-u-preview ol {
         margin: 6px 0; padding-left: 22px; list-style: decimal outside !important;
       }
-      .nsc-bubble ul ul, .nsc-thread-content ul ul { list-style-type: circle !important; }
-      .nsc-bubble ul ul ul, .nsc-thread-content ul ul ul { list-style-type: square !important; }
+      .nsc-bubble ul ul, .nsc-thread-content ul ul, .nsc-u-preview ul ul { list-style-type: circle !important; }
+      .nsc-bubble ul ul ul, .nsc-thread-content ul ul ul, .nsc-u-preview ul ul ul { list-style-type: square !important; }
       .nsc-bubble li, .nsc-thread-content li,
       .nsc-u-preview li {
         display: list-item !important; margin: 3px 0;
@@ -7077,7 +7233,8 @@
         background: rgba(255, 255, 255, 0.10); color: #e5e7eb;
       }
       body.nsc-app-active.nsc-theme-dusk .nsc-bubble code:not(pre code),
-      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content code:not(pre code) {
+      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content code:not(pre code),
+      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview code:not(pre code) {
         background: rgba(120, 88, 52, 0.11); color: #9a3412;
       }
       .nsc-msg.is-self .nsc-bubble details,
@@ -7818,8 +7975,8 @@
         padding: 7px 11px; font-size: 13px; line-height: 1.5; color: var(--nsc-text); word-break: break-word;
       }
       .nsc-u-preview p { margin: 3px 0; }
-      .nsc-u-preview pre { padding: 7px 9px; border-radius: 7px; background: rgba(0,0,0,0.06); overflow-x: auto; }
-      body.dark-layout .nsc-u-preview pre { background: rgba(0,0,0,0.34); }
+      .nsc-u-preview pre:not(.nsc-ansi-pre) { position: relative; max-width: 100%; padding: 7px 9px; border-radius: 7px; background: rgba(0,0,0,0.06); overflow-x: auto; }
+      body.dark-layout .nsc-u-preview pre:not(.nsc-ansi-pre) { background: rgba(0,0,0,0.34); }
       .nsc-u-preview img { max-width: 100%; max-height: 110px; object-fit: contain; border-radius: 6px; }
       .nsc-u-preview img.sticker { height: 30px; width: auto; vertical-align: middle; }
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
@@ -8394,7 +8551,7 @@
         clip-path: inset(50%); white-space: nowrap;
       }
       .nsc-profile-actions button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
-      .nsc-profile-name { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+      .nsc-profile-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
       .nsc-profile-identity { font-size: 12px; color: var(--nsc-muted); }
       .nsc-profile-action-status { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
       .nsc-profile-action-status:not(:empty) { margin-top: 6px; }
@@ -9016,26 +9173,9 @@
         }
         body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: 100vh; height: 100dvh; }
         .nsc-shell-panes { flex-direction: column; }
-        #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-right, .nsc-pane-divider.for-nav, .nsc-pane-divider.for-right) { display: none; }
-        #nsc-app-shell #nsc-shell-list {
-          width: 100% !important; flex: 0 0 auto !important;
-          height: 36dvh; min-height: 150px; max-height: 44dvh;
-          opacity: 1; pointer-events: auto; box-sizing: border-box;
-          border-inline-end: 0; border-bottom: 1px solid var(--nsc-border); transition: none;
-        }
-        #nsc-app-shell.is-mobile-list-collapsed #nsc-shell-list { display: none !important; }
-        #nsc-app-shell .nsc-pane-divider.for-list {
-          display: flex; width: 100%; height: 14px; flex: 0 0 14px;
-          align-items: center; justify-content: center;
-          background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
-        }
-        #nsc-app-shell .nsc-pane-divider.for-list .nsc-pane-toggle {
-          position: static; transform: none !important;
-          width: 56px; height: 12px; padding: 0; border-radius: 999px;
-          flex-direction: row; gap: 3px; opacity: 0.9; box-shadow: none;
-        }
+        #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-list, .nsc-pane-right, .nsc-pane-divider) { display: none; }
         #nsc-app-shell #nsc-shell-chat {
-          width: 100% !important; flex: 1 1 0% !important; min-width: 0; min-height: 0;
+          width: 100% !important; height: 100% !important; flex: 1 1 0% !important; min-width: 0; min-height: 0;
           opacity: 1; pointer-events: auto; box-sizing: border-box;
         }
         #nsc-app-shell #nsc-shell-chat > :is(.nsc-chat-header, .nsc-chat-stage) { min-width: 0; }
@@ -9056,6 +9196,7 @@
           background: var(--nsc-accent-soft); color: var(--nsc-accent); border-color: var(--nsc-accent);
         }
         #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav,
+        #nsc-app-shell[data-mobile-drawer="list"] #nsc-shell-list,
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           display: flex; position: absolute; top: 0; bottom: 0; z-index: 60;
           width: min(320px, 78%) !important; box-sizing: border-box;
@@ -9064,6 +9205,9 @@
         }
         #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav {
           left: 0; padding: 8px 7px 6px !important; border-right: 1px solid var(--nsc-border) !important;
+        }
+        #nsc-app-shell[data-mobile-drawer="list"] #nsc-shell-list {
+          left: 0; width: min(320px, 84%) !important; border-right: 1px solid var(--nsc-border) !important;
         }
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           right: 0; border-left: 1px solid var(--nsc-border) !important;
@@ -10175,7 +10319,8 @@
         rules.push(`body.nsc-app-active[data-nsc-theme="${safeId}"] { ${decls} }`);
       }
       if (theme.extraCss) {
-        rules.push(String(theme.extraCss));
+        const cleanExtra = typeof sanitizePluginCss === "function" ? sanitizePluginCss(theme.extraCss) : "";
+        if (cleanExtra) rules.push(cleanExtra);
       }
     }
     st.textContent = rules.join("\n");
@@ -10206,7 +10351,6 @@
 
   const NodeImage = {
     getKey() {
-      migrateLegacyNiKey();
       try {
         if (typeof GM_getValue === "function") {
           const v = GM_getValue(NI_KEY_STORAGE, "");
@@ -10228,12 +10372,14 @@
       const ok = Boolean(NodeImage.getKey());
       document.querySelectorAll(".nsc-ni-dot").forEach((d) => d.classList.toggle("is-ok", ok));
     },
-    gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous = false, timeout = 20000 }) {
+    gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous, timeout = 20000 }) {
       return new Promise((resolve, reject) => {
         const key = NodeImage.getKey();
+        const useApiKey = Boolean(withAuth && key);
+        const isAnon = anonymous !== undefined ? Boolean(anonymous) : useApiKey;
         const hdrs = {
           Accept: "application/json",
-          ...(withAuth && key ? { "X-API-Key": key } : {}),
+          ...(useApiKey ? { "X-API-Key": key } : {}),
           ...headers,
         };
         if (typeof GM_xmlhttpRequest === "function") {
@@ -10242,8 +10388,8 @@
             url,
             headers: hdrs,
             data,
-            anonymous: Boolean(anonymous),
-            withCredentials: !anonymous,
+            anonymous: isAnon,
+            withCredentials: !isAnon,
             timeout,
             onload: (resp) => {
               const body = typeof safeJsonParse === "function"
@@ -10262,7 +10408,7 @@
             method,
             headers: hdrs,
             body: data,
-            credentials: anonymous ? "omit" : "include",
+            credentials: isAnon ? "omit" : "include",
             ...(ctrl ? { signal: ctrl.signal } : {}),
           })
             .then(async (r) => {
@@ -11110,10 +11256,12 @@
   function positionDockWideEditor(el, active) {
     if (!el) return;
     if (!active) {
-      el.style.removeProperty("--nsc-wide-left");
-      el.style.removeProperty("--nsc-wide-bottom");
-      el.style.removeProperty("--nsc-wide-tx");
-      el.style.removeProperty("--nsc-wide-w");
+      if (el.style && typeof el.style.removeProperty === "function") {
+        el.style.removeProperty("--nsc-wide-left");
+        el.style.removeProperty("--nsc-wide-bottom");
+        el.style.removeProperty("--nsc-wide-tx");
+        el.style.removeProperty("--nsc-wide-w");
+      }
       return;
     }
     const dock = el.closest("#nsc-composer-dock") || document.getElementById("nsc-composer-dock");
@@ -11728,15 +11876,15 @@
   function bindMobileShell(shell) {
     const mobile = window.matchMedia("(max-width: 768px)");
     const nav = shell.querySelector("#nsc-shell-nav");
+    const list = shell.querySelector("#nsc-shell-list");
     const navBtn = shell.querySelector("#nsc-mobile-nav-btn");
     const listBtn = shell.querySelector("#nsc-mobile-list-btn");
     const rightBtn = shell.querySelector("#nsc-mobile-right-btn");
     const drawers = {
       nav: { pane: nav, button: navBtn },
+      list: { pane: list, button: listBtn },
       right: { pane: shell.querySelector("#nsc-shell-right"), button: rightBtn },
     };
-    const list = shell.querySelector("#nsc-shell-list");
-    const listToggleBtn = shell.querySelector("#nsc-pane-toggle-list");
     const title = shell.querySelector("#nsc-chat-title");
     const copyTip = shell.querySelector("#nsc-chat-copy-tip");
     const messages = shell.querySelector("#nsc-chat-messages");
@@ -11745,29 +11893,16 @@
     const readingKey = () => state.activePmPeer ? `pm:${state.activePmPeer.uid}` : state.currentPostId ? `post:${state.currentPostId}` : "";
     let lastReading = "";
     let drawer = "";
-    let listCollapsed = false;
-
-    const syncListGrabberUi = () => {
-      shell.classList.toggle("is-mobile-list-collapsed", mobile.matches && listCollapsed);
-      if (listBtn) {
-        const expanded = !listCollapsed;
-        listBtn.setAttribute("aria-expanded", String(expanded));
-        listBtn.title = expanded ? "收起帖子列表" : "展开帖子列表";
-      }
-      if (mobile.matches && listToggleBtn) {
-        listToggleBtn.classList.toggle("is-collapsed", listCollapsed);
-        listToggleBtn.innerHTML = `${ICONS.sidebarList}<span class="nsc-pane-toggle-arrow">${listCollapsed ? "▾" : "▴"}</span>`;
-        listToggleBtn.title = listCollapsed ? "展开帖子列表" : "收起帖子列表";
-      }
-    };
-
-    const setMobileListCollapsed = (collapsed) => {
-      listCollapsed = Boolean(collapsed);
-      syncListGrabberUi();
-    };
 
     const dismissOutside = (e) => {
-      if (drawers[drawer].pane.contains(e.target) || navBtn.contains(e.target) || rightBtn.contains(e.target)) return;
+      if (
+        drawers[drawer].pane.contains(e.target) ||
+        navBtn.contains(e.target) ||
+        listBtn.contains(e.target) ||
+        rightBtn.contains(e.target)
+      ) {
+        return;
+      }
       // Observe outside clicks without swallowing the underlying action or moving its focus.
       setDrawer("");
     };
@@ -11777,6 +11912,12 @@
       e.stopPropagation();
       setDrawer("", true);
     };
+    const syncDrawerButtons = (activeSide) => {
+      navBtn.setAttribute("aria-expanded", String(activeSide === "nav"));
+      listBtn.setAttribute("aria-expanded", String(activeSide === "list"));
+      rightBtn.setAttribute("aria-expanded", String(activeSide === "right"));
+      listBtn.title = activeSide === "list" ? "收起帖子列表" : "展开帖子列表";
+    };
     const setDrawer = (next, restoreFocus = false) => {
       if (next === drawer) return;
       const previous = drawers[drawer];
@@ -11784,8 +11925,7 @@
       drawer = next;
       if (next) shell.dataset.mobileDrawer = next;
       else delete shell.dataset.mobileDrawer;
-      navBtn.setAttribute("aria-expanded", String(next === "nav"));
-      rightBtn.setAttribute("aria-expanded", String(next === "right"));
+      syncDrawerButtons(next);
       if (!previous && next) {
         document.addEventListener("click", dismissOutside, true);
         document.addEventListener("keydown", dismissOnEscape);
@@ -11803,20 +11943,17 @@
         else button.focus({ preventScroll: true });
       });
     }
-    if (listBtn) {
-      listBtn.addEventListener("click", () => {
-        if (!mobile.matches || !isActive()) return;
-        setDrawer("");
-        setMobileListCollapsed(!listCollapsed);
-        if (!listCollapsed) list.focus({ preventScroll: true });
-      });
-    }
     const showList = () => {
-      setDrawer("");
-      setMobileListCollapsed(false);
+      if (!mobile.matches || !isActive()) return;
+      setDrawer("list");
+      list.focus({ preventScroll: true });
     };
     shell._nscShowMobileList = showList;
-    shell._nscToggleMobileList = () => setMobileListCollapsed(!listCollapsed);
+    shell._nscToggleMobileList = () => {
+      if (!mobile.matches || !isActive()) return;
+      setDrawer(drawer === "list" ? "" : "list");
+      if (drawer === "list") list.focus({ preventScroll: true });
+    };
     shell._nscIsNarrow = () => mobile.matches;
     shell._nscIsReadingVisible = () => true;
     shell._nscSyncMobileReading = () => {
@@ -11827,23 +11964,16 @@
       if (key) setDrawer("", true);
     };
     shell._nscSyncMobileLayout = (active) => {
-      if (!active) {
-        lastReading = readingKey();
-        setDrawer("");
-      } else if (!mobile.matches) {
-        setDrawer("");
-      }
-      syncListGrabberUi();
+      if (!active || !mobile.matches) setDrawer("");
     };
 
     mobile.addEventListener("change", () => {
       setDrawer("");
-      syncListGrabberUi();
       shell._nscSyncPaneToggles?.();
     });
     nav.addEventListener("click", (e) => {
       if (drawer !== "nav" || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
-      showList();
+      setDrawer("list");
       list.focus({ preventScroll: true });
     }, true);
     composeBtn.addEventListener("click", () => {
@@ -11856,11 +11986,16 @@
       if (!mobile.matches || !isActive()) return;
       const seq = state.chatViewSeq;
       const previousKey = readingKey();
-      const topicTitle = e.target.closest(".nsc-topic-item")?.querySelector(".nsc-topic-title")?.textContent.trim();
+      const selection = e.target?.closest?.(".nsc-topic-item, .nsc-sn-card, .nsc-sn-post");
+      const topicTitle = e.target?.closest?.(".nsc-topic-item")?.querySelector?.(".nsc-topic-title")?.textContent?.trim();
       queueMicrotask(() => {
-        if (!mobile.matches || !isActive() || seq === state.chatViewSeq) return;
+        if (!mobile.matches || !isActive()) return;
+        if (seq === state.chatViewSeq) {
+          if (selection) setDrawer("");
+          return;
+        }
         const key = readingKey();
-        // Mobile keeps list and reader visible together. Clear stale reader DOM immediately.
+        // Clear stale reader DOM immediately when switching reading target.
         if (key.startsWith("post:") && !state.currentRoom && (key !== previousKey || messages.classList.contains("is-switching"))) {
           title.textContent = topicTitle || "帖子详情";
           title.classList.remove("is-copyable");
@@ -11879,8 +12014,71 @@
         setDrawer("");
       });
     }, true);
-    syncListGrabberUi();
+    syncDrawerButtons("");
     shell._nscSyncMobileReading();
+  }
+
+  function handleChatMessageLinkClick(e) {
+    if (!e || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) {
+      return;
+    }
+    const a = e.target?.closest?.("a[href]");
+    if (!a) return;
+    if (a.closest(".nsc-sd-card, .nsc-vote-card")) return;
+    const rawHref = (a.getAttribute("href") || "").trim();
+    const rawDataHref = (a.getAttribute("data-href") || "").trim();
+    if (!rawHref || /^nsapp:\/\//i.test(rawHref) || /^nsapp:\/\//i.test(rawDataHref)) return;
+
+    if (rawHref.startsWith("#")) {
+      const fm = rawHref.match(/^#(-?\d+)$/);
+      if (fm && state.currentPostId && typeof jumpToFloor === "function") {
+        e.preventDefault();
+        jumpToFloor(fm[1]);
+      }
+      return;
+    }
+
+    const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(rawHref) : null;
+    if (!parsed || parsed.isJump) return;
+
+    if (parsed.postId) {
+      const postId = parsed.postId;
+      const targetPage = parsed.targetPage;
+      const targetFloor = parsed.floorRef;
+      e.preventDefault();
+      if (
+        postId === String(state.currentPostId || "") &&
+        targetFloor &&
+        (!targetPage || (state.loadedPages && state.loadedPages.has(targetPage))) &&
+        typeof jumpToFloor === "function"
+      ) {
+        const jumped = jumpToFloor(targetFloor);
+        if (jumped !== false) return;
+      }
+      if (typeof openPostInChat === "function") {
+        const meta = { postId, url: parsed.pathname + parsed.search };
+        if (targetFloor) meta.targetFloor = targetFloor;
+        openPostInChat(meta);
+      }
+      return;
+    }
+
+    if (typeof resolveChannelIdFromPath === "function") {
+      const chId = resolveChannelIdFromPath(parsed.pathname);
+      if (chId && typeof switchChannel === "function") {
+        e.preventDefault();
+        switchChannel(chId);
+        return;
+      }
+    }
+
+    const spaceMatch = parsed.spaceUid ? [null, parsed.spaceUid] : null;
+    const memberName = parsed.memberName;
+    if ((spaceMatch || memberName) && typeof openUserProfileModal === "function") {
+      e.preventDefault();
+      const uid = spaceMatch ? spaceMatch[1] : (typeof findCachedUidByName === "function" ? findCachedUidByName(memberName) : "");
+      openUserProfileModal({ uid: uid || "", name: memberName });
+    }
   }
 
   function buildShellIfNeeded() {
@@ -11893,7 +12091,7 @@
       <div class="nsc-mobile-bar" role="group" aria-label="工作台操作">
         <div class="nsc-mobile-actions">
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false" aria-label="板块与导航" title="板块与导航">${ICONS.sidebarNav}</button>
-          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="true" aria-label="帖子列表" title="收起帖子列表">${ICONS.sidebarList}</button>
+          <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-list-btn" aria-controls="nsc-shell-list" aria-expanded="false" aria-label="帖子列表" title="展开帖子列表">${ICONS.sidebarList}</button>
           <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false" aria-label="右侧信息区" title="右侧信息区">${ICONS.sidebarRight}</button>
         </div>
         <div class="nsc-mobile-actions">
@@ -13055,6 +13253,7 @@
       });
     });
     msgsEl.addEventListener("mouseleave", clearFloorRefHover);
+    msgsEl.addEventListener("click", handleChatMessageLinkClick);
 
     shell.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
       b.addEventListener("click", () => applyThemeMode(b.dataset.theme));
@@ -13095,11 +13294,11 @@
 
   function getNativeCodeMirror(editor) {
     if (!editor) return null;
-    const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : (typeof window !== "undefined" ? window : null);
     const inNp = Boolean(editor.closest && editor.closest("#nsc-np-editor-host"));
     const sel = inNp ? "#nsc-np-editor-host .md-editor .CodeMirror" : "#nsc-composer-body .md-editor .CodeMirror";
     const cmEl =
-      (pageWin.document && pageWin.document.querySelector(sel)) ||
+      (pageWin && pageWin.document && typeof pageWin.document.querySelector === "function" && pageWin.document.querySelector(sel)) ||
       editor.querySelector(".CodeMirror");
     if (!cmEl) return null;
     return cmEl.CodeMirror || (cmEl.wrappedJSObject && cmEl.wrappedJSObject.CodeMirror) || null;
@@ -13122,7 +13321,7 @@
     const size = COMPOSER_SIZE_STEPS.includes(prefs.size) ? prefs.size : "md";
     const idx = COMPOSER_SIZE_STEPS.indexOf(size);
     const pinned = Boolean(prefs.pinned);
-    const dock = document.getElementById("nsc-composer-dock");
+    const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     if (dock) {
       dock.dataset.nscCsize = size;
       const decBtn = dock.querySelector(".nsc-ch-dec");
@@ -13195,7 +13394,7 @@
   }
 
   function syncComposerCompactState(forceExpand = false) {
-    const dock = document.getElementById("nsc-composer-dock");
+    const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     if (!dock) return;
     const prevCompact = dock.classList.contains("is-compact");
     const prefs = state.composerPrefs || { pinned: false, size: "md" };
@@ -13459,34 +13658,47 @@
       host.innerHTML = `<span style="color:var(--nsc-muted);">（暂无预览内容）</span>`;
       return;
     }
-    host.innerHTML = renderSimpleMarkdown(markdown);
-    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-    const nodes = [];
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (!node.parentElement?.closest("pre, code") && /:(?:ac|yct|xhj|emoji)\d{2,3}:/i.test(node.nodeValue)) nodes.push(node);
-    }
-    for (const node of nodes) {
-      const text = node.nodeValue;
-      const frag = document.createDocumentFragment();
-      let offset = 0;
-      for (const match of text.matchAll(/:(ac|yct|xhj|emoji)(\d{2,3}):/gi)) {
-        const group = STICKER_GROUPS.find((g) => g.id === match[1].toLowerCase());
-        const file = group?.files?.find((f) => f.replace(/\.[^.]+$/, "") === match[2]);
-        if (!file) continue;
-        const img = document.createElement("img");
-        img.className = "sticker";
-        img.src = `/static/image/sticker/${group.id}/${file}`;
-        img.alt = match[0];
-        frag.append(text.slice(offset, match.index), img);
-        offset = match.index + match[0].length;
+    host.innerHTML = typeof renderSimpleMarkdown === "function"
+      ? renderSimpleMarkdown(markdown, { allowVideo: true })
+      : escHtml(markdown);
+    const groups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+    const groupIds = (Array.isArray(groups) ? groups : [])
+      .filter((g) => g && g.id)
+      .map((g) => String(g.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (groupIds.length > 0) {
+      const hasStickerRe = new RegExp(`:(?:${groupIds.join("|")})\\d{2,3}:`, "i");
+      const matchStickerRe = new RegExp(`:(${groupIds.join("|")})(\\d{2,3}):`, "gi");
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.parentElement?.closest("pre, code") && hasStickerRe.test(node.nodeValue)) nodes.push(node);
       }
-      if (offset) {
-        frag.append(text.slice(offset));
-        node.replaceWith(frag);
+      for (const node of nodes) {
+        const text = node.nodeValue;
+        const frag = document.createDocumentFragment();
+        let offset = 0;
+        for (const match of text.matchAll(matchStickerRe)) {
+          const wantedGroup = match[1].toLowerCase();
+          const group = groups.find((g) => g && String(g.id || "").toLowerCase() === wantedGroup);
+          const file = Array.isArray(group?.files)
+            ? group.files.find((f) => String(f).replace(/\.[^.]+$/, "") === match[2])
+            : "";
+          if (!file) continue;
+          const img = document.createElement("img");
+          img.className = "sticker";
+          img.src = `/static/image/sticker/${group.id}/${file}`;
+          img.alt = match[0];
+          frag.append(text.slice(offset, match.index), img);
+          offset = match.index + match[0].length;
+        }
+        if (offset) {
+          frag.append(text.slice(offset));
+          node.replaceWith(frag);
+        }
       }
     }
-    runBubbleEnhancers(host, { preview: true });
+    if (typeof runBubbleEnhancers === "function") runBubbleEnhancers(host, { preview: true });
   }
 
   const _APP_VOTE_ICON_HTML = `<img src="/static/image/sticker/app/vote.png" alt="发起投票" loading="lazy" decoding="async" draggable="false" />`;
@@ -14305,7 +14517,7 @@
 
   function syncComposerMode(modeOrNative) {
     document.getElementById("nsc-app-shell")?._nscSyncMobileReading?.();
-    const dock = document.getElementById("nsc-composer-dock");
+    const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
     const mobileCompose = document.getElementById("nsc-mobile-compose-btn");
@@ -14741,6 +14953,53 @@
     }
   }
 
+  function cleanupNativeEditor(ed) {
+    if (!ed) return;
+    if (ed._nscTbObs && typeof ed._nscTbObs.disconnect === "function") {
+      try { ed._nscTbObs.disconnect(); } catch (_) {}
+      ed._nscTbObs = null;
+    }
+    if (ed._nscAppObs && typeof ed._nscAppObs.disconnect === "function") {
+      try { ed._nscAppObs.disconnect(); } catch (_) {}
+      ed._nscAppObs = null;
+    }
+    if (ed._nscDocPointerDown) {
+      document.removeEventListener("pointerdown", ed._nscDocPointerDown, true);
+      ed._nscDocPointerDown = null;
+    }
+    if (Array.isArray(ed._nscCleanups)) {
+      for (const fn of ed._nscCleanups) {
+        if (typeof fn === "function") {
+          try { fn(); } catch (_) {}
+        }
+      }
+      ed._nscCleanups = [];
+    }
+    delete ed.dataset.nscTbObs;
+    delete ed.dataset.nscEnhanced;
+    ed.classList.remove("fullscreen", "is-wide");
+    delete ed.dataset.nscScreen;
+    if (typeof positionDockWideEditor === "function") positionDockWideEditor(ed, false);
+    ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
+      delete fsBtn.dataset.nscScreenBound;
+      delete fsBtn.dataset.nscScreen;
+      fsBtn.title = "全屏";
+      fsBtn.style.cssText = "";
+      fsBtn.querySelectorAll(".nsc-screen-badge").forEach((b) => b.remove());
+      if (typeof ICONS === "object" && ICONS.fullscreen) {
+        fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+      }
+    });
+    ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
+    const editorBody = ed.querySelector("#editor-body");
+    const expr = ed.querySelector(".expression");
+    if (editorBody && expr && !editorBody.contains(expr)) {
+      const cmWrap = editorBody.querySelector("#cm-editor-wrapper, .content-area, .split-view-container");
+      if (cmWrap) editorBody.insertBefore(expr, cmWrap);
+      else editorBody.insertBefore(expr, editorBody.firstChild);
+    }
+  }
+
   function enhanceNativeEditor(editor) {
     if (!editor) return;
     ensureNativeToolbarEnhanced(editor);
@@ -14751,6 +15010,7 @@
       editor.dataset.nscTbObs = "1";
       let tbRaf = 0;
       const tbObs = new MutationObserver((mutations) => {
+        if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
         if (!document.body.classList.contains("nsc-app-active")) return;
         // 严格过滤 CodeMirror 内部文本行/光标变动，杜绝打字期级联重绘
         const hasToolbarRelevant = mutations.some((m) => {
@@ -14762,6 +15022,7 @@
         if (!hasToolbarRelevant || tbRaf) return;
         tbRaf = requestAnimationFrame(() => {
           tbRaf = 0;
+          if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
           if (!document.body.classList.contains("nsc-app-active")) return;
           ensureNativeToolbarEnhanced(editor);
         });
@@ -14793,6 +15054,7 @@
         try { editor._nscAppObs.disconnect(); } catch (_) {}
       }
       const appObs = new MutationObserver(() => {
+        if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
         if (!document.body.classList.contains("nsc-app-active")) return;
         if (expContainer.classList.contains("cur-sticker-group-app")) {
           positionAppPopover(editor);
@@ -14813,6 +15075,7 @@
         activeTab?.click();
       };
       const onDocPointerDown = (e) => {
+        if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
         const t = e.target;
         if (t && t.closest && (
           t.closest(".expression") ||
@@ -14964,7 +15227,7 @@
       topicLeft.style.cssText = "font-size:11px;color:var(--nsc-muted);";
       topicLeft.textContent = "Ctrl + Enter 快捷发布";
     }
-    const dock = document.getElementById("nsc-composer-dock");
+    const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
     const cmInst = getNativeCodeMirror(editor);
     const nativePreview = editor.querySelector(".markHtml-wrapper");
@@ -16295,14 +16558,14 @@
     if (typeof decodeCfEmailsInRoot === "function") decodeCfEmailsInRoot(containerEl);
   }
 
-  registerBubbleEnhancer({ id: "cf-email", priority: 5, run: enhanceCfEmails });
+  registerBubbleEnhancer({ id: "cf-email", priority: 5, preview: true, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
   registerBubbleEnhancer({ id: "magic-tabs", priority: 30, preview: true, run: enhanceMagicTabs });
   registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, preview: true, run: enhanceAnsiBlocks });
   registerBubbleEnhancer({ id: "tables", priority: 38, preview: true, run: enhanceTables });
   registerBubbleEnhancer({ id: "code-blocks", priority: 40, preview: true, run: enhanceCodeBlocks });
-  registerBubbleEnhancer({ id: "videos", priority: 45, run: enhanceVideos });
-  registerBubbleEnhancer({ id: "images", priority: 50, run: processBubbleImages });
+  registerBubbleEnhancer({ id: "videos", priority: 45, preview: true, run: enhanceVideos });
+  registerBubbleEnhancer({ id: "images", priority: 50, preview: true, run: processBubbleImages });
 
   // ==========================================================================
   // Module: 06-channels-messages.js
@@ -16336,7 +16599,7 @@
       `;
       btn.addEventListener("click", () => {
         if (typeof ch.onClick === "function") ch.onClick();
-        else switchChannel(ch.id);
+        else switchChannel(ch.id, isMessageChannelId(ch.id));
       });
       nav.appendChild(btn);
     });
@@ -16373,7 +16636,7 @@
     });
   }
 
-  async function fetchUnreadCounts(skipKind) {
+  async function fetchUnreadCounts(skipKind, { allowDuringMark = false, skipMessageRefresh = false, forceMessageRefresh = false } = {}) {
     detectCurrentUser();
     const uid = notificationAccountId();
     if (!uid) return;
@@ -16383,6 +16646,7 @@
       const counts = await loadUnreadCounts(tok.signal);
       if (!counts || !_unreadCountGuard.isCurrent(tok.seq) || uid !== notificationAccountId()) return;
       const refreshes = [];
+      const msgRefreshes = [];
       const visible = document.visibilityState === "visible";
       for (const [kind, { countKey }] of Object.entries(_notificationChannels)) {
         const store = state.notifData[kind];
@@ -16394,19 +16658,32 @@
         store.remoteUnreadCount = count;
         store.countGeneration = tok.seq;
         store.canDeductLocal = false;
-        // Do not flash an uncalibrated count while matching local history. A
-        // current failure falls back to the official count, and polling retries.
-        state.unreadCounts[countKey] = history && (calibrate || store.loading)
-          ? Math.min(state.unreadCounts[countKey] || 0, count) : count;
+        state.unreadCounts[countKey] = count;
         if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
       }
       const total = parseUnreadCount(counts, "message");
-      if (total !== null && !state.pmList.marking && !state.sysNoticeList.marking) {
+      if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = tok.seq;
-        projectMessageUnread();
-        if ((total > 0 && visible) || state.pmList.loading) refreshes.push(fetchPmList(true));
-        if ((total > 0 && visible) || state.sysNoticeList.loading) refreshes.push(fetchSysNotices(true));
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && ((total > 0 && visible) || state.sysNoticeList.loading));
+        if (needPm || needSys) {
+          state._messageSettlingGeneration = tok.seq;
+          if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
+          if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
+          projectMessageUnread();
+          const msgAll = Promise.all(msgRefreshes).finally(() => {
+            if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
+            if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
+              projectMessageUnread();
+              updateNotificationViews();
+            }
+          });
+          refreshes.push(msgAll);
+        } else {
+          if (!skipMessageRefresh) state._messageSettlingGeneration = null;
+          projectMessageUnread();
+        }
       }
       state.unreadLoaded = true;
       updateNotificationViews();
@@ -16563,7 +16840,8 @@
     syncPanelLink('#nsk-right-panel-container a[href*="friend"], #nsk-right-panel-container a[href*="link"]', "nsc-nf-links", "/award");
     for (const a of document.querySelectorAll("#nsk-right-panel-container a")) {
       const txt = (a.textContent || "").trim();
-      const href = a.getAttribute("href") || "";
+      const rawHref = a.getAttribute("href") || "";
+      const href = typeof safeUrl === "function" ? safeUrl(rawHref, true) : "";
       if (!href) continue;
       if (txt.includes("管理记录") && document.getElementById("nsc-nf-ruling")) document.getElementById("nsc-nf-ruling").href = href;
       if (txt.includes("合作商家") && document.getElementById("nsc-nf-partner")) document.getElementById("nsc-nf-partner").href = href;
@@ -16633,57 +16911,10 @@
     const npBd = document.getElementById("nsc-newpost-backdrop");
     if (npBd && typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
 
-    const cleanupNativeEditor = (ed) => {
-      if (!ed) return;
-      if (ed._nscTbObs && typeof ed._nscTbObs.disconnect === "function") {
-        try { ed._nscTbObs.disconnect(); } catch (_) {}
-        ed._nscTbObs = null;
-      }
-      if (ed._nscAppObs && typeof ed._nscAppObs.disconnect === "function") {
-        try { ed._nscAppObs.disconnect(); } catch (_) {}
-        ed._nscAppObs = null;
-      }
-      if (ed._nscDocPointerDown) {
-        document.removeEventListener("pointerdown", ed._nscDocPointerDown, true);
-        ed._nscDocPointerDown = null;
-      }
-      if (Array.isArray(ed._nscCleanups)) {
-        for (const fn of ed._nscCleanups) {
-          if (typeof fn === "function") {
-            try { fn(); } catch (_) {}
-          }
-        }
-        ed._nscCleanups = [];
-      }
-      delete ed.dataset.nscTbObs;
-      delete ed.dataset.nscEnhanced;
-      ed.classList.remove("fullscreen", "is-wide");
-      delete ed.dataset.nscScreen;
-      if (typeof positionDockWideEditor === "function") positionDockWideEditor(ed, false);
-      ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
-        delete fsBtn.dataset.nscScreenBound;
-        delete fsBtn.dataset.nscScreen;
-        fsBtn.title = "全屏";
-        fsBtn.style.cssText = "";
-        fsBtn.querySelectorAll(".nsc-screen-badge").forEach((b) => b.remove());
-        if (typeof ICONS === "object" && ICONS.fullscreen) {
-          fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
-        }
-      });
-      ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
-      const editorBody = ed.querySelector("#editor-body");
-      const expr = ed.querySelector(".expression");
-      if (editorBody && expr && !editorBody.contains(expr)) {
-        const cmWrap = editorBody.querySelector("#cm-editor-wrapper, .content-area, .split-view-container");
-        if (cmWrap) editorBody.insertBefore(expr, cmWrap);
-        else editorBody.insertBefore(expr, editorBody.firstChild);
-      }
-    };
-
     const commentContainer = document.querySelector("#nsk-frame .comment-container");
     const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor), #nsc-np-editor-host .md-editor:not(.nsc-unified-editor)");
     if (nativeEditor) {
-      cleanupNativeEditor(nativeEditor);
+      if (typeof cleanupNativeEditor === "function") cleanupNativeEditor(nativeEditor);
       if (commentContainer) {
         const submitBtn = nativeEditor.querySelector("button.submit.btn");
         if (submitBtn) {
@@ -16695,7 +16926,7 @@
       }
     }
     document.querySelectorAll("#nsk-frame .md-editor:not(.nsc-unified-editor)").forEach((ed) => {
-      cleanupNativeEditor(ed);
+      if (typeof cleanupNativeEditor === "function") cleanupNativeEditor(ed);
     });
   }
 
@@ -17183,6 +17414,12 @@
   };
   const _pmListGuard = createLatestGuard();
   const _sysNoticeGuard = createLatestGuard();
+  const _markGuards = {
+    "at-me": createLatestGuard(),
+    "reply-me": createLatestGuard(),
+    "pm": createLatestGuard(),
+    "sys-notice": createLatestGuard(),
+  };
   const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
 
   const _notificationChannels = {
@@ -17217,15 +17454,39 @@
     let removed = false;
     for (const row of store.items) {
       const key = `${uid}|${row.rowKey}`;
-      // Legacy unscoped LS records cannot safely be attributed to this account.
+      // Prune legacy local-only entries once serverViewed === true is confirmed.
       if (cleanHistory && row.serverViewed === true && state.readNotifs[key]) {
         delete state.readNotifs[key];
         removed = true;
       }
-      row.localViewed = row.serverViewed !== true && Boolean(state.readNotifs[key]);
-      row.viewed = row.serverViewed === true || row.localViewed;
+      row.localViewed = false;
+      row.viewed = row.serverViewed === true;
     }
     if (removed) saveJson(LS.READ_NOTIFS, state.readNotifs);
+  }
+
+  function isNotificationItemUnread(item, kind = "") {
+    if (!item) return false;
+    if (kind === "pm" || kind === "sys-notice") return Boolean(item.unread);
+    if (kind === "at-me" || kind === "reply-me") return !item.viewed;
+    if (typeof item.unread === "boolean") return item.unread;
+    if (typeof item.viewed === "boolean") return !item.viewed;
+    return false;
+  }
+
+  function sortNotificationRows(items, kind = "") {
+    const list = Array.isArray(items) ? items.slice() : [];
+    const unreadFirst = state.notifSortUnreadFirst !== false;
+    return list.sort((a, b) => {
+      if (unreadFirst) {
+        const ua = isNotificationItemUnread(a, kind) ? 0 : 1;
+        const ub = isNotificationItemUnread(b, kind) ? 0 : 1;
+        if (ua !== ub) return ua - ub;
+      }
+      const tsDiff = (Number(b?.ts) || 0) - (Number(a?.ts) || 0);
+      if (tsDiff !== 0) return tsDiff;
+      return (Number(b?.id) || 0) - (Number(a?.id) || 0);
+    });
   }
 
   function updateNotificationViews(kind) {
@@ -17284,7 +17545,14 @@
     const consistent = total == null || pm.size + sys.size <= total;
     state.unreadCounts.message = consistent ? pm.size : 0;
     state.unreadCounts.sysNotice = consistent ? sys.size : 0;
-    state.unassignedMessageUnread = total == null ? 0 : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
+    const settling = Boolean(
+      generation != null &&
+      state._messageSettlingGeneration === generation &&
+      (state.pmList.loading || state.sysNoticeList.loading)
+    );
+    state.unassignedMessageUnread = (total == null || settling)
+      ? 0
+      : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
   }
 
   function unassignedMessageNotice() {
@@ -17295,11 +17563,14 @@
   function syncNotificationUserBadge() {
     const notice = unassignedMessageNotice();
     if (!notice) syncUserCardNotifyBadge();
-    const total = (state.unreadCounts.atMe || 0) + (state.unreadCounts.reply || 0) + (state.totalMessageUnread ?? 0);
+    const total =
+      (Number(state.unreadCounts.atMe) || 0) +
+      (Number(state.unreadCounts.reply) || 0) +
+      (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
     for (const el of (document.querySelectorAll?.(".user-card .notify-count") || [])) {
+      el.textContent = String(total);
+      el.style.display = total > 0 ? "inline" : "none";
       if (notice) {
-        el.textContent = String(total);
-        el.style.display = "inline";
         el.dataset.nscUnassignedMessage = "1";
         el.title = notice;
       } else if (el.dataset.nscUnassignedMessage) {
@@ -17408,10 +17679,17 @@
   }
 
   async function postNotificationViewed(url, body, signal) {
-    const resp = await fetchWithTimeout(url, {
-      method: "POST", credentials: "include", headers: getNodeSeekPostHeaders(),
-      body: JSON.stringify(body), timeoutMs: 10000, signal,
-    });
+    const opts = {
+      method: "POST",
+      credentials: "include",
+      headers: getNodeSeekPostHeaders(),
+      timeoutMs: 10000,
+      signal,
+    };
+    if (body !== null && body !== undefined) {
+      opts.body = JSON.stringify(body);
+    }
+    const resp = await fetchWithTimeout(url, opts);
     const result = await resp.json().catch(() => null);
     if (!resp.ok || result?.success === false) throw new Error("标记已读失败，请重试");
   }
@@ -17438,41 +17716,148 @@
     return store.marking;
   }
 
-  function rememberNotificationReads(kind, selection) {
-    const config = _notificationChannels[kind];
-    const store = state.notifData[kind];
+  async function markCategoryNotificationsRead(kind, idsOrAll) {
     const uid = notificationAccountId();
-    if (!config || !uid || store?.accountId !== uid) return;
-    // 旧载荷未获线上证实；单条、批量都只更新当前账号的本地读态。
-    const rows = store.items.filter((item) => item.rowKey && !item.viewed && (selection === null || selection === item));
-    if (!rows.length) return;
-    const ts = Date.now();
-    for (const item of rows) {
-      state.readNotifs[`${uid}|${item.rowKey}`] = { ts };
-      item.localViewed = true;
-      item.viewed = true;
+    if (!uid) return;
+    if (kind === "at-me" || kind === "reply-me") {
+      const config = _notificationChannels[kind];
+      const store = state.notifData[kind];
+      if (!config || !store) return;
+      if (store.marking) return store.marking;
+      const isAll = idsOrAll === "all";
+      const ids = isAll
+        ? []
+        : [...new Set((Array.isArray(idsOrAll) ? idsOrAll : [idsOrAll]).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
+      if (!isAll && !ids.length) return;
+      const ownsStore = () => uid === notificationAccountId() && state.notifData[kind] === store;
+      if (_notifGuards[kind]) _notifGuards[kind].abort();
+      const endpoint = `/api/notification/${config.path}/markViewed${isAll ? "?all=true" : ""}`;
+      const payload = isAll ? null : (kind === "at-me" ? { atMe: ids } : { replys: ids });
+      return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
+        await postNotificationViewed(endpoint, payload, signal);
+        if (!current()) return;
+        const counts = await loadUnreadCounts(signal).catch(() => null);
+        if (!current()) return;
+        const remoteCount = parseUnreadCount(counts, config.countKey);
+        if (remoteCount !== null) {
+          store.remoteUnreadCount = remoteCount;
+          store.countGeneration = Symbol();
+        }
+        const nextCount = remoteCount ?? notificationRemoteCount(kind, store);
+        const itemsMap = await loadNotificationItems(kind, nextCount, signal);
+        if (!current()) return;
+        store.items = [...itemsMap.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
+        store.loaded = true;
+        store.accountId = uid;
+        store.error = null;
+        store.canDeductLocal = remoteCount !== null;
+        updateNotificationReadState(store, uid, true);
+        const finalRemote = notificationRemoteCount(kind, store);
+        state.unreadCounts[config.countKey] = notificationBadgeCount(store, finalRemote);
+        if (counts) {
+          for (const [k, cfg] of Object.entries(_notificationChannels)) {
+            if (k === kind) continue;
+            const c = parseUnreadCount(counts, cfg.countKey);
+            if (c !== null && state.notifData[k]) {
+              state.notifData[k].remoteUnreadCount = c;
+              state.unreadCounts[cfg.countKey] = notificationBadgeCount(state.notifData[k], c);
+            }
+          }
+          const totalMsg = parseUnreadCount(counts, "message");
+          if (totalMsg !== null && !state.pmList.marking && !state.sysNoticeList.marking) {
+            state.totalMessageUnread = totalMsg;
+            state.messageCountGeneration = Symbol();
+            projectMessageUnread();
+          }
+        }
+      });
     }
-    pruneTimedCache(state.readNotifs, 1000, 800);
-    saveJson(LS.READ_NOTIFS, state.readNotifs);
-    state.unreadCounts[config.countKey] = notificationBadgeCount(store, notificationRemoteCount(kind, store));
-    updateNotificationViews(kind);
+    if (kind === "pm" || kind === "sys-notice") {
+      const isPm = kind === "pm";
+      const store = isPm ? state.pmList : state.sysNoticeList;
+      const getStore = () => (isPm ? state.pmList : state.sysNoticeList);
+      const ownsStore = () => uid === notificationAccountId() && getStore() === store;
+      while (ownsStore() && (state.pmList.marking || state.sysNoticeList.marking)) {
+        await (state.pmList.marking || state.sysNoticeList.marking);
+      }
+      if (!uid || !ownsStore()) return;
+      if (idsOrAll === "all") {
+        _pmListGuard.abort();
+        _sysNoticeGuard.abort();
+        return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
+          await postNotificationViewed("/api/notification/message/markViewed?all=true", null, signal);
+          if (!current()) return;
+          const prevGen = state.messageCountGeneration;
+          await fetchUnreadCounts(null, { allowDuringMark: true, forceMessageRefresh: true });
+          if (!current()) return;
+          if (state.messageCountGeneration === prevGen) {
+            await Promise.all([
+              fetchPmList(true, { allowDuringMark: true }),
+              fetchSysNotices(true, { allowDuringMark: true }),
+            ]);
+          }
+          if (!current()) return;
+          if (state.pmList.error || state.sysNoticeList.error) {
+            throw new Error("已标为已读，未能完整刷新未读消息");
+          }
+        });
+      }
+      const peer = isPm ? null : 5230;
+      const guard = isPm ? _pmListGuard : _sysNoticeGuard;
+      const applyRows = isPm ? applyPmRows : applySysNoticeRows;
+      return markMessageRowsRead(kind, store, guard, peer, idsOrAll, applyRows);
+    }
   }
 
   function markNotificationViewed(kind, item) {
-    if (item?.rowKey) rememberNotificationReads(kind, item);
+    if (!item || !item.id || item.viewed) return Promise.resolve();
+    return markCategoryNotificationsRead(kind, [item.id]);
   }
 
+  // Keep both toolbars disabled for the same invocation, including redraws.
+  const _busyNotifToolbarStores = new WeakSet();
+
   function createNotificationBulkReadButton(kind) {
-    const items = state.notifData[kind].items;
-    const button = createToolbarIconButton(ICONS.check, "本机标为已读（仅已加载通知）", () => rememberNotificationReads(kind, null));
-    setToolbarActionBusy(button, false, !items.some((row) => !row.viewed));
+    const isSys = kind === "sys-notice";
+    const getStore = () => (isSys ? state.sysNoticeList : state.notifData[kind]);
+    const store = getStore();
+    const items = store?.items || [];
+    const countKey = isSys ? "sysNotice" : _notificationChannels[kind]?.countKey;
+    const remoteCount = countKey ? (parseUnreadCount(state.unreadCounts, countKey) || 0) : 0;
+    const hasUnread = isSys
+      ? items.some((x) => x.unread) || Boolean(store?.unreadMsgIds?.length) || remoteCount > 0 || (state.unassignedMessageUnread || 0) > 0
+      : items.some((row) => !row.viewed) || remoteCount > 0;
+    const refreshToolbars = () => {
+      if (getStore() !== store) return;
+      if (state.activeChannel === kind) renderListToolbar();
+      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+    };
+    const baseTitle = "官方标为全部已读";
+    const label = store?.markError ? `${baseTitle}（${store.markError}）` : baseTitle;
+    const button = createToolbarIconButton(ICONS.check, label, async () => {
+      if (getStore() !== store || store.marking || _busyNotifToolbarStores.has(store)) return;
+      _busyNotifToolbarStores.add(store);
+      try {
+        refreshToolbars();
+        await markCategoryNotificationsRead(kind, "all");
+      } finally {
+        _busyNotifToolbarStores.delete(store);
+        refreshToolbars();
+      }
+    });
+    const isBusy = _busyNotifToolbarStores.has(store) || Boolean(store?.marking);
+    setToolbarActionBusy(button, isBusy, isBusy || !hasUnread);
     return button;
   }
 
-  async function loadMessageRows(peer, uid, signal) {
+  async function loadMessageRows(peer, uid, signal, targetUnread = state.totalMessageUnread) {
     const rows = [];
     const seen = new Set();
-    for (let page = 1; page <= 5; page++) {
+    const expectedUnread = typeof targetUnread === "number" && Number.isSafeInteger(targetUnread) && targetUnread >= 0
+      ? targetUnread
+      : null;
+    let unreadFound = 0;
+    for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
         ? `/api/notification/message/with/5230${page === 1 ? "" : `?page=${page}`}`
         : `/api/notification/message/list?page=${page}`;
@@ -17493,9 +17878,13 @@
           seen.add(key);
           added++;
           const owner = messagePeerId(row, uid, peer);
-          if (owner && (peer !== null || owner !== 5230)) rows.push({ row, owner });
+          if (owner && (peer !== null || owner !== 5230)) {
+            rows.push({ row, owner });
+            if (messageViewed(row) === false && incomingMessageId(row, uid)) unreadFound++;
+          }
         }
         if (pageRows.length < 20 || !added) break;
+        if (expectedUnread !== null && unreadFound >= expectedUnread) break;
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
         return { rows, error: err.message };
@@ -17504,12 +17893,12 @@
     return { rows, error: null };
   }
 
-  async function fetchMessageList(kind, silent, guard, peer, applyRows) {
+  async function fetchMessageList(kind, silent, guard, peer, applyRows, { allowDuringMark = false } = {}) {
     detectCurrentUser();
     const uid = notificationAccountId();
     const getStore = () => peer === null ? state.pmList : state.sysNoticeList;
     const store = getStore();
-    if (!uid || store.marking) return;
+    if (!uid || (store.marking && !allowDuringMark)) return;
     const tok = guard.next();
     const generation = state.messageCountGeneration;
     const current = () => store === getStore() && uid === notificationAccountId() && guard.isCurrent(tok.seq);
@@ -17559,13 +17948,12 @@
     store.items = [...map.values()].sort((a, b) => b.ts - a.ts);
   }
 
-  function fetchPmList(silent = false) {
-    return fetchMessageList("pm", silent, _pmListGuard, null, applyPmRows);
+  function fetchPmList(silent = false, opts = {}) {
+    return fetchMessageList("pm", silent, _pmListGuard, null, applyPmRows, opts);
   }
 
   function markAllPmRead() {
-    const store = state.pmList;
-    return markMessageRowsRead("pm", store, _pmListGuard, null, store.unreadMsgIds, applyPmRows);
+    return markCategoryNotificationsRead("pm", "all");
   }
 
   function clearPostRoomState() {
@@ -17713,7 +18101,7 @@
           ${tm ? `<span>${escHtml(tm)}</span>` : ""}
         </div>
         <div class="nsc-bubble-row">
-          <div class="nsc-bubble">${renderSimpleMarkdown(m.content || "")}</div>
+          <div class="nsc-bubble">${typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(m.content || "") : escHtml(m.content || "")}</div>
         </div>
       </div>
     `;
@@ -18083,8 +18471,8 @@
     }).sort((a, b) => b.ts - a.ts || b.id - a.id);
   }
 
-  async function fetchSysNotices(silent = false) {
-    if (await fetchMessageList("sys-notice", silent, _sysNoticeGuard, 5230, applySysNoticeRows) &&
+  async function fetchSysNotices(silent = false, opts = {}) {
+    if (await fetchMessageList("sys-notice", silent, _sysNoticeGuard, 5230, applySysNoticeRows, opts) &&
         !silent && state.activeChannel === "sys-notice") {
       setTimeout(() => enrichSysNoticeTitles(), 120);
     }
@@ -18159,19 +18547,21 @@
     }
 
     const fk = (filterKey === "upvote" || filterKey === "reward") ? "feed" : (filterKey || "all");
-    if (fk === "all") return grouped;
+    let filtered = grouped;
     if (fk === "feed") {
-      return grouped.filter((it) => {
+      filtered = grouped.filter((it) => {
         if (Array.isArray(it.mergedKinds) && (it.mergedKinds.includes("upvote") || it.mergedKinds.includes("reward"))) {
           return true;
         }
         return it.categoryKey === "upvote" || it.categoryKey === "reward";
       });
+    } else if (fk !== "all") {
+      filtered = grouped.filter((it) => {
+        if (Array.isArray(it.mergedKinds) && it.mergedKinds.includes(fk)) return true;
+        return it.categoryKey === fk;
+      });
     }
-    return grouped.filter((it) => {
-      if (Array.isArray(it.mergedKinds) && it.mergedKinds.includes(fk)) return true;
-      return it.categoryKey === fk;
-    });
+    return sortNotificationRows(filtered, "sys-notice");
   }
 
   async function markMessageRowsRead(kind, store, guard, peer, ids, applyRows, openedRows = null) {
@@ -18188,7 +18578,8 @@
     const conflicts = new Set(other.accountId === uid ? other.unreadMsgIds : []);
     const targetIds = new Set((ids || []).map(Number).filter((id) => known.has(id) && !conflicts.has(id)));
     if (!targetIds.size) return;
-    return runNotificationMark(kind, store, guard, ownsStore, async (signal, current) => {
+    guard?.abort?.();
+    return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
       await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
       if (!current()) return;
       const result = await loadMessageRows(peer, uid, signal);
@@ -18230,7 +18621,7 @@
       if (state.activeChannel === "pm") renderListToolbar();
       if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     };
-    const label = store.markError ? `已加载私信标为已读（${store.markError}）` : "已加载私信标为已读";
+    const label = store.markError ? `官方标为全部已读（${store.markError}）` : "官方标为全部已读";
     return createToolbarIconButton(ICONS.check, label, async () => {
       if (state.pmList !== store || store.marking || _busyPmToolbarStores.has(store)) return;
       _busyPmToolbarStores.add(store);
@@ -18371,7 +18762,7 @@
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
       btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
-      btnLatest.title = "刷新通知，按时间从新到旧排列";
+      btnLatest.title = "刷新通知";
       btnLatest.textContent = "最新";
       btnLatest.dataset.toolbarAction = "latest";
       btnLatest.addEventListener("click", () => {
@@ -18467,10 +18858,7 @@
         sw.appendChild(b);
       });
 
-      const btnAll = createToolbarIconButton(ICONS.check, "已加载通知标为已读", () => {
-        const unreadIds = state.sysNoticeList.items.filter((x) => x.unread && x.id).map((x) => x.id);
-        return markSysNoticesRead(unreadIds);
-      }, state.sysNoticeList.marking);
+      const btnAll = createNotificationBulkReadButton("sys-notice");
       btnAll.classList.add("nsc-chrome-btn");
       btnAll.dataset.toolbarAction = "mark-all";
       bar.appendChild(sw);
@@ -18819,9 +19207,11 @@
       if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
       if (_pmListGuard) _pmListGuard.abort();
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
+      for (const mg of Object.values(_markGuards)) { if (mg) mg.abort(); }
       _unreadCountGuard.abort();
       state.totalMessageUnread = null;
       state.messageCountGeneration = null;
+      state._messageSettlingGeneration = null;
       state.unassignedMessageUnread = 0;
       state.unreadLoaded = false;
       state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
@@ -18830,7 +19220,7 @@
         "reply-me": { items: [], loading: false, loaded: false, error: null },
       };
       state.pmList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
-      state.sysNoticeList = { items: [], loading: false, loaded: false, error: null };
+      state.sysNoticeList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
       state.activePmPeer = null;
       state.pmMessages = [];
       state.selectedNotifKey = "";
@@ -19017,13 +19407,15 @@
         appendNotificationStatus(scrollEl, kind);
         return;
       }
-      const list = st.items
-        .filter((it) => {
+      const list = sortNotificationRows(
+        st.items.filter((it) => {
           if (isMemberHidden(it.author)) return false;
           if (state.notifFilterReadOnly && !it.viewed) return false;
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
-        });
+        }),
+        kind
+      );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
@@ -19083,13 +19475,14 @@
         appendNotificationStatus(scrollEl, "pm");
         return;
       }
-      const list = st.items
-        .filter((it) => {
+      const list = sortNotificationRows(
+        st.items.filter((it) => {
           if (isMemberHidden(it.name)) return false;
           if (!kw) return true;
           return (it.name || "").toLowerCase().includes(kw) || (it.content || "").toLowerCase().includes(kw);
-        })
-        .sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
+        }),
+        "pm"
+      );
       if (subEl) subEl.textContent = `${list.length} 位`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无站内私信会话</div>`;
@@ -19134,15 +19527,17 @@
         return;
       }
       const grouped = groupAndFilterSysNotices(st.items, state.sysNoticeFilter);
-      const list = grouped
-        .filter((it) => {
+      const list = sortNotificationRows(
+        grouped.filter((it) => {
           if (!kw) return true;
           return (
             (it.content || "").toLowerCase().includes(kw) ||
             (it.actorName || "").toLowerCase().includes(kw) ||
             (it.postTitle || "").toLowerCase().includes(kw)
           );
-        });
+        }),
+        "sys-notice"
+      );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">${st.items.length > 0 ? "暂无匹配的系统通知" : "暂无系统通知"}</div>`;
@@ -19164,9 +19559,10 @@
           ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
           : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
         const safePostUrl = it.firstPost ? ((typeof safeUrl === "function" ? safeUrl(it.firstPost.url, true) : it.firstPost.url) || "/") : "/";
+        const safeItHtml = it.html ? (typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(it.html) : escHtml(it.html)) : "";
         const bottomHtml = it.firstPost
           ? `<a class="nsc-sn-post" href="${escHtml(safePostUrl)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
-          : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
+          : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || safeItHtml}</span>`;
 
         const card = document.createElement("div");
         card.className =
@@ -19251,7 +19647,7 @@
                   <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="${escHtml(actorAvatar)}" alt="${escHtml(actorName)}" /></button></div>
                   <div class="nsc-msg-main">
                     <div class="nsc-msg-meta"><span class="nsc-msg-author">${escHtml(actorName)}</span>${badgesHtml}<span>${escHtml(it.timeText || "")}</span></div>
-                    <div class="nsc-bubble-row"><div class="nsc-bubble">${it.html}</div></div>
+                    <div class="nsc-bubble-row"><div class="nsc-bubble">${safeItHtml}</div></div>
                   </div>
                 </div>
               `;
@@ -20298,13 +20694,28 @@
   const _postRoomCache = new Map();
   const MAX_POST_ROOM_CACHE = 10;
   const _expandedThreadFloors = new Set();
+  const _roleBadgeCache = new Map();
   let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+
+  function getCachedRoleBadges(uid) {
+    const key = String(uid || "").trim();
+    return key ? (_roleBadgeCache.get(key) || []) : [];
+  }
+
+  function renderRoleBadgesHtml(badges) {
+    if (!Array.isArray(badges) || badges.length === 0) return "";
+    return badges
+      .filter((b) => b && b.text)
+      .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
+      .join("");
+  }
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("post-chat", () => {
       if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
       _postRoomCache.clear();
       _expandedThreadFloors.clear();
+      _roleBadgeCache.clear();
       _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
       state.currentRoom = null;
       state.currentPostId = null;
@@ -20492,6 +20903,38 @@
       ? Array.from(meta.querySelectorAll(".nsk-badge, .role-tag, span")).some((s) => s.textContent.trim() === "楼主")
       : false;
 
+    const badgeNodes = meta ? meta.querySelectorAll(".nsk-badge, .role-tag") : [];
+    const badges = Array.isArray(badgeNodes) ? badgeNodes.slice(0, 0) : [];
+    if (meta) {
+      const seenBadges = new Set();
+      for (const bEl of badgeNodes) {
+        const cls = String(bEl.className || "");
+        if (/(?:^|\s)(?:nsx|nsc)-/.test(cls)) continue;
+        if (typeof bEl.closest === "function" && bEl.closest('[class*="nsx-"], [class*="nsc-"]')) continue;
+        const text = String(bEl.textContent || "").trim();
+        if (!text || text === "楼主" || /^Lv\.?\s*\d+$/i.test(text) || text.length > 48) continue;
+        if (seenBadges.has(text)) continue;
+        seenBadges.add(text);
+        const tone = /管理|版主/.test(text)
+          ? "staff"
+          : /中介/.test(text)
+            ? "mediator"
+            : /认证|官方|商家/.test(text)
+              ? "verified"
+              : "role";
+        badges.push({ text, tone });
+      }
+    }
+    if (uid && badges.length > 0) {
+      if (_roleBadgeCache.has(uid)) _roleBadgeCache.delete(uid);
+      _roleBadgeCache.set(uid, badges);
+      while (_roleBadgeCache.size > 500) {
+        const oldest = _roleBadgeCache.keys().next().value;
+        if (oldest === undefined) break;
+        _roleBadgeCache.delete(oldest);
+      }
+    }
+
     const timeEl = meta ? meta.querySelector(".date-created time") : null;
     const { text: timeText, title: timeTitle } = getTimeFromEl(timeEl);
 
@@ -20599,6 +21042,7 @@
       avatar,
       level,
       isOp: isOpFloor || hasOpBadge,
+      badges,
       timeText,
       timeTitle,
       bodyHtml,
@@ -21123,36 +21567,49 @@
   function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
     const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
-    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"]')) {
+    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"]')) {
       const txt = (a.textContent || "").trim();
       if (!txt.startsWith("@")) continue;
+      const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(a.getAttribute("href")) : null;
+      if (!parsed || (!parsed.spaceUid && !parsed.memberName)) continue;
       a.classList.add("nsc-mention-link");
       if (a.dataset.nscMentionBound !== "1") {
         a.dataset.nscMentionBound = "1";
         a.addEventListener("click", (e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-          const href = a.getAttribute("href") || "";
-          const sm = href.match(/\/space\/(\d+)/);
-          const mm = href.match(/\/member\?t=([^&#]+)/);
-          const uname = txt.replace(/^@+/, "").trim() || (mm ? decodeURIComponent(mm[1]) : "");
-          if (typeof openUserProfileModal === "function" && (sm || uname)) {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
+          const uname = txt.replace(/^@+/, "").trim() || parsed.memberName;
+          if (typeof openUserProfileModal === "function" && (parsed.spaceUid || uname)) {
             e.preventDefault();
             e.stopPropagation();
-            const uid = sm ? sm[1] : (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
+            const uid = parsed.spaceUid || (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
             openUserProfileModal({ uid: uid || "", name: uname });
           }
         });
       }
     }
     for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
-      const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
-      if (m) {
-        applyFloorRefMeta(a, m[1], floorColorMap);
+      const rawHref = (a.getAttribute("href") || "").trim();
+      let floorNum = "";
+      if (rawHref.startsWith("#")) {
+        const m = rawHref.match(/^#(\d+)$/);
+        if (m) floorNum = m[1];
+      } else if (rawHref) {
+        const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(rawHref) : null;
+        if (parsed && parsed.postId === String(state.currentPostId || "") && /^\d+$/.test(parsed.floorRef)) {
+          const targetPage = parsed.targetPage;
+          if (!targetPage || !state.loadedPages || state.loadedPages.has(targetPage)) {
+            floorNum = parsed.floorRef;
+          }
+        }
+      }
+      if (floorNum) {
+        applyFloorRefMeta(a, floorNum, floorColorMap);
         if (a.dataset.nscFloorBound !== "1") {
           a.dataset.nscFloorBound = "1";
           a.addEventListener("click", (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
             e.preventDefault();
-            jumpToFloor(m[1]);
+            jumpToFloor(floorNum);
           });
         }
       }
@@ -21808,8 +22265,11 @@
           if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
           const finalHref = node.getAttribute("href") || "";
           if (finalHref && !finalHref.startsWith("#")) {
-            node.setAttribute("target", "_blank");
-            node.setAttribute("rel", "noopener noreferrer");
+            const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(finalHref) : null;
+            if (!parsed || !parsed.isInternalSpa) {
+              node.setAttribute("target", "_blank");
+              node.setAttribute("rel", "noopener noreferrer");
+            }
           }
         }
         if (tag === "PRE") {
@@ -21997,13 +22457,19 @@
     const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
     const details = new Map();
     const stack = [];
+    const colonDetails = new Map();
+    const colonStack = [];
     // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
     const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
     const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
     const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
+    const colonDetailsOpen = /^\s*:::\s*details(?:\s+(.*))?$/i;
+    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
+    const colonClose = /^\s*(:{3,4})\s*$/;
     for (let i = 0; i < lines.length; i++) {
       if (protectedLine(i)) continue;
-      const opening = lines[i].match(detailsOpen);
+      const line = lines[i];
+      const opening = line.match(detailsOpen);
       if (opening) {
         const [, attributes, rest] = opening;
         const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
@@ -22011,13 +22477,33 @@
         const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
         if (inline) details.set(i, { end: i, open, rest: inline[1] });
         else stack.push({ start: i, open, rest });
-      } else if (/^\s*<\/details\s*>\s*$/i.test(lines[i]) && stack.length) {
+      } else if (/^\s*<\/details\s*>\s*$/i.test(line) && stack.length) {
         const { start, open, rest } = stack.pop();
         details.set(start, { end: i, open, rest });
+      } else {
+        const tabsHit = line.match(tabsOpen);
+        if (tabsHit) {
+          colonStack.push({ kind: "tabs", cols: tabsHit[1].length });
+          continue;
+        }
+        const colonDetailHit = line.match(colonDetailsOpen);
+        if (colonDetailHit) {
+          colonStack.push({ kind: "details", start: i, title: (colonDetailHit[1] || "").trim() });
+          continue;
+        }
+        const closeHit = colonStack.length ? line.match(colonClose) : null;
+        if (closeHit) {
+          const top = colonStack[colonStack.length - 1];
+          if (top.kind === "tabs" && closeHit[1].length >= top.cols) {
+            colonStack.pop();
+          } else if (top.kind === "details" && closeHit[1].length === 3) {
+            colonStack.pop();
+            colonDetails.set(top.start, { end: i, title: top.title });
+          }
+        }
       }
     }
 
-    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
     const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
     const chunks = [];
     let start = 0;
@@ -22036,6 +22522,16 @@
         start = i + 1;
         continue;
       }
+      const colonFold = colonDetails.get(i);
+      if (colonFold) {
+        const label = colonFold.title ? _renderPreviewInline(colonFold.title) : "点击展开";
+        const content = lines.slice(i + 1, colonFold.end);
+        flush(i);
+        chunks.push(`<details><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
+        i = colonFold.end;
+        start = i + 1;
+        continue;
+      }
       const tabs = lines[i].match(tabsOpen);
       if (!tabs) continue;
       const cols = tabs[1].length;
@@ -22046,6 +22542,7 @@
       for (; j < lines.length; j++) {
         if (protectedLine(j)) continue;
         if (details.has(j)) { j = details.get(j).end; continue; }
+        if (colonDetails.has(j)) { j = colonDetails.get(j).end; continue; }
         const line = lines[j];
         if (tabsOpen.test(line)) break;
         const next = line.match(tabsItem);
@@ -22067,7 +22564,7 @@
     return chunks.join("\n");
   }
 
-  function renderSimpleMarkdown(md) {
+  function renderSimpleMarkdown(md, opts = {}) {
     if (!md) return "";
     const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
     const renderCore = (chunk) => {
@@ -22086,7 +22583,11 @@
       } catch (_) {}
       return _renderFallbackMarkdown(chunk);
     };
-    return sanitizeSignatureHtml(_renderPreviewBlocks(lines, renderCore));
+    const rendered = _renderPreviewBlocks(lines, renderCore);
+    if (opts && opts.allowVideo === true) {
+      return typeof sanitizePostHtml === "function" ? sanitizePostHtml(rendered) : escHtml(rendered);
+    }
+    return typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(rendered) : escHtml(rendered);
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -23032,6 +23533,7 @@
       <button type="button" class="nsc-msg-author"></button>
       ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${escHtml(String(objLvNum))}"` : ""}>${escHtml(obj.level)}</span>` : ""}
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+      ${renderRoleBadgesHtml(obj.badges)}
       <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
       ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
@@ -23099,6 +23601,7 @@
               <button type="button" class="nsc-msg-author"></button>
               ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
               ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+              ${renderRoleBadgesHtml(ch.badges)}
               <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
               <span>${escHtml(ch.timeText || "")}</span>
@@ -23445,12 +23948,13 @@
     }
   }
 
-  registerBubbleEnhancer({ id: "floor-ref", priority: 20, run: linkifyFloorReferences });
+  registerBubbleEnhancer({ id: "floor-ref", priority: 20, preview: true, run: linkifyFloorReferences });
 
   // ==========================================================================
   // Module: 08-profile-right.js
   // ==========================================================================
   const _profileInFlight = new Map();
+  let _profileAuthGen = 0;
 
   async function fetchUserProfile(uid, nameFallback) {
     const cached = uid ? state.userCache[uid] : null;
@@ -23641,7 +24145,9 @@
     const tok = guard.next();
     const current = () => guard.isCurrent(tok.seq) && state.currentUserId === account &&
       store === (type === "follow" ? state.followData : state.fansData);
-    const promise = Promise.resolve().then(async () => {
+    store.loading = true;
+    store.error = null;
+    const promise = (async () => {
       if (!current()) return null;
       try {
         let list;
@@ -23674,7 +24180,7 @@
         }
         return null;
       }
-    }).finally(() => {
+    })().finally(() => {
       if (_socialReads.get(store)?.promise === promise) _socialReads.delete(store);
       if (!current()) return;
       store.loading = false;
@@ -23682,8 +24188,6 @@
       renderSocialListIfVisible(type);
     });
     _socialReads.set(store, { account, promise });
-    store.loading = true;
-    store.error = null;
     if (type === "follow") _syncOpenProfileFollow?.();
     renderSocialListIfVisible(type);
     return promise;
@@ -24067,9 +24571,9 @@
   const _firstCommentPages = new Map();
   let _firstCommentController;
 
-  function readContentPage(uid, kind, page, refresh = false) {
+  function readContentPage(uid, kind, page, refresh = false, pageSignal = undefined) {
     const url = buildContentListUrl(uid, kind, page);
-    if (kind !== "comments" || page !== 1) return apiGetJson(url).then(json => extractContentRows(json, kind));
+    if (kind !== "comments" || page !== 1) return apiGetJson(url, pageSignal ? { signal: pageSignal } : undefined).then(json => extractContentRows(json, kind));
     const cached = _firstCommentPages.get(url);
     if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
     const generation = _spaceTimeGeneration;
@@ -24099,7 +24603,16 @@
   }
 
   async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
-    if (!st || !uid || st.fullLoading || st.loading) return;
+    if (!st || !uid || st.fullLoading) return;
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
+    }
+    if (st.loading) {
+      st._pageSeq = (st._pageSeq || 0) + 1;
+      st._hubSeq = (st._hubSeq || 0) + 1;
+      st.loading = false;
+    }
     if (st.searchQuery === undefined) st.searchQuery = "";
     const runMode = mode === "sync" ? "sync" : mode === "full" ? "full" : (st.fullIndexed || st.noMore ? "sync" : "full");
     st._indexMode = runMode;
@@ -24362,6 +24875,12 @@
     if (st.fullLoading || (!reset && st.loading)) return;
     const targetUid = String(store.uid);
     const reqSeq = (st._pageSeq = (st._pageSeq || 0) + 1);
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._pageAbortCtrl = ctrl;
     if (reset) {
       st.items = [];
       st.page = 0;
@@ -24375,7 +24894,7 @@
     renderUserSpaceIfOpen(store.uid);
     try {
       const nextPage = st.page + 1;
-      const rows = await readContentPage(store.uid, kind, nextPage, reset);
+      const rows = await readContentPage(store.uid, kind, nextPage, reset, ctrl?.signal);
       if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid && st._pageSeq !== reqSeq) return;
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
@@ -24394,8 +24913,9 @@
       }
       await saveContentIndexToIdb(store.uid, kind, st);
     } catch (err) {
-      if (reqSeq === st._pageSeq) st.error = err.message;
+      if (reqSeq === st._pageSeq && err?.name !== "AbortError") st.error = err.message;
     } finally {
+      if (st._pageAbortCtrl === ctrl) st._pageAbortCtrl = null;
       if (reqSeq === st._pageSeq) {
         st.loading = false;
         renderUserSpaceIfOpen(store.uid);
@@ -24666,9 +25186,11 @@
       const friendActive = isFriend(info.name);
       const blackActive = isBlacklisted(info.name);
       const lastSp = state.lastSpeakCache[uid];
-      const domSig = sanitizeSignatureHtml(_spaceModalState.sigHtml || "");
-      const apiSig = info.signature ? renderSimpleMarkdown(info.signature) : "";
-      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio ? renderSimpleMarkdown(info.readme) : "";
+      const domSig = typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(_spaceModalState.sigHtml || "") : "";
+      const apiSig = info.signature ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.signature) : escHtml(info.signature)) : "";
+      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio
+        ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.readme) : escHtml(info.readme))
+        : "";
       const sigContent = domSig || apiSig || apiReadme;
 
       subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">TA 的社区资料、签名与 README</span>`;
@@ -24955,7 +25477,7 @@
 
   async function toggleNativeFollow(info, desired, current, update) {
     const uid = String(info.uid || "");
-    if (!canReadProfileFollow(uid) || !info.name) return update(false, "无法识别关注目标");
+    if (!canReadProfileFollow(uid) || !info.name || info.name === "Seeker") return update(false, "无法识别关注目标");
     if (!current()) return;
     if (_nativeFollowController) return update(false, "关注操作正在进行，请稍后重试");
     const before = officialFollowActive(uid);
@@ -24981,7 +25503,7 @@
     try {
       update(true);
       const result = await runNativeToggle(`/member?q=${encodeURIComponent(info.name)}`, {
-        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500,
+        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500, pollMs: 120,
         locate(doc) {
           const target = locateNativeFollow(doc, uid);
           if (target) found = true;
@@ -24990,6 +25512,7 @@
         onSubmitted() {
           submitted = true;
           if (sameStore()) beginReadback();
+          if (valid()) update(true, "正在同步官方关注状态...");
         },
         async verify({ submitted: clicked, signal }) {
           if (!valid() || signal?.aborted) return null;
@@ -25464,9 +25987,12 @@
       renderRulingStrip({ name: cleanName });
     };
 
-    let followBusy = false, followError = "", blackBusy = false, blackError = "";
+    let followBusy = false, followError = "", followSyncMsg = "", blackBusy = false, blackError = "";
     let followBefore = null;
     let currentInfo, profileLoading, syncRecentSpeech;
+    const cachedRoleBadges = Array.isArray(userObj.badges) && userObj.badges.length > 0
+      ? userObj.badges
+      : (userObj.uid && typeof getCachedRoleBadges === "function" ? getCachedRoleBadges(userObj.uid) : []);
     const profileAccount = String(state.currentUserId);
     const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
     const syncProfileFollowButton = () => {
@@ -25474,12 +26000,22 @@
       const btn = modal.querySelector("#nsc-p-follow");
       if (!btn) return;
       const uid = btn.dataset.uid;
-      const eligible = canReadProfileFollow(uid);
+      const nameReady = Boolean(currentInfo?.name && currentInfo.name !== "Seeker");
+      const eligible = canReadProfileFollow(uid) && nameReady;
       const active = followBusy ? followBefore : officialFollowActive(uid);
       const loading = eligible && Boolean(state.followData.loading);
       const busy = followBusy || loading;
-      const label = followBusy ? (active ? "正在取消关注" : "正在关注") : loading ? "正在读取关注" :
-        !eligible ? "无法关注" : active === null ? "重试读取关注状态" : active ? "已关注，点击取消关注" : "关注";
+      const label = followBusy
+        ? (followSyncMsg || (active ? "正在取消关注" : "正在关注"))
+        : loading
+          ? "正在读取关注"
+          : !eligible
+            ? "无法关注"
+            : active === null
+              ? "重试读取关注状态"
+              : active
+                ? "已关注，点击取消关注"
+                : "关注";
       btn.querySelector(".nsc-profile-action-label").textContent = active ? "取消关注" : "关注";
       const icoHost = btn.querySelector(".nsc-profile-action-ico");
       if (icoHost && typeof ICONS !== "undefined") {
@@ -25502,15 +26038,31 @@
     };
     _syncOpenProfileFollow = syncProfileFollowButton;
     const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true"><span class="nsc-profile-action-ico">${icon}</span><span class="nsc-profile-action-label">${caption}</span></span></button>`;
-    const renderModal = (info, loading) => {
+    const renderModal = (rawInfo, loading) => {
       const previousInfo = currentInfo;
+      const effectiveBadges = Array.isArray(rawInfo?.badges) && rawInfo.badges.length > 0
+        ? rawInfo.badges
+        : (Array.isArray(previousInfo?.badges) && previousInfo.badges.length > 0
+          ? previousInfo.badges
+          : cachedRoleBadges);
+      const info = (!Array.isArray(rawInfo?.badges) || rawInfo.badges.length === 0) && effectiveBadges.length > 0
+        ? { ...rawInfo, badges: effectiveBadges }
+        : rawInfo;
       currentInfo = info;
       profileLoading = loading;
-      const domSig = sanitizeSignatureHtml(cachedSigHtml);
-      const apiSig = info.signature ? renderSimpleMarkdown(info.signature) : "";
-      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio ? renderSimpleMarkdown(info.readme) : "";
+      const domSig = typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(cachedSigHtml) : "";
+      const apiSig = info.signature ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.signature) : escHtml(info.signature)) : "";
+      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio
+        ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.readme) : escHtml(info.readme))
+        : "";
       const sigContent = domSig || apiSig || apiReadme;
       const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+      const roleBadgesHtml = typeof renderRoleBadgesHtml === "function"
+        ? renderRoleBadgesHtml(effectiveBadges)
+        : effectiveBadges
+          .filter((b) => b && b.text)
+          .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
+          .join("");
 
       const next = document.createElement("template");
       next.innerHTML = `
@@ -25521,7 +26073,7 @@
           <div class="nsc-profile-head">
             <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
-              <div class="nsc-profile-name">${escHtml(info.name)}</div>
+              <div class="nsc-profile-name">${escHtml(info.name)}${roleBadgesHtml}</div>
               <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
             </div>
           </div>
@@ -25650,23 +26202,38 @@
       syncProfileFollowButton();
       followBtn.onclick = async () => {
         const current = () => profileCurrent() && followBtn.dataset.uid === uid;
-        if (!current() || followBusy ||
-            !canReadProfileFollow(info.uid) || state.followData.loading) return;
-        const active = officialFollowActive(info.uid);
+        if (!current() || followBusy || !canReadProfileFollow(info.uid) || !info.name || info.name === "Seeker") return;
         followError = "";
+        followSyncMsg = "";
         announceRelation("follow", "");
+        let active = officialFollowActive(info.uid);
         if (active === null) {
-          const list = await fetchFansOrFollow("follow");
-          if (!current()) return;
-          followError = list === null ? "关注状态读取失败，请重试" : "";
-          announceRelation("follow", followError || "关注状态已更新");
+          followBusy = true;
+          followBefore = null;
           syncProfileFollowButton();
-          return;
+          const list = await fetchFansOrFollow("follow");
+          if (!current()) {
+            followBusy = false;
+            syncProfileFollowButton();
+            return;
+          }
+          active = officialFollowActive(info.uid);
+          if (list === null || active === null) {
+            followBusy = false;
+            followError = "关注状态读取失败，请重试";
+            announceRelation("follow", followError);
+            syncProfileFollowButton();
+            return;
+          }
         }
         followBefore = active;
         await toggleNativeFollow(info, !active, current, (busy, message) => {
           followBusy = busy;
-          if (!busy) {
+          if (busy) {
+            followSyncMsg = message || "";
+            if (message) announceRelation("follow", message);
+          } else {
+            followSyncMsg = "";
             followError = /^(已关注|已取消关注)$/.test(message) ? "" : message;
             announceRelation("follow", message);
           }
@@ -25743,6 +26310,7 @@
         name: initName,
         avatar: userObj.avatar || "",
         level: userObj.level || "--",
+        badges: cachedRoleBadges,
         days: "--",
         legs: "--",
         stars: "--",
@@ -25905,6 +26473,8 @@
       state.batchQuery.stopRequested = true;
       return;
     }
+    const uid = state.currentUserId;
+    const authGen = _profileAuthGen;
     const targets = (items || []).filter((u) => {
       if (!u.uid) return false;
       const c = state.lastSpeakCache[u.uid];
@@ -25915,27 +26485,35 @@
       renderUserHubIfOpen();
       return;
     }
-    state.batchQuery = { running: true, done: 0, total: targets.length, stopRequested: false };
+    const batchObj = { running: true, done: 0, total: targets.length, stopRequested: false };
+    state.batchQuery = batchObj;
+    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen && state.batchQuery === batchObj;
     renderRightBody();
     renderUserHubIfOpen();
 
-    for (const u of targets) {
-      if (state.batchQuery.stopRequested) break;
-      await fetchUserLastSpeak(u.uid);
-      state.batchQuery.done += 1;
-      if (state.batchQuery.done % 4 === 0 || state.batchQuery.done === state.batchQuery.total) {
+    try {
+      for (const u of targets) {
+        if (!isCurrent() || batchObj.stopRequested) break;
+        await fetchUserLastSpeak(u.uid);
+        if (!isCurrent()) break;
+        batchObj.done += 1;
+        if (batchObj.done % 4 === 0 || batchObj.done === batchObj.total) {
+          renderRightBody();
+          renderUserHubIfOpen();
+        }
+        if (!batchObj.stopRequested && batchObj.done < batchObj.total) {
+          const delayMs = getBatchQueryDelayMs();
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        batchObj.running = false;
+        batchObj.stopRequested = false;
         renderRightBody();
         renderUserHubIfOpen();
       }
-      if (!state.batchQuery.stopRequested && state.batchQuery.done < state.batchQuery.total) {
-        const delayMs = getBatchQueryDelayMs();
-        await new Promise((r) => setTimeout(r, delayMs));
-      }
     }
-    state.batchQuery.running = false;
-    state.batchQuery.stopRequested = false;
-    renderRightBody();
-    renderUserHubIfOpen();
   }
 
   function renderUserListPane(container, listItems, storeObj, typeLabel, onRemove) {
@@ -26047,10 +26625,18 @@
       eyeBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
         if (!u.uid || eyeBtn.classList.contains("is-loading")) return;
+        const uid = state.currentUserId;
+        const authGen = _profileAuthGen;
         eyeBtn.classList.add("is-loading");
-        delete state.lastSpeakCache[u.uid];
-        await fetchUserLastSpeak(u.uid);
-        renderRightBody();
+        try {
+          delete state.lastSpeakCache[u.uid];
+          await fetchUserLastSpeak(u.uid);
+        } finally {
+          eyeBtn.classList.remove("is-loading");
+          if (state.currentUserId === uid && authGen === _profileAuthGen && eyeBtn.isConnected !== false) {
+            renderRightBody();
+          }
+        }
       });
 
       row.querySelector(".nsc-u-pm").addEventListener("click", (e) => {
@@ -26612,6 +27198,12 @@
     const uid = Number(state.currentUserId) || 0;
     if ((needUid && !uid) || st.fullLoading || (!reset && st.loading)) return;
     const reqSeq = (st._hubSeq = (st._hubSeq || 0) + 1);
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._pageAbortCtrl = ctrl;
     if (reset) {
       st.items = [];
       st.page = 0;
@@ -26625,7 +27217,7 @@
     renderUserHubIfOpen();
     try {
       const nextPage = st.page + 1;
-      const json = await apiGetJson(buildUrl(uid, nextPage));
+      const json = await apiGetJson(buildUrl(uid, nextPage), ctrl ? { signal: ctrl.signal } : undefined);
       if (reqSeq !== st._hubSeq || (Number(state.currentUserId) || 0) !== uid) return;
       const rows = extractRows(json);
       if (rows === null) {
@@ -26641,8 +27233,9 @@
         await saveContentIndexToIdb(uid, idbKind, st);
       }
     } catch (err) {
-      if (reqSeq === st._hubSeq && (Number(state.currentUserId) || 0) === uid) st.error = err.message;
+      if (reqSeq === st._hubSeq && (Number(state.currentUserId) || 0) === uid && err?.name !== "AbortError") st.error = err.message;
     } finally {
+      if (st._pageAbortCtrl === ctrl) st._pageAbortCtrl = null;
       if (reqSeq === st._hubSeq) {
         st.loading = false;
         renderUserHubIfOpen();
@@ -26739,25 +27332,42 @@
     );
   }
 
+  const _stardustGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+
   async function loadHubStardust(reset = false, modeOverride = null) {
     detectCurrentUser();
     const uid = state.currentUserId;
     const st = state.hubData.stardust;
+    const modeChanged = Boolean(modeOverride && modeOverride !== st.mode);
     if (modeOverride) st.mode = modeOverride;
-    if (!uid || st.loading) return;
-    if (reset) { st.items = []; st.cursor = null; st.noMore = false; st.error = null; }
+    if (!uid) return;
+    if (st.loading && !reset && !modeChanged) return;
+    if (reset || modeChanged) { st.items = []; st.cursor = null; st.noMore = false; st.error = null; }
     if (st.noMore) return;
+    const tok = _stardustGuard ? _stardustGuard.next() : { seq: 0, signal: undefined };
+    const reqMode = st.mode;
+    const isCurrent = () => (
+      (!_stardustGuard || _stardustGuard.isCurrent(tok.seq)) &&
+      state.currentUserId === uid &&
+      state.hubData.stardust === st &&
+      st.mode === reqMode
+    );
     st.loading = true;
     renderUserHubIfOpen();
     try {
-      const paramKey = st.mode === "sent" ? "peer_id" : "member_id";
+      const paramKey = reqMode === "sent" ? "peer_id" : "member_id";
       const url = `/api/stardust/list?${paramKey}=${uid}&count=40${st.cursor ? `&before_id=${encodeURIComponent(st.cursor)}` : ""}`;
-      const resp = await fetch(url, {
+      const doFetch = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await doFetch(url, {
         headers: { Accept: "application/json, text/plain, */*" },
         credentials: "include",
+        timeoutMs: 12000,
+        ...(tok.signal ? { signal: tok.signal } : {}),
       });
+      if (!isCurrent()) return;
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const json = await resp.json();
+      if (!isCurrent()) return;
       const rows = (json && Array.isArray(json.records) && json.records) || [];
       if (rows.length === 0) st.noMore = true;
       else {
@@ -26766,10 +27376,12 @@
         if (!json.exist_more) st.noMore = true;
       }
     } catch (err) {
-      st.error = err.message;
+      if (err?.name !== "AbortError" && isCurrent()) st.error = err.message;
     } finally {
-      st.loading = false;
-      renderUserHubIfOpen();
+      if (isCurrent()) {
+        st.loading = false;
+        renderUserHubIfOpen();
+      }
     }
   }
 
@@ -27162,24 +27774,29 @@
     return `<div class="nsc-lv-cells" aria-hidden="true" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
   }
 
-  let _progressLoadSeq = 0;
+  const _progressGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
 
   async function loadHubProgress(force = false) {
     detectCurrentUser();
     const uid = state.currentUserId;
     const st = state.hubData.progress;
-    if (!uid || st.loading) return;
-    if (st.data && !force) return;
-    const seq = ++_progressLoadSeq;
+    if (!uid) return;
+    if (!force && (st.loading || st.data)) return;
+    const tok = _progressGuard ? _progressGuard.next() : { seq: 0, signal: undefined };
     st.loading = true;
     st.error = null;
     renderUserHubIfOpen();
 
-    const isCurrent = () => seq === _progressLoadSeq && state.currentUserId === uid && state.hubData.progress === st;
+    const isCurrent = () => (
+      (!_progressGuard || _progressGuard.isCurrent(tok.seq)) &&
+      state.currentUserId === uid &&
+      state.hubData.progress === st
+    );
     const iframeScrapePromise = typeof withHiddenIframe === "function"
       ? withHiddenIframe("/progress", {
           pollMs: 180,
           timeoutMs: 4500,
+          ...(tok.signal ? { signal: tok.signal } : {}),
           onPoll(idoc, attempts, finish) {
             const bars = extractProgressBarsFromDoc(idoc);
             if (bars.length >= 5 || (bars.length > 0 && attempts >= 14) || attempts >= 22) {
@@ -27190,10 +27807,13 @@
       : Promise.resolve(null);
 
     try {
+      const doFetch = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
       const fetchScope = (scope) =>
-        fetch(`/api/progress/today?scope=${encodeURIComponent(scope)}`, {
+        doFetch(`/api/progress/today?scope=${encodeURIComponent(scope)}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
+          timeoutMs: 12000,
+          ...(tok.signal ? { signal: tok.signal } : {}),
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null);
@@ -27206,7 +27826,7 @@
         fetchScope("comment"),
         fetchScope("credit"),
         fetchScope("like"),
-        fetch("/progress", { credentials: "include" })
+        doFetch("/progress", { credentials: "include", timeoutMs: 12000, ...(tok.signal ? { signal: tok.signal } : {}) })
           .then((r) => (r.ok ? r.text() : ""))
           .catch(() => ""),
         syncTodayCheckinGainIfNeeded(),
@@ -27229,10 +27849,12 @@
         renderUserHubIfOpen();
       });
     } catch (err) {
-      if (isCurrent()) st.error = err.message;
+      if (err?.name !== "AbortError" && isCurrent()) st.error = err.message;
     } finally {
-      if (seq === _progressLoadSeq) st.loading = false;
-      if (isCurrent()) renderUserHubIfOpen();
+      if (isCurrent()) {
+        st.loading = false;
+        renderUserHubIfOpen();
+      }
     }
   }
 
@@ -27282,6 +27904,9 @@
     if (state.checkinToday && state.checkinToday.date === today && state.checkinToday.gain !== null) {
       return state.checkinToday;
     }
+    const uid = state.currentUserId;
+    const authGen = _profileAuthGen;
+    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen;
     const localHit = extractTodayCheckinFromCreditRows(state.hubData.credit.items, today);
     if (localHit) {
       state.checkinToday = localHit;
@@ -27295,6 +27920,7 @@
     _todayCheckinSyncDate = today;
     try {
       const json = await apiGetJson("/api/account/credit/page-1");
+      if (!isCurrent()) return null;
       const rows = (json && (Array.isArray(json.data) ? json.data : json.data?.list || json.data?.records)) || [];
       const hit = extractTodayCheckinFromCreditRows(rows, today);
       if (hit) {
@@ -27331,21 +27957,26 @@
 
   async function performAttendance(randomMode = false, silent = false) {
     if (state.hubData.checkinLoading) return;
-    state.hubData.checkinLoading = true;
+    const uid = state.currentUserId;
+    const authGen = _profileAuthGen;
+    const hubRef = state.hubData;
+    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen && state.hubData === hubRef;
+    hubRef.checkinLoading = true;
     if (!silent) renderUserHubIfOpen();
     try {
       const json = await apiPostJson(`/api/attendance?random=${randomMode ? "true" : "false"}`, {}, { timeoutMs: 12000 }).catch((e) => ({ success: false, message: e.message }));
+      if (!isCurrent()) return;
       const msg = (json && json.message) || "签到请求已处理";
       const ok = Boolean(json && json.success !== false);
       const alreadyDone = /已完成|已经签到|重复/.test(msg);
       if (ok || alreadyDone) {
         const today = getBeijingDateStr();
-        const scopedDate = getScopedCheckinDateKey(state.currentUserId, today);
+        const scopedDate = getScopedCheckinDateKey(uid, today);
         state.autoCheckinDate = scopedDate;
         safeSetLs(LS.AUTO_CHECKIN_DATE, scopedDate);
         if (ok && json && json.gain !== undefined) {
           state.checkinToday = {
-            uid: state.currentUserId || 0,
+            uid: uid || 0,
             date: today,
             gain: Number(json.gain),
             current: json.current !== undefined ? Number(json.current) : null,
@@ -27356,7 +27987,7 @@
           syncTodayCheckinGainIfNeeded();
         }
       }
-      state.hubData.checkinResult = {
+      hubRef.checkinResult = {
         ok,
         message: msg,
         gain: json && json.gain,
@@ -27371,15 +28002,36 @@
         loadHubAttendanceBoard(true);
       }
     } catch (err) {
-      state.hubData.checkinResult = { ok: false, message: err.message, mode: randomMode ? "随机签到" : "固定签到" };
+      if (isCurrent()) {
+        hubRef.checkinResult = { ok: false, message: err.message, mode: randomMode ? "随机签到" : "固定签到" };
+      }
     } finally {
-      state.hubData.checkinLoading = false;
-      renderUserHubIfOpen();
+      if (isCurrent()) {
+        hubRef.checkinLoading = false;
+        renderUserHubIfOpen();
+      }
     }
+  }
+
+  function cleanupHubIframes(root) {
+    if (!root) return;
+    if (typeof root._nscClearIframeTimers === "function") {
+      try { root._nscClearIframeTimers(); } catch (_) {}
+      root._nscClearIframeTimers = null;
+    }
+    root.querySelectorAll?.("iframe.nsc-hub-iframe").forEach((fr) => {
+      if (typeof fr._nscCleanup === "function") {
+        try { fr._nscCleanup(); } catch (_) {}
+        fr._nscCleanup = null;
+      }
+      try { fr.src = "about:blank"; } catch (_) {}
+      fr.remove?.();
+    });
   }
 
   function mountHubThemedIframe(bodyEl, srcPath) {
     if (!bodyEl) return;
+    cleanupHubIframes(bodyEl);
     bodyEl.style.padding = "8px 10px";
     bodyEl.style.overflow = "hidden";
     bodyEl.style.position = "relative";
@@ -27396,15 +28048,30 @@
     iframe.src = srcPath;
 
     let revealed = false;
+    let disposed = false;
+    let revealTimer = 0;
+    let sectionTimer = 0;
+    const dispose = () => {
+      disposed = true;
+      if (revealTimer) { clearTimeout(revealTimer); revealTimer = 0; }
+      if (sectionTimer) { clearTimeout(sectionTimer); sectionTimer = 0; }
+    };
+    iframe._nscCleanup = dispose;
+    bodyEl._nscClearIframeTimers = dispose;
+
     const revealIframe = () => {
-      if (revealed) return;
+      if (disposed || revealed) return;
       revealed = true;
+      if (revealTimer) { clearTimeout(revealTimer); revealTimer = 0; }
       try { loadingTip.remove(); } catch (_) {}
       requestAnimationFrame(() => {
-        iframe.style.opacity = "1";
+        if (!disposed) iframe.style.opacity = "1";
       });
     };
-    setTimeout(revealIframe, 3500);
+    revealTimer = setTimeout(() => {
+      revealTimer = 0;
+      revealIframe();
+    }, 3500);
 
     iframe.addEventListener("load", () => {
       try {
@@ -27475,7 +28142,9 @@
           if (trySelectSection()) {
             revealIframe();
           } else {
-            setTimeout(() => {
+            sectionTimer = setTimeout(() => {
+              sectionTimer = 0;
+              if (disposed) return;
               try {
                 if (!trySelectSection()) {
                   const subbarTip = document.querySelector("#nsc-hub-subbar span");
@@ -27631,14 +28300,19 @@
     return `在 NodeSeek 查看${destination}（新标签页）`;
   }
 
+  function resolveNativeViewHref(href) {
+    const safeHref = typeof safeUrl === "function" ? safeUrl(href, true) : "";
+    return safeHref || "/notification";
+  }
+
   function renderNativeViewLink(id, href, destination) {
     const label = escHtml(nativeViewLabel(destination));
-    return `<a id="${escHtml(id)}" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
+    return `<a id="${escHtml(id)}" href="${escHtml(resolveNativeViewHref(href))}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
   }
 
   function setNativeViewDestination(link, href, destination, newTab = true) {
     if (!link) return;
-    link.href = href;
+    link.href = resolveNativeViewHref(href);
     if (newTab) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -27670,8 +28344,8 @@
     const totalNotif =
       (Number(state.unreadCounts.atMe) || 0) +
       (Number(state.unreadCounts.reply) || 0) +
-      (Number(state.unreadCounts.message) || 0) +
-      (Number(state.unreadCounts.sysNotice) || 0);
+      (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
+    const unassignedHubNotice = typeof unassignedMessageNotice === "function" ? unassignedMessageNotice() : "";
 
     const nativeHrefMap = {
       notif: "/notification",
@@ -27817,6 +28491,11 @@
         let cntVal = 0;
         if (tid === "notif") {
           cntVal = totalNotif;
+          if (unassignedHubNotice) btn.title = unassignedHubNotice;
+          else if (btn.title) {
+            delete btn.title;
+            btn.removeAttribute?.("title");
+          }
         } else if (tSpec && typeof tSpec.badgeFn === "function") {
           try {
             cntVal = Number(tSpec.badgeFn()) || 0;
@@ -27843,6 +28522,7 @@
       delete subbar.dataset.nscSubbarKey;
       subbar.innerHTML = "";
       clearSpaceTimeScope(body);
+      cleanupHubIframes(body);
       body.innerHTML = "";
     }
     body.style.padding = "";
@@ -27877,9 +28557,14 @@
         b.dataset.toolbarAction = `tab-${st.id}`;
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
-          if ((st.id === "at-me" || st.id === "reply-me") && !state.notifData[st.id].loaded) fetchNotifications(st.id);
-          else if (st.id === "pm" && !state.pmList.loaded) fetchPmList();
-          else if (st.id === "sys-notice" && !state.sysNoticeList.loaded) fetchSysNotices(false);
+          if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+          if (st.id === "at-me" || st.id === "reply-me") {
+            if (typeof fetchNotifications === "function") fetchNotifications(st.id);
+          } else if (st.id === "pm") {
+            if (typeof fetchPmList === "function") fetchPmList();
+          } else if (st.id === "sys-notice") {
+            if (typeof fetchSysNotices === "function") fetchSysNotices(false);
+          }
           renderUserHub();
         });
         seg.appendChild(b);
@@ -27921,11 +28606,8 @@
       const store = kind === "pm" ? state.pmList : kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
       const actGrp = document.createElement("div");
       actGrp.className = "nsc-mac-toolbar-group";
-      const readAllBtn = kind === "pm" ? createPmToolbarMarkButton() : kind === "sys-notice"
-        ? createToolbarIconButton(ICONS.check, "已加载通知标为已读", () => {
-          const ids = store.items.filter((x) => x.unread && x.id).map((x) => x.id);
-          return markSysNoticesRead(ids);
-        }, store.marking)
+      const readAllBtn = kind === "pm"
+        ? createPmToolbarMarkButton()
         : createNotificationBulkReadButton(kind);
       readAllBtn.dataset.toolbarAction = `mark-all-${kind}`;
       const refBtn = createToolbarIconButton(ICONS.refresh, kind === "pm" ? "刷新会话" : kind === "sys-notice" ? "刷新系统通知" : "刷新通知", () => {
@@ -27950,13 +28632,23 @@
         }
         if (st.items.length === 0) {
           appendNotificationStatus(body, notifKind);
+          if (unassignedHubNotice) {
+            const noteEl = document.createElement("div");
+            noteEl.className = "nsc-notification-status";
+            noteEl.setAttribute("role", "status");
+            noteEl.textContent = unassignedHubNotice;
+            body.appendChild(noteEl);
+          }
           const empty = document.createElement("div");
           empty.className = "nsc-empty-state";
           empty.textContent = "暂无通知";
           body.appendChild(empty);
           return;
         }
-        st.items.forEach((it) => {
+        const sortedNotifs = typeof sortNotificationRows === "function"
+          ? sortNotificationRows(st.items, notifKind)
+          : [...st.items];
+        sortedNotifs.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
           row.innerHTML = `
@@ -27986,7 +28678,14 @@
           });
           body.appendChild(row);
         });
-        appendNotificationStatus(body, notifKind, st.items);
+        appendNotificationStatus(body, notifKind, sortedNotifs);
+        if (unassignedHubNotice) {
+          const noteEl = document.createElement("div");
+          noteEl.className = "nsc-notification-status";
+          noteEl.setAttribute("role", "status");
+          noteEl.textContent = unassignedHubNotice;
+          body.appendChild(noteEl);
+        }
       } else if (state.hubNotifSub === "pm") {
         const st = state.pmList;
         if (st.loading && st.items.length === 0) {
@@ -28001,7 +28700,9 @@
           appendNotificationStatus(body, "pm");
           return;
         }
-        const sortedPms = [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
+        const sortedPms = typeof sortNotificationRows === "function"
+          ? sortNotificationRows(st.items, "pm")
+          : [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
         sortedPms.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
@@ -28035,9 +28736,12 @@
           appendNotificationStatus(body, "sys-notice");
           return;
         }
-        const grouped = typeof groupAndFilterSysNotices === "function"
+        const rawGrouped = typeof groupAndFilterSysNotices === "function"
           ? groupAndFilterSysNotices(st.items, state.sysNoticeFilter)
           : [...st.items];
+        const grouped = typeof sortNotificationRows === "function"
+          ? sortNotificationRows(rawGrouped, "sys-notice")
+          : rawGrouped;
         if (grouped.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
@@ -28055,9 +28759,10 @@
           const safeFirstUrl = it.firstPost
             ? ((typeof safeUrl === "function" ? safeUrl(it.firstPost.url, true) : it.firstPost.url) || "/")
             : "/";
+          const safeItHtml = it.html ? (typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(it.html) : escHtml(it.html)) : "";
           const bottomHtml = it.firstPost
             ? `<a class="nsc-sn-post" href="${escHtml(safeFirstUrl)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
-            : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
+            : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || safeItHtml}</span>`;
 
           const card = document.createElement("div");
           card.className = "nsc-sn-card" + (!it.unread ? " is-read" : "");
@@ -28798,10 +29503,18 @@
         eyeBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
           if (!u.uid || eyeBtn.classList.contains("is-loading")) return;
+          const uid = state.currentUserId;
+          const authGen = _profileAuthGen;
           eyeBtn.classList.add("is-loading");
-          delete state.lastSpeakCache[u.uid];
-          await fetchUserLastSpeak(u.uid);
-          renderUserHubIfOpen();
+          try {
+            delete state.lastSpeakCache[u.uid];
+            await fetchUserLastSpeak(u.uid);
+          } finally {
+            eyeBtn.classList.remove("is-loading");
+            if (state.currentUserId === uid && authGen === _profileAuthGen && eyeBtn.isConnected !== false) {
+              renderUserHubIfOpen();
+            }
+          }
         });
         card.querySelector(".nsc-fan-pm").addEventListener("click", (e) => {
           e.stopPropagation();
@@ -29114,10 +29827,7 @@
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
     bd.classList.remove("is-open");
-    bd.querySelectorAll("iframe.nsc-hub-iframe").forEach((fr) => {
-      try { fr.src = "about:blank"; } catch (_) {}
-      fr.remove();
-    });
+    cleanupHubIframes(bd);
   }
 
   function openUserHubModal(tab = "notif") {
@@ -29143,11 +29853,18 @@
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";
       else if ((Number(state.unreadCounts.sysNotice) || 0) > 0) state.hubNotifSub = "sys-notice";
-      fetchUnreadCounts();
-      if (!state.notifData["reply-me"].loaded) fetchNotifications("reply-me");
-      if (!state.notifData["at-me"].loaded) fetchNotifications("at-me");
-      if (!state.pmList.loaded) fetchPmList();
-      if (!state.sysNoticeList.loaded) fetchSysNotices(false);
+      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+      if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
+        if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub);
+      } else if (state.hubNotifSub === "pm") {
+        if (typeof fetchPmList === "function") fetchPmList();
+      } else if (state.hubNotifSub === "sys-notice") {
+        if (typeof fetchSysNotices === "function") fetchSysNotices(false);
+      }
+      if (state.hubNotifSub !== "reply-me" && !state.notifData["reply-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("reply-me");
+      if (state.hubNotifSub !== "at-me" && !state.notifData["at-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("at-me");
+      if (state.hubNotifSub !== "pm" && !state.pmList.loaded && typeof fetchPmList === "function") fetchPmList();
+      if (state.hubNotifSub !== "sys-notice" && !state.sysNoticeList.loaded && typeof fetchSysNotices === "function") fetchSysNotices(false);
     } else if (tab === "posts" || tab === "comments" || tab === "collections") {
       ensureHubContentLoaded(tab);
     } else if (tab === "credit" && state.hubData.credit.items.length === 0) {
@@ -29174,7 +29891,14 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("profile-right", () => {
+      _profileAuthGen++;
       _spaceTimeGeneration++;
+      if (_stardustGuard) _stardustGuard.abort();
+      if (_progressGuard) _progressGuard.abort();
+      if (state.batchQuery) {
+        state.batchQuery.stopRequested = true;
+        state.batchQuery.running = false;
+      }
       _firstCommentController?.abort();
       _firstCommentController = null;
       _firstCommentReads.clear();
@@ -31447,8 +32171,36 @@
       const out = await gmRequestJson(url, opts);
       return out && typeof out === "object" && "data" in out ? out.data : out;
     }
-    const resp = await fetch(url, { method: opts.method || "GET", headers: opts.headers || {} });
-    return resp.json();
+    const credentials = opts.anonymous === false || opts.withCredentials ? "include" : "omit";
+    if (typeof fetchJsonWithTimeout === "function") {
+      const out = await fetchJsonWithTimeout(url, {
+        method: opts.method || "GET",
+        headers: opts.headers || {},
+        ...(opts.body != null ? { body: opts.body } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.timeout ? { timeoutMs: opts.timeout } : {}),
+        credentials,
+      });
+      return out && typeof out === "object" && "data" in out ? out.data : out;
+    }
+    const ctrl = !opts.signal && typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || 15000) : null;
+    try {
+      const resp = await fetch(url, {
+        method: opts.method || "GET",
+        headers: opts.headers || {},
+        ...(opts.body != null ? { body: opts.body } : {}),
+        ...(opts.signal ? { signal: opts.signal } : (ctrl ? { signal: ctrl.signal } : {})),
+        credentials,
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const out = await resp.json();
+      return out && typeof out === "object" && "data" in out ? out.data : out;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   function ensureServicesStyles() {
@@ -31980,7 +32732,9 @@
       _restockEs = null;
     }
     restockState.streamConnected = false;
-    const dot = document.querySelector("#nsc-rs-live-dot");
+    const dot = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#nsc-rs-live-dot")
+      : null;
     if (dot) {
       dot.classList.remove("is-live");
       dot.title = "实时推送已断开";
@@ -32019,7 +32773,9 @@
         : `${RESTOCK_BASE}/stream`;
       const es = new EventSource(streamUrl);
       const syncStreamDot = () => {
-        const dot = document.querySelector("#nsc-rs-live-dot");
+        const dot = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#nsc-rs-live-dot")
+      : null;
         if (dot) {
           dot.classList.toggle("is-live", restockState.streamConnected);
           dot.title = restockState.streamConnected ? "SSE 实时推送已连接，库存变动自动更新" : "正在连接实时推送...";
@@ -34421,6 +35177,24 @@
     state._closeRestockStream = closeRestockStream;
     state._resetAgentSession = resetAgentSession;
   }
+  function resetSeekMailSession() {
+    seekMailState.mailboxes = [];
+    seekMailState.selectedMailboxId = "";
+    seekMailState.mails = [];
+    seekMailState.search = "";
+    seekMailState.unreadOnly = false;
+    seekMailState.loading = false;
+    seekMailState.error = "";
+    seekMailState.showSettings = false;
+    seekMailState.showCreatePopover = false;
+    seekMailState.createAddress = "";
+    seekMailState.createBusy = false;
+    seekMailState.detailMail = null;
+    seekMailState.detailViewMode = "html";
+    seekMailState.detailLoading = false;
+    seekMailState.detailError = "";
+  }
+
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("right-services", () => {
       if (_restockMerchantsGuard) _restockMerchantsGuard.abort();
@@ -34430,6 +35204,7 @@
       if (_seekMailListGuard) _seekMailListGuard.abort();
       if (_mailDetailGuard) _mailDetailGuard.abort();
       if (_agentCreditGuard) _agentCreditGuard.abort();
+      resetSeekMailSession();
       resetAgentSession();
       closeRestockStream();
     });

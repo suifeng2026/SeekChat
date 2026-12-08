@@ -97,3 +97,177 @@ test("optional markdown-it is configured without raw HTML and failure falls back
   assert.equal(called, true);
   assert.equal(html, "<details><summary>说明</summary><p><strong>正文</strong></p></details>");
 });
+
+const fullPreviewSources = ["02-utils-api.js", "05-shell-composer.js", "07-post-chat.js"].map((file) => new vm.Script(
+  readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), { filename: file },
+));
+
+function loadFullPreviewEnv(overrides = {}) {
+  const textNodes = [];
+  const doc = {
+    body: { classList: { contains: () => true } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => ({
+      tagName: String(tag || "").toUpperCase(),
+      className: "",
+      src: "",
+      alt: "",
+      dataset: {},
+      style: {},
+    }),
+    createDocumentFragment: () => {
+      const parts = [];
+      return {
+        parts,
+        append(...items) { parts.push(...items); },
+      };
+    },
+    createTreeWalker: () => {
+      let idx = -1;
+      return {
+        get currentNode() { return textNodes[idx]; },
+        nextNode() {
+          idx += 1;
+          return idx < textNodes.length;
+        },
+      };
+    },
+  };
+  const ctx = vm.createContext({
+    window: {},
+    URL,
+    LS: {},
+    ICONS: {},
+    CHANNELS: [],
+    RIGHT_TABS: [],
+    STICKER_GROUPS: [{ id: "ac", label: "AC娘", files: ["01.png"] }],
+    NodeFilter: { SHOW_TEXT: 4, FILTER_REJECT: 2, FILTER_ACCEPT: 1 },
+    location: { origin: "https://www.nodeseek.com", pathname: "/" },
+    document: doc,
+    state: {
+      registry: { bubbleEnhancers: [], userActions: [], navItems: [], hubTabs: [], themes: [] },
+      customStickers: [],
+    },
+    ...overrides,
+  });
+  for (const src of fullPreviewSources) src.runInContext(ctx);
+  return { ctx, textNodes };
+}
+
+test(":::details syntax supports custom title, default title, nesting, and fenced code protection", () => {
+  const custom = preview(":::details 展开配置\n**内容**\n:::");
+  assert.equal(custom, "<details><summary>展开配置</summary><p><strong>内容</strong></p></details>");
+
+  const def = preview(":::details\n内容\n:::");
+  assert.equal(def, "<details><summary>点击展开</summary><p>内容</p></details>");
+
+  const nested = preview(":::details 外层\n:::details 内层\n*里面*\n:::\n:::");
+  assert.equal(nested, "<details><summary>外层</summary><details><summary>内层</summary><p><em>里面</em></p></details></details>");
+
+  const fenced = preview("```md\n:::details 假折叠\n内容\n:::\n```\n正文");
+  assert.doesNotMatch(fenced, /<details>/);
+  assert.match(fenced, /<pre><code class="language-md">:::details 假折叠\n内容\n:::<\/code><\/pre>\n<p>正文<\/p>/);
+});
+
+test("renderSimpleMarkdown routes allowVideo: true through sanitizePostHtml while keeping default signature sanitization", () => {
+  const { ctx } = loadFullPreviewEnv();
+  const calls = [];
+  ctx.sanitizePostHtml = (html) => { calls.push(["post", html]); return html; };
+  ctx.sanitizeSignatureHtml = (html) => { calls.push(["sig", html]); return html; };
+
+  ctx.renderSimpleMarkdown("**hello**");
+  ctx.renderSimpleMarkdown("**video**", { allowVideo: true });
+
+  assert.deepEqual(calls, [
+    ["sig", "<p><strong>hello</strong></p>"],
+    ["post", "<p><strong>video</strong></p>"],
+  ]);
+});
+
+test("renderUnifiedPreview passes allowVideo: true, safely uses getEffectiveStickerGroups, and runs preview-enabled enhancers", () => {
+  const { ctx, textNodes } = loadFullPreviewEnv();
+  ctx.state.customStickers = [
+    { id: "my", label: "我的", items: [{ name: "hi", url: "https://example.com/hi.png" }] },
+  ];
+  const origRenderSimple = ctx.renderSimpleMarkdown;
+  const origGetGroups = ctx.getEffectiveStickerGroups;
+  const renderCalls = [];
+  let getGroupsCalls = 0;
+  const enhancerCtxCalls = [];
+
+  ctx.renderSimpleMarkdown = (md, opts) => {
+    renderCalls.push(opts ? { ...opts } : opts);
+    return origRenderSimple(md, opts);
+  };
+  ctx.sanitizePostHtml = (html) => html;
+  ctx.sanitizeSignatureHtml = (html) => html;
+  ctx.getEffectiveStickerGroups = () => {
+    getGroupsCalls += 1;
+    return origGetGroups();
+  };
+  ctx.runBubbleEnhancers = (hostEl, enhCtx) => {
+    enhancerCtxCalls.push(enhCtx ? { ...enhCtx } : enhCtx);
+  };
+
+  let replaced = null;
+  textNodes.push({
+    nodeValue: "hi :ac01: :my01:",
+    parentElement: { closest: () => null },
+    replaceWith(frag) { replaced = frag; },
+  });
+  const host = { innerHTML: "" };
+  ctx.renderUnifiedPreview(host, "hi :ac01: :my01:");
+
+  assert.deepEqual(renderCalls, [{ allowVideo: true }]);
+  assert.ok(getGroupsCalls >= 1, "expected renderUnifiedPreview to call getEffectiveStickerGroups()");
+  assert.ok(replaced && replaced.parts.some((p) => p && p.tagName === "IMG" && p.src === "/static/image/sticker/ac/01.png"));
+  assert.deepEqual(enhancerCtxCalls, [{ preview: true }]);
+
+  const byId = Object.fromEntries(ctx.state.registry.bubbleEnhancers.map((e) => [e.id, e]));
+  for (const [id, priority] of [
+    ["cf-email", 5],
+    ["floor-ref", 20],
+    ["magic-tabs", 30],
+    ["ansi-blocks", 35],
+    ["tables", 38],
+    ["code-blocks", 40],
+    ["videos", 45],
+    ["images", 50],
+  ]) {
+    assert.ok(byId[id], `missing enhancer ${id}`);
+    assert.equal(byId[id].priority, priority);
+    assert.equal(byId[id].preview, true, `expected ${id} to have preview: true`);
+  }
+  assert.ok(byId.nsapp);
+  assert.notEqual(byId.nsapp.preview, true, "nsapp must NOT enable preview: true");
+
+  // Case-insensitive custom sticker group ID match (e.g. group.id = "MY" with :my01:)
+  let upperReplaced = null;
+  ctx.getEffectiveStickerGroups = () => [{ id: "MY", files: ["01.png"] }];
+  textNodes.length = 0;
+  textNodes.push({
+    nodeValue: "hi :MY01:",
+    parentElement: { closest: () => null },
+    replaceWith(frag) { upperReplaced = frag; },
+  });
+  ctx.renderUnifiedPreview(host, "hi :MY01:");
+  assert.ok(upperReplaced && upperReplaced.parts.some((p) => p && p.tagName === "IMG" && p.src === "/static/image/sticker/MY/01.png"));
+});
+
+test("03-styles.js aligns .nsc-u-preview rules with bubbles and isolates ANSI dark blocks", () => {
+  const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
+  assert.ok(/\.nsc-u-preview pre:not\(\.nsc-ansi-pre\)/.test(styles), "expected .nsc-u-preview pre:not(.nsc-ansi-pre)");
+  assert.ok(/\.nsc-u-preview pre\.nsc-ansi-pre\b/.test(styles), "expected .nsc-u-preview pre.nsc-ansi-pre");
+  assert.ok(/\.nsc-u-preview pre\.nsc-ansi-pre code\b/.test(styles), "expected .nsc-u-preview pre.nsc-ansi-pre code");
+  assert.ok(/\.nsc-u-preview pre\.has-copy-btn\b/.test(styles), "expected .nsc-u-preview pre.has-copy-btn");
+  assert.ok(/\.nsc-u-preview pre:hover \.nsc-copy-code-btn\b/.test(styles), "expected .nsc-u-preview pre:hover .nsc-copy-code-btn");
+  assert.ok(/\.nsc-u-preview \.nsk-magic-tab-body\b/.test(styles), "expected .nsc-u-preview .nsk-magic-tab-body");
+  assert.ok(/\.nsc-u-preview \.nsc-table-wrap\b/.test(styles), "expected .nsc-u-preview .nsc-table-wrap");
+  assert.ok(/\.nsc-u-preview h1,\s*\.nsc-u-preview h2,\s*\.nsc-u-preview h3\s*\{\s*color:/.test(styles), "expected .nsc-u-preview h1/h2/h3 color rule");
+  assert.ok(/\.nsc-u-preview ul ul\s*\{\s*list-style-type:\s*circle\s*!important;\s*\}/.test(styles), "expected nested ul rule for .nsc-u-preview");
+  assert.ok(/nsc-theme-dusk[\s\S]{0,200}\.nsc-u-preview code:not\(pre code\)/.test(styles), "expected dusk inline code rule for .nsc-u-preview");
+  assert.ok(!/\.nsc-u-preview pre \{\s*padding:\s*7px 9px;/.test(styles), "unscoped .nsc-u-preview pre rule must be scoped to :not(.nsc-ansi-pre)");
+  assert.ok(!/body\.dark-layout \.nsc-u-preview pre \{\s*background:\s*rgba\(0,0,0,0\.34\);/.test(styles), "dark-layout .nsc-u-preview pre rule must be scoped to :not(.nsc-ansi-pre)");
+});

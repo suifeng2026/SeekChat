@@ -4,3 +4,4 @@ node_modules/
 dist/*.local.user.js
 # JeikCode user uploads (not project source)
 .jeikcode_store/
+.jeikcode/codegraph/

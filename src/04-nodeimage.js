@@ -20,7 +20,6 @@
 
   const NodeImage = {
     getKey() {
-      migrateLegacyNiKey();
       try {
         if (typeof GM_getValue === "function") {
           const v = GM_getValue(NI_KEY_STORAGE, "");
@@ -42,12 +41,14 @@
       const ok = Boolean(NodeImage.getKey());
       document.querySelectorAll(".nsc-ni-dot").forEach((d) => d.classList.toggle("is-ok", ok));
     },
-    gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous = false, timeout = 20000 }) {
+    gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous, timeout = 20000 }) {
       return new Promise((resolve, reject) => {
         const key = NodeImage.getKey();
+        const useApiKey = Boolean(withAuth && key);
+        const isAnon = anonymous !== undefined ? Boolean(anonymous) : useApiKey;
         const hdrs = {
           Accept: "application/json",
-          ...(withAuth && key ? { "X-API-Key": key } : {}),
+          ...(useApiKey ? { "X-API-Key": key } : {}),
           ...headers,
         };
         if (typeof GM_xmlhttpRequest === "function") {
@@ -56,8 +57,8 @@
             url,
             headers: hdrs,
             data,
-            anonymous: Boolean(anonymous),
-            withCredentials: !anonymous,
+            anonymous: isAnon,
+            withCredentials: !isAnon,
             timeout,
             onload: (resp) => {
               const body = typeof safeJsonParse === "function"
@@ -76,7 +77,7 @@
             method,
             headers: hdrs,
             body: data,
-            credentials: anonymous ? "omit" : "include",
+            credentials: isAnon ? "omit" : "include",
             ...(ctrl ? { signal: ctrl.signal } : {}),
           })
             .then(async (r) => {

@@ -142,9 +142,12 @@
     if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
     if (s.startsWith("//") || s.startsWith("/\\")) return "";
     if (allowRelative && s.startsWith("/")) {
+      const origin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
       try {
-        const u = new URL(s, location.origin);
-        if (u.origin === location.origin) return `${u.pathname}${u.search}${u.hash}`;
+        const u = new URL(s, origin);
+        if (u.origin === origin) return `${u.pathname}${u.search}${u.hash}`;
       } catch (_) {
         return "";
       }
@@ -157,6 +160,44 @@
     } catch (_) {
       return "";
     }
+  }
+
+  function parseNodeSeekUrl(rawHref) {
+    const raw = String(rawHref || "").replace(_CTRL_CHARS_RE, "").trim();
+    if (!raw || /^(?:javascript|data|vbscript|file|blob):/i.test(raw) || raw.startsWith("//") || raw.startsWith("/\\")) {
+      return null;
+    }
+    const baseOrigin = (typeof location !== "undefined" && location?.origin && location.origin !== "null")
+      ? location.origin
+      : "https://www.nodeseek.com";
+    let url;
+    try {
+      url = new URL(raw, baseOrigin);
+    } catch (_) {
+      return null;
+    }
+    const isNodeSeekHost = url.origin === baseOrigin || /^https?:\/\/(?:www\.)?nodeseek\.com$/i.test(url.origin);
+    if (!isNodeSeekHost) return null;
+    const postMatch = url.pathname.match(/^\/post-(\d+)(?:-(\d+))?$/);
+    const spaceMatch = url.pathname.match(/^\/space\/(\d+)\/?$/);
+    const floorMatch = url.hash ? url.hash.match(/^#(-?\d+)$/) : null;
+    const isJump = url.pathname === "/jump" || url.pathname.startsWith("/jump/");
+    const isStaticOrDownload = /\.(?:zip|tar|gz|7z|rar|exe|dmg|apk|iso|pdf|png|jpe?g|gif|webp|svg|ico|mp4|webm|mp3|wav|json|xml|txt|csv)$/i.test(url.pathname);
+    return {
+      url,
+      pathname: url.pathname,
+      search: url.search,
+      searchParams: url.searchParams,
+      hash: url.hash,
+      isJump,
+      isStaticOrDownload,
+      isInternalSpa: !isJump && !isStaticOrDownload,
+      postId: postMatch ? postMatch[1] : "",
+      targetPage: postMatch && postMatch[2] ? Number(postMatch[2]) : 0,
+      spaceUid: spaceMatch ? spaceMatch[1] : "",
+      memberName: url.pathname === "/member" ? (url.searchParams.get("t") || "").trim() : "",
+      floorRef: floorMatch ? floorMatch[1] : "",
+    };
   }
 
   function sanitizeExternalHttpUrl(rawUrl, allowRelative = false) {
@@ -545,7 +586,7 @@
   }
 
   // 后台操作适配器：一次意图只触发一次，只有目标状态实际匹配才返回成功。
-  async function runNativeToggle(url, { signal, current, locate, desired, confirm, verify, onSubmitted, timeoutMs = 15000 }) {
+  async function runNativeToggle(url, { signal, current, locate, desired, confirm, verify, onSubmitted, timeoutMs = 15000, pollMs }) {
     let started = false;
     let verification = null;
     let confirmationSent = false;
@@ -557,7 +598,7 @@
     };
     try {
       return await withHiddenIframe(url, {
-        signal, timeoutMs,
+        signal, timeoutMs, pollMs,
         onPoll(doc, _attempt, finish) {
           if (!current()) return finish(null);
           if (verification) return;
@@ -1845,23 +1886,42 @@
     }
   }
 
+  const _collectionActionLock = createActionLock();
   let _collectionsPromise = null;
+  let _collectionsAbortCtrl = null;
   async function ensureCollectionsLoaded(force = false) {
+    const uid = String(state.currentUserId || "");
     if (state.collectionsLoaded && !force) return;
-    if (_collectionsPromise) return _collectionsPromise;
-    _collectionsPromise = (async () => {
+    if (_collectionsPromise && !force) return _collectionsPromise;
+    if (force && _collectionsAbortCtrl) {
+      try { _collectionsAbortCtrl.abort(); } catch (_) {}
+      _collectionsAbortCtrl = null;
+      _collectionsPromise = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    _collectionsAbortCtrl = ctrl;
+    const myPromise = (async () => {
       try {
         const nextSet = new Set();
         let complete = true;
         for (let page = 1; page <= 50; page++) {
+          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
+            complete = false;
+            return;
+          }
           const json = await fetchJsonWithTimeout(`/api/statistics/list-collection?page=${page}`, {
             headers: { Accept: "application/json, text/plain, */*" },
             credentials: "include",
             timeoutMs: 12000,
+            ...(ctrl ? { signal: ctrl.signal } : {}),
           }).catch(() => {
             complete = false;
             return null;
           });
+          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
+            complete = false;
+            return;
+          }
           if (!json) {
             complete = false;
             break;
@@ -1878,6 +1938,7 @@
           }
           if (rows.length < 15 || addedOnPage === 0) break;
         }
+        if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) return;
         if (complete) {
           state.collectedSet = nextSet;
           state.collectionsLoaded = true;
@@ -1896,56 +1957,75 @@
         }
       } catch (_) {
       } finally {
-        _collectionsPromise = null;
+        if (_collectionsPromise === myPromise) _collectionsPromise = null;
+        if (_collectionsAbortCtrl === ctrl) _collectionsAbortCtrl = null;
       }
     })();
-    return _collectionsPromise;
+    _collectionsPromise = myPromise;
+    return myPromise;
   }
 
   async function togglePostCollection(postId, btnEl = null) {
     const pid = String(postId || "").trim();
     if (!pid) return { ok: false };
-    if (btnEl) btnEl.disabled = true;
-    try {
-      if (!state.collectionsLoaded) {
-        await ensureCollectionsLoaded(false);
-      }
-      const isCollected = state.collectedSet.has(pid);
-      const action = isCollected ? "remove" : "add";
-      const resp = await fetch("/api/statistics/collection", {
-        method: "POST",
-        credentials: "include",
-        headers: getNodeSeekPostHeaders(),
-        body: JSON.stringify({ action, postId: Number(pid) }),
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || json.success === false) {
-        throw new Error(json.message || `HTTP ${resp.status}`);
-      }
-      if (action === "add") state.collectedSet.add(pid);
-      else state.collectedSet.delete(pid);
-      saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
-      state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
-
-      if (btnEl) {
-        const on = state.collectedSet.has(pid);
-        btnEl.classList.toggle("is-active", on);
-        btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
-      }
-      const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
-      if (colStatSpan) {
-        const m = colStatSpan.textContent.match(/(\d+)/);
-        if (m) {
-          const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
-          colStatSpan.textContent = `收藏 ${nextCnt}`;
+    const uid = String(state.currentUserId || "");
+    const res = await _collectionActionLock.run(pid, async () => {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        if (!state.collectionsLoaded) {
+          await ensureCollectionsLoaded(false);
+          if (!state.collectionsLoaded && _collectionsPromise) {
+            await _collectionsPromise;
+          }
+          if (String(state.currentUserId || "") !== uid) {
+            return { ok: false, aborted: true };
+          }
+          if (!state.collectionsLoaded) {
+            return { ok: false, message: "收藏列表尚未完成同步，请重试" };
+          }
         }
+        const isCollected = state.collectedSet.has(pid);
+        const action = isCollected ? "remove" : "add";
+        const resp = await fetchWithTimeout("/api/statistics/collection", {
+          method: "POST",
+          credentials: "include",
+          headers: getNodeSeekPostHeaders(),
+          body: JSON.stringify({ action, postId: Number(pid) }),
+          timeoutMs: 12000,
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (String(state.currentUserId || "") !== uid) {
+          return { ok: false, aborted: true };
+        }
+        if (!resp.ok || json.success === false) {
+          throw new Error(json.message || `HTTP ${resp.status}`);
+        }
+        if (action === "add") state.collectedSet.add(pid);
+        else state.collectedSet.delete(pid);
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
+
+        if (btnEl) {
+          const on = state.collectedSet.has(pid);
+          btnEl.classList.toggle("is-active", on);
+          btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
+        }
+        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
+        if (colStatSpan) {
+          const m = colStatSpan.textContent.match(/(\d+)/);
+          if (m) {
+            const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
+            colStatSpan.textContent = `收藏 ${nextCnt}`;
+          }
+        }
+        return { ok: true, collected: action === "add" };
+      } catch (err) {
+        return { ok: false, message: err.message };
+      } finally {
+        if (btnEl) btnEl.disabled = false;
       }
-      return { ok: true, collected: action === "add" };
-    } catch (err) {
-      return { ok: false, message: err.message };
-    } finally {
-      if (btnEl) btnEl.disabled = false;
-    }
+    });
+    return res && res.skipped ? { ok: false, skipped: true } : res;
   }
 
   function getScriptUpdateTargets() {
@@ -2248,7 +2328,7 @@
     // 1. 迭代剥除 CSS 注释与 CSS 转义（含十六进制 \hh 与非十六进制单字符转义 \i/\r 等），防止拆分绕过
     let prev = "";
     let guardSteps = 0;
-    while (s !== prev && guardSteps < 6) {
+    while (s !== prev && guardSteps < 64) {
       prev = s;
       guardSteps++;
       s = s.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -2259,20 +2339,27 @@
       });
       s = s.replace(/\\([^0-9a-fA-F\r\n])/g, "$1");
     }
-    // 2. 拦截危险指令与外部侧信道资源加载（含厂商前缀 -webkit-/-moz-image-set）
+    s = s.replace(/\/\*|\*\//g, "").replace(/\\/g, "");
+    // 2. 拦截危险指令与外部侧信道资源加载（含 @font-face、src:、image()、cross-fade() 与厂商前缀 image-set）
     s = s
       .replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, "/* blocked-at-rule */")
-      .replace(/expression\s*\(/gi, "/* blocked */(")
-      .replace(/(?:behavior|-moz-binding)\s*:/gi, "/* blocked */:")
-      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
-      .replace(/(?:-[a-z]+-)?image-set\s*\([^)]*\)/gi, "none")
+      .replace(/@font-face\b[^{;]*(?:\{[^}]*\}|;|$)/gi, "/* blocked-at-rule */")
+      .replace(/@font-face\b/gi, "/* blocked-at-rule */")
       .replace(/url\s*\(\s*(?:(["'])(.*?)\1|([^)]*?))\s*\)/gi, (_, __, qUrl, uUrl) => {
         const inner = String(qUrl !== undefined ? qUrl : uUrl || "").trim();
         if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(inner)) {
           return `url("${inner}")`;
         }
         return "/* blocked-url */none";
-      });
+      })
+      .replace(/expression\s*\(/gi, "/* blocked */(")
+      .replace(/(?:behavior|-moz-binding|\bsrc)\s*:/gi, "/* blocked */:")
+      .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
+      .replace(/(?:-[a-z]+-)?image-set\s*\([^)]*\)/gi, "none")
+      .replace(/(?:-[a-z]+-)?image-set\s*\(/gi, "/* blocked */(")
+      .replace(/\bimage\s*\([^)]*\)/gi, "none")
+      .replace(/\bimage\s*\(/gi, "/* blocked */(")
+      .replace(/\bcross-fade\s*\(/gi, "/* blocked */(");
     return s;
   }
 
@@ -2498,7 +2585,13 @@
 
   function registerHubTab(tabSpec) {
     if (!tabSpec || !tabSpec.id || !tabSpec.label) return;
-    upsertRegistryItem(state.registry.hubTabs, { order: 80, ...tabSpec }, (a, b) => (a.order ?? 80) - (b.order ?? 80));
+    const nextSpec = { order: 80, ...tabSpec };
+    if (tabSpec.nativeHref != null && tabSpec.nativeHref !== "") {
+      nextSpec.nativeHref = safeUrl(tabSpec.nativeHref, true) || "/notification";
+    } else {
+      delete nextSpec.nativeHref;
+    }
+    upsertRegistryItem(state.registry.hubTabs, nextSpec, (a, b) => (a.order ?? 80) - (b.order ?? 80));
   }
 
   function registerHubSubView(tabId, handler) {
@@ -3938,12 +4031,26 @@
 
   function extractCookiePairFromHeaders(rawHeaders, cookieName) {
     if (!rawHeaders) return "";
-    const lines = String(rawHeaders).split(/\r?\n/);
-    for (const ln of lines) {
-      const m = ln.match(new RegExp(`^set-cookie:\\s*(${cookieName}=[^;\\s]+)`, "i"));
-      if (m) return m[1];
+    const pairs = [];
+    const seen = new Set();
+    const targetName = cookieName ? String(cookieName).trim().toLowerCase() : "";
+    const escName = targetName ? targetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[a-zA-Z0-9_.-]+";
+    const pairRe = new RegExp(`^(${escName})=([^;\\s]+)`, "i");
+    for (const ln of String(rawHeaders).split(/\r?\n/)) {
+      const headerMatch = ln.match(/^set-cookie:\s*(.+)$/i);
+      if (!headerMatch) continue;
+      const segments = headerMatch[1].split(/,\s*(?=[a-zA-Z0-9_.-]+=)/);
+      for (const seg of segments) {
+        const m = seg.trim().match(pairRe);
+        if (!m) continue;
+        const pair = `${m[1]}=${m[2]}`;
+        if (!seen.has(pair)) {
+          seen.add(pair);
+          pairs.push(pair);
+        }
+      }
     }
-    return "";
+    return pairs.join("; ");
   }
 
   const _rulingSessionCoalescer = createKeyedInFlight();
@@ -4015,6 +4122,7 @@
         headers,
         data: JSON.stringify({ target: username }),
         timeout: 12000,
+        anonymous: Boolean(s.cookiePair),
       });
     };
 
@@ -4900,8 +5008,16 @@
     safeRemoveLs(LS.RULING_CACHE);
     state.lastSpeakCache = {};
     safeRemoveLs(LS.LAST_SPEAK_CACHE);
+    if (_collectionsAbortCtrl) {
+      try { _collectionsAbortCtrl.abort(); } catch (_) {}
+      _collectionsAbortCtrl = null;
+    }
+    _collectionsPromise = null;
     state.collectedSet = new Set();
     state.collectionsLoaded = false;
+    if (state.hubData && typeof state.hubData === "object") {
+      state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
+    }
     safeRemoveLs(LS.COLLECTIONS);
     ++_blockListRevision;
     state.blockListState = { items: [], loading: false, loaded: false, error: null };

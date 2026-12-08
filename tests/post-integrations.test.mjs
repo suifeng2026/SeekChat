@@ -462,3 +462,138 @@ test("explicit original-post view still opens the requested page and floor", () 
   sandbox.triggerNativePostView("17", { page: 3, floorId: 42 });
   assert.equal(location.href, "/post-17-3#42");
 });
+
+test("extractCommentObject extracts native .nsk-badge and .role-tag badges while filtering OP, levels, .nsx-*, and .nsc-*", () => {
+  const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const sandbox = load({
+    state: { userCache: {}, signatureCache: {}, currentRoom: null },
+    escHtml,
+    getTimeFromEl: () => ({ text: "", title: "" }),
+    formatChineseTime: () => "",
+    parseFlexibleDate: () => 0,
+    safeUrl: (u) => u,
+  });
+  const badgeNodes = [
+    { textContent: "楼主", className: "nsk-badge", closest: () => null },
+    { textContent: "Lv.6", className: "role-tag user-level user-lv6", closest: () => null },
+    { textContent: "Lv 12", className: "nsk-badge", closest: () => null },
+    { textContent: "Lv.9", className: "nsk-badge role-tag nsx-lv-badge", closest: (s) => (s.includes("nsx-") ? {} : null) },
+    { textContent: "管理", className: "nsk-badge nsx-friend-badge", closest: (s) => (s.includes("nsx-") ? {} : null) },
+    { textContent: "官方", className: "nsk-badge nsc-role-pill", closest: (s) => (s.includes("nsc-") ? {} : null) },
+    { textContent: "管理员", className: "role-tag", closest: () => null },
+    { textContent: "版主", className: "nsk-badge", closest: () => null },
+    { textContent: "中介", className: "role-tag", closest: () => null },
+    { textContent: "认证商家", className: "nsk-badge", closest: () => null },
+    { textContent: "官方", className: "nsk-badge", closest: () => null },
+    { textContent: "<script>alert(1)</script>", className: "role-tag", closest: () => null },
+  ];
+  const meta = {
+    querySelector: (sel) => {
+      if (sel === ".author-name") return { textContent: "ModUser", getAttribute: () => "/space/42" };
+      if (sel === ".avatar-wrapper img") return { getAttribute: () => "/avatar/42.png" };
+      return null;
+    },
+    querySelectorAll: () => badgeNodes,
+  };
+  const floorEl = {
+    id: "5",
+    getAttribute: (k) => (k === "data-comment-id" ? "500" : null),
+    querySelector: (sel) => (sel === ".nsk-content-meta-info" ? meta : null),
+    querySelectorAll: () => [],
+  };
+  const obj = sandbox.extractCommentObject(floorEl, false, 1, null);
+  assert.equal(obj.isOp, true);
+  assert.deepEqual(Array.from(obj.badges, (b) => ({ ...b })), [
+    { text: "管理员", tone: "staff" },
+    { text: "版主", tone: "staff" },
+    { text: "中介", tone: "mediator" },
+    { text: "认证商家", tone: "verified" },
+    { text: "官方", tone: "verified" },
+    { text: "<script>alert(1)</script>", tone: "role" },
+  ]);
+});
+
+test("createMessageNode renders escaped .nsc-role-pill in main bubbles and threads, and 03-styles.js defines Light/Dusk/Dark role pill tokens", () => {
+  const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const created = [];
+  function makeEl(tag = "div") {
+    const qCache = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: "",
+      dataset: {},
+      style: {},
+      children: [],
+      innerHTML: "",
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        contains: (c) => classes.has(c),
+        toggle: () => {},
+      },
+      appendChild(child) { this.children.push(child); return child; },
+      addEventListener() {},
+      querySelector(sel) {
+        if (!qCache.has(sel)) qCache.set(sel, makeEl("span"));
+        return qCache.get(sel);
+      },
+      querySelectorAll: () => [],
+    };
+    created.push(el);
+    return el;
+  }
+  const sandbox = load({
+    state: { currentUser: "", currentRoom: null, opAuthor: "", threadsCollapsed: false },
+    ICONS: { like: "l", leg: "g", dislike: "d", quote: "q", reply: "r", pin: "p", edit: "e" },
+    escHtml,
+    safeUrl: (u) => u,
+    runBubbleEnhancers() {},
+    document: { createElement: makeEl },
+  });
+
+  const parentObj = {
+    floorId: "1",
+    author: "Admin",
+    uid: "42",
+    avatar: "/avatar/42.png",
+    level: "Lv6",
+    isOp: true,
+    badges: [{ text: "管理员", tone: "staff" }, { text: "<img onerror=alert(1)>", tone: "role" }],
+    bodyHtml: "<p>hello</p>",
+    likes: 0,
+    legs: 0,
+    dislikes: 0,
+    children: [
+      {
+        floorId: "2",
+        author: "Mid",
+        uid: "55",
+        avatar: "/avatar/55.png",
+        level: "Lv3",
+        isOp: false,
+        badges: [{ text: "中介", tone: "mediator" }],
+        bodyHtml: "<p>reply</p>",
+        likes: 0,
+        legs: 0,
+        dislikes: 0,
+      },
+    ],
+  };
+  sandbox.createMessageNode(parentObj, false, false);
+  const msgMeta = created.find((el) => el.className === "nsc-msg-meta");
+  const threadItem = created.find((el) => String(el.className).startsWith("nsc-thread-item"));
+  assert.ok(msgMeta, "expected .nsc-msg-meta element");
+  assert.ok(threadItem, "expected .nsc-thread-item element");
+  assert.match(msgMeta.innerHTML, /<span class="nsc-role-pill" data-role-tone="staff">管理员<\/span>/);
+  assert.match(msgMeta.innerHTML, /<span class="nsc-role-pill" data-role-tone="role">&lt;img onerror=alert\(1\)&gt;<\/span>/);
+  assert.doesNotMatch(msgMeta.innerHTML, /<img onerror/);
+  assert.match(threadItem.innerHTML, /<span class="nsc-role-pill" data-role-tone="mediator">中介<\/span>/);
+
+  const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
+  assert.ok(/\.nsc-role-pill\b/.test(styles), "expected .nsc-role-pill base CSS");
+  assert.ok(/\.nsc-role-pill\[data-role-tone="staff"\]/.test(styles), "expected staff tone CSS");
+  assert.ok(/\.nsc-role-pill\[data-role-tone="mediator"\]/.test(styles), "expected mediator tone CSS");
+  assert.ok(/\.nsc-role-pill\[data-role-tone="verified"\]/.test(styles), "expected verified tone CSS");
+  assert.ok(/nsc-theme-dusk[\s\S]*\.nsc-role-pill/.test(styles), "expected Dusk .nsc-role-pill CSS");
+  assert.ok(/dark-layout[\s\S]*\.nsc-role-pill/.test(styles), "expected Dark .nsc-role-pill CSS");
+});

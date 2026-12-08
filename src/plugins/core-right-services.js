@@ -48,8 +48,36 @@
       const out = await gmRequestJson(url, opts);
       return out && typeof out === "object" && "data" in out ? out.data : out;
     }
-    const resp = await fetch(url, { method: opts.method || "GET", headers: opts.headers || {} });
-    return resp.json();
+    const credentials = opts.anonymous === false || opts.withCredentials ? "include" : "omit";
+    if (typeof fetchJsonWithTimeout === "function") {
+      const out = await fetchJsonWithTimeout(url, {
+        method: opts.method || "GET",
+        headers: opts.headers || {},
+        ...(opts.body != null ? { body: opts.body } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.timeout ? { timeoutMs: opts.timeout } : {}),
+        credentials,
+      });
+      return out && typeof out === "object" && "data" in out ? out.data : out;
+    }
+    const ctrl = !opts.signal && typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || 15000) : null;
+    try {
+      const resp = await fetch(url, {
+        method: opts.method || "GET",
+        headers: opts.headers || {},
+        ...(opts.body != null ? { body: opts.body } : {}),
+        ...(opts.signal ? { signal: opts.signal } : (ctrl ? { signal: ctrl.signal } : {})),
+        credentials,
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const out = await resp.json();
+      return out && typeof out === "object" && "data" in out ? out.data : out;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   function ensureServicesStyles() {
@@ -581,7 +609,9 @@
       _restockEs = null;
     }
     restockState.streamConnected = false;
-    const dot = document.querySelector("#nsc-rs-live-dot");
+    const dot = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#nsc-rs-live-dot")
+      : null;
     if (dot) {
       dot.classList.remove("is-live");
       dot.title = "实时推送已断开";
@@ -620,7 +650,9 @@
         : `${RESTOCK_BASE}/stream`;
       const es = new EventSource(streamUrl);
       const syncStreamDot = () => {
-        const dot = document.querySelector("#nsc-rs-live-dot");
+        const dot = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#nsc-rs-live-dot")
+      : null;
         if (dot) {
           dot.classList.toggle("is-live", restockState.streamConnected);
           dot.title = restockState.streamConnected ? "SSE 实时推送已连接，库存变动自动更新" : "正在连接实时推送...";
@@ -3022,6 +3054,24 @@
     state._closeRestockStream = closeRestockStream;
     state._resetAgentSession = resetAgentSession;
   }
+  function resetSeekMailSession() {
+    seekMailState.mailboxes = [];
+    seekMailState.selectedMailboxId = "";
+    seekMailState.mails = [];
+    seekMailState.search = "";
+    seekMailState.unreadOnly = false;
+    seekMailState.loading = false;
+    seekMailState.error = "";
+    seekMailState.showSettings = false;
+    seekMailState.showCreatePopover = false;
+    seekMailState.createAddress = "";
+    seekMailState.createBusy = false;
+    seekMailState.detailMail = null;
+    seekMailState.detailViewMode = "html";
+    seekMailState.detailLoading = false;
+    seekMailState.detailError = "";
+  }
+
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("right-services", () => {
       if (_restockMerchantsGuard) _restockMerchantsGuard.abort();
@@ -3031,6 +3081,7 @@
       if (_seekMailListGuard) _seekMailListGuard.abort();
       if (_mailDetailGuard) _mailDetailGuard.abort();
       if (_agentCreditGuard) _agentCreditGuard.abort();
+      resetSeekMailSession();
       resetAgentSession();
       closeRestockStream();
     });

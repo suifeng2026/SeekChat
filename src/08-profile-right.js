@@ -1,4 +1,5 @@
   const _profileInFlight = new Map();
+  let _profileAuthGen = 0;
 
   async function fetchUserProfile(uid, nameFallback) {
     const cached = uid ? state.userCache[uid] : null;
@@ -189,7 +190,9 @@
     const tok = guard.next();
     const current = () => guard.isCurrent(tok.seq) && state.currentUserId === account &&
       store === (type === "follow" ? state.followData : state.fansData);
-    const promise = Promise.resolve().then(async () => {
+    store.loading = true;
+    store.error = null;
+    const promise = (async () => {
       if (!current()) return null;
       try {
         let list;
@@ -222,7 +225,7 @@
         }
         return null;
       }
-    }).finally(() => {
+    })().finally(() => {
       if (_socialReads.get(store)?.promise === promise) _socialReads.delete(store);
       if (!current()) return;
       store.loading = false;
@@ -230,8 +233,6 @@
       renderSocialListIfVisible(type);
     });
     _socialReads.set(store, { account, promise });
-    store.loading = true;
-    store.error = null;
     if (type === "follow") _syncOpenProfileFollow?.();
     renderSocialListIfVisible(type);
     return promise;
@@ -615,9 +616,9 @@
   const _firstCommentPages = new Map();
   let _firstCommentController;
 
-  function readContentPage(uid, kind, page, refresh = false) {
+  function readContentPage(uid, kind, page, refresh = false, pageSignal = undefined) {
     const url = buildContentListUrl(uid, kind, page);
-    if (kind !== "comments" || page !== 1) return apiGetJson(url).then(json => extractContentRows(json, kind));
+    if (kind !== "comments" || page !== 1) return apiGetJson(url, pageSignal ? { signal: pageSignal } : undefined).then(json => extractContentRows(json, kind));
     const cached = _firstCommentPages.get(url);
     if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
     const generation = _spaceTimeGeneration;
@@ -647,7 +648,16 @@
   }
 
   async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
-    if (!st || !uid || st.fullLoading || st.loading) return;
+    if (!st || !uid || st.fullLoading) return;
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
+    }
+    if (st.loading) {
+      st._pageSeq = (st._pageSeq || 0) + 1;
+      st._hubSeq = (st._hubSeq || 0) + 1;
+      st.loading = false;
+    }
     if (st.searchQuery === undefined) st.searchQuery = "";
     const runMode = mode === "sync" ? "sync" : mode === "full" ? "full" : (st.fullIndexed || st.noMore ? "sync" : "full");
     st._indexMode = runMode;
@@ -910,6 +920,12 @@
     if (st.fullLoading || (!reset && st.loading)) return;
     const targetUid = String(store.uid);
     const reqSeq = (st._pageSeq = (st._pageSeq || 0) + 1);
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._pageAbortCtrl = ctrl;
     if (reset) {
       st.items = [];
       st.page = 0;
@@ -923,7 +939,7 @@
     renderUserSpaceIfOpen(store.uid);
     try {
       const nextPage = st.page + 1;
-      const rows = await readContentPage(store.uid, kind, nextPage, reset);
+      const rows = await readContentPage(store.uid, kind, nextPage, reset, ctrl?.signal);
       if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid && st._pageSeq !== reqSeq) return;
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
@@ -942,8 +958,9 @@
       }
       await saveContentIndexToIdb(store.uid, kind, st);
     } catch (err) {
-      if (reqSeq === st._pageSeq) st.error = err.message;
+      if (reqSeq === st._pageSeq && err?.name !== "AbortError") st.error = err.message;
     } finally {
+      if (st._pageAbortCtrl === ctrl) st._pageAbortCtrl = null;
       if (reqSeq === st._pageSeq) {
         st.loading = false;
         renderUserSpaceIfOpen(store.uid);
@@ -1214,9 +1231,11 @@
       const friendActive = isFriend(info.name);
       const blackActive = isBlacklisted(info.name);
       const lastSp = state.lastSpeakCache[uid];
-      const domSig = sanitizeSignatureHtml(_spaceModalState.sigHtml || "");
-      const apiSig = info.signature ? renderSimpleMarkdown(info.signature) : "";
-      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio ? renderSimpleMarkdown(info.readme) : "";
+      const domSig = typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(_spaceModalState.sigHtml || "") : "";
+      const apiSig = info.signature ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.signature) : escHtml(info.signature)) : "";
+      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio
+        ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.readme) : escHtml(info.readme))
+        : "";
       const sigContent = domSig || apiSig || apiReadme;
 
       subbar.innerHTML = `<span style="font-size:12px;color:var(--nsc-muted);">TA 的社区资料、签名与 README</span>`;
@@ -1503,7 +1522,7 @@
 
   async function toggleNativeFollow(info, desired, current, update) {
     const uid = String(info.uid || "");
-    if (!canReadProfileFollow(uid) || !info.name) return update(false, "无法识别关注目标");
+    if (!canReadProfileFollow(uid) || !info.name || info.name === "Seeker") return update(false, "无法识别关注目标");
     if (!current()) return;
     if (_nativeFollowController) return update(false, "关注操作正在进行，请稍后重试");
     const before = officialFollowActive(uid);
@@ -1529,7 +1548,7 @@
     try {
       update(true);
       const result = await runNativeToggle(`/member?q=${encodeURIComponent(info.name)}`, {
-        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500,
+        signal: ctrl.signal, current: valid, desired, timeoutMs: 6500, pollMs: 120,
         locate(doc) {
           const target = locateNativeFollow(doc, uid);
           if (target) found = true;
@@ -1538,6 +1557,7 @@
         onSubmitted() {
           submitted = true;
           if (sameStore()) beginReadback();
+          if (valid()) update(true, "正在同步官方关注状态...");
         },
         async verify({ submitted: clicked, signal }) {
           if (!valid() || signal?.aborted) return null;
@@ -2012,9 +2032,12 @@
       renderRulingStrip({ name: cleanName });
     };
 
-    let followBusy = false, followError = "", blackBusy = false, blackError = "";
+    let followBusy = false, followError = "", followSyncMsg = "", blackBusy = false, blackError = "";
     let followBefore = null;
     let currentInfo, profileLoading, syncRecentSpeech;
+    const cachedRoleBadges = Array.isArray(userObj.badges) && userObj.badges.length > 0
+      ? userObj.badges
+      : (userObj.uid && typeof getCachedRoleBadges === "function" ? getCachedRoleBadges(userObj.uid) : []);
     const profileAccount = String(state.currentUserId);
     const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
     const syncProfileFollowButton = () => {
@@ -2022,12 +2045,22 @@
       const btn = modal.querySelector("#nsc-p-follow");
       if (!btn) return;
       const uid = btn.dataset.uid;
-      const eligible = canReadProfileFollow(uid);
+      const nameReady = Boolean(currentInfo?.name && currentInfo.name !== "Seeker");
+      const eligible = canReadProfileFollow(uid) && nameReady;
       const active = followBusy ? followBefore : officialFollowActive(uid);
       const loading = eligible && Boolean(state.followData.loading);
       const busy = followBusy || loading;
-      const label = followBusy ? (active ? "正在取消关注" : "正在关注") : loading ? "正在读取关注" :
-        !eligible ? "无法关注" : active === null ? "重试读取关注状态" : active ? "已关注，点击取消关注" : "关注";
+      const label = followBusy
+        ? (followSyncMsg || (active ? "正在取消关注" : "正在关注"))
+        : loading
+          ? "正在读取关注"
+          : !eligible
+            ? "无法关注"
+            : active === null
+              ? "重试读取关注状态"
+              : active
+                ? "已关注，点击取消关注"
+                : "关注";
       btn.querySelector(".nsc-profile-action-label").textContent = active ? "取消关注" : "关注";
       const icoHost = btn.querySelector(".nsc-profile-action-ico");
       if (icoHost && typeof ICONS !== "undefined") {
@@ -2050,15 +2083,31 @@
     };
     _syncOpenProfileFollow = syncProfileFollowButton;
     const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true"><span class="nsc-profile-action-ico">${icon}</span><span class="nsc-profile-action-label">${caption}</span></span></button>`;
-    const renderModal = (info, loading) => {
+    const renderModal = (rawInfo, loading) => {
       const previousInfo = currentInfo;
+      const effectiveBadges = Array.isArray(rawInfo?.badges) && rawInfo.badges.length > 0
+        ? rawInfo.badges
+        : (Array.isArray(previousInfo?.badges) && previousInfo.badges.length > 0
+          ? previousInfo.badges
+          : cachedRoleBadges);
+      const info = (!Array.isArray(rawInfo?.badges) || rawInfo.badges.length === 0) && effectiveBadges.length > 0
+        ? { ...rawInfo, badges: effectiveBadges }
+        : rawInfo;
       currentInfo = info;
       profileLoading = loading;
-      const domSig = sanitizeSignatureHtml(cachedSigHtml);
-      const apiSig = info.signature ? renderSimpleMarkdown(info.signature) : "";
-      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio ? renderSimpleMarkdown(info.readme) : "";
+      const domSig = typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(cachedSigHtml) : "";
+      const apiSig = info.signature ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.signature) : escHtml(info.signature)) : "";
+      const apiReadme = info.readme && info.readme !== info.signature && info.readme !== info.bio
+        ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.readme) : escHtml(info.readme))
+        : "";
       const sigContent = domSig || apiSig || apiReadme;
       const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+      const roleBadgesHtml = typeof renderRoleBadgesHtml === "function"
+        ? renderRoleBadgesHtml(effectiveBadges)
+        : effectiveBadges
+          .filter((b) => b && b.text)
+          .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
+          .join("");
 
       const next = document.createElement("template");
       next.innerHTML = `
@@ -2069,7 +2118,7 @@
           <div class="nsc-profile-head">
             <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
-              <div class="nsc-profile-name">${escHtml(info.name)}</div>
+              <div class="nsc-profile-name">${escHtml(info.name)}${roleBadgesHtml}</div>
               <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
             </div>
           </div>
@@ -2198,23 +2247,38 @@
       syncProfileFollowButton();
       followBtn.onclick = async () => {
         const current = () => profileCurrent() && followBtn.dataset.uid === uid;
-        if (!current() || followBusy ||
-            !canReadProfileFollow(info.uid) || state.followData.loading) return;
-        const active = officialFollowActive(info.uid);
+        if (!current() || followBusy || !canReadProfileFollow(info.uid) || !info.name || info.name === "Seeker") return;
         followError = "";
+        followSyncMsg = "";
         announceRelation("follow", "");
+        let active = officialFollowActive(info.uid);
         if (active === null) {
-          const list = await fetchFansOrFollow("follow");
-          if (!current()) return;
-          followError = list === null ? "关注状态读取失败，请重试" : "";
-          announceRelation("follow", followError || "关注状态已更新");
+          followBusy = true;
+          followBefore = null;
           syncProfileFollowButton();
-          return;
+          const list = await fetchFansOrFollow("follow");
+          if (!current()) {
+            followBusy = false;
+            syncProfileFollowButton();
+            return;
+          }
+          active = officialFollowActive(info.uid);
+          if (list === null || active === null) {
+            followBusy = false;
+            followError = "关注状态读取失败，请重试";
+            announceRelation("follow", followError);
+            syncProfileFollowButton();
+            return;
+          }
         }
         followBefore = active;
         await toggleNativeFollow(info, !active, current, (busy, message) => {
           followBusy = busy;
-          if (!busy) {
+          if (busy) {
+            followSyncMsg = message || "";
+            if (message) announceRelation("follow", message);
+          } else {
+            followSyncMsg = "";
             followError = /^(已关注|已取消关注)$/.test(message) ? "" : message;
             announceRelation("follow", message);
           }
@@ -2291,6 +2355,7 @@
         name: initName,
         avatar: userObj.avatar || "",
         level: userObj.level || "--",
+        badges: cachedRoleBadges,
         days: "--",
         legs: "--",
         stars: "--",
@@ -2453,6 +2518,8 @@
       state.batchQuery.stopRequested = true;
       return;
     }
+    const uid = state.currentUserId;
+    const authGen = _profileAuthGen;
     const targets = (items || []).filter((u) => {
       if (!u.uid) return false;
       const c = state.lastSpeakCache[u.uid];
@@ -2463,27 +2530,35 @@
       renderUserHubIfOpen();
       return;
     }
-    state.batchQuery = { running: true, done: 0, total: targets.length, stopRequested: false };
+    const batchObj = { running: true, done: 0, total: targets.length, stopRequested: false };
+    state.batchQuery = batchObj;
+    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen && state.batchQuery === batchObj;
     renderRightBody();
     renderUserHubIfOpen();
 
-    for (const u of targets) {
-      if (state.batchQuery.stopRequested) break;
-      await fetchUserLastSpeak(u.uid);
-      state.batchQuery.done += 1;
-      if (state.batchQuery.done % 4 === 0 || state.batchQuery.done === state.batchQuery.total) {
+    try {
+      for (const u of targets) {
+        if (!isCurrent() || batchObj.stopRequested) break;
+        await fetchUserLastSpeak(u.uid);
+        if (!isCurrent()) break;
+        batchObj.done += 1;
+        if (batchObj.done % 4 === 0 || batchObj.done === batchObj.total) {
+          renderRightBody();
+          renderUserHubIfOpen();
+        }
+        if (!batchObj.stopRequested && batchObj.done < batchObj.total) {
+          const delayMs = getBatchQueryDelayMs();
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        batchObj.running = false;
+        batchObj.stopRequested = false;
         renderRightBody();
         renderUserHubIfOpen();
       }
-      if (!state.batchQuery.stopRequested && state.batchQuery.done < state.batchQuery.total) {
-        const delayMs = getBatchQueryDelayMs();
-        await new Promise((r) => setTimeout(r, delayMs));
-      }
     }
-    state.batchQuery.running = false;
-    state.batchQuery.stopRequested = false;
-    renderRightBody();
-    renderUserHubIfOpen();
   }
 
   function renderUserListPane(container, listItems, storeObj, typeLabel, onRemove) {
@@ -2595,10 +2670,18 @@
       eyeBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
         if (!u.uid || eyeBtn.classList.contains("is-loading")) return;
+        const uid = state.currentUserId;
+        const authGen = _profileAuthGen;
         eyeBtn.classList.add("is-loading");
-        delete state.lastSpeakCache[u.uid];
-        await fetchUserLastSpeak(u.uid);
-        renderRightBody();
+        try {
+          delete state.lastSpeakCache[u.uid];
+          await fetchUserLastSpeak(u.uid);
+        } finally {
+          eyeBtn.classList.remove("is-loading");
+          if (state.currentUserId === uid && authGen === _profileAuthGen && eyeBtn.isConnected !== false) {
+            renderRightBody();
+          }
+        }
       });
 
       row.querySelector(".nsc-u-pm").addEventListener("click", (e) => {
@@ -3160,6 +3243,12 @@
     const uid = Number(state.currentUserId) || 0;
     if ((needUid && !uid) || st.fullLoading || (!reset && st.loading)) return;
     const reqSeq = (st._hubSeq = (st._hubSeq || 0) + 1);
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._pageAbortCtrl = ctrl;
     if (reset) {
       st.items = [];
       st.page = 0;
@@ -3173,7 +3262,7 @@
     renderUserHubIfOpen();
     try {
       const nextPage = st.page + 1;
-      const json = await apiGetJson(buildUrl(uid, nextPage));
+      const json = await apiGetJson(buildUrl(uid, nextPage), ctrl ? { signal: ctrl.signal } : undefined);
       if (reqSeq !== st._hubSeq || (Number(state.currentUserId) || 0) !== uid) return;
       const rows = extractRows(json);
       if (rows === null) {
@@ -3189,8 +3278,9 @@
         await saveContentIndexToIdb(uid, idbKind, st);
       }
     } catch (err) {
-      if (reqSeq === st._hubSeq && (Number(state.currentUserId) || 0) === uid) st.error = err.message;
+      if (reqSeq === st._hubSeq && (Number(state.currentUserId) || 0) === uid && err?.name !== "AbortError") st.error = err.message;
     } finally {
+      if (st._pageAbortCtrl === ctrl) st._pageAbortCtrl = null;
       if (reqSeq === st._hubSeq) {
         st.loading = false;
         renderUserHubIfOpen();
@@ -3287,25 +3377,42 @@
     );
   }
 
+  const _stardustGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
+
   async function loadHubStardust(reset = false, modeOverride = null) {
     detectCurrentUser();
     const uid = state.currentUserId;
     const st = state.hubData.stardust;
+    const modeChanged = Boolean(modeOverride && modeOverride !== st.mode);
     if (modeOverride) st.mode = modeOverride;
-    if (!uid || st.loading) return;
-    if (reset) { st.items = []; st.cursor = null; st.noMore = false; st.error = null; }
+    if (!uid) return;
+    if (st.loading && !reset && !modeChanged) return;
+    if (reset || modeChanged) { st.items = []; st.cursor = null; st.noMore = false; st.error = null; }
     if (st.noMore) return;
+    const tok = _stardustGuard ? _stardustGuard.next() : { seq: 0, signal: undefined };
+    const reqMode = st.mode;
+    const isCurrent = () => (
+      (!_stardustGuard || _stardustGuard.isCurrent(tok.seq)) &&
+      state.currentUserId === uid &&
+      state.hubData.stardust === st &&
+      st.mode === reqMode
+    );
     st.loading = true;
     renderUserHubIfOpen();
     try {
-      const paramKey = st.mode === "sent" ? "peer_id" : "member_id";
+      const paramKey = reqMode === "sent" ? "peer_id" : "member_id";
       const url = `/api/stardust/list?${paramKey}=${uid}&count=40${st.cursor ? `&before_id=${encodeURIComponent(st.cursor)}` : ""}`;
-      const resp = await fetch(url, {
+      const doFetch = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await doFetch(url, {
         headers: { Accept: "application/json, text/plain, */*" },
         credentials: "include",
+        timeoutMs: 12000,
+        ...(tok.signal ? { signal: tok.signal } : {}),
       });
+      if (!isCurrent()) return;
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const json = await resp.json();
+      if (!isCurrent()) return;
       const rows = (json && Array.isArray(json.records) && json.records) || [];
       if (rows.length === 0) st.noMore = true;
       else {
@@ -3314,10 +3421,12 @@
         if (!json.exist_more) st.noMore = true;
       }
     } catch (err) {
-      st.error = err.message;
+      if (err?.name !== "AbortError" && isCurrent()) st.error = err.message;
     } finally {
-      st.loading = false;
-      renderUserHubIfOpen();
+      if (isCurrent()) {
+        st.loading = false;
+        renderUserHubIfOpen();
+      }
     }
   }
 
@@ -3710,24 +3819,29 @@
     return `<div class="nsc-lv-cells" aria-hidden="true" style="--nsc-lv-cols:${cols};">${cells.join("")}</div>`;
   }
 
-  let _progressLoadSeq = 0;
+  const _progressGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
 
   async function loadHubProgress(force = false) {
     detectCurrentUser();
     const uid = state.currentUserId;
     const st = state.hubData.progress;
-    if (!uid || st.loading) return;
-    if (st.data && !force) return;
-    const seq = ++_progressLoadSeq;
+    if (!uid) return;
+    if (!force && (st.loading || st.data)) return;
+    const tok = _progressGuard ? _progressGuard.next() : { seq: 0, signal: undefined };
     st.loading = true;
     st.error = null;
     renderUserHubIfOpen();
 
-    const isCurrent = () => seq === _progressLoadSeq && state.currentUserId === uid && state.hubData.progress === st;
+    const isCurrent = () => (
+      (!_progressGuard || _progressGuard.isCurrent(tok.seq)) &&
+      state.currentUserId === uid &&
+      state.hubData.progress === st
+    );
     const iframeScrapePromise = typeof withHiddenIframe === "function"
       ? withHiddenIframe("/progress", {
           pollMs: 180,
           timeoutMs: 4500,
+          ...(tok.signal ? { signal: tok.signal } : {}),
           onPoll(idoc, attempts, finish) {
             const bars = extractProgressBarsFromDoc(idoc);
             if (bars.length >= 5 || (bars.length > 0 && attempts >= 14) || attempts >= 22) {
@@ -3738,10 +3852,13 @@
       : Promise.resolve(null);
 
     try {
+      const doFetch = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
       const fetchScope = (scope) =>
-        fetch(`/api/progress/today?scope=${encodeURIComponent(scope)}`, {
+        doFetch(`/api/progress/today?scope=${encodeURIComponent(scope)}`, {
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include",
+          timeoutMs: 12000,
+          ...(tok.signal ? { signal: tok.signal } : {}),
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null);
@@ -3754,7 +3871,7 @@
         fetchScope("comment"),
         fetchScope("credit"),
         fetchScope("like"),
-        fetch("/progress", { credentials: "include" })
+        doFetch("/progress", { credentials: "include", timeoutMs: 12000, ...(tok.signal ? { signal: tok.signal } : {}) })
           .then((r) => (r.ok ? r.text() : ""))
           .catch(() => ""),
         syncTodayCheckinGainIfNeeded(),
@@ -3777,10 +3894,12 @@
         renderUserHubIfOpen();
       });
     } catch (err) {
-      if (isCurrent()) st.error = err.message;
+      if (err?.name !== "AbortError" && isCurrent()) st.error = err.message;
     } finally {
-      if (seq === _progressLoadSeq) st.loading = false;
-      if (isCurrent()) renderUserHubIfOpen();
+      if (isCurrent()) {
+        st.loading = false;
+        renderUserHubIfOpen();
+      }
     }
   }
 
@@ -3830,6 +3949,9 @@
     if (state.checkinToday && state.checkinToday.date === today && state.checkinToday.gain !== null) {
       return state.checkinToday;
     }
+    const uid = state.currentUserId;
+    const authGen = _profileAuthGen;
+    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen;
     const localHit = extractTodayCheckinFromCreditRows(state.hubData.credit.items, today);
     if (localHit) {
       state.checkinToday = localHit;
@@ -3843,6 +3965,7 @@
     _todayCheckinSyncDate = today;
     try {
       const json = await apiGetJson("/api/account/credit/page-1");
+      if (!isCurrent()) return null;
       const rows = (json && (Array.isArray(json.data) ? json.data : json.data?.list || json.data?.records)) || [];
       const hit = extractTodayCheckinFromCreditRows(rows, today);
       if (hit) {
@@ -3879,21 +4002,26 @@
 
   async function performAttendance(randomMode = false, silent = false) {
     if (state.hubData.checkinLoading) return;
-    state.hubData.checkinLoading = true;
+    const uid = state.currentUserId;
+    const authGen = _profileAuthGen;
+    const hubRef = state.hubData;
+    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen && state.hubData === hubRef;
+    hubRef.checkinLoading = true;
     if (!silent) renderUserHubIfOpen();
     try {
       const json = await apiPostJson(`/api/attendance?random=${randomMode ? "true" : "false"}`, {}, { timeoutMs: 12000 }).catch((e) => ({ success: false, message: e.message }));
+      if (!isCurrent()) return;
       const msg = (json && json.message) || "签到请求已处理";
       const ok = Boolean(json && json.success !== false);
       const alreadyDone = /已完成|已经签到|重复/.test(msg);
       if (ok || alreadyDone) {
         const today = getBeijingDateStr();
-        const scopedDate = getScopedCheckinDateKey(state.currentUserId, today);
+        const scopedDate = getScopedCheckinDateKey(uid, today);
         state.autoCheckinDate = scopedDate;
         safeSetLs(LS.AUTO_CHECKIN_DATE, scopedDate);
         if (ok && json && json.gain !== undefined) {
           state.checkinToday = {
-            uid: state.currentUserId || 0,
+            uid: uid || 0,
             date: today,
             gain: Number(json.gain),
             current: json.current !== undefined ? Number(json.current) : null,
@@ -3904,7 +4032,7 @@
           syncTodayCheckinGainIfNeeded();
         }
       }
-      state.hubData.checkinResult = {
+      hubRef.checkinResult = {
         ok,
         message: msg,
         gain: json && json.gain,
@@ -3919,15 +4047,36 @@
         loadHubAttendanceBoard(true);
       }
     } catch (err) {
-      state.hubData.checkinResult = { ok: false, message: err.message, mode: randomMode ? "随机签到" : "固定签到" };
+      if (isCurrent()) {
+        hubRef.checkinResult = { ok: false, message: err.message, mode: randomMode ? "随机签到" : "固定签到" };
+      }
     } finally {
-      state.hubData.checkinLoading = false;
-      renderUserHubIfOpen();
+      if (isCurrent()) {
+        hubRef.checkinLoading = false;
+        renderUserHubIfOpen();
+      }
     }
+  }
+
+  function cleanupHubIframes(root) {
+    if (!root) return;
+    if (typeof root._nscClearIframeTimers === "function") {
+      try { root._nscClearIframeTimers(); } catch (_) {}
+      root._nscClearIframeTimers = null;
+    }
+    root.querySelectorAll?.("iframe.nsc-hub-iframe").forEach((fr) => {
+      if (typeof fr._nscCleanup === "function") {
+        try { fr._nscCleanup(); } catch (_) {}
+        fr._nscCleanup = null;
+      }
+      try { fr.src = "about:blank"; } catch (_) {}
+      fr.remove?.();
+    });
   }
 
   function mountHubThemedIframe(bodyEl, srcPath) {
     if (!bodyEl) return;
+    cleanupHubIframes(bodyEl);
     bodyEl.style.padding = "8px 10px";
     bodyEl.style.overflow = "hidden";
     bodyEl.style.position = "relative";
@@ -3944,15 +4093,30 @@
     iframe.src = srcPath;
 
     let revealed = false;
+    let disposed = false;
+    let revealTimer = 0;
+    let sectionTimer = 0;
+    const dispose = () => {
+      disposed = true;
+      if (revealTimer) { clearTimeout(revealTimer); revealTimer = 0; }
+      if (sectionTimer) { clearTimeout(sectionTimer); sectionTimer = 0; }
+    };
+    iframe._nscCleanup = dispose;
+    bodyEl._nscClearIframeTimers = dispose;
+
     const revealIframe = () => {
-      if (revealed) return;
+      if (disposed || revealed) return;
       revealed = true;
+      if (revealTimer) { clearTimeout(revealTimer); revealTimer = 0; }
       try { loadingTip.remove(); } catch (_) {}
       requestAnimationFrame(() => {
-        iframe.style.opacity = "1";
+        if (!disposed) iframe.style.opacity = "1";
       });
     };
-    setTimeout(revealIframe, 3500);
+    revealTimer = setTimeout(() => {
+      revealTimer = 0;
+      revealIframe();
+    }, 3500);
 
     iframe.addEventListener("load", () => {
       try {
@@ -4023,7 +4187,9 @@
           if (trySelectSection()) {
             revealIframe();
           } else {
-            setTimeout(() => {
+            sectionTimer = setTimeout(() => {
+              sectionTimer = 0;
+              if (disposed) return;
               try {
                 if (!trySelectSection()) {
                   const subbarTip = document.querySelector("#nsc-hub-subbar span");
@@ -4179,14 +4345,19 @@
     return `在 NodeSeek 查看${destination}（新标签页）`;
   }
 
+  function resolveNativeViewHref(href) {
+    const safeHref = typeof safeUrl === "function" ? safeUrl(href, true) : "";
+    return safeHref || "/notification";
+  }
+
   function renderNativeViewLink(id, href, destination) {
     const label = escHtml(nativeViewLabel(destination));
-    return `<a id="${escHtml(id)}" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
+    return `<a id="${escHtml(id)}" href="${escHtml(resolveNativeViewHref(href))}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ICONS.doorOut}</a>`;
   }
 
   function setNativeViewDestination(link, href, destination, newTab = true) {
     if (!link) return;
-    link.href = href;
+    link.href = resolveNativeViewHref(href);
     if (newTab) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -4218,8 +4389,8 @@
     const totalNotif =
       (Number(state.unreadCounts.atMe) || 0) +
       (Number(state.unreadCounts.reply) || 0) +
-      (Number(state.unreadCounts.message) || 0) +
-      (Number(state.unreadCounts.sysNotice) || 0);
+      (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
+    const unassignedHubNotice = typeof unassignedMessageNotice === "function" ? unassignedMessageNotice() : "";
 
     const nativeHrefMap = {
       notif: "/notification",
@@ -4365,6 +4536,11 @@
         let cntVal = 0;
         if (tid === "notif") {
           cntVal = totalNotif;
+          if (unassignedHubNotice) btn.title = unassignedHubNotice;
+          else if (btn.title) {
+            delete btn.title;
+            btn.removeAttribute?.("title");
+          }
         } else if (tSpec && typeof tSpec.badgeFn === "function") {
           try {
             cntVal = Number(tSpec.badgeFn()) || 0;
@@ -4391,6 +4567,7 @@
       delete subbar.dataset.nscSubbarKey;
       subbar.innerHTML = "";
       clearSpaceTimeScope(body);
+      cleanupHubIframes(body);
       body.innerHTML = "";
     }
     body.style.padding = "";
@@ -4425,9 +4602,14 @@
         b.dataset.toolbarAction = `tab-${st.id}`;
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
-          if ((st.id === "at-me" || st.id === "reply-me") && !state.notifData[st.id].loaded) fetchNotifications(st.id);
-          else if (st.id === "pm" && !state.pmList.loaded) fetchPmList();
-          else if (st.id === "sys-notice" && !state.sysNoticeList.loaded) fetchSysNotices(false);
+          if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+          if (st.id === "at-me" || st.id === "reply-me") {
+            if (typeof fetchNotifications === "function") fetchNotifications(st.id);
+          } else if (st.id === "pm") {
+            if (typeof fetchPmList === "function") fetchPmList();
+          } else if (st.id === "sys-notice") {
+            if (typeof fetchSysNotices === "function") fetchSysNotices(false);
+          }
           renderUserHub();
         });
         seg.appendChild(b);
@@ -4469,11 +4651,8 @@
       const store = kind === "pm" ? state.pmList : kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
       const actGrp = document.createElement("div");
       actGrp.className = "nsc-mac-toolbar-group";
-      const readAllBtn = kind === "pm" ? createPmToolbarMarkButton() : kind === "sys-notice"
-        ? createToolbarIconButton(ICONS.check, "已加载通知标为已读", () => {
-          const ids = store.items.filter((x) => x.unread && x.id).map((x) => x.id);
-          return markSysNoticesRead(ids);
-        }, store.marking)
+      const readAllBtn = kind === "pm"
+        ? createPmToolbarMarkButton()
         : createNotificationBulkReadButton(kind);
       readAllBtn.dataset.toolbarAction = `mark-all-${kind}`;
       const refBtn = createToolbarIconButton(ICONS.refresh, kind === "pm" ? "刷新会话" : kind === "sys-notice" ? "刷新系统通知" : "刷新通知", () => {
@@ -4498,13 +4677,23 @@
         }
         if (st.items.length === 0) {
           appendNotificationStatus(body, notifKind);
+          if (unassignedHubNotice) {
+            const noteEl = document.createElement("div");
+            noteEl.className = "nsc-notification-status";
+            noteEl.setAttribute("role", "status");
+            noteEl.textContent = unassignedHubNotice;
+            body.appendChild(noteEl);
+          }
           const empty = document.createElement("div");
           empty.className = "nsc-empty-state";
           empty.textContent = "暂无通知";
           body.appendChild(empty);
           return;
         }
-        st.items.forEach((it) => {
+        const sortedNotifs = typeof sortNotificationRows === "function"
+          ? sortNotificationRows(st.items, notifKind)
+          : [...st.items];
+        sortedNotifs.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
           row.innerHTML = `
@@ -4534,7 +4723,14 @@
           });
           body.appendChild(row);
         });
-        appendNotificationStatus(body, notifKind, st.items);
+        appendNotificationStatus(body, notifKind, sortedNotifs);
+        if (unassignedHubNotice) {
+          const noteEl = document.createElement("div");
+          noteEl.className = "nsc-notification-status";
+          noteEl.setAttribute("role", "status");
+          noteEl.textContent = unassignedHubNotice;
+          body.appendChild(noteEl);
+        }
       } else if (state.hubNotifSub === "pm") {
         const st = state.pmList;
         if (st.loading && st.items.length === 0) {
@@ -4549,7 +4745,9 @@
           appendNotificationStatus(body, "pm");
           return;
         }
-        const sortedPms = [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
+        const sortedPms = typeof sortNotificationRows === "function"
+          ? sortNotificationRows(st.items, "pm")
+          : [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
         sortedPms.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
@@ -4583,9 +4781,12 @@
           appendNotificationStatus(body, "sys-notice");
           return;
         }
-        const grouped = typeof groupAndFilterSysNotices === "function"
+        const rawGrouped = typeof groupAndFilterSysNotices === "function"
           ? groupAndFilterSysNotices(st.items, state.sysNoticeFilter)
           : [...st.items];
+        const grouped = typeof sortNotificationRows === "function"
+          ? sortNotificationRows(rawGrouped, "sys-notice")
+          : rawGrouped;
         if (grouped.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
@@ -4603,9 +4804,10 @@
           const safeFirstUrl = it.firstPost
             ? ((typeof safeUrl === "function" ? safeUrl(it.firstPost.url, true) : it.firstPost.url) || "/")
             : "/";
+          const safeItHtml = it.html ? (typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(it.html) : escHtml(it.html)) : "";
           const bottomHtml = it.firstPost
             ? `<a class="nsc-sn-post" href="${escHtml(safeFirstUrl)}" data-pid="${escHtml(it.firstPost.postId)}">${escHtml(it.firstPost.title)}</a>${it.floorId ? ` <span style="color:var(--nsc-muted);font-size:11px;">#${escHtml(it.floorId)}</span>` : ""}`
-            : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || it.html}</span>`;
+            : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || safeItHtml}</span>`;
 
           const card = document.createElement("div");
           card.className = "nsc-sn-card" + (!it.unread ? " is-read" : "");
@@ -5346,10 +5548,18 @@
         eyeBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
           if (!u.uid || eyeBtn.classList.contains("is-loading")) return;
+          const uid = state.currentUserId;
+          const authGen = _profileAuthGen;
           eyeBtn.classList.add("is-loading");
-          delete state.lastSpeakCache[u.uid];
-          await fetchUserLastSpeak(u.uid);
-          renderUserHubIfOpen();
+          try {
+            delete state.lastSpeakCache[u.uid];
+            await fetchUserLastSpeak(u.uid);
+          } finally {
+            eyeBtn.classList.remove("is-loading");
+            if (state.currentUserId === uid && authGen === _profileAuthGen && eyeBtn.isConnected !== false) {
+              renderUserHubIfOpen();
+            }
+          }
         });
         card.querySelector(".nsc-fan-pm").addEventListener("click", (e) => {
           e.stopPropagation();
@@ -5662,10 +5872,7 @@
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
     bd.classList.remove("is-open");
-    bd.querySelectorAll("iframe.nsc-hub-iframe").forEach((fr) => {
-      try { fr.src = "about:blank"; } catch (_) {}
-      fr.remove();
-    });
+    cleanupHubIframes(bd);
   }
 
   function openUserHubModal(tab = "notif") {
@@ -5691,11 +5898,18 @@
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";
       else if ((Number(state.unreadCounts.sysNotice) || 0) > 0) state.hubNotifSub = "sys-notice";
-      fetchUnreadCounts();
-      if (!state.notifData["reply-me"].loaded) fetchNotifications("reply-me");
-      if (!state.notifData["at-me"].loaded) fetchNotifications("at-me");
-      if (!state.pmList.loaded) fetchPmList();
-      if (!state.sysNoticeList.loaded) fetchSysNotices(false);
+      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+      if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
+        if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub);
+      } else if (state.hubNotifSub === "pm") {
+        if (typeof fetchPmList === "function") fetchPmList();
+      } else if (state.hubNotifSub === "sys-notice") {
+        if (typeof fetchSysNotices === "function") fetchSysNotices(false);
+      }
+      if (state.hubNotifSub !== "reply-me" && !state.notifData["reply-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("reply-me");
+      if (state.hubNotifSub !== "at-me" && !state.notifData["at-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("at-me");
+      if (state.hubNotifSub !== "pm" && !state.pmList.loaded && typeof fetchPmList === "function") fetchPmList();
+      if (state.hubNotifSub !== "sys-notice" && !state.sysNoticeList.loaded && typeof fetchSysNotices === "function") fetchSysNotices(false);
     } else if (tab === "posts" || tab === "comments" || tab === "collections") {
       ensureHubContentLoaded(tab);
     } else if (tab === "credit" && state.hubData.credit.items.length === 0) {
@@ -5722,7 +5936,14 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("profile-right", () => {
+      _profileAuthGen++;
       _spaceTimeGeneration++;
+      if (_stardustGuard) _stardustGuard.abort();
+      if (_progressGuard) _progressGuard.abort();
+      if (state.batchQuery) {
+        state.batchQuery.stopRequested = true;
+        state.batchQuery.running = false;
+      }
       _firstCommentController?.abort();
       _firstCommentController = null;
       _firstCommentReads.clear();

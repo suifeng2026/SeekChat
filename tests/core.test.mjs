@@ -523,10 +523,12 @@ test("readMap hydration merges IDB history safely and clearReadMapAll prevents r
     },
     location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
     window: {},
-    document: ctx.document,
+    document: { ...ctx.document, cookie: "" },
     LS: { ...ctx.LS },
     CHANNELS: ctx.CHANNELS,
     renderLeftNav() {},
+    renderRightBody() {},
+    applyThemeMode() {},
     state: { ...ctx.state, readMap: { "ls_1": { postId: "ls_1", replies: 1, ts: 1000 } } },
   };
   sbox.window = sbox;
@@ -855,7 +857,7 @@ test("SearchDispatcher.searchPostsRemote deduplicates, filters by category, cach
     localStorage: { _m: new Map(), getItem(k) { return this._m.get(k) || null; }, setItem(k, v) { this._m.set(k, String(v)); }, removeItem(k) { this._m.delete(k); } },
     location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
     window: {},
-    document: ctx.document,
+    document: { ...ctx.document, cookie: "" },
     LS: { ...ctx.LS },
     CHANNELS: ctx.CHANNELS,
     state: {
@@ -901,7 +903,7 @@ test("Security invariants: no USER_PLUGINS privilege migration from localStorage
     localStorage: { getItem: (k) => (lsData.has(k) ? lsData.get(k) : null), setItem: (k, v) => lsData.set(k, String(v)), removeItem: (k) => lsData.delete(k) },
     location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
     window: {},
-    document: ctx.document,
+    document: { ...ctx.document, cookie: "" },
     LS: { ...ctx.LS },
     CHANNELS: ctx.CHANNELS,
     state: { ...ctx.state, userPlugins: [] },
@@ -922,4 +924,415 @@ test("Security invariants: no USER_PLUGINS privilege migration from localStorage
   assert.equal(ctx.isJumpWhitelisted("https://github.com/suifeng2026/SeekChat"), true);
   assert.equal(ctx.isJumpWhitelisted("https://evil.github.io/phish"), false);
   assert.equal(ctx.isJumpWhitelisted("https://www.nodeseek.com/post-1-1"), true);
+});
+
+test("SEC-3: sanitizePluginCss blocks >6 nested comments, @font-face, src:, image(), cross-fade(), and syncRegisteredThemesCss re-sanitizes extraCss", () => {
+  let nested = "/*0*/";
+  for (let i = 0; i < 8; i++) nested = "/" + nested + `*${i}*/`;
+  const dirty = [
+    `@im${nested}port url("https://evil.test/deep.css");`,
+    `@font-face { font-family: Evil; src: url("https://evil.test/f.woff2"); }`,
+    `div { background: image("https://evil.test/a.png"); mask: cross-fade(url("https://evil.test/b.png"), url("https://evil.test/c.png")); color: green; }`,
+  ].join(" ");
+  const clean = ctx.sanitizePluginCss(dirty);
+  assert.equal(/@import/i.test(clean), false, "8-layer nested comment @import must be blocked");
+  assert.equal(/\/\*|\*\//.test(clean.replace(/\/\*[^*]*\*\//g, "")), false, "no residual comment tokens");
+  assert.equal(/@font-face/i.test(clean), false, "@font-face must be blocked");
+  assert.equal(/\bsrc\s*:/i.test(clean), false, "src: must be blocked");
+  assert.equal(/\bimage\s*\(/i.test(clean), false, "image() must be blocked");
+  assert.equal(/\bcross-fade\s*\(/i.test(clean), false, "cross-fade() must be blocked");
+  assert.equal(/evil\.test/i.test(clean), false);
+  assert.ok(clean.includes("color: green"));
+
+  const stylesSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "03-styles.js"), "utf8");
+  const headNodes = [];
+  const themeSbox = {
+    ...ctx,
+    document: {
+      head: { appendChild: (n) => headNodes.push(n) },
+      getElementById: (id) => headNodes.find((n) => n.id === id) || null,
+      createElement: () => ({ id: "", textContent: "" }),
+    },
+    state: {
+      ...ctx.state,
+      registry: {
+        ...ctx.state.registry,
+        themes: [{ id: "evil-t", tokens: {}, extraCss: `@font-face { src: url("https://evil.test/t.woff"); } .safe { color: red; }` }],
+      },
+    },
+  };
+  vm.runInNewContext(stylesSrc, themeSbox, { filename: "src/03-styles.js" });
+  themeSbox.syncRegisteredThemesCss();
+  const stEl = headNodes.find((n) => n.id === "nsc-registered-themes-style");
+  assert.ok(stEl);
+  assert.equal(/@font-face/i.test(stEl.textContent), false);
+  assert.equal(/evil\.test/i.test(stEl.textContent), false);
+  assert.ok(stEl.textContent.includes("color: red"));
+});
+
+test("SEC-2: registerHubTab & sdk.registerHubTab reject unsafe nativeHref while keeping omitted nativeHref undefined", () => {
+  ctx.state.registry.hubTabs = [];
+  ctx.registerHubTab({ id: "bad", label: "Bad", nativeHref: "javascript:alert(1)" });
+  ctx.registerHubTab({ id: "omitted", label: "Omitted" });
+  ctx.registerHubTab({ id: "empty", label: "Empty", nativeHref: "" });
+  const { sdk } = ctx.buildScopedSdkApi("p1");
+  sdk.registerHubTab({ id: "sdk-bad", label: "SdkBad", nativeHref: "javascript:alert(2)" });
+
+  const byId = Object.fromEntries(ctx.state.registry.hubTabs.map((t) => [t.id, t]));
+  assert.equal(byId.bad.nativeHref, "/notification");
+  assert.equal(byId.omitted.nativeHref, undefined);
+  assert.equal(byId.empty.nativeHref, undefined);
+  assert.equal(byId["up_p1:sdk-bad"].nativeHref, "/notification");
+});
+
+test("STATE-4: togglePostCollection serializes concurrent clicks and ensureCollectionsLoaded aborts stale account fetches", async () => {
+  let colCalls = 0;
+  let resolvePost;
+  let resolveList;
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
+    TextDecoder, TextEncoder, setTimeout, clearTimeout,
+    CustomEvent: typeof CustomEvent === "function" ? CustomEvent : function CustomEvent(t, o) { this.type = t; this.detail = o && o.detail; },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
+    window: {},
+    document: { ...ctx.document, cookie: "" },
+    LS: { ...ctx.LS },
+    CHANNELS: ctx.CHANNELS,
+    getNodeSeekPostHeaders: () => ({ "Content-Type": "application/json" }),
+    fetch: (url) => {
+      if (url === "/api/statistics/collection") {
+        colCalls++;
+        return new Promise((r) => { resolvePost = r; });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+    state: {
+      ...ctx.state,
+      currentUserId: 1,
+      collectedSet: new Set(),
+      collectionsLoaded: true,
+      hubData: { collections: {} },
+    },
+  };
+  sbox.window = sbox;
+  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+
+  // Concurrent clicks on the same postId must serialize/lock
+  const p1 = sbox.togglePostCollection("555");
+  const p2 = sbox.togglePostCollection("555");
+  assert.equal(colCalls, 1, "concurrent togglePostCollection must not fire duplicate POSTs");
+  resolvePost({ ok: true, json: async () => ({ success: true }) });
+  await Promise.all([p1, p2]);
+  assert.equal(colCalls, 1);
+
+  // Account switch during ensureCollectionsLoaded aborts/discards stale results
+  sbox.state.collectionsLoaded = false;
+  sbox.state.collectedSet = new Set();
+  const signals = [];
+  sbox.fetchJsonWithTimeout = (_url, opts) => {
+    signals.push(opts.signal);
+    return new Promise((r) => { resolveList = r; });
+  };
+  const loading = sbox.ensureCollectionsLoaded(true);
+  await Promise.resolve();
+  sbox.state.currentUserId = 2;
+  sbox.runAuthResetHooks(2, 1);
+  assert.equal(sbox.state.collectionsLoaded, false);
+  assert.equal(sbox.state.collectedSet.size, 0);
+  assert.equal(signals[0]?.aborted, true, "account switch must abort in-flight ensureCollectionsLoaded");
+  resolveList({ collections: [{ post_id: "999" }] });
+  await loading;
+  assert.equal(sbox.state.collectedSet.has("999"), false, "stale account 1 collections must not leak into account 2");
+  assert.equal(sbox.state.collectionsLoaded, false);
+});
+
+test("NET-2: extractCookiePairFromHeaders merges multiple set-cookie lines and fetchFromRulingsWeb sets anonymous: true with cookiePair", async () => {
+  const merged = ctx.extractCookiePairFromHeaders(
+    "set-cookie: ns_search_session=tok1; Path=/\r\nset-cookie: ns_search_session=tok2; HttpOnly",
+    "ns_search_session"
+  );
+  assert.equal(merged, "ns_search_session=tok1; ns_search_session=tok2");
+
+  const gmCalls = [];
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
+    TextDecoder, TextEncoder, setTimeout, clearTimeout,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
+    window: {},
+    document: { ...ctx.document, cookie: "" },
+    LS: { ...ctx.LS },
+    CHANNELS: ctx.CHANNELS,
+    state: { ...ctx.state },
+    GM_xmlhttpRequest: (opts) => {
+      gmCalls.push({ url: opts.url, anonymous: opts.anonymous, headers: opts.headers });
+      if (opts.url.includes("/search/session")) {
+        opts.onload({
+          status: 200,
+          responseHeaders: "set-cookie: ns_search_session=tok1; Path=/\r\n",
+          responseText: JSON.stringify({ success: true, csrfToken: "c1" }),
+        });
+      } else {
+        opts.onload({
+          status: 200,
+          responseHeaders: "",
+          responseText: JSON.stringify({ success: true, data: { records: [] } }),
+        });
+      }
+    },
+  };
+  sbox.window = sbox;
+  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+  await sbox.fetchFromRulingsWeb("Alice");
+  const searchCall = gmCalls.find((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
+  assert.ok(searchCall);
+  assert.equal(searchCall.headers.Cookie, "ns_search_session=tok1");
+  assert.equal(searchCall.anonymous, true);
+});
+
+test("NET-3: NodeImage.gmRequest sets anonymous: true when withAuth sends X-API-Key and false for cookie auth", async () => {
+  const niSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "04-nodeimage.js"), "utf8");
+  const gmCalls = [];
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Promise, Error, AbortController, setTimeout, clearTimeout,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: { querySelectorAll: () => [] },
+    GM_getValue: () => "ni_secret_key",
+    GM_setValue() {},
+    GM_xmlhttpRequest: (opts) => {
+      gmCalls.push({ url: opts.url, anonymous: opts.anonymous, withCredentials: opts.withCredentials, headers: opts.headers });
+      opts.onload({ status: 200, responseText: JSON.stringify({ success: true }) });
+    },
+  };
+  vm.runInNewContext(`${niSrc}\n;this.NodeImage = NodeImage;`, sbox, { filename: "src/04-nodeimage.js" });
+  await sbox.NodeImage.gmRequest({ url: "https://api.nodeimage.com/api/upload", method: "POST", withAuth: true });
+  await sbox.NodeImage.gmRequest({ url: "https://api.nodeimage.com/api/user/api-key", method: "GET", withAuth: false });
+
+  assert.equal(gmCalls[0].headers["X-API-Key"], "ni_secret_key");
+  assert.equal(gmCalls[0].anonymous, true);
+  assert.equal(gmCalls[0].withCredentials, false);
+  assert.equal(gmCalls[1].anonymous, false);
+  assert.equal(gmCalls[1].withCredentials, true);
+});
+
+test("NET-1 & NET-5: core-right-services delegates requestServiceJson to fetchJsonWithTimeout and clears seekMailState on auth reset", async () => {
+  const pluginSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "plugins", "core-right-services.js"), "utf8");
+  const makeEl = () => ({
+    id: "",
+    className: "",
+    innerHTML: "",
+    textContent: "",
+    style: {},
+    dataset: {},
+    children: [],
+    isConnected: true,
+    classList: { toggle() {}, add() {}, remove() {} },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener() {},
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+  });
+
+  // 1. When fetchJsonWithTimeout is present (and gmRequestJson absent), requestServiceJson delegates to it
+  let resetHook = null;
+  const fjwtCalls = [];
+  let mailResp = { mailboxes: [{ id: "mb1", address: "a@seek.li" }], data: [{ id: "m1", subject: "Secret Mail" }] };
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
+    setTimeout, clearTimeout,
+    LS: { SEEK_MAIL_KEY: "nsc_v7_seek_mail_key" },
+    ICONS: { copy: "", plus: "", refresh: "", tools: "", check: "" },
+    escHtml: (s) => String(s ?? ""),
+    window: {},
+    state: { seekMailKey: "sk_1", rightPanelMode: "mail" },
+    document: {
+      head: { appendChild() {} },
+      documentElement: { dataset: {} },
+      addEventListener() {},
+      getElementById: () => null,
+      createElement: makeEl,
+    },
+    registerAuthResetHook: (_id, fn) => { resetHook = fn; },
+    fetchJsonWithTimeout: async (url, opts) => {
+      fjwtCalls.push({ url, opts });
+      return mailResp;
+    },
+    fetch: async () => {
+      assert.fail("requestServiceJson must delegate to fetchJsonWithTimeout when available");
+    },
+  };
+  sbox.window = sbox;
+  vm.runInNewContext(pluginSrc, sbox, { filename: "src/plugins/core-right-services.js" });
+
+  const host1 = {
+    innerHTML: "",
+    children: [],
+    appendChild(c) { this.children.push(c); return c; },
+    querySelector: () => null,
+  };
+  sbox.window.nscRenderSeekMailPanel(host1);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(fjwtCalls.length >= 1, "expected requestServiceJson to delegate to fetchJsonWithTimeout");
+
+  // 2. Account switch via authResetHook clears transient seekMailState arrays while keeping seekMailKey
+  assert.equal(typeof resetHook, "function");
+  resetHook();
+  let listHost = null;
+  const host2 = {
+    innerHTML: "",
+    children: [],
+    appendChild(c) { this.children.push(c); return c; },
+    querySelector: () => null,
+  };
+  sbox.fetchJsonWithTimeout = () => new Promise(() => {}); // keep pending to observe reset state synchronously
+  sbox.document.createElement = (tag) => {
+    const el = makeEl(tag);
+    const origSet = Object.getOwnPropertyDescriptor(el, "innerHTML");
+    let _html = "";
+    Object.defineProperty(el, "innerHTML", {
+      get() { return _html; },
+      set(v) {
+        _html = v;
+        if (v.includes('id="nsc-sm-list-host"')) {
+          listHost = makeEl();
+          el._listHost = listHost;
+        }
+      },
+    });
+    el.querySelector = (sel) => (sel === "#nsc-sm-list-host" ? (el._listHost || makeEl()) : makeEl());
+    return el;
+  };
+  sbox.window.nscRenderSeekMailPanel(host2);
+  assert.doesNotMatch(listHost?.innerHTML || "", /Secret Mail/);
+});
+
+test("SEC-1 & SEC-4: mountNativeWidgetsIntoApp sanitizes native panel links and sys-notice it.html fallback is sanitized in list and Hub", () => {
+  const chSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "06-channels-messages.js"), "utf8");
+  const profSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "08-profile-right.js"), "utf8");
+  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+
+  // SEC-1: mountNativeWidgetsIntoApp rejects javascript: hrefs via safeUrl
+  const rulingDst = { href: "/ruling" };
+  const partnerDst = { href: "/categories/promotion" };
+  const evilRulingSrc = { textContent: "管理记录", getAttribute: () => "javascript:alert(1)" };
+  const safePartnerSrc = { textContent: "合作商家", getAttribute: () => "/categories/promotion" };
+  const idsMap = { "nsc-nf-ruling": rulingDst, "nsc-nf-partner": partnerDst };
+  const sec1Sbox = {
+    ...ctx,
+    LS: { ...ctx.LS },
+    CHANNELS: ctx.CHANNELS,
+    ICONS: { bookmark: "", refresh: "", check: "" },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    isPostPath: () => false,
+    PANE_SKIN_SPECS: [],
+    syncComposerMode() {},
+    syncThemeButtons() {},
+    applyChatPrefsToDom() {},
+    renderLeftNav() {},
+    renderRightBody() {},
+    applyThemeMode() {},
+    renderTopicList() {},
+    renderListToolbar() {},
+    syncListSearchHeaderUi() {},
+    renderSearchHistoryBar() {},
+    document: {
+      ...ctx.document,
+      head: { appendChild() {} },
+      documentElement: { style: { setProperty() {}, removeProperty() {} } },
+      body: {
+        dataset: {},
+        classList: { contains: () => true, add() {}, remove() {}, toggle() {} },
+        style: { setProperty() {}, removeProperty() {} },
+      },
+      getElementById: (id) => idsMap[id] || null,
+      querySelector: (sel) => (sel.includes("ruling") ? evilRulingSrc : sel.includes("partner") ? safePartnerSrc : null),
+      querySelectorAll: (sel) => (sel === "#nsk-right-panel-container a" ? [evilRulingSrc, safePartnerSrc] : []),
+    },
+    state: {
+      ...ctx.state,
+      currentUserId: 1,
+      unreadCounts: { atMe: 0, reply: 0, message: 0, sysNotice: 0 },
+      notifData: { "at-me": { items: [] }, "reply-me": { items: [] } },
+      pmList: { items: [], unreadMsgIds: [] },
+      sysNoticeList: { items: [], unreadMsgIds: [] },
+    },
+  };
+  sec1Sbox.window = sec1Sbox;
+  vm.runInNewContext(utilsSrc + chSrc, sec1Sbox, { filename: "06-channels-messages.js" });
+  sec1Sbox.mountNativeWidgetsIntoApp();
+  assert.equal(rulingDst.href, "/ruling");
+  assert.equal(partnerDst.href, "/categories/promotion");
+
+  // SEC-4: sys-notice it.html fallback in 06 and 08 passes through sanitizeSignatureHtml / escHtml
+  const sanitizedInputs = [];
+  sec1Sbox.sanitizeSignatureHtml = (h) => {
+    sanitizedInputs.push(h);
+    return "[CLEAN]";
+  };
+  sec1Sbox.state.activeChannel = "sys-notice";
+  sec1Sbox.state.sysNoticeList.items = [{
+    id: 1,
+    ts: 1,
+    unread: false,
+    categoryKey: "other",
+    tag: { cls: "nsc-sn-tag", label: "通知" },
+    html: '<img src=x onerror="alert(1)">',
+  }];
+  const cards = [];
+  const host = {
+    innerHTML: "",
+    appendChild(c) { cards.push(c); },
+  };
+  sec1Sbox.document.createElement = () => ({
+    className: "",
+    style: {},
+    innerHTML: "",
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+  });
+  sec1Sbox.renderTopicListInner(host, null, () => {});
+  assert.deepEqual(sanitizedInputs, ['<img src=x onerror="alert(1)">']);
+  assert.ok(cards[0].innerHTML.includes("[CLEAN]"));
+  assert.equal(cards[0].innerHTML.includes("onerror"), false);
+  assert.match(profSrc, /const safeItHtml = it\.html \? \(typeof sanitizeSignatureHtml === "function" \? sanitizeSignatureHtml\(it\.html\) : escHtml\(it\.html\)\) : ""/);
+});
+
+test("safeUrl works without global location, parseNodeSeekUrl parses NodeSeek routes, and togglePostCollection blocks incomplete preload", async () => {
+  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  let fetchCalls = 0;
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    AbortController, setTimeout, clearTimeout,
+    LS: { COLLECTIONS: "nsc_v7_collections" },
+    ICONS: { bookmark: "<svg/>" },
+    state: { currentUserId: 7, collectionsLoaded: false, collectedSet: new Set(), hubData: {}, userPlugins: [] },
+    document: { getElementById: () => null, querySelector: () => null },
+    fetch: async (url) => {
+      fetchCalls++;
+      if (String(url).includes("/api/statistics/list-collection")) {
+        return { ok: false, status: 500, json: async () => ({}) };
+      }
+      throw new Error(`Unexpected write to ${url}`);
+    },
+  };
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+
+  assert.equal(sbox.safeUrl("/notification?tab=at", true), "/notification?tab=at");
+  assert.equal(sbox.safeUrl("javascript:alert(1)", true), "");
+
+  const postParsed = sbox.parseNodeSeekUrl("/post-99-2#12");
+  assert.equal(postParsed?.postId, "99");
+  assert.equal(postParsed?.targetPage, 2);
+  assert.equal(postParsed?.floorRef, "12");
+  assert.equal(postParsed?.isInternalSpa, true);
+  assert.equal(sbox.parseNodeSeekUrl("/jump?to=https://example.com")?.isInternalSpa, false);
+  assert.equal(sbox.parseNodeSeekUrl("https://evil.example/post-1-1"), null);
+
+  const res = await sbox.togglePostCollection("55");
+  assert.equal(res.ok, false);
+  assert.equal(fetchCalls, 1, "only preload read should run; failed preload must block blind collection toggle");
 });
