@@ -124,8 +124,8 @@
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = tok.seq;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && skipKind !== "pm" && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && skipKind !== "sys-notice" && ((total > 0 && visible) || state.sysNoticeList.loading));
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
         const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
         if (activeSettling) {
           state._messageSettlingGeneration = tok.seq;
@@ -147,13 +147,7 @@
           if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
             // Hidden-tab background poll intentionally skips message list refreshes: keep
             // previously settled channel badges unless they exceed the new total.
-            const prevPm = Number(state.unreadCounts.message) || 0;
-            const prevSys = Number(state.unreadCounts.sysNotice) || 0;
-            if (prevPm + prevSys <= total) {
-              state.unassignedMessageUnread = total - prevPm - prevSys;
-            } else {
-              projectMessageUnread();
-            }
+            projectSettledMessageFallback(total);
           } else {
             projectMessageUnread();
           }
@@ -1036,6 +1030,17 @@
       (state.pmList.loading || state.sysNoticeList.loading)
     );
     if (settling && total > 0) {
+      const pmReady = state.pmList.accountId === uid && state.pmList.countGeneration === generation && !state.pmList.loading;
+      const sysReady = state.sysNoticeList.accountId === uid && state.sysNoticeList.countGeneration === generation && !state.sysNoticeList.loading;
+      const prevPm = Number(state.unreadCounts.message) || 0;
+      const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+      if (pmReady && !sysReady && pm.size <= total) {
+        state.unreadCounts.message = pm.size;
+        state.unreadCounts.sysNotice = Math.min(prevSys, total - pm.size);
+      } else if (sysReady && !pmReady && sys.size <= total) {
+        state.unreadCounts.sysNotice = sys.size;
+        state.unreadCounts.message = Math.min(prevPm, total - sys.size);
+      }
       state.unassignedMessageUnread = 0;
       return;
     }
@@ -1047,6 +1052,50 @@
     state.unassignedMessageUnread = (total == null || settling)
       ? 0
       : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
+  }
+
+  function projectSettledMessageFallback(total) {
+    const prevPm = Number(state.unreadCounts.message) || 0;
+    const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+    if (prevPm + prevSys <= total) {
+      state.unassignedMessageUnread = total - prevPm - prevSys;
+    } else {
+      projectMessageUnread();
+    }
+  }
+
+  function reconcileMessageTotalFromRead(total, uid) {
+    if (total === null || state.pmList.marking || state.sysNoticeList.marking) return;
+    if (total === 0) {
+      state.totalMessageUnread = 0;
+      state.messageCountGeneration = Symbol();
+      state._messageSettlingGeneration = null;
+      projectMessageUnread();
+      return;
+    }
+    if (total === state.totalMessageUnread) return;
+    const gen = Symbol();
+    state.totalMessageUnread = total;
+    state.messageCountGeneration = gen;
+    if (document.visibilityState === "visible") {
+      state._messageSettlingGeneration = gen;
+      const prevPm = Number(state.unreadCounts.message) || 0;
+      const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+      if (prevPm + prevSys <= total) {
+        state.unassignedMessageUnread = 0;
+      } else {
+        projectMessageUnread();
+      }
+      Promise.allSettled([fetchPmList(true), fetchSysNotices(true)]).finally(() => {
+        if (state._messageSettlingGeneration === gen) state._messageSettlingGeneration = null;
+        if (state.messageCountGeneration === gen && uid === notificationAccountId()) {
+          projectMessageUnread();
+          updateNotificationViews();
+        }
+      });
+      return;
+    }
+    projectSettledMessageFallback(total);
   }
 
   function unassignedMessageNotice() {
@@ -1258,11 +1307,7 @@
             }
           }
           const totalMsg = parseUnreadCount(counts, "message");
-          if (totalMsg !== null && !state.pmList.marking && !state.sysNoticeList.marking) {
-            state.totalMessageUnread = totalMsg;
-            state.messageCountGeneration = Symbol();
-            projectMessageUnread();
-          }
+          reconcileMessageTotalFromRead(totalMsg, uid);
         }
       });
     }
@@ -2098,8 +2143,15 @@
       store.loaded = true;
       store.error = result.error;
       store.countGeneration = state.messageCountGeneration;
+      let otherRefresh = null;
+      if (total > 0) {
+        state._messageSettlingGeneration = state.messageCountGeneration;
+        otherRefresh = peer === null ? fetchSysNotices(true) : fetchPmList(true);
+      } else if (total === 0 && state._messageSettlingGeneration === state.messageCountGeneration) {
+        state._messageSettlingGeneration = null;
+      }
       projectMessageUnread();
-      if (total > 0) await (peer === null ? fetchSysNotices(true) : fetchPmList(true));
+      if (otherRefresh) await otherRefresh;
       if (!current()) return;
       if (result.error || total === null) throw new Error("已确认所选消息已读，未能完整刷新未读消息");
     });

@@ -106,8 +106,12 @@
   function refreshNativeCodeMirrorLayout(editor) {
     if (!editor) return;
     if (editor.style && editor.style.height) editor.style.height = "";
-    const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
-    if (cmEl && cmEl.style && cmEl.style.height) cmEl.style.height = "";
+    if (typeof editor.querySelector === "function") {
+      for (const sel of ["#editor-body", ".content-area", ".split-view-container", "#cm-editor-wrapper", "#code-mirror-editor", ".CodeMirror"]) {
+        const node = editor.querySelector(sel);
+        if (node && node.style && node.style.height) node.style.height = "";
+      }
+    }
     const runRefresh = () => {
       if (!editor.isConnected) return;
       const cm = typeof getNativeCodeMirror === "function" ? getNativeCodeMirror(editor) : null;

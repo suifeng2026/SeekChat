@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.17
+// @version      7.29.20
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -517,7 +517,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.17",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.20",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -7778,15 +7778,15 @@
         background: transparent !important; color: var(--nsc-text) !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .split-view-container {
-        display: flex !important;
+        display: flex !important; flex-direction: row !important; align-items: stretch !important; width: 100% !important; min-width: 0 !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) #cm-editor-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: 0 !important; overflow: hidden !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .markHtml-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: auto !important;
         height: 132px !important; min-height: 132px !important; max-height: 132px !important;
-        overflow-y: auto !important; padding: 7px 11px !important; box-sizing: border-box !important;
+        overflow-y: auto !important; overflow-x: hidden !important; padding: 7px 11px !important; box-sizing: border-box !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror,
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .CodeMirror {
@@ -7796,17 +7796,22 @@
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .split-view-container,
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .split-view-container {
-        display: flex !important;
+        display: flex !important; flex-direction: row !important; align-items: stretch !important; width: 100% !important; min-width: 0 !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) #cm-editor-wrapper:not([style*="display: none"]),
       #nsc-edit-editor-host .md-editor:not(.fullscreen) #cm-editor-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: 0 !important; overflow: hidden !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .markHtml-wrapper:not([style*="display: none"]),
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .markHtml-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: auto !important;
         min-height: 200px !important; max-height: 44vh !important;
-        overflow-y: auto !important; padding: 10px 12px !important; box-sizing: border-box !important;
+        overflow-y: auto !important; overflow-x: hidden !important; padding: 10px 12px !important; box-sizing: border-box !important;
+      }
+      .nsc-composer-dock .md-editor #cm-editor-wrapper:not([style*="display: none"]) + .markHtml-wrapper:not([style*="display: none"]),
+      #nsc-np-editor-host .md-editor #cm-editor-wrapper:not([style*="display: none"]) + .markHtml-wrapper:not([style*="display: none"]),
+      #nsc-edit-editor-host .md-editor #cm-editor-wrapper:not([style*="display: none"]) + .markHtml-wrapper:not([style*="display: none"]) {
+        border-left: 1px solid var(--nsc-border) !important;
       }
       .nsc-composer-dock .CodeMirror-lines,
       #nsc-np-editor-host .CodeMirror-lines,
@@ -7911,25 +7916,25 @@
       /* 阅读区回复框五档高度（xs/sm/md/lg/xl，-/+ 步进）与自动紧凑态 */
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 56px !important; min-height: 56px !important; max-height: 56px !important;
       }
       #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 84px !important; min-height: 84px !important; max-height: 84px !important;
       }
       #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 188px !important; min-height: 188px !important; max-height: 188px !important;
       }
       #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 256px !important; min-height: 256px !important; max-height: 256px !important;
       }
@@ -7991,7 +7996,7 @@
       }
       .markHtml-wrapper > .nsc-u-preview.nsc-native-preview {
         display: block; height: auto; min-height: 0; max-height: none;
-        padding: 0; overflow: visible;
+        width: 100%; box-sizing: border-box; margin: 0; padding: 0; overflow: visible;
       }
       .nsc-u-preview p { margin: 3px 0; }
       .nsc-u-preview pre:not(.nsc-ansi-pre) { position: relative; max-width: 100%; padding: 7px 9px; border-radius: 7px; background: rgba(0,0,0,0.06); overflow-x: auto; }
@@ -8022,6 +8027,23 @@
         display: block !important;
         box-shadow: 0 1px 3px rgba(0,0,0,0.03) !important;
         border-radius: 10px !important;
+      }
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) #editor-body,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor #editor-body,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor #editor-body {
+        height: auto !important; min-height: 0 !important; max-height: none !important;
+        flex: 0 0 auto !important; display: block !important; overflow: visible !important;
+      }
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .content-area,
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .split-view-container,
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) #code-mirror-editor,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor .content-area,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor .split-view-container,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor #code-mirror-editor,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor .content-area,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor .split-view-container,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor #code-mirror-editor {
+        flex: 0 0 auto !important; height: auto !important; min-height: 0 !important;
       }
       /* 阅读区底栏「中」屏：保持在原阅读栏原地增高（不飞跃居中） */
       .nsc-composer-dock .nsc-composer-box[data-nsc-screen="medium"]:not(.is-fullscreen),
@@ -8062,8 +8084,8 @@
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] #cm-editor-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host #cm-editor-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host #cm-editor-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important; min-height: 0 !important; height: auto !important;
-        display: flex !important; flex-direction: column !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: 0 !important; min-height: 0 !important; height: 100% !important;
+        overflow: hidden !important; display: flex !important; flex-direction: column !important;
       }
       .nsc-composer-dock .md-editor.fullscreen .content-area,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .content-area,
@@ -8086,8 +8108,8 @@
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .split-view-container,
       .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .split-view-container,
       .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .split-view-container {
-        flex: 1 !important; min-height: 0 !important; height: auto !important;
-        display: flex !important;
+        flex: 1 !important; min-height: 0 !important; height: auto !important; width: 100% !important; min-width: 0 !important;
+        display: flex !important; flex-direction: row !important; align-items: stretch !important;
       }
       .nsc-composer-dock .md-editor.fullscreen .CodeMirror,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .CodeMirror,
@@ -8101,8 +8123,8 @@
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .markHtml-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .markHtml-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .markHtml-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important; min-height: 0 !important;
-        height: 100% !important; max-height: none !important; overflow-y: auto !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: auto !important; min-height: 0 !important;
+        height: 100% !important; max-height: none !important; overflow-y: auto !important; overflow-x: hidden !important;
         padding: 10px 12px !important; box-sizing: border-box !important;
       }
       .nsc-composer-dock .md-editor.fullscreen .topic-select,
@@ -8529,22 +8551,25 @@
       }
       #nsc-profile-backdrop.is-open { display: flex; }
       .nsc-profile-modal {
+        position: relative;
         width: min(460px, 94vw); height: min(560px, 92vh); height: min(560px, 92dvh);
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 14px;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); overflow: hidden;
         display: flex; flex-direction: column;
       }
+      .nsc-profile-scroll {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px;
+      }
       .nsc-profile-banner { height: 54px; flex-shrink: 0; background: linear-gradient(135deg, #007aff, #5ac8fa); position: relative; }
       .nsc-profile-close {
-        position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
-        border: none; background: rgba(0,0,0,0.28); color: #fff; cursor: pointer; font-size: 13px;
+        position: absolute; right: 10px; top: 10px; z-index: 2; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
+        border: none; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(4px); color: #fff; cursor: pointer; font-size: 13px;
         display: inline-flex; align-items: center; justify-content: center; padding: 0;
       }
       .nsc-profile-close svg { width: 13px; height: 13px; }
       .nsc-profile-body {
         padding: 0 clamp(8px, 3vw, 18px) 20px; margin-top: -24px; position: relative;
-        overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px; flex: 1; min-height: 0;
       }
       .nsc-profile-head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 10px; }
       .nsc-profile-head > div { flex: 1; min-width: 0; }
@@ -11323,8 +11348,12 @@
   function refreshNativeCodeMirrorLayout(editor) {
     if (!editor) return;
     if (editor.style && editor.style.height) editor.style.height = "";
-    const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
-    if (cmEl && cmEl.style && cmEl.style.height) cmEl.style.height = "";
+    if (typeof editor.querySelector === "function") {
+      for (const sel of ["#editor-body", ".content-area", ".split-view-container", "#cm-editor-wrapper", "#code-mirror-editor", ".CodeMirror"]) {
+        const node = editor.querySelector(sel);
+        if (node && node.style && node.style.height) node.style.height = "";
+      }
+    }
     const runRefresh = () => {
       if (!editor.isConnected) return;
       const cm = typeof getNativeCodeMirror === "function" ? getNativeCodeMirror(editor) : null;
@@ -16751,8 +16780,8 @@
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = tok.seq;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && skipKind !== "pm" && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && skipKind !== "sys-notice" && ((total > 0 && visible) || state.sysNoticeList.loading));
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
         const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
         if (activeSettling) {
           state._messageSettlingGeneration = tok.seq;
@@ -16774,13 +16803,7 @@
           if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
             // Hidden-tab background poll intentionally skips message list refreshes: keep
             // previously settled channel badges unless they exceed the new total.
-            const prevPm = Number(state.unreadCounts.message) || 0;
-            const prevSys = Number(state.unreadCounts.sysNotice) || 0;
-            if (prevPm + prevSys <= total) {
-              state.unassignedMessageUnread = total - prevPm - prevSys;
-            } else {
-              projectMessageUnread();
-            }
+            projectSettledMessageFallback(total);
           } else {
             projectMessageUnread();
           }
@@ -17663,6 +17686,17 @@
       (state.pmList.loading || state.sysNoticeList.loading)
     );
     if (settling && total > 0) {
+      const pmReady = state.pmList.accountId === uid && state.pmList.countGeneration === generation && !state.pmList.loading;
+      const sysReady = state.sysNoticeList.accountId === uid && state.sysNoticeList.countGeneration === generation && !state.sysNoticeList.loading;
+      const prevPm = Number(state.unreadCounts.message) || 0;
+      const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+      if (pmReady && !sysReady && pm.size <= total) {
+        state.unreadCounts.message = pm.size;
+        state.unreadCounts.sysNotice = Math.min(prevSys, total - pm.size);
+      } else if (sysReady && !pmReady && sys.size <= total) {
+        state.unreadCounts.sysNotice = sys.size;
+        state.unreadCounts.message = Math.min(prevPm, total - sys.size);
+      }
       state.unassignedMessageUnread = 0;
       return;
     }
@@ -17674,6 +17708,50 @@
     state.unassignedMessageUnread = (total == null || settling)
       ? 0
       : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
+  }
+
+  function projectSettledMessageFallback(total) {
+    const prevPm = Number(state.unreadCounts.message) || 0;
+    const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+    if (prevPm + prevSys <= total) {
+      state.unassignedMessageUnread = total - prevPm - prevSys;
+    } else {
+      projectMessageUnread();
+    }
+  }
+
+  function reconcileMessageTotalFromRead(total, uid) {
+    if (total === null || state.pmList.marking || state.sysNoticeList.marking) return;
+    if (total === 0) {
+      state.totalMessageUnread = 0;
+      state.messageCountGeneration = Symbol();
+      state._messageSettlingGeneration = null;
+      projectMessageUnread();
+      return;
+    }
+    if (total === state.totalMessageUnread) return;
+    const gen = Symbol();
+    state.totalMessageUnread = total;
+    state.messageCountGeneration = gen;
+    if (document.visibilityState === "visible") {
+      state._messageSettlingGeneration = gen;
+      const prevPm = Number(state.unreadCounts.message) || 0;
+      const prevSys = Number(state.unreadCounts.sysNotice) || 0;
+      if (prevPm + prevSys <= total) {
+        state.unassignedMessageUnread = 0;
+      } else {
+        projectMessageUnread();
+      }
+      Promise.allSettled([fetchPmList(true), fetchSysNotices(true)]).finally(() => {
+        if (state._messageSettlingGeneration === gen) state._messageSettlingGeneration = null;
+        if (state.messageCountGeneration === gen && uid === notificationAccountId()) {
+          projectMessageUnread();
+          updateNotificationViews();
+        }
+      });
+      return;
+    }
+    projectSettledMessageFallback(total);
   }
 
   function unassignedMessageNotice() {
@@ -17885,11 +17963,7 @@
             }
           }
           const totalMsg = parseUnreadCount(counts, "message");
-          if (totalMsg !== null && !state.pmList.marking && !state.sysNoticeList.marking) {
-            state.totalMessageUnread = totalMsg;
-            state.messageCountGeneration = Symbol();
-            projectMessageUnread();
-          }
+          reconcileMessageTotalFromRead(totalMsg, uid);
         }
       });
     }
@@ -18725,8 +18799,15 @@
       store.loaded = true;
       store.error = result.error;
       store.countGeneration = state.messageCountGeneration;
+      let otherRefresh = null;
+      if (total > 0) {
+        state._messageSettlingGeneration = state.messageCountGeneration;
+        otherRefresh = peer === null ? fetchSysNotices(true) : fetchPmList(true);
+      } else if (total === 0 && state._messageSettlingGeneration === state.messageCountGeneration) {
+        state._messageSettlingGeneration = null;
+      }
       projectMessageUnread();
-      if (total > 0) await (peer === null ? fetchSysNotices(true) : fetchPmList(true));
+      if (otherRefresh) await otherRefresh;
       if (!current()) return;
       if (result.error || total === null) throw new Error("已确认所选消息已读，未能完整刷新未读消息");
     });
@@ -26191,10 +26272,10 @@
 
       const next = document.createElement("template");
       next.innerHTML = `
-        <div class="nsc-profile-banner">
-          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
-        </div>
-        <div class="nsc-profile-body">
+        <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
+        <div class="nsc-profile-scroll">
+          <div class="nsc-profile-banner"></div>
+          <div class="nsc-profile-body">
           <div class="nsc-profile-head">
             <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
@@ -26244,6 +26325,7 @@
             ${apiReadme && (domSig || apiSig) ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--nsc-border);"><div class="nsc-profile-sig-label">个人主页 README</div><div>${apiReadme}</div></div>` : ""}
           </div>
           <div class="nsc-profile-btns"></div>
+          </div>
         </div>
         <dialog class="nsc-profile-ruling-dialog" id="nsc-profile-ruling-dialog" aria-labelledby="nsc-profile-ruling-title">
           <header><h3 id="nsc-profile-ruling-title">管理记录</h3><button type="button" data-ruling-close autofocus>关闭</button></header>

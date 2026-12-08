@@ -2142,15 +2142,15 @@
         background: transparent !important; color: var(--nsc-text) !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .split-view-container {
-        display: flex !important;
+        display: flex !important; flex-direction: row !important; align-items: stretch !important; width: 100% !important; min-width: 0 !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) #cm-editor-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: 0 !important; overflow: hidden !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .markHtml-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: auto !important;
         height: 132px !important; min-height: 132px !important; max-height: 132px !important;
-        overflow-y: auto !important; padding: 7px 11px !important; box-sizing: border-box !important;
+        overflow-y: auto !important; overflow-x: hidden !important; padding: 7px 11px !important; box-sizing: border-box !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror,
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .CodeMirror {
@@ -2160,17 +2160,22 @@
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .split-view-container,
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .split-view-container {
-        display: flex !important;
+        display: flex !important; flex-direction: row !important; align-items: stretch !important; width: 100% !important; min-width: 0 !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) #cm-editor-wrapper:not([style*="display: none"]),
       #nsc-edit-editor-host .md-editor:not(.fullscreen) #cm-editor-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: 0 !important; overflow: hidden !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .markHtml-wrapper:not([style*="display: none"]),
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .markHtml-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: auto !important;
         min-height: 200px !important; max-height: 44vh !important;
-        overflow-y: auto !important; padding: 10px 12px !important; box-sizing: border-box !important;
+        overflow-y: auto !important; overflow-x: hidden !important; padding: 10px 12px !important; box-sizing: border-box !important;
+      }
+      .nsc-composer-dock .md-editor #cm-editor-wrapper:not([style*="display: none"]) + .markHtml-wrapper:not([style*="display: none"]),
+      #nsc-np-editor-host .md-editor #cm-editor-wrapper:not([style*="display: none"]) + .markHtml-wrapper:not([style*="display: none"]),
+      #nsc-edit-editor-host .md-editor #cm-editor-wrapper:not([style*="display: none"]) + .markHtml-wrapper:not([style*="display: none"]) {
+        border-left: 1px solid var(--nsc-border) !important;
       }
       .nsc-composer-dock .CodeMirror-lines,
       #nsc-np-editor-host .CodeMirror-lines,
@@ -2275,25 +2280,25 @@
       /* 阅读区回复框五档高度（xs/sm/md/lg/xl，-/+ 步进）与自动紧凑态 */
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 56px !important; min-height: 56px !important; max-height: 56px !important;
       }
       #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="sm"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 84px !important; min-height: 84px !important; max-height: 84px !important;
       }
       #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="lg"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 188px !important; min-height: 188px !important; max-height: 188px !important;
       }
       #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
-      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview,
+      #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-u-preview:not(.nsc-native-preview),
       #nsc-composer-dock[data-nsc-csize="xl"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .markHtml-wrapper:not([style*="display: none"]) {
         height: 256px !important; min-height: 256px !important; max-height: 256px !important;
       }
@@ -2355,7 +2360,7 @@
       }
       .markHtml-wrapper > .nsc-u-preview.nsc-native-preview {
         display: block; height: auto; min-height: 0; max-height: none;
-        padding: 0; overflow: visible;
+        width: 100%; box-sizing: border-box; margin: 0; padding: 0; overflow: visible;
       }
       .nsc-u-preview p { margin: 3px 0; }
       .nsc-u-preview pre:not(.nsc-ansi-pre) { position: relative; max-width: 100%; padding: 7px 9px; border-radius: 7px; background: rgba(0,0,0,0.06); overflow-x: auto; }
@@ -2386,6 +2391,23 @@
         display: block !important;
         box-shadow: 0 1px 3px rgba(0,0,0,0.03) !important;
         border-radius: 10px !important;
+      }
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) #editor-body,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor #editor-body,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor #editor-body {
+        height: auto !important; min-height: 0 !important; max-height: none !important;
+        flex: 0 0 auto !important; display: block !important; overflow: visible !important;
+      }
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .content-area,
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .split-view-container,
+      .nsc-composer-dock .md-editor:not(.fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) #code-mirror-editor,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor .content-area,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor .split-view-container,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-np-editor-host .md-editor #code-mirror-editor,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor .content-area,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor .split-view-container,
+      .nsc-newpost-modal:not([data-nsc-screen]) #nsc-edit-editor-host .md-editor #code-mirror-editor {
+        flex: 0 0 auto !important; height: auto !important; min-height: 0 !important;
       }
       /* 阅读区底栏「中」屏：保持在原阅读栏原地增高（不飞跃居中） */
       .nsc-composer-dock .nsc-composer-box[data-nsc-screen="medium"]:not(.is-fullscreen),
@@ -2426,8 +2448,8 @@
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] #cm-editor-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host #cm-editor-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host #cm-editor-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important; min-height: 0 !important; height: auto !important;
-        display: flex !important; flex-direction: column !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: 0 !important; min-height: 0 !important; height: 100% !important;
+        overflow: hidden !important; display: flex !important; flex-direction: column !important;
       }
       .nsc-composer-dock .md-editor.fullscreen .content-area,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .content-area,
@@ -2450,8 +2472,8 @@
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .split-view-container,
       .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .split-view-container,
       .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .split-view-container {
-        flex: 1 !important; min-height: 0 !important; height: auto !important;
-        display: flex !important;
+        flex: 1 !important; min-height: 0 !important; height: auto !important; width: 100% !important; min-width: 0 !important;
+        display: flex !important; flex-direction: row !important; align-items: stretch !important;
       }
       .nsc-composer-dock .md-editor.fullscreen .CodeMirror,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] .CodeMirror,
@@ -2465,8 +2487,8 @@
       .nsc-composer-dock .md-editor[data-nsc-screen="wide"] .markHtml-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="medium"] #nsc-np-editor-host .markHtml-wrapper:not([style*="display: none"]),
       .nsc-newpost-modal[data-nsc-screen="wide"] #nsc-np-editor-host .markHtml-wrapper:not([style*="display: none"]) {
-        flex: 1 1 0% !important; min-width: 0 !important; min-height: 0 !important;
-        height: 100% !important; max-height: none !important; overflow-y: auto !important;
+        flex: 1 1 0% !important; min-width: 0 !important; width: auto !important; min-height: 0 !important;
+        height: 100% !important; max-height: none !important; overflow-y: auto !important; overflow-x: hidden !important;
         padding: 10px 12px !important; box-sizing: border-box !important;
       }
       .nsc-composer-dock .md-editor.fullscreen .topic-select,
@@ -2893,22 +2915,25 @@
       }
       #nsc-profile-backdrop.is-open { display: flex; }
       .nsc-profile-modal {
+        position: relative;
         width: min(460px, 94vw); height: min(560px, 92vh); height: min(560px, 92dvh);
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 14px;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); overflow: hidden;
         display: flex; flex-direction: column;
       }
+      .nsc-profile-scroll {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px;
+      }
       .nsc-profile-banner { height: 54px; flex-shrink: 0; background: linear-gradient(135deg, #007aff, #5ac8fa); position: relative; }
       .nsc-profile-close {
-        position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
-        border: none; background: rgba(0,0,0,0.28); color: #fff; cursor: pointer; font-size: 13px;
+        position: absolute; right: 10px; top: 10px; z-index: 2; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
+        border: none; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(4px); color: #fff; cursor: pointer; font-size: 13px;
         display: inline-flex; align-items: center; justify-content: center; padding: 0;
       }
       .nsc-profile-close svg { width: 13px; height: 13px; }
       .nsc-profile-body {
         padding: 0 clamp(8px, 3vw, 18px) 20px; margin-top: -24px; position: relative;
-        overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px; flex: 1; min-height: 0;
       }
       .nsc-profile-head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 10px; }
       .nsc-profile-head > div { flex: 1; min-width: 0; }

@@ -2111,10 +2111,10 @@
 
       const next = document.createElement("template");
       next.innerHTML = `
-        <div class="nsc-profile-banner">
-          <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
-        </div>
-        <div class="nsc-profile-body">
+        <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
+        <div class="nsc-profile-scroll">
+          <div class="nsc-profile-banner"></div>
+          <div class="nsc-profile-body">
           <div class="nsc-profile-head">
             <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
             <div>
@@ -2164,6 +2164,7 @@
             ${apiReadme && (domSig || apiSig) ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--nsc-border);"><div class="nsc-profile-sig-label">个人主页 README</div><div>${apiReadme}</div></div>` : ""}
           </div>
           <div class="nsc-profile-btns"></div>
+          </div>
         </div>
         <dialog class="nsc-profile-ruling-dialog" id="nsc-profile-ruling-dialog" aria-labelledby="nsc-profile-ruling-title">
           <header><h3 id="nsc-profile-ruling-title">管理记录</h3><button type="button" data-ruling-close autofocus>关闭</button></header>

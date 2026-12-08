@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.17`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.20`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -329,7 +329,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.17`）
+### 6.1 已完成能力清单（基线：`v7.29.20`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -373,6 +373,9 @@ body.nsc-app-active [.nsc-head-collapsed]
 
   - `v7.29.16` 通知导航防闪烁与消息计数竞态修复：`renderLeftNav` 在导航结构未变时就地更新激活态与角标避免反复拆建 DOM；`projectMessageUnread` 在 `total > 0` 的双端结算期保留已有私信/系统通知未读计数避免 `N -> 0 -> N` 闪零；修复 `switchChannel` / `renderUserHub` 点击切换消息分类时 `fetchUnreadCounts` 与 `fetchPmList`/`fetchSysNotices` 的世代丢弃与自中止竞态，并移除加载中对已有列表的冗余整表重绘。
   - `v7.29.17` 修复原生编辑器预览/对照不可见、默认/中/宽尺寸回切恢复与后台页签角标丢数：修复 `.markHtml-wrapper > .nsc-u-preview.nsc-native-preview` 继承 `.nsc-u-preview { display: none; }` 导致原生编辑器预览与对照空白的问题并补齐阅读底栏默认尺寸 `.split-view-container`/`.markHtml-wrapper` 规则；补全阅读底栏与发帖弹窗切回 `默认` 尺寸的 `height: auto`/`display: block` 复位与 `refreshNativeCodeMirrorLayout`（消除 CSS 高度过渡残留与 CodeMirror 内联高度滞后）；后台页签（`visibilityState !== "visible"`）轮询 `total > 0` 时保留已结算私信/系统通知角标避免左侧角标间歇归零。
+  - `v7.29.18` 修复用户名片滚动层叠浮窗与左侧通知未读数误归零问题：名片弹窗改由 `.nsc-profile-scroll` 统一承载 `.nsc-profile-banner` 与 `.nsc-profile-body` 纵向滚动并将关闭按钮固定于 `.nsc-profile-modal` 右上角，消除 `.nsc-profile-body` 负外边距导致的 `.nsc-profile-actions` / `.nsc-profile-stats` 透明悬浮在蓝色横幅上层的问题；`06-channels-messages.js` 中点击 `@我` / `回复我` 已读标读（`markCategoryNotificationsRead`）与单条私信/系统通知标读（`markMessageRowsRead`）不再无条件重置 `state.messageCountGeneration` 导致已拆分的 `私信` 与 `通知`（`sys-notice`）未读角标在无变化或刷新期间归零，并修复 `switchChannel("pm"|"sys-notice", true)` 列表先于 `unread-count` 返回时跳过更新世代致使角标丢失的竞态。
+  - `v7.29.19` 修复原生回复/发帖编辑框切回「默认尺寸」被 `#editor-body.fullscreen-editor` 撑满阅读区问题：针对原站 Vue 在 `#editor-body` 上保留 `.fullscreen-editor` 导致 `height: 100vh`、`display: flex` 及内部 `.content-area` `flex: 1 1 0%` 撑满整栏的根因，在 `03-styles.js` 默认尺寸规则中显式将 `#editor-body` 复位为 `height: auto !important; flex: 0 0 auto !important; display: block !important; overflow: visible !important;`，并将 `.content-area` / `.split-view-container` / `#code-mirror-editor` 复位为 `flex: 0 0 auto !important; height: auto !important;`，同时在 `refreshNativeCodeMirrorLayout` 中清理内联 `height` 残留，确保从「中 / 宽」切回「默认」后立即恢复当前档位固定高度（`xs`–`xl` 或紧凑态）。
+  - `v7.29.20` 修复原生编辑器「对照」分栏错位：中/宽屏规则中 `.content-area` 的 `flex-direction: column !important;` 覆盖了同节点 `.split-view-container` 导致分栏垂直堆叠错位，同时默认/中/宽屏 `#cm-editor-wrapper` 缺少 `width: 0 !important; overflow: hidden !important;` 且 `xs`–`xl` 档位误将 `.nsc-u-preview.nsc-native-preview` 高度锁死并溢出。已在 `03-styles.js` 显式锁定 `.split-view-container` 为 `flex-direction: row !important; align-items: stretch !important; width: 100% !important; min-width: 0 !important;`，收敛分栏两侧严格等宽、补齐中缝 `border-left` 与 `overflow-x: hidden`，并将高度档位规则限定到 `.nsc-u-preview:not(.nsc-native-preview)`。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

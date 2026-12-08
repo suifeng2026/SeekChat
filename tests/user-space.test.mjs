@@ -1249,3 +1249,13 @@ test("LEAK-2: mountHubThemedIframe and closeUserHubModal clear timers and reset 
   assert.equal(iframes[1].src, "about:blank");
   assert.equal(timers.size, 0);
 });
+
+test("profile modal scrolls banner and body together so actions/stats never float transparently over banner", () => {
+  assert.match(profileModal, /<button type="button" class="nsc-profile-close"[^>]*>[\s\S]*<\/button>\s*<div class="nsc-profile-scroll">\s*<div class="nsc-profile-banner"><\/div>\s*<div class="nsc-profile-body">/);
+  const bodyCss = styles.match(/\.nsc-profile-body\s*\{[^}]*\}/)?.[0] || "";
+  assert.doesNotMatch(bodyCss, /overflow-y\s*:\s*auto/);
+  const scrollCss = styles.match(/\.nsc-profile-scroll\s*\{[^}]*\}/)?.[0] || "";
+  assert.match(scrollCss, /overflow-y\s*:\s*auto/);
+  const modalCss = styles.match(/\.nsc-profile-modal\s*\{[^}]*\}/)?.[0] || "";
+  assert.match(modalCss, /position\s*:\s*relative/);
+});

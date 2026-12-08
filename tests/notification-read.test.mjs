@@ -760,3 +760,129 @@ test("notification nav preserves button DOM identity across updates, settling ke
   assert.equal(state.unreadCounts.sysNotice, 0);
   assert.equal(state.unassignedMessageUnread, 0);
 });
+
+test("marking @me/reply-me or PM read preserves separate sys-notice/PM badges and switchChannel pm/sys-notice fast list race preserves badge", async () => {
+  const { ctx, state, f } = harness();
+  ctx.setTimeout = () => 0;
+  // 1. Seed settled PM (1) + sysNotice (2) + reply-me (1) + at-me (1)
+  let replyRead = false;
+  let atRead = false;
+  let pmRead = false;
+  let msgExtra = 0;
+  f.read = async (url) => {
+    if (url === countUrl) {
+      return {
+        unreadCount: {
+          atMe: atRead ? 0 : 1,
+          reply: replyRead ? 0 : 1,
+          message: (pmRead ? 0 : 1) + 2 + msgExtra,
+        },
+      };
+    }
+    if (url === replyList) return { data: [makeRow(101, replyRead)] };
+    if (url === atList) return { data: [makeRow(102, atRead)] };
+    if (url === sysList) {
+      const rows = [
+        { ...makeRow(201, false), sender_id: 5230 },
+        { ...makeRow(202, false), sender_id: 5230 },
+      ];
+      if (msgExtra > 0) rows.unshift({ ...makeRow(203, false), sender_id: 5230 });
+      return { msgArray: rows };
+    }
+    if (url.startsWith(pmList)) return { msgArray: [{ ...makeRow(301, pmRead), sender_id: 22 }] };
+    throw new Error(`Unexpected ${url}`);
+  };
+
+  await ctx.fetchNotifications("reply-me", true);
+  await ctx.fetchNotifications("at-me", true);
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.reply, 1);
+  assert.equal(state.unreadCounts.atMe, 1);
+  assert.equal(state.unreadCounts.message, 1);
+  assert.equal(state.unreadCounts.sysNotice, 2);
+
+  // Clicking unread reply-me when message total is unchanged must NOT wipe pm or sysNotice badges
+  f.write = async () => { replyRead = true; return { ok: true, json: async () => ({ success: true }) }; };
+  await ctx.markNotificationViewed("reply-me", state.notifData["reply-me"].items[0]);
+  assert.equal(state.unreadCounts.reply, 0);
+  assert.equal(state.unreadCounts.message, 1, "reply-me read must preserve PM unread count");
+  assert.equal(state.unreadCounts.sysNotice, 2, "reply-me read must preserve sys-notice unread count");
+  assert.equal(state.unassignedMessageUnread, 0);
+
+  // Clicking unread at-me when a new sys-notice also arrived must not wipe PM/sysNotice to 0
+  f.write = async () => { atRead = true; msgExtra = 1; return { ok: true, json: async () => ({ success: true }) }; };
+  await ctx.markNotificationViewed("at-me", state.notifData["at-me"].items[0]);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.unreadCounts.atMe, 0);
+  assert.equal(state.unreadCounts.message, 1);
+  assert.equal(state.unreadCounts.sysNotice, 3);
+  assert.equal(state.unassignedMessageUnread, 0);
+
+  // 2. Marking PM read while sys-notice is refreshing must NOT flash sysNotice to 0
+  const sysSlow = deferred();
+  const prevRead = f.read;
+  f.read = async (url) => {
+    if (url === sysList) return sysSlow.promise;
+    return prevRead(url);
+  };
+  f.write = async () => { pmRead = true; return { ok: true, json: async () => ({ success: true }) }; };
+  const pmMark = ctx.markMessageRowsRead("pm", state.pmList, undefined, null, [301], ctx.applyPmRows);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.unreadCounts.message, 0, "PM should drop immediately after readback");
+  assert.equal(state.unreadCounts.sysNotice, 3, "sysNotice must NOT flash to 0 while sysList refreshes");
+  sysSlow.resolve({
+    msgArray: [
+      { ...makeRow(201, false), sender_id: 5230 },
+      { ...makeRow(202, false), sender_id: 5230 },
+      { ...makeRow(203, false), sender_id: 5230 },
+    ],
+  });
+  await pmMark;
+  assert.equal(state.unreadCounts.message, 0);
+  assert.equal(state.unreadCounts.sysNotice, 3);
+
+  // 3. switchChannel("sys-notice", true) race: foreground fetchSysNotices finishes BEFORE loadUnreadCounts resolves
+  const slowCount = deferred();
+  f.read = (url) => {
+    if (url === countUrl) return slowCount.promise;
+    if (url === sysList) {
+      return Promise.resolve({
+        msgArray: [
+          { ...makeRow(201, false), sender_id: 5230 },
+          { ...makeRow(202, false), sender_id: 5230 },
+          { ...makeRow(203, false), sender_id: 5230 },
+        ],
+      });
+    }
+    if (url.startsWith(pmList)) return Promise.resolve({ msgArray: [] });
+    throw new Error(`Unexpected ${url}`);
+  };
+  ctx.switchChannel("sys-notice", true);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.sysNoticeList.loading, false);
+  slowCount.resolve({ unreadCount: { atMe: 0, reply: 0, message: 3 } });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.unreadCounts.sysNotice, 3, "sysNotice badge must survive fast-list vs slow-unread-count race");
+
+  // 4. Symmetric switchChannel("pm", true) race: foreground fetchPmList finishes BEFORE loadUnreadCounts resolves
+  const slowPmCount = deferred();
+  f.read = (url) => {
+    if (url === countUrl) return slowPmCount.promise;
+    if (url.startsWith(pmList)) return Promise.resolve({ msgArray: [{ ...makeRow(302, false), sender_id: 22 }] });
+    if (url === sysList) return Promise.resolve({ msgArray: [{ ...makeRow(201, false), sender_id: 5230 }] });
+    throw new Error(`Unexpected ${url}`);
+  };
+  ctx.switchChannel("pm", true);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.pmList.loading, false);
+  slowPmCount.resolve({ unreadCount: { atMe: 0, reply: 0, message: 2 } });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.unreadCounts.message, 1, "PM badge must survive fast-list vs slow-unread-count race");
+  assert.equal(state.unreadCounts.sysNotice, 1);
+});
