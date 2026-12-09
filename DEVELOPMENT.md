@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.24`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.25`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -28,7 +28,7 @@
 开发代理（Coding Agent）或贡献者接手新需求时，按以下顺序执行：
 
 1. **核对当前进度**：阅读第 6 节路线图，确认目标任务归属（`- [x]` 已实现模块定位 vs `- [ ]` 待开发规格与约束）。
-2. **定位目标模块**：依据第 3 节分层表确认代码落点。新增配置键名统一收口至 `src/01-config-icons.js` 的 `LS` 与 `state`；公共请求与签名逻辑优先下沉至 `src/02-utils-api.js`。
+2. **定位目标模块**：依据第 3 节分层表确认代码落点。新增配置键名统一收口至 `src/01-config-icons.js` 的 `LS` 与 `state`；公共请求与签名逻辑优先下沉至 `src/02-utils-api/`。
 3. **遵循不变量**：
    - 低编号模块不强假设高编号模块符号已定义，跨层晚绑定调用须用 `typeof fn === "function"` 防御；
    - 异步切换帖子、私信或分页时必须校验 `state.chatViewSeq` 与目标 ID；
@@ -92,9 +92,9 @@ node build.mjs --local
 
 为防止上游更新静默覆盖二开或魔改代码，更新检测采用**单一权威源（Single Source of Truth）**设计：
 
-- `02-utils-api.js` 中的 `getScriptUpdateTargets()` 动态读取当前运行实例 `GM_info.script`（及 `scriptMetaStr`）中的 `@updateURL` 与 `@downloadURL`，不再硬编码官方仓库路径；更新缓存 `LS.UPDATE_CHECK` 同时绑定 `metaUrl` 校验。
+- `src/02-utils-api/` 中的 `getScriptUpdateTargets()` 动态读取当前运行实例 `GM_info.script`（及 `scriptMetaStr`）中的 `@updateURL` 与 `@downloadURL`，不再硬编码官方仓库路径；更新缓存 `LS.UPDATE_CHECK` 同时绑定 `metaUrl` 校验。
 - **本地自用魔改**：使用 `node build.mjs --local`。产物自动移除 `@updateURL`/`@downloadURL`，并将 `@name` 改写为 `SeekChat (Local)`、`@namespace` 改写为 `https://www.nodeseek.com/#seekchat-local`，左下角显示「本地 vX.Y.Z」并禁用远程更新。
-- **Fork 后公开分发**：仅需修改 `src/00-meta.js` 的 `@name`、`@namespace`、`@updateURL` 与 `@downloadURL` 为自有仓库地址，`02-utils-api.js` 自动跟随生效；如需隔离本地缓存，在 `01-config-icons.js` 统一为 `LS` 键值增加前缀即可。
+- **Fork 后公开分发**：仅需修改 `src/00-meta.js` 的 `@name`、`@namespace`、`@updateURL` 与 `@downloadURL` 为自有仓库地址，`src/02-utils-api/` 自动跟随生效；如需隔离本地缓存，在 `01-config-icons.js` 统一为 `LS` 键值增加前缀即可。
 - **版本基线管理**：正式发布合并至 `main` 并打 Tag（如 `v7.29.9`）供检出基线；日常迭代在 `dev` 分支或 GitHub Pre-release 验证后再合入 `main`。
 
 ---
@@ -118,7 +118,7 @@ node build.mjs --local
 
 ### 3.2 不可破坏的运行时不变量
 
-1. **气泡内容增强管线顺序**（`05-shell-composer.js`、`06`、`07`，可在「基座 → 流水管线」按需开关）：
+1. **气泡内容增强管线顺序**（`05-shell-composer/`、`06`、`07`，可在「基座 → 流水管线」按需开关）：
    ```text
    05: enhanceCfEmails(el)            // 解码并校验 Cloudflare 邮箱保护节点（严格邮箱正则）
    10: enhanceNsApps(el)              // 解析 nsapp:// 与原生 .stardust-panel / .vote-panel
@@ -130,7 +130,7 @@ node build.mjs --local
    45: enhanceVideos(el)              // 16:9 宽屏自适应视频容器（B站/外链 HTTPS 白名单 iframe & video）
    50: processBubbleImages(el)        // 连续纯图宫格画廊与灯箱绑定（避开卡片/表格/标签页）
    ```
-2. **Magic Tabs 原生 DOM 结构约束**（`05-shell-composer.js: enhanceMagicTabs`）：  
+2. **Magic Tabs 原生 DOM 结构约束**（`05-shell-composer/: enhanceMagicTabs`）：  
    `.nsk-magic-tabs` 的直接子元素仅允许为 `.nsk-magic-tab-title` 与 `.nsk-magic-tab-body`；严禁向其内部插入额外包裹节点（如 `.nsc-magic-tab-bar`），否则站内 CSS 校验规则会隐藏标题并渲染 `Only tab item is allowed in tabs` 异常提示。
 3. **HTML 安全转义**：所有接口或用户输入的纯文本进入 `innerHTML` 前必须经 `escHtml()` 处理；用户签名与简易 Markdown 输出须经 `sanitizeSignatureHtml()` 净化。
 
@@ -147,11 +147,11 @@ node build.mjs --local
 | UID 解析 | `resolveUidByUsername` / `resolveUidByPostUrl` | `02-utils-api/` | 插件内自建 `/space/:name` 爬虫或误读 `.user-card` |
 | 安全净化 | `escHtml` / `safeUrl` / `parseNodeSeekUrl` / `sanitizeExternalHttpUrl` / `sanitizePluginCss` / `scanMarkdownFences` / `parseSingleMarkdownLink` / `isSafeDictKey` | `02-utils-api/` | 在插件或高编号模块局部重定义 `safeUrl` / NodeSeek URL 解析或 HTML 字符串 `.replace()`；字典写入禁受原型键名污染 |
 | 帖子 HTML 白名单与 MD 预览 | `sanitizePostHtml` / `sanitizeSignatureHtml` / `_sanitizeHtmlWithWhitelist` / `renderSimpleMarkdown` | `02-utils-api/` | 在预览或正文路径绕开白名单或另写净化器；剥离 `nsc-*` 注入类名 |
-| 账号重置 | `registerAuthResetHook` / `registerAuthLoginHook` | `02-utils-api.js` & `09-main.js` | `09-main.js` 硬编码直接操作插件内部私有变量 |
-| 官方屏蔽 | `fetchServerBlockList` / `isOfficiallyBlocked` / `setOfficialBlock(member, desired)` | `02-utils-api.js` | 名片、空间和右栏只传目标与期望状态；不按缓存反转写入，不复用写前读取核验写后状态 |
+| 账号重置 | `registerAuthResetHook` / `registerAuthLoginHook` | `02-utils-api/` & `09-main.js` | `09-main.js` 硬编码直接操作插件内部私有变量 |
+| 官方屏蔽 | `fetchServerBlockList` / `isOfficiallyBlocked` / `setOfficialBlock(member, desired)` | `02-utils-api/` | 名片、空间和右栏只传目标与期望状态；不按缓存反转写入，不复用写前读取核验写后状态 |
 | 通知读态与角标 | `fetchUnreadCounts` / `markCategoryNotificationsRead` / `markNotificationViewed` / `sortNotificationRows` / `projectMessageUnread` / `markMessageRowsRead` | `06-channels-messages.js` | 列表与个人中心共用未读优先排序（`sortNotificationRows`）与同一投影；点击/全清调用官方分类 `markViewed` 并回读验证（`message?all=true` 触发私信与 5230 双向回读），确认 `serverViewed === true` 后清理遗留 `readNotifs` |
-| 名片赠送星辰 | `bindProfileStardustGift` → `prepareStardustGift` / `sendStardustGift` | `08-profile-right.js`（确认状态）→ `02-utils-api.js`（请求协议） | 单次显式确认；不能把准备当扣款、把超时当失败重试，收款卡保持独立 |
-| 紧凑工具栏 | `setChromeIcon` / `chromeIconLabel` / `createToolbarIconButton` | `05-shell-composer.js` | 可信 SVG 用图标库；不省略可访问名称、提示和焦点反馈，不把门与外链箭头混为一谈 |
+| 名片赠送星辰 | `ensureCurrentUserId` / `bindProfileStardustGift` → `prepareStardustGift` / `sendStardustGift` | `08-profile-right/`（确认状态与空间触发）→ `02-utils-api/`（身份识别与请求协议） | 单次显式确认；不能冻结首屏 `0` UID、把准备当扣款或把超时当失败重试，本人/未登录禁用原因清晰可见，收款卡保持独立 |
+| 紧凑工具栏 | `setChromeIcon` / `chromeIconLabel` / `createToolbarIconButton` | `05-shell-composer/` | 可信 SVG 用图标库；不省略可访问名称、提示和焦点反馈，不把门与外链箭头混为一谈 |
 
 ### 3.4 四栏组件通信与状态管理契约（零依赖架构）
 
@@ -159,7 +159,7 @@ SeekChat 在零运行时框架约束下，四栏之间严格采用 **Single Stat
 
 1. **单一状态树 `state`**（`src/01-config-icons.js`）：集中持有频道状态（`activeChannel`、`channelData`）、读帖状态（`currentRoom`、`loadedPages`、`activePmPeer`）、全局搜索会话（`listSearchMode`、`searchKeyword`、`searchSession`、`searchHistory`）、布局折叠状态（`paneCollapsed`、`headCollapsed`）与偏好配置。
 2. **显式同步渲染调度**：跨栏 UI 同步调用模块导出的幂等渲染函数（`renderLeftNav`、`renderListToolbar`、`renderTopicList`、`renderChatRoom`、`renderRightBody`），低编号模块对高编号模块一律采用 `typeof fn === "function"` 晚绑定。
-3. **注册表与生命周期钩子**（`02-utils-api.js`）：插件/主题通过 `registerTheme`、`registerHubTab`、`registerNavItem`、`registerBubbleEnhancer`、`registerUserAction` 与 `registerAuthResetHook` / `registerAuthLoginHook` 接入，禁止宿主反向硬编码插件私有状态。
+3. **注册表与生命周期钩子**（`02-utils-api/`）：插件/主题通过 `registerTheme`、`registerHubTab`、`registerNavItem`、`registerBubbleEnhancer`、`registerUserAction` 与 `registerAuthResetHook` / `registerAuthLoginHook` 接入，禁止宿主反向硬编码插件私有状态。
 4. **轻量域事件总线（Scoped `CustomEvent`）**：需要跨模块/外部脚本广播而不形成调用环路的状态事件（如 `seekchat:ready`、`seekchat:head-toggled`、`seekchat:search-updated`），通过 `window.dispatchEvent(new CustomEvent(...))` 通知订阅方。
 
 ### 3.5 DOM 挂载点骨架图与插槽位置
@@ -225,7 +225,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 | 登录态脱敏网络样本 | 用户手动操作后显式导出的白名单方法、路径、状态及字段类型证明本次观测的形状；不含字段值，不证明业务成功。未知请求计数不是接口发现结果。 |
 | 真实写契约 | 需将同一次用户授权操作的网络形状、业务结果与原站目标状态变化对应起来，说明确认、成本及失败分支中哪些实测；不能用 HTTP 2xx、按钮点击、模拟测试或页面关闭替代。缺证据就标未验证，不猜接口、不重放。 |
 
-例如：`/api/fans/follow` 是关注**列表**读取路径，不能单独证明写接口；关注/取关直接写接口已由用户登录态 DevTools Network 观测确认并脱敏登记为 `POST /api/fans/add` 与 `POST /api/fans/del`（载荷 `{ followed_member_id: number }`，响应 `{ success: boolean }`，已替换原后台隐藏 `iframe` 适配，新构建 `v7.29.21` 在浏览器中的实机点击验收待用户复核）。评论置顶/取消置顶仍通过 `02.runNativeToggle` 适配官方控件（直接写接口仍待采样）。`GET /stardust/payment` 只是打开官方付款页，已有拉起逻辑与查询键白名单不代表知道弹窗内的实际扣款/转账写接口。网络证据与脱敏采样流转见 [MCP 路引 §2](MCP_AGENT_GUIDE.md)。
+例如：`/api/fans/follow` 是关注**列表**读取路径，不能单独证明写接口；关注/取关直接写接口已由用户登录态 DevTools Network 观测确认并脱敏登记为 `POST /api/fans/add` 与 `POST /api/fans/del`（载荷 `{ followed_member_id: number }`，响应 `{ success: boolean }`，已替换原后台隐藏 `iframe` 适配，新构建 `v7.29.21` 在浏览器中的实机点击验收待用户复核）。评论置顶/取消置顶仍通过 `02.runNativeToggle` 适配官方控件（直接写接口仍待采样）。`GET /stardust/payment` 用于打开帖子内收款卡的官方付款页，而名片直赠星辰契约已由样本登记为 `POST /api/stardust/payment-prepare` 与 `POST /api/stardust/send`（见下方接口表与 `policy.mjs`）。网络证据与脱敏采样流转见 [MCP 路引 §2](MCP_AGENT_GUIDE.md)。
 
 | 业务域 | 方法与路径 | 请求头/参数要点 | 用途 |
 | :--- | :--- | :--- | :--- |
@@ -276,14 +276,14 @@ body.nsc-app-active [.nsc-head-collapsed]
 ### 5.1 新增气泡协议卡片
 
 1. 在 `src/01-config-icons.js` 的 `ICONS` 中补充线性 SVG（`viewBox="0 0 24 24"`、`stroke="currentColor"`）。
-2. 在 `src/05-shell-composer.js` 中参照 `createStardustCardElement` / `createVoteCardElement` 编写解析器与自包含渲染器；需签名接口复用 `signedApiFetchJson()`，卡片根节点需阻止点击冒泡以防误触 `blockquote` 折叠。
-3. 在 `src/03-styles.js` 补全 Light / Dusk / Dark 样式，显式设置 `background: var(--nsc-bg-card); color: var(--nsc-text);`，卡片内头像需显式覆写 `.nsc-bubble img` 的全局尺寸。
+2. 在 `src/05-shell-composer/` 中参照 `createStardustCardElement` / `createVoteCardElement` 编写解析器与自包含渲染器；需签名接口复用 `signedApiFetchJson()`，卡片根节点需阻止点击冒泡以防误触 `blockquote` 折叠。
+3. 在 `src/03-styles/` 补全 Light / Dusk / Dark 样式，显式设置 `background: var(--nsc-bg-card); color: var(--nsc-text);`，卡片内头像需显式覆写 `.nsc-bubble img` 的全局尺寸。
 4. 在 `enhanceNsApps()` 接入原始链接、纯文本节点与原生预渲染节点三种输入分支。
 
 ### 5.2 新增个人中心悬浮窗标签页
 
 1. 在 `src/01-config-icons.js` 的 `state.hubData` 初始化对应数据存储。
-2. 在 `src/08-profile-right.js` 编写加载函数（分页场景复用 `loadPaginatedHubStore`）。
+2. 在 `src/08-profile-right/` 编写加载函数（分页场景复用 `loadPaginatedHubStore`）。
 3. 在 `renderUserHub()` 的 `nativeHrefMap`、`tabs`、`persistentBody` 触底瀑布流分发器及 `openUserHubModal()` 中完成注册。
 
 ### 5.3 插槽化扩展与零冲突升级架构（已落地基础底座）
@@ -395,6 +395,7 @@ body.nsc-app-active [.nsc-head-collapsed]
     2. **编辑修改时间展示**：在 `extractPostMetaFromTempScript` 与 `07.extractEditedTimeFromMeta` 兼容提取 `.date-edited time`、次 `<time>`、「编辑于」标记及 `#temp-script` 编辑时间戳，在主气泡 `.nsc-msg-meta` 与楼中楼 `.nsc-thread-meta` 渲染 `.nsc-edited-time`（如 `7天前 编辑于 3天前`），编辑保存刷新未即时生效时自动展示 `编辑于 刚刚`；
     3. **引用完整保留 Markdown 语法**：重写 `buildQuoteSnippetForFloor` 复用增强版 `htmlToMarkdown(..., { forQuote: true })`，完整保留有效图片 `![alt](src)`、表情短码、解包 `/jump?to=` 的链接 `[text](href)`、加粗/斜体/删除线、行内与围栏代码（断句截断自动补齐闭合围栏）、列表与表格语法，仅在无有效图片地址时回退 `[图片]`。
   - `v7.29.24` NodeImage 图床黄金比例与视图图标切换优化：默认/中图/宽屏三档视图切换（`7` 默认 `880px` 4×2 满排、`11` 中图 `980px` 4×3、`17` 宽屏多图 `1240px` 6×3）改用统一分段图标按钮与 `16:10` / `16:9` 缩略图框比例，消除卡片竖长变形；取消打开弹窗前哨自动提前触发（仅在用户滚轮/滚动或点击时追加下批），避免第 3 行误露头；精简顶栏提示文案。
+- `v7.29.25` 个人信息区与用户空间「转账」点击无响应修复与身份识别增强：修复 `bindProfileStardustGift` 与 `openUserProfileModal` 在首屏未识别到 `state.currentUserId` 时永久冻结 `account = ""` 导致 `#nsc-p-transfer` 锁死失效的问题；扩充 `02.detectCurrentUser()` 识别 `.user-card a[href*="/space/"]`、头像 `/avatar/:uid.png` 及 `#temp-script` 元数据并新增单一权威 `ensureCurrentUserId()` 异步补全当前 UID；未登录/未识别/本人名片禁用态动态标注精确提示与清晰禁用视觉；在用户空间「主页资料 / README」补齐复用意图态的「转账」快捷按钮。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。
@@ -418,7 +419,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - [x] **名片赠送星辰**：在名片确认收款人、金额后调用官方赠送接口；不依赖官方弹窗，也不动收款码付款。用户样本提供准备与发送参数；脚本覆盖离线替身的确认、成功、拒绝、不明结果和切号，不代做登录态扣款。
 
 - [x] **纯函数回归测试套件（`node:test`）基础落地（`tests/core.test.mjs`）**
-  - **已实现**：通过 `node:test` + `node:vm` 沙箱直接对 `src/02-utils-api.js` 运行回归测试（`npm test`），已覆盖分页窗口、索引锚点与安全净化函数；后续可继续扩展覆盖 `06`/`07`/`08` 内格式化与建树逻辑。
+  - **已实现**：通过 `node:test` + `node:vm` 沙箱直接对 `src/02-utils-api/`、`05-shell-composer/`、`07-post-chat.js`、`08-profile-right/` 等模块运行回归测试（`npm test`），已覆盖分页窗口、索引锚点、名片赠礼与身份识别、安全净化等纯函数逻辑。
 
 <!--
 新增待办模板（复制后填入 6.2 节）：

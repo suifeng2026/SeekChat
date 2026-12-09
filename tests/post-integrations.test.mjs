@@ -1062,3 +1062,180 @@ test("extractCommentObject and createMessageNode extract and render edited times
   assert.match(msgMeta.innerHTML, /<span class="nsc-edited-time" title="编辑于 2026-01-05 00:00:00">编辑于 3天前<\/span>/);
   assert.match(threadItem.innerHTML, /<span class="nsc-edited-time" title="编辑于 [^"]+">编辑于 2小时前<\/span>/);
 });
+
+test("profile gift unlocks once currentUserId hydrates from 0 and exposes disabled reasons", async () => {
+  const requests = [];
+  const state = { currentUserId: 0 };
+  const button = { disabled: false, title: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() {} };
+  const input = { value: "", disabled: false, readOnly: false, focus() {} };
+  const submit = { disabled: false };
+  const confirm = { hidden: true, disabled: true, textContent: "", focus() {} };
+  const back = { disabled: false, focus() {} };
+  const status = { textContent: "" };
+  const form = {
+    hidden: true, dataset: {}, attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    reset() { input.value = ""; },
+    querySelector(sel) {
+      if (sel === "#nsc-p-gift-amount") return input;
+      if (sel === "[data-transfer-submit]") return submit;
+      if (sel === "[data-transfer-confirm]") return confirm;
+      if (sel === "[data-transfer-cancel]") return back;
+      return null;
+    },
+  };
+  const modal = {
+    querySelector(sel) {
+      if (sel === "#nsc-p-transfer") return button;
+      if (sel === ".nsc-profile-transfer-form") return form;
+      if (sel === ".nsc-profile-action-status") return status;
+      return null;
+    },
+  };
+  const sandbox = load({
+    state,
+    location: { origin: giftOrigin },
+    LS: {},
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    document: { cookie: "csrf_token=test-token", querySelector: () => null },
+    detectCurrentUser() {},
+    async fetch(path, opts) {
+      requests.push(path);
+      if (path === giftPreparePath) return jsonResponse(verifiedReceiver);
+      if (path === giftSendPath) return jsonResponse({ success: true });
+      assert.fail(`Unexpected fetch: ${path} ${JSON.stringify(opts)}`);
+    },
+  });
+  for (const name of ["02-utils-api", "08-profile-right"]) {
+    new vm.Script(readCoreModule(name), { filename: name }).runInContext(sandbox);
+  }
+  const gift = sandbox.bindProfileStardustGift(modal, () => true);
+  gift.setTarget("39375");
+  assert.equal(button.disabled, true);
+  assert.equal(button.title, "请先登录后再转账");
+
+  // Self-profile disabled hint
+  state.currentUserId = 39375;
+  gift.setTarget("39375");
+  assert.equal(button.disabled, true);
+  assert.equal(button.title, "不能向自己转账");
+
+  // Hydrate to another target -> unlocks smoothly
+  gift.setTarget("88888");
+  assert.equal(button.disabled, false);
+  assert.equal(button.title, "赠送星辰");
+  await button.onclick();
+  assert.deepEqual(requests, [giftPreparePath]);
+  assert.equal(form.hidden, false);
+
+  // Also test starting from 0 -> resolving to 99 while target stays 88888
+  const state2 = { currentUserId: 0 };
+  const btn2 = { disabled: false, title: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() {} };
+  const inp2 = { value: "", disabled: false, readOnly: false, focus() {} };
+  const form2 = {
+    hidden: true, dataset: {}, attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    reset() { inp2.value = ""; },
+    querySelector(sel) {
+      if (sel === "#nsc-p-gift-amount") return inp2;
+      if (sel === "[data-transfer-submit]") return { disabled: false };
+      if (sel === "[data-transfer-confirm]") return { hidden: true, disabled: true, textContent: "", focus() {} };
+      if (sel === "[data-transfer-cancel]") return { disabled: false, focus() {} };
+      return null;
+    },
+  };
+  const modal2 = {
+    querySelector(sel) {
+      if (sel === "#nsc-p-transfer") return btn2;
+      if (sel === ".nsc-profile-transfer-form") return form2;
+      if (sel === ".nsc-profile-action-status") return { textContent: "" };
+      return null;
+    },
+  };
+  const sandbox2 = load({
+    state: state2,
+    location: { origin: giftOrigin },
+    LS: {},
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    document: { cookie: "csrf_token=test-token", querySelector: () => null },
+    detectCurrentUser() {},
+    async fetch(path) {
+      requests.push(path);
+      if (path === giftPreparePath) return jsonResponse(verifiedReceiver);
+      return jsonResponse({ success: true });
+    },
+  });
+  for (const name of ["02-utils-api", "08-profile-right"]) {
+    new vm.Script(readCoreModule(name), { filename: name }).runInContext(sandbox2);
+  }
+  const gift2 = sandbox2.bindProfileStardustGift(modal2, () => true);
+  gift2.setTarget("88888");
+  assert.equal(btn2.disabled, true);
+  state2.currentUserId = 99;
+  gift2.setTarget("88888");
+  assert.equal(btn2.disabled, false);
+  assert.equal(btn2.title, "赠送星辰");
+});
+
+test("detectCurrentUser and ensureCurrentUserId hydrate UID from card href, temp-script, and getInfo", async () => {
+  const state = { currentUser: "", currentUserId: 0, seekViewerCache: null };
+  let queries = {};
+  let apiCalls = 0;
+  const sandbox = vm.createContext({
+    URL,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    state,
+    LS: { SEEK_VIEWER_CACHE: "k_viewer" },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: {
+      querySelector: (sel) => queries[sel] || null,
+      getElementById: (id) => queries[`#${id}`] || null,
+    },
+    async fetch(path) {
+      apiCalls += 1;
+      if (path === "/api/account/getInfo") {
+        return jsonResponse({ success: true, detail: { member_id: 54321, member_name: "Alice" } });
+      }
+      return jsonResponse({ success: false }, 404);
+    },
+  });
+  new vm.Script(readCoreModule("02-utils-api"), { filename: "02-utils-api" }).runInContext(sandbox);
+
+  // 1) Primary .Username lacks /space/ href, fallback .user-card a[href*="/space/"] supplies UID
+  queries = {
+    '#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*="/space/"]': {
+      textContent: " Alice ",
+      getAttribute: () => "/member",
+    },
+    '#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], .menu a.Username[href*="/space/"]': {
+      getAttribute: () => "/space/1024",
+    },
+  };
+  assert.equal(sandbox.detectCurrentUser(), "1024");
+  assert.equal(state.currentUser, "Alice");
+  assert.equal(state.currentUserId, 1024);
+
+  // 2) #temp-script JSON fallback
+  state.currentUser = "";
+  state.currentUserId = 0;
+  queries = {
+    "#temp-script": { textContent: JSON.stringify({ member: { member_id: 2048, member_name: "Bob" } }) },
+  };
+  assert.equal(sandbox.detectCurrentUser(), "2048");
+  assert.equal(state.currentUser, "Bob");
+
+  // 3) Async /api/account/getInfo fallback when DOM has neither user nor signIn
+  state.currentUser = "";
+  state.currentUserId = 0;
+  queries = {};
+  assert.equal(await sandbox.ensureCurrentUserId(), "54321");
+  assert.equal(apiCalls, 1);
+  assert.equal(state.currentUserId, 54321);
+  assert.equal(state.currentUser, "Alice");
+});

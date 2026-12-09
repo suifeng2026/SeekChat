@@ -823,6 +823,27 @@
         else await run();
       });
       ops.appendChild(pmBtn);
+      const transferBtn = document.createElement("button");
+      transferBtn.type = "button";
+      transferBtn.className = "nsc-mini-btn";
+      const selfAccount = typeof validContentId === "function" ? validContentId(state.currentUserId) : (state.currentUserId ? String(state.currentUserId) : "");
+      const canSpaceTransfer = Boolean(uid && selfAccount && selfAccount !== String(uid));
+      transferBtn.textContent = "转账";
+      transferBtn.disabled = !canSpaceTransfer;
+      transferBtn.title = !selfAccount ? "请先登录后再转账" : (selfAccount === String(uid) ? "不能向自己转账" : "前往名片赠送星辰");
+      transferBtn.addEventListener("click", () => {
+        if (transferBtn.disabled) return;
+        bd.classList.remove("is-open");
+        const pBd = document.getElementById("nsc-profile-backdrop");
+        if (pBd && _openProfileGift && typeof _openProfileGift.trigger === "function") {
+          pBd.classList.add("is-open");
+          _openProfileSpeech?.resume();
+          _openProfileGift.trigger();
+        } else {
+          openUserProfileModal(info);
+        }
+      });
+      ops.appendChild(transferBtn);
       ops.appendChild(frBtn);
       ops.appendChild(bkBtn);
       subbar.appendChild(ops);
@@ -1238,13 +1259,33 @@
     const status = modal.querySelector(".nsc-profile-action-status");
     const prepareGuard = createLatestGuard();
     if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
-    const account = validContentId(state.currentUserId);
+    let account = validContentId(state.currentUserId);
     const unknownMessage = "结果未确认，请先核对星辰账单，勿重复转账";
     let uid = "", phase = "closed", receiver = "", amount = 0;
-    const eligible = () => account && uid && account !== uid && validContentId(state.currentUserId) === account;
+    const syncAccount = () => {
+      const cur = validContentId(state.currentUserId);
+      if (!account && cur) account = cur;
+      return account;
+    };
+    const eligible = () => {
+      syncAccount();
+      return account && uid && account !== uid && validContentId(state.currentUserId) === account;
+    };
+    const giftLabel = () => {
+      syncAccount();
+      if (!account) return "请先登录后再转账";
+      if (!uid) return "正在识别收款人 ID...";
+      if (account === uid) return "不能向自己转账";
+      if (validContentId(state.currentUserId) !== account) return "登录账号已变化";
+      if (phase === "sending") return "正在转账中...";
+      return "赠送星辰";
+    };
     const sync = () => {
       form.hidden = phase === "closed";
       button.disabled = !eligible() || phase === "sending";
+      const label = giftLabel();
+      if ("title" in button) button.title = label;
+      if (typeof button.setAttribute === "function") button.setAttribute("aria-label", label);
       button.setAttribute("aria-expanded", String(!form.hidden));
       form.setAttribute("aria-busy", String(phase === "preparing" || phase === "sending"));
       input.disabled = phase === "preparing" || phase === "unknown";
@@ -1347,6 +1388,10 @@
     };
     return {
       close,
+      sync,
+      trigger() {
+        if (phase === "closed" && typeof button.onclick === "function") return button.onclick();
+      },
       setTarget(value) {
         const next = validContentId(value);
         if (uid !== next) { uid = next; close(); }
@@ -1581,8 +1626,13 @@
     const cachedRoleBadges = Array.isArray(userObj.badges) && userObj.badges.length > 0
       ? userObj.badges
       : (userObj.uid && typeof getCachedRoleBadges === "function" ? getCachedRoleBadges(userObj.uid) : []);
-    const profileAccount = String(state.currentUserId);
-    const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
+    let profileAccount = validContentId(state.currentUserId);
+    const sameProfileAccount = () => {
+      const cur = validContentId(state.currentUserId);
+      if (!profileAccount && cur) profileAccount = cur;
+      return cur === profileAccount;
+    };
+    const profileCurrent = () => modalSeq === _profileModalSeq && sameProfileAccount() && backdrop.classList.contains("is-open");
     const syncProfileFollowButton = () => {
       if (!profileCurrent()) return;
       const btn = modal.querySelector("#nsc-p-follow");
@@ -1919,8 +1969,14 @@
       triggerRulingQuery(initName, false);
     }
 
+    if (!profileAccount && typeof ensureCurrentUserId === "function") {
+      ensureCurrentUserId().then((resolved) => {
+        if (!resolved || modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
+        if (backdrop.classList.contains("is-open") && currentInfo) renderModal(currentInfo, profileLoading);
+      });
+    }
     const fullInfo = await fetchUserProfile(userObj.uid, initName);
-    if (modalSeq !== _profileModalSeq || String(state.currentUserId) !== profileAccount) return;
+    if (modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
     if (fullInfo && userObj.uid) {
       syncUserBadgeToChatDom(userObj.uid, fullInfo);
     }

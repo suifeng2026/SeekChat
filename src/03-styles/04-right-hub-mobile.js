@@ -316,7 +316,7 @@
       .nsc-profile-actions > #nsc-p-black[aria-pressed="true"] {
         background: rgba(255, 59, 48, 0.12); color: var(--nsc-danger);
       }
-      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.65; cursor: default; }
+      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.42; cursor: not-allowed; }
       .nsc-profile-actions button[aria-busy="true"] { cursor: progress; }
       .nsc-profile-actions button[aria-busy="true"] > span::before {
         content: ""; width: 14.5px; height: 14.5px; box-sizing: border-box;

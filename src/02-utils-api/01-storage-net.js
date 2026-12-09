@@ -994,7 +994,11 @@
   }
 
   function parseTempScriptConfig(doc) {
-    const el = doc && doc.getElementById("temp-script");
+    const el = doc
+      ? (typeof doc.getElementById === "function"
+          ? doc.getElementById("temp-script")
+          : (typeof doc.querySelector === "function" ? doc.querySelector("#temp-script") : null))
+      : null;
     if (!el || !el.textContent) return null;
     const raw = el.textContent.trim();
     if (!raw) return null;

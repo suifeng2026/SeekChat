@@ -1,22 +1,95 @@
+  const _currentUserInFlight = typeof createKeyedInFlight === "function" ? createKeyedInFlight() : null;
+
   function detectCurrentUser() {
-    const el = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
-    if (el) {
-      const name = el.textContent.trim();
-      const m = (el.getAttribute("href") || "").match(/\/space\/(\d+)/);
-      if (name) state.currentUser = name;
-      if (m) state.currentUserId = Number(m[1]);
-      if (name || m) {
-        const nextViewer = { username: state.currentUser || "", uid: state.currentUserId ? String(state.currentUserId) : "" };
-        if (
-          !state.seekViewerCache ||
-          state.seekViewerCache.username !== nextViewer.username ||
-          state.seekViewerCache.uid !== nextViewer.uid
-        ) {
-          state.seekViewerCache = nextViewer;
-          scheduleSaveJson(LS.SEEK_VIEWER_CACHE, nextViewer);
+    const primaryEl = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
+    const uidEl =
+      (primaryEl && /\/space\/\d+/.test(primaryEl.getAttribute("href") || "") ? primaryEl : null) ||
+      document.querySelector('#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], .menu a.Username[href*="/space/"]');
+    const avEl = !uidEl
+      ? document.querySelector('#nsk-right-panel-container .user-card img.avatar-normal[src*="/avatar/"], .nsc-right-user img.avatar-normal[src*="/avatar/"]')
+      : null;
+
+    let name = primaryEl ? String(primaryEl.textContent || "").trim() : "";
+    let uidMatch = uidEl ? (uidEl.getAttribute("href") || "").match(/\/space\/(\d+)/) : null;
+    if (!uidMatch && avEl) uidMatch = (avEl.getAttribute("src") || "").match(/\/avatar\/(\d+)\.png/);
+
+    if ((!name || !uidMatch) && typeof parseTempScriptConfig === "function") {
+      const cfg = parseTempScriptConfig(document);
+      const viewer = cfg && (cfg.member || cfg.user || cfg.currentUser || cfg.viewer || cfg.account);
+      if (viewer && typeof viewer === "object") {
+        if (!name) {
+          const cfgName = String(viewer.member_name || viewer.username || viewer.name || "").trim();
+          if (cfgName) name = cfgName;
+        }
+        if (!uidMatch) {
+          const rawId = viewer.member_id || viewer.uid || viewer.id;
+          if (rawId !== undefined && rawId !== null && /^[1-9]\d*$/.test(String(rawId).trim())) {
+            uidMatch = [null, String(rawId).trim()];
+          }
         }
       }
     }
+
+    if (name) state.currentUser = name;
+    if (uidMatch && uidMatch[1]) {
+      state.currentUserId = Number(uidMatch[1]);
+    } else if (state.currentUser && !state.currentUserId && typeof findCachedUidByName === "function") {
+      const hasUserCard = Boolean(document.querySelector("#nsk-right-panel-container .user-card, .nsc-right-user .user-card"));
+      const hasSignIn = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+      if (hasUserCard || !hasSignIn) {
+        const cachedUid = findCachedUidByName(state.currentUser);
+        if (cachedUid && /^[1-9]\d*$/.test(cachedUid)) state.currentUserId = Number(cachedUid);
+      }
+    }
+
+    if (name || (uidMatch && uidMatch[1])) {
+      const nextViewer = { username: state.currentUser || "", uid: state.currentUserId ? String(state.currentUserId) : "" };
+      if (
+        !state.seekViewerCache ||
+        state.seekViewerCache.username !== nextViewer.username ||
+        state.seekViewerCache.uid !== nextViewer.uid
+      ) {
+        state.seekViewerCache = nextViewer;
+        scheduleSaveJson(LS.SEEK_VIEWER_CACHE, nextViewer);
+      }
+    }
+    return state.currentUserId ? String(state.currentUserId) : "";
+  }
+
+  async function ensureCurrentUserId({ signal } = {}) {
+    const syncUid = detectCurrentUser();
+    if (syncUid && /^[1-9]\d*$/.test(syncUid)) return syncUid;
+    const hasUserEl = Boolean(document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]"));
+    const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+    if (!hasUserEl && hasSignInEl) return "";
+
+    const run = async () => {
+      if (state.currentUser && typeof resolveUidByUsername === "function") {
+        const byName = await resolveUidByUsername(state.currentUser).catch(() => "");
+        if (byName && /^[1-9]\d*$/.test(byName)) {
+          state.currentUserId = Number(byName);
+          detectCurrentUser();
+          return byName;
+        }
+      }
+      if (typeof apiGetJson === "function") {
+        const json = await apiGetJson("/api/account/getInfo", signal ? { signal } : {}).catch(() => null);
+        const detail = json && json.success !== false && (json.detail || json.data || json.member || json);
+        const rawId = detail && (detail.member_id || detail.uid || detail.id);
+        const uidStr = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+        if (/^[1-9]\d*$/.test(uidStr)) {
+          state.currentUserId = Number(uidStr);
+          const nm = String(detail.member_name || detail.username || state.currentUser || "").trim();
+          if (nm) state.currentUser = nm;
+          state.seekViewerCache = { username: state.currentUser || "", uid: uidStr };
+          scheduleSaveJson(LS.SEEK_VIEWER_CACHE, state.seekViewerCache);
+          return uidStr;
+        }
+      }
+      return state.currentUserId && /^[1-9]\d*$/.test(String(state.currentUserId)) ? String(state.currentUserId) : "";
+    };
+
+    return _currentUserInFlight ? _currentUserInFlight.run("self", run) : run();
   }
 
   const _uidResolveCoalescer = createKeyedInFlight();

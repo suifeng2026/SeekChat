@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.24
+// @version      7.29.25
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -531,7 +531,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.24",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.25",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1551,7 +1551,11 @@
   }
 
   function parseTempScriptConfig(doc) {
-    const el = doc && doc.getElementById("temp-script");
+    const el = doc
+      ? (typeof doc.getElementById === "function"
+          ? doc.getElementById("temp-script")
+          : (typeof doc.querySelector === "function" ? doc.querySelector("#temp-script") : null))
+      : null;
     if (!el || !el.textContent) return null;
     const raw = el.textContent.trim();
     if (!raw) return null;
@@ -2990,25 +2994,98 @@
   // ==========================================================================
   // Module: 02-utils-api/03-user-social-readmap.js
   // ==========================================================================
+  const _currentUserInFlight = typeof createKeyedInFlight === "function" ? createKeyedInFlight() : null;
+
   function detectCurrentUser() {
-    const el = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
-    if (el) {
-      const name = el.textContent.trim();
-      const m = (el.getAttribute("href") || "").match(/\/space\/(\d+)/);
-      if (name) state.currentUser = name;
-      if (m) state.currentUserId = Number(m[1]);
-      if (name || m) {
-        const nextViewer = { username: state.currentUser || "", uid: state.currentUserId ? String(state.currentUserId) : "" };
-        if (
-          !state.seekViewerCache ||
-          state.seekViewerCache.username !== nextViewer.username ||
-          state.seekViewerCache.uid !== nextViewer.uid
-        ) {
-          state.seekViewerCache = nextViewer;
-          scheduleSaveJson(LS.SEEK_VIEWER_CACHE, nextViewer);
+    const primaryEl = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
+    const uidEl =
+      (primaryEl && /\/space\/\d+/.test(primaryEl.getAttribute("href") || "") ? primaryEl : null) ||
+      document.querySelector('#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], .menu a.Username[href*="/space/"]');
+    const avEl = !uidEl
+      ? document.querySelector('#nsk-right-panel-container .user-card img.avatar-normal[src*="/avatar/"], .nsc-right-user img.avatar-normal[src*="/avatar/"]')
+      : null;
+
+    let name = primaryEl ? String(primaryEl.textContent || "").trim() : "";
+    let uidMatch = uidEl ? (uidEl.getAttribute("href") || "").match(/\/space\/(\d+)/) : null;
+    if (!uidMatch && avEl) uidMatch = (avEl.getAttribute("src") || "").match(/\/avatar\/(\d+)\.png/);
+
+    if ((!name || !uidMatch) && typeof parseTempScriptConfig === "function") {
+      const cfg = parseTempScriptConfig(document);
+      const viewer = cfg && (cfg.member || cfg.user || cfg.currentUser || cfg.viewer || cfg.account);
+      if (viewer && typeof viewer === "object") {
+        if (!name) {
+          const cfgName = String(viewer.member_name || viewer.username || viewer.name || "").trim();
+          if (cfgName) name = cfgName;
+        }
+        if (!uidMatch) {
+          const rawId = viewer.member_id || viewer.uid || viewer.id;
+          if (rawId !== undefined && rawId !== null && /^[1-9]\d*$/.test(String(rawId).trim())) {
+            uidMatch = [null, String(rawId).trim()];
+          }
         }
       }
     }
+
+    if (name) state.currentUser = name;
+    if (uidMatch && uidMatch[1]) {
+      state.currentUserId = Number(uidMatch[1]);
+    } else if (state.currentUser && !state.currentUserId && typeof findCachedUidByName === "function") {
+      const hasUserCard = Boolean(document.querySelector("#nsk-right-panel-container .user-card, .nsc-right-user .user-card"));
+      const hasSignIn = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+      if (hasUserCard || !hasSignIn) {
+        const cachedUid = findCachedUidByName(state.currentUser);
+        if (cachedUid && /^[1-9]\d*$/.test(cachedUid)) state.currentUserId = Number(cachedUid);
+      }
+    }
+
+    if (name || (uidMatch && uidMatch[1])) {
+      const nextViewer = { username: state.currentUser || "", uid: state.currentUserId ? String(state.currentUserId) : "" };
+      if (
+        !state.seekViewerCache ||
+        state.seekViewerCache.username !== nextViewer.username ||
+        state.seekViewerCache.uid !== nextViewer.uid
+      ) {
+        state.seekViewerCache = nextViewer;
+        scheduleSaveJson(LS.SEEK_VIEWER_CACHE, nextViewer);
+      }
+    }
+    return state.currentUserId ? String(state.currentUserId) : "";
+  }
+
+  async function ensureCurrentUserId({ signal } = {}) {
+    const syncUid = detectCurrentUser();
+    if (syncUid && /^[1-9]\d*$/.test(syncUid)) return syncUid;
+    const hasUserEl = Boolean(document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]"));
+    const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+    if (!hasUserEl && hasSignInEl) return "";
+
+    const run = async () => {
+      if (state.currentUser && typeof resolveUidByUsername === "function") {
+        const byName = await resolveUidByUsername(state.currentUser).catch(() => "");
+        if (byName && /^[1-9]\d*$/.test(byName)) {
+          state.currentUserId = Number(byName);
+          detectCurrentUser();
+          return byName;
+        }
+      }
+      if (typeof apiGetJson === "function") {
+        const json = await apiGetJson("/api/account/getInfo", signal ? { signal } : {}).catch(() => null);
+        const detail = json && json.success !== false && (json.detail || json.data || json.member || json);
+        const rawId = detail && (detail.member_id || detail.uid || detail.id);
+        const uidStr = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+        if (/^[1-9]\d*$/.test(uidStr)) {
+          state.currentUserId = Number(uidStr);
+          const nm = String(detail.member_name || detail.username || state.currentUser || "").trim();
+          if (nm) state.currentUser = nm;
+          state.seekViewerCache = { username: state.currentUser || "", uid: uidStr };
+          scheduleSaveJson(LS.SEEK_VIEWER_CACHE, state.seekViewerCache);
+          return uidStr;
+        }
+      }
+      return state.currentUserId && /^[1-9]\d*$/.test(String(state.currentUserId)) ? String(state.currentUserId) : "";
+    };
+
+    return _currentUserInFlight ? _currentUserInFlight.run("self", run) : run();
   }
 
   const _uidResolveCoalescer = createKeyedInFlight();
@@ -10009,7 +10086,7 @@
       .nsc-profile-actions > #nsc-p-black[aria-pressed="true"] {
         background: rgba(255, 59, 48, 0.12); color: var(--nsc-danger);
       }
-      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.65; cursor: default; }
+      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.42; cursor: not-allowed; }
       .nsc-profile-actions button[aria-busy="true"] { cursor: progress; }
       .nsc-profile-actions button[aria-busy="true"] > span::before {
         content: ""; width: 14.5px; height: 14.5px; box-sizing: border-box;
@@ -26524,6 +26601,27 @@
         else await run();
       });
       ops.appendChild(pmBtn);
+      const transferBtn = document.createElement("button");
+      transferBtn.type = "button";
+      transferBtn.className = "nsc-mini-btn";
+      const selfAccount = typeof validContentId === "function" ? validContentId(state.currentUserId) : (state.currentUserId ? String(state.currentUserId) : "");
+      const canSpaceTransfer = Boolean(uid && selfAccount && selfAccount !== String(uid));
+      transferBtn.textContent = "转账";
+      transferBtn.disabled = !canSpaceTransfer;
+      transferBtn.title = !selfAccount ? "请先登录后再转账" : (selfAccount === String(uid) ? "不能向自己转账" : "前往名片赠送星辰");
+      transferBtn.addEventListener("click", () => {
+        if (transferBtn.disabled) return;
+        bd.classList.remove("is-open");
+        const pBd = document.getElementById("nsc-profile-backdrop");
+        if (pBd && _openProfileGift && typeof _openProfileGift.trigger === "function") {
+          pBd.classList.add("is-open");
+          _openProfileSpeech?.resume();
+          _openProfileGift.trigger();
+        } else {
+          openUserProfileModal(info);
+        }
+      });
+      ops.appendChild(transferBtn);
       ops.appendChild(frBtn);
       ops.appendChild(bkBtn);
       subbar.appendChild(ops);
@@ -26939,13 +27037,33 @@
     const status = modal.querySelector(".nsc-profile-action-status");
     const prepareGuard = createLatestGuard();
     if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
-    const account = validContentId(state.currentUserId);
+    let account = validContentId(state.currentUserId);
     const unknownMessage = "结果未确认，请先核对星辰账单，勿重复转账";
     let uid = "", phase = "closed", receiver = "", amount = 0;
-    const eligible = () => account && uid && account !== uid && validContentId(state.currentUserId) === account;
+    const syncAccount = () => {
+      const cur = validContentId(state.currentUserId);
+      if (!account && cur) account = cur;
+      return account;
+    };
+    const eligible = () => {
+      syncAccount();
+      return account && uid && account !== uid && validContentId(state.currentUserId) === account;
+    };
+    const giftLabel = () => {
+      syncAccount();
+      if (!account) return "请先登录后再转账";
+      if (!uid) return "正在识别收款人 ID...";
+      if (account === uid) return "不能向自己转账";
+      if (validContentId(state.currentUserId) !== account) return "登录账号已变化";
+      if (phase === "sending") return "正在转账中...";
+      return "赠送星辰";
+    };
     const sync = () => {
       form.hidden = phase === "closed";
       button.disabled = !eligible() || phase === "sending";
+      const label = giftLabel();
+      if ("title" in button) button.title = label;
+      if (typeof button.setAttribute === "function") button.setAttribute("aria-label", label);
       button.setAttribute("aria-expanded", String(!form.hidden));
       form.setAttribute("aria-busy", String(phase === "preparing" || phase === "sending"));
       input.disabled = phase === "preparing" || phase === "unknown";
@@ -27048,6 +27166,10 @@
     };
     return {
       close,
+      sync,
+      trigger() {
+        if (phase === "closed" && typeof button.onclick === "function") return button.onclick();
+      },
       setTarget(value) {
         const next = validContentId(value);
         if (uid !== next) { uid = next; close(); }
@@ -27282,8 +27404,13 @@
     const cachedRoleBadges = Array.isArray(userObj.badges) && userObj.badges.length > 0
       ? userObj.badges
       : (userObj.uid && typeof getCachedRoleBadges === "function" ? getCachedRoleBadges(userObj.uid) : []);
-    const profileAccount = String(state.currentUserId);
-    const profileCurrent = () => modalSeq === _profileModalSeq && String(state.currentUserId) === profileAccount && backdrop.classList.contains("is-open");
+    let profileAccount = validContentId(state.currentUserId);
+    const sameProfileAccount = () => {
+      const cur = validContentId(state.currentUserId);
+      if (!profileAccount && cur) profileAccount = cur;
+      return cur === profileAccount;
+    };
+    const profileCurrent = () => modalSeq === _profileModalSeq && sameProfileAccount() && backdrop.classList.contains("is-open");
     const syncProfileFollowButton = () => {
       if (!profileCurrent()) return;
       const btn = modal.querySelector("#nsc-p-follow");
@@ -27620,8 +27747,14 @@
       triggerRulingQuery(initName, false);
     }
 
+    if (!profileAccount && typeof ensureCurrentUserId === "function") {
+      ensureCurrentUserId().then((resolved) => {
+        if (!resolved || modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
+        if (backdrop.classList.contains("is-open") && currentInfo) renderModal(currentInfo, profileLoading);
+      });
+    }
     const fullInfo = await fetchUserProfile(userObj.uid, initName);
-    if (modalSeq !== _profileModalSeq || String(state.currentUserId) !== profileAccount) return;
+    if (modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
     if (fullInfo && userObj.uid) {
       syncUserBadgeToChatDom(userObj.uid, fullInfo);
     }
