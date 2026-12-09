@@ -1938,7 +1938,10 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
       RULE_POSTS: "r",
       RULE_PRESETS_INIT: "ri",
     },
-    ICONS: { refresh: "", close: "", external: "", imgHost: "", insert: "", zoomIn: "", trash: "", links: "" },
+    ICONS: {
+      refresh: "", close: "", external: "", imgHost: "", insert: "", zoomIn: "", trash: "", links: "",
+      screenDefault: "<svg></svg>", screenMedium: "<svg></svg>", screenWide: "<svg></svg>",
+    },
     state: { nodeImagePageSize: 7, activePmPeer: null, rulePosts: [], userPlugins: [] },
     localStorage: {
       getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
@@ -1987,9 +1990,17 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   assert.ok(dropCard0);
   assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 7);
   assert.ok(grid.querySelector(".nsc-ni-sentinel"));
-  assert.equal(tip.textContent, "已展示 7 / 25 张（下滑自动预加载）");
+  assert.equal(tip.textContent, "共 25 张 · 已显 7");
+  // Sentinel observer must not attach/auto-load on initial mount before user scrolls
+  assert.equal(observerInstances.length, 0);
 
-  // Scroll near bottom appends next 7 cards without wiping dropCard or resetting scrollTop
+  // User starts scrolling (scrollTop > 8) arms observer and bottom scroll appends next 7 cards cleanly
+  grid.scrollTop = 20;
+  grid.clientHeight = 500;
+  grid.scrollHeight = 900;
+  grid.fire("scroll");
+  assert.equal(observerInstances.length, 1);
+
   grid.scrollTop = 500;
   grid.clientHeight = 400;
   grid.scrollHeight = 1000;
@@ -1998,15 +2009,14 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   assert.equal(grid.scrollTop, 500, "scrollTop must not reset on waterfall preload");
   assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 14);
   assert.equal(grid.children[grid.children.length - 1].classList.contains("nsc-ni-sentinel"), true, "sentinel remains last child");
-  assert.equal(tip.textContent, "已展示 14 / 25 张（下滑自动预加载）");
+  assert.equal(tip.textContent, "共 25 张 · 已显 14");
 
   // IntersectionObserver trigger loads next batch (14 -> 21)
-  assert.ok(observerInstances.length >= 1);
   const activeObs = observerInstances[observerInstances.length - 1];
   assert.equal(activeObs.disconnected, false);
   activeObs.trigger(true);
   assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 21);
-  assert.equal(tip.textContent, "已展示 21 / 25 张（下滑自动预加载）");
+  assert.equal(tip.textContent, "共 25 张 · 已显 21");
 
   // Manual click on sentinel loads remaining 4 -> 25 total and marks done
   const sentinel = grid.querySelector(".nsc-ni-sentinel");
@@ -2016,7 +2026,7 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   assert.equal(sentinel.disabled, true);
   assert.equal(sentinel.classList.contains("is-done"), true);
   assert.equal(sentinel.textContent, "已加载全部 25 张");
-  assert.equal(tip.textContent, "共 25 张 · 已全部加载（点击图片插入）");
+  assert.equal(tip.textContent, "共 25 张 · 已全部加载");
 
   // Lightbox zoom on any card includes all 25 loaded URLs
   const cards = grid.querySelectorAll(".nsc-ni-card");
@@ -2024,15 +2034,17 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   assert.equal(lightboxCalls.length, 1);
   assert.equal(lightboxCalls[0].gallery.length, 25);
 
-  // Switching to tier 17 updates data-ni-tier, LS, and initial slice to 17
+  // Switching to tier 17 updates data-ni-tier, LS, and initial slice to 17 without prematurely firing observer
   segBtns[2].fire("click");
   assert.equal(sbox.state.nodeImagePageSize, 17);
   assert.equal(lsStore.get("nsc_v7_nodeimage_page_size"), "17");
   assert.equal(modal.dataset.niTier, "17");
   assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 17);
-  assert.equal(tip.textContent, "已展示 17 / 25 张（下滑自动预加载）");
+  assert.equal(tip.textContent, "共 25 张 · 已显 17");
 
-  // Closing modal disconnects active IntersectionObserver
+  // Scrolling down on tier 17 arms observer and closing modal disconnects it
+  grid.scrollTop = 20;
+  grid.fire("scroll");
   const tier17Obs = observerInstances[observerInstances.length - 1];
   assert.equal(tier17Obs.disconnected, false);
   niBackdrop.querySelector("#nsc-ni-close").fire("click");

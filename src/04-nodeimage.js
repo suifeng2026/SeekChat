@@ -393,11 +393,11 @@
               </div>
             </div>
             <div class="nsc-ni-toolbar">
-              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 粘贴传图，每批展示 ${initPageSize} 张</span>
-              <div class="nsc-ns-switch" id="nsc-ni-size-seg" role="group" aria-label="每批加载张数" title="选择图床每次默认加载张数（自动记忆）">
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 7 ? " is-active" : ""}" data-nisize="7">7</button>
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 11 ? " is-active" : ""}" data-nisize="11">11</button>
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 17 ? " is-active" : ""}" data-nisize="17">17</button>
+              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 上传</span>
+              <div class="nsc-ns-switch nsc-ni-size-seg" id="nsc-ni-size-seg" role="group" aria-label="图床预览视图">
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 7 ? " is-active" : ""}" data-nisize="7" title="默认视图（每批 7 张）" aria-label="默认视图（7张）">${typeof ICONS !== "undefined" && ICONS.screenDefault ? ICONS.screenDefault : "7"}</button>
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 11 ? " is-active" : ""}" data-nisize="11" title="中图视图（每批 11 张）" aria-label="中图视图（11张）">${typeof ICONS !== "undefined" && ICONS.screenMedium ? ICONS.screenMedium : "11"}</button>
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 17 ? " is-active" : ""}" data-nisize="17" title="宽屏多图（每批 17 张）" aria-label="宽屏多图（17张）">${typeof ICONS !== "undefined" && ICONS.screenWide ? ICONS.screenWide : "17"}</button>
               </div>
             </div>
             <div class="nsc-ni-batch-bar" id="nsc-ni-batch-bar">
@@ -457,17 +457,18 @@
       let _niActiveFmt = "md";
       const _niSelected = new Set();
       let _batchDelConfirm = false;
+      let _niHasScrolled = false;
 
       const syncNiTip = () => {
         if (!tip) return;
         if (_niImages.length === 0) {
-          tip.textContent = "暂无图片，点击首格卡片或 Ctrl+V 即可上传";
+          tip.textContent = "支持拖拽或 Ctrl+V 上传";
           return;
         }
         const shown = Math.min(_niDisplayCount, _niImages.length);
         tip.textContent = _niImages.length > shown
-          ? `已展示 ${shown} / ${_niImages.length} 张（下滑自动预加载）`
-          : `共 ${_niImages.length} 张 · 已全部加载（点击图片插入）`;
+          ? `共 ${_niImages.length} 张 · 已显 ${shown}`
+          : `共 ${_niImages.length} 张 · 已全部加载`;
       };
 
       const syncBatchBar = () => {
@@ -699,7 +700,7 @@
             }
           } else if (_niSentinelEl) {
             const remain = _niImages.length - _niDisplayCount;
-            _niSentinelEl.textContent = `下滑自动预加载 · 点击再加载 ${Math.min(step, remain)} 张（剩余 ${remain} 张）`;
+            _niSentinelEl.textContent = `下滑自动加载 · 剩余 ${remain} 张`;
           }
           syncNiTip();
         } finally {
@@ -709,10 +710,10 @@
 
       const observeNiSentinel = () => {
         disconnectNiObserver();
-        if (!_niSentinelEl || _niImages.length <= _niDisplayCount) return;
+        if (!_niHasScrolled || !_niSentinelEl || _niImages.length <= _niDisplayCount) return;
         if (typeof IntersectionObserver === "function") {
           _niSentinelObs = new IntersectionObserver((entries) => {
-            if (entries && entries.some((ent) => ent && ent.isIntersecting)) {
+            if (_niHasScrolled && entries && entries.some((ent) => ent && ent.isIntersecting)) {
               loadNextNiBatch();
             }
           }, { root: grid, rootMargin: "120px" });
@@ -722,7 +723,20 @@
 
       grid.addEventListener("scroll", () => {
         if (_niImages.length <= _niDisplayCount) return;
-        if (grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 160) {
+        if (grid.scrollTop > 8) {
+          const firstScroll = !_niHasScrolled;
+          _niHasScrolled = true;
+          if (firstScroll) observeNiSentinel();
+        }
+        if (grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 100) {
+          _niHasScrolled = true;
+          loadNextNiBatch();
+        }
+      }, { passive: true });
+      grid.addEventListener("wheel", (e) => {
+        if (_niImages.length <= _niDisplayCount) return;
+        if (e && e.deltaY > 0 && grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 100) {
+          _niHasScrolled = true;
           loadNextNiBatch();
         }
       }, { passive: true });
@@ -730,6 +744,7 @@
       const renderNiGrid = () => {
         disconnectNiObserver();
         _niSentinelEl = null;
+        _niHasScrolled = false;
         grid.innerHTML = "";
 
         const dropCard = document.createElement("button");
@@ -737,8 +752,8 @@
         dropCard.className = "nsc-ni-dropcard";
         dropCard.innerHTML = `
           ${ICONS.imgHost}
-          <span style="font-size:12px;font-weight:700;">上传或拖拽图片</span>
-          <span style="font-size:10.5px;opacity:0.85;">支持多选 · Ctrl+V 粘贴直传</span>
+          <span style="font-size:12px;font-weight:700;">上传图片</span>
+          <span style="font-size:10.5px;opacity:0.85;">点击 / 拖拽 / Ctrl+V</span>
         `;
         dropCard.addEventListener("click", () => niFileInput.click());
         grid.appendChild(dropCard);
@@ -748,16 +763,14 @@
         appendBatch(visible, null);
 
         if (_niImages.length > _niDisplayCount) {
-          const step = getNiPageSize();
           const remain = _niImages.length - _niDisplayCount;
           const sentinel = document.createElement("button");
           sentinel.type = "button";
           sentinel.className = "nsc-ni-sentinel";
-          sentinel.textContent = `下滑自动预加载 · 点击再加载 ${Math.min(step, remain)} 张（剩余 ${remain} 张）`;
+          sentinel.textContent = `下滑或点击加载 · 剩余 ${remain} 张`;
           sentinel.addEventListener("click", loadNextNiBatch);
           _niSentinelEl = sentinel;
           grid.appendChild(sentinel);
-          observeNiSentinel();
         }
       };
 
@@ -798,7 +811,7 @@
             grid.scrollTop = 0;
             syncNiTip();
           } else if (tip) {
-            tip.textContent = `支持拖拽或 Ctrl+V 粘贴传图，每批展示 ${nextSize} 张`;
+            tip.textContent = "支持拖拽或 Ctrl+V 上传";
           }
         });
       });

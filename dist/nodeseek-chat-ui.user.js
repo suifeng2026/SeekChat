@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.23
+// @version      7.29.24
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -531,7 +531,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.23",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.24",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -9175,13 +9175,15 @@
       }
       #nsc-ni-backdrop.is-open { display: flex; }
       .nsc-ni-modal {
-        width: min(840px, 95vw); max-height: 88vh;
+        width: min(880px, 95vw); max-height: 88vh;
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 14px;
         box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
         display: flex; flex-direction: column; overflow: hidden;
+        transition: width 0.18s ease;
       }
-      .nsc-ni-modal[data-ni-tier="17"] { width: min(1140px, 96vw); }
+      .nsc-ni-modal[data-ni-tier="11"] { width: min(980px, 95vw); }
+      .nsc-ni-modal[data-ni-tier="17"] { width: min(1240px, 96vw); }
       .nsc-ni-settings {
         display: none; flex-direction: column; gap: 8px;
         padding: 10px 12px; border-radius: 9px;
@@ -9192,6 +9194,11 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         min-height: 28px;
       }
+      .nsc-ni-size-seg .nsc-ns-switch-item {
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 3px 8px;
+      }
+      .nsc-ni-size-seg .nsc-ns-switch-item svg { width: 13px; height: 13px; display: block; }
       .nsc-ni-batch-bar {
         display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding: 6px 10px; border-radius: 8px;
@@ -9201,37 +9208,45 @@
       .nsc-ni-batch-bar.is-open { display: flex; }
       .nsc-ni-grid {
         display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 11px; max-height: 58vh; overflow-y: auto; padding: 2px;
+        align-items: stretch;
+        gap: 11px; max-height: min(62vh, 520px); overflow-y: auto; padding: 2px;
         contain: layout style;
+      }
+      .nsc-ni-modal[data-ni-tier="11"] .nsc-ni-grid {
+        max-height: min(68vh, 660px);
       }
       .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
         grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px; max-height: min(70vh, 660px);
       }
       .nsc-ni-dropcard {
-        border: 1.5px dashed var(--nsc-border); border-radius: 10px; min-height: 186px;
+        border: 1.5px dashed var(--nsc-border); border-radius: 10px; min-height: 150px;
         background: var(--nsc-hover); color: var(--nsc-muted);
         display: flex; flex-direction: column; align-items: center; justify-content: center;
         gap: 6px; padding: 12px; text-align: center; cursor: pointer;
         transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
       }
-      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-dropcard { min-height: 176px; }
       .nsc-ni-dropcard:hover {
         border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
       }
-      .nsc-ni-dropcard svg { width: 26px; height: 26px; }
+      .nsc-ni-dropcard svg { width: 24px; height: 24px; }
       .nsc-ni-card {
         position: relative; border: 1px solid var(--nsc-border); border-radius: 10px; overflow: hidden;
         background: var(--nsc-bg-card); display: flex; flex-direction: column;
-        content-visibility: auto; contain-intrinsic-size: 168px 186px;
+        content-visibility: auto; contain-intrinsic-size: 200px 218px;
         transition: border-color 0.14s ease;
       }
       .nsc-ni-card:hover { border-color: var(--nsc-accent); }
       .nsc-ni-card.is-selected { border-color: var(--nsc-accent); box-shadow: 0 0 0 2px var(--nsc-accent-soft); }
       .nsc-ni-thumb-wrap {
-        position: relative; height: 124px; background: rgba(128, 128, 128, 0.06);
+        position: relative; width: 100%; aspect-ratio: 16 / 10; background: rgba(128, 128, 128, 0.06);
         overflow: hidden; cursor: pointer;
       }
-      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-thumb-wrap { height: 110px; }
+      .nsc-ni-modal[data-ni-tier="11"] .nsc-ni-thumb-wrap,
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-thumb-wrap { aspect-ratio: 16 / 9; }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-meta { padding: 5px 6px 6px; gap: 4px; }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-codebox { height: 22px; line-height: 20px; font-size: 10px; }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-fmt-btn { height: 20px; font-size: 10px; }
       .nsc-ni-thumb-wrap img {
         width: 100%; height: 100%; box-sizing: border-box; padding: 4px;
         object-fit: contain; display: block;
@@ -11641,11 +11656,11 @@
               </div>
             </div>
             <div class="nsc-ni-toolbar">
-              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 粘贴传图，每批展示 ${initPageSize} 张</span>
-              <div class="nsc-ns-switch" id="nsc-ni-size-seg" role="group" aria-label="每批加载张数" title="选择图床每次默认加载张数（自动记忆）">
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 7 ? " is-active" : ""}" data-nisize="7">7</button>
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 11 ? " is-active" : ""}" data-nisize="11">11</button>
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 17 ? " is-active" : ""}" data-nisize="17">17</button>
+              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 上传</span>
+              <div class="nsc-ns-switch nsc-ni-size-seg" id="nsc-ni-size-seg" role="group" aria-label="图床预览视图">
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 7 ? " is-active" : ""}" data-nisize="7" title="默认视图（每批 7 张）" aria-label="默认视图（7张）">${typeof ICONS !== "undefined" && ICONS.screenDefault ? ICONS.screenDefault : "7"}</button>
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 11 ? " is-active" : ""}" data-nisize="11" title="中图视图（每批 11 张）" aria-label="中图视图（11张）">${typeof ICONS !== "undefined" && ICONS.screenMedium ? ICONS.screenMedium : "11"}</button>
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 17 ? " is-active" : ""}" data-nisize="17" title="宽屏多图（每批 17 张）" aria-label="宽屏多图（17张）">${typeof ICONS !== "undefined" && ICONS.screenWide ? ICONS.screenWide : "17"}</button>
               </div>
             </div>
             <div class="nsc-ni-batch-bar" id="nsc-ni-batch-bar">
@@ -11705,17 +11720,18 @@
       let _niActiveFmt = "md";
       const _niSelected = new Set();
       let _batchDelConfirm = false;
+      let _niHasScrolled = false;
 
       const syncNiTip = () => {
         if (!tip) return;
         if (_niImages.length === 0) {
-          tip.textContent = "暂无图片，点击首格卡片或 Ctrl+V 即可上传";
+          tip.textContent = "支持拖拽或 Ctrl+V 上传";
           return;
         }
         const shown = Math.min(_niDisplayCount, _niImages.length);
         tip.textContent = _niImages.length > shown
-          ? `已展示 ${shown} / ${_niImages.length} 张（下滑自动预加载）`
-          : `共 ${_niImages.length} 张 · 已全部加载（点击图片插入）`;
+          ? `共 ${_niImages.length} 张 · 已显 ${shown}`
+          : `共 ${_niImages.length} 张 · 已全部加载`;
       };
 
       const syncBatchBar = () => {
@@ -11947,7 +11963,7 @@
             }
           } else if (_niSentinelEl) {
             const remain = _niImages.length - _niDisplayCount;
-            _niSentinelEl.textContent = `下滑自动预加载 · 点击再加载 ${Math.min(step, remain)} 张（剩余 ${remain} 张）`;
+            _niSentinelEl.textContent = `下滑自动加载 · 剩余 ${remain} 张`;
           }
           syncNiTip();
         } finally {
@@ -11957,10 +11973,10 @@
 
       const observeNiSentinel = () => {
         disconnectNiObserver();
-        if (!_niSentinelEl || _niImages.length <= _niDisplayCount) return;
+        if (!_niHasScrolled || !_niSentinelEl || _niImages.length <= _niDisplayCount) return;
         if (typeof IntersectionObserver === "function") {
           _niSentinelObs = new IntersectionObserver((entries) => {
-            if (entries && entries.some((ent) => ent && ent.isIntersecting)) {
+            if (_niHasScrolled && entries && entries.some((ent) => ent && ent.isIntersecting)) {
               loadNextNiBatch();
             }
           }, { root: grid, rootMargin: "120px" });
@@ -11970,7 +11986,20 @@
 
       grid.addEventListener("scroll", () => {
         if (_niImages.length <= _niDisplayCount) return;
-        if (grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 160) {
+        if (grid.scrollTop > 8) {
+          const firstScroll = !_niHasScrolled;
+          _niHasScrolled = true;
+          if (firstScroll) observeNiSentinel();
+        }
+        if (grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 100) {
+          _niHasScrolled = true;
+          loadNextNiBatch();
+        }
+      }, { passive: true });
+      grid.addEventListener("wheel", (e) => {
+        if (_niImages.length <= _niDisplayCount) return;
+        if (e && e.deltaY > 0 && grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 100) {
+          _niHasScrolled = true;
           loadNextNiBatch();
         }
       }, { passive: true });
@@ -11978,6 +12007,7 @@
       const renderNiGrid = () => {
         disconnectNiObserver();
         _niSentinelEl = null;
+        _niHasScrolled = false;
         grid.innerHTML = "";
 
         const dropCard = document.createElement("button");
@@ -11985,8 +12015,8 @@
         dropCard.className = "nsc-ni-dropcard";
         dropCard.innerHTML = `
           ${ICONS.imgHost}
-          <span style="font-size:12px;font-weight:700;">上传或拖拽图片</span>
-          <span style="font-size:10.5px;opacity:0.85;">支持多选 · Ctrl+V 粘贴直传</span>
+          <span style="font-size:12px;font-weight:700;">上传图片</span>
+          <span style="font-size:10.5px;opacity:0.85;">点击 / 拖拽 / Ctrl+V</span>
         `;
         dropCard.addEventListener("click", () => niFileInput.click());
         grid.appendChild(dropCard);
@@ -11996,16 +12026,14 @@
         appendBatch(visible, null);
 
         if (_niImages.length > _niDisplayCount) {
-          const step = getNiPageSize();
           const remain = _niImages.length - _niDisplayCount;
           const sentinel = document.createElement("button");
           sentinel.type = "button";
           sentinel.className = "nsc-ni-sentinel";
-          sentinel.textContent = `下滑自动预加载 · 点击再加载 ${Math.min(step, remain)} 张（剩余 ${remain} 张）`;
+          sentinel.textContent = `下滑或点击加载 · 剩余 ${remain} 张`;
           sentinel.addEventListener("click", loadNextNiBatch);
           _niSentinelEl = sentinel;
           grid.appendChild(sentinel);
-          observeNiSentinel();
         }
       };
 
@@ -12046,7 +12074,7 @@
             grid.scrollTop = 0;
             syncNiTip();
           } else if (tip) {
-            tip.textContent = `支持拖拽或 Ctrl+V 粘贴传图，每批展示 ${nextSize} 张`;
+            tip.textContent = "支持拖拽或 Ctrl+V 上传";
           }
         });
       });

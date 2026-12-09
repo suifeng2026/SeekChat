@@ -1831,13 +1831,15 @@
       }
       #nsc-ni-backdrop.is-open { display: flex; }
       .nsc-ni-modal {
-        width: min(840px, 95vw); max-height: 88vh;
+        width: min(880px, 95vw); max-height: 88vh;
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 14px;
         box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
         display: flex; flex-direction: column; overflow: hidden;
+        transition: width 0.18s ease;
       }
-      .nsc-ni-modal[data-ni-tier="17"] { width: min(1140px, 96vw); }
+      .nsc-ni-modal[data-ni-tier="11"] { width: min(980px, 95vw); }
+      .nsc-ni-modal[data-ni-tier="17"] { width: min(1240px, 96vw); }
       .nsc-ni-settings {
         display: none; flex-direction: column; gap: 8px;
         padding: 10px 12px; border-radius: 9px;
@@ -1848,6 +1850,11 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         min-height: 28px;
       }
+      .nsc-ni-size-seg .nsc-ns-switch-item {
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 3px 8px;
+      }
+      .nsc-ni-size-seg .nsc-ns-switch-item svg { width: 13px; height: 13px; display: block; }
       .nsc-ni-batch-bar {
         display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding: 6px 10px; border-radius: 8px;
@@ -1857,37 +1864,45 @@
       .nsc-ni-batch-bar.is-open { display: flex; }
       .nsc-ni-grid {
         display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 11px; max-height: 58vh; overflow-y: auto; padding: 2px;
+        align-items: stretch;
+        gap: 11px; max-height: min(62vh, 520px); overflow-y: auto; padding: 2px;
         contain: layout style;
+      }
+      .nsc-ni-modal[data-ni-tier="11"] .nsc-ni-grid {
+        max-height: min(68vh, 660px);
       }
       .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
         grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px; max-height: min(70vh, 660px);
       }
       .nsc-ni-dropcard {
-        border: 1.5px dashed var(--nsc-border); border-radius: 10px; min-height: 186px;
+        border: 1.5px dashed var(--nsc-border); border-radius: 10px; min-height: 150px;
         background: var(--nsc-hover); color: var(--nsc-muted);
         display: flex; flex-direction: column; align-items: center; justify-content: center;
         gap: 6px; padding: 12px; text-align: center; cursor: pointer;
         transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
       }
-      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-dropcard { min-height: 176px; }
       .nsc-ni-dropcard:hover {
         border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
       }
-      .nsc-ni-dropcard svg { width: 26px; height: 26px; }
+      .nsc-ni-dropcard svg { width: 24px; height: 24px; }
       .nsc-ni-card {
         position: relative; border: 1px solid var(--nsc-border); border-radius: 10px; overflow: hidden;
         background: var(--nsc-bg-card); display: flex; flex-direction: column;
-        content-visibility: auto; contain-intrinsic-size: 168px 186px;
+        content-visibility: auto; contain-intrinsic-size: 200px 218px;
         transition: border-color 0.14s ease;
       }
       .nsc-ni-card:hover { border-color: var(--nsc-accent); }
       .nsc-ni-card.is-selected { border-color: var(--nsc-accent); box-shadow: 0 0 0 2px var(--nsc-accent-soft); }
       .nsc-ni-thumb-wrap {
-        position: relative; height: 124px; background: rgba(128, 128, 128, 0.06);
+        position: relative; width: 100%; aspect-ratio: 16 / 10; background: rgba(128, 128, 128, 0.06);
         overflow: hidden; cursor: pointer;
       }
-      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-thumb-wrap { height: 110px; }
+      .nsc-ni-modal[data-ni-tier="11"] .nsc-ni-thumb-wrap,
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-thumb-wrap { aspect-ratio: 16 / 9; }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-meta { padding: 5px 6px 6px; gap: 4px; }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-codebox { height: 22px; line-height: 20px; font-size: 10px; }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-fmt-btn { height: 20px; font-size: 10px; }
       .nsc-ni-thumb-wrap img {
         width: 100%; height: 100%; box-sizing: border-box; padding: 4px;
         object-fit: contain; display: block;
