@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const scripts = ["02-utils-api.js", "08-profile-right.js"].map((file) =>
-  new vm.Script(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), { filename: file }));
+const scripts = ["02-utils-api", "08-profile-right"].map((file) =>
+  new vm.Script(readCoreModule(file), { filename: file }));
 
 class Element extends EventTarget {
   value = "";

@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.21-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.22-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -33,12 +33,12 @@
 
 ### 1. 四栏可收缩桌面与外观体系
 - **macOS 四栏协同**：左侧版块与消息导航、中间双序列表瀑布流、主阅读区与编辑器、右侧生态面板自由伸缩，支持顶部主导航栏全局收起/展开以获得更大沉浸式阅读空间，双收缩左侧栏支持联动原版视图。
-- **混合全局搜索与 `[搜索 | 用户]` 二联开关**：中栏标题右侧切换 `[搜索 | 用户]` 模式，输入即时筛选本地缓存与已读足迹，回车调度 `/search` 或 `/member` 官方结果，并支持最近搜索历史与 `[当前分区 | 全站]` 切换。
+- **混合全局搜索与 `[搜索 | 用户]` 内嵌切换**：中栏搜索框右侧内嵌 `[搜索 | 用户]` 模式胶囊，输入即时筛选本地缓存与已读足迹，回车直出结果并自动收起历史弹层；支持最多 8 条可换行胶囊与「清空」按钮，支持 `Escape` 退出与 `[当前分区 | 全站]` 切换。
 - **三态外观与自由定制**：内置浅色（Light）、黄昏护眼（Dusk）与分层暗黑（Dark），支持四分区独立背景图/透明度/模糊度调节、左侧导航四分区配色预设与微调，以及带 6 维 WCAG 对比度安全保护与实时预览的自定义配色编辑器。
 - **桌面个性化悬浮球**：支持按住拖拽记忆位置，并可切换默认图标、任意 UID 头像或自定义图片。
 - **独立十二栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `分区微调` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件开关` / `动态插槽` / `流水管线` / `环境兼容` / `社区鸣谢`，全面收口高级配置与扩展开关，并支持帖子区右上角「版规 / 隐藏」快速切换阅读。
 
-- **手机阅读**：`<= 768px` 时，默认 100% 全屏展示阅读区，顶部常驻「左导航 / 帖子列表 / 右信息」三个互斥浮层抽屉开关，点击导航自动切入列表抽屉，点击外部、`Escape` 或选帖自动收起；选择顶栏分区自动同步左侧频道与列表。
+- **手机阅读**：`<= 768px` 时默认 100% 全屏展示阅读区，支持顶部抽屉按钮与左/右侧中部浮动拇指抓手切换导航、列表、右信息抽屉（`769–860px` 窄平板同步支持右栏抽屉），列表支持顶部分栏「固定」模式边看列表边切帖。
 - **顶栏与模式**：用尖括号收起或展开顶栏，不额外占桌面一行；门图标在 SeekChat 中是「切回原版」，在原版中是「回到 SeekChat」。阅读区「分享」右侧的「↗ 原帖」打开当前帖子，不是全局模式开关；切帖与翻页同步更新浏览器地址，刷新保留当前帖子。私信工具栏门图标直接在当前页返回 `https://www.nodeseek.com/notification#/message?mode=list`。原站顶栏搜索只在原版显示；SeekChat 用帖子列表上方的搜索。详见 [DEVELOPMENT §3.6](DEVELOPMENT.md#36-窄屏顶栏与回复定位契约)。
 
 ### 2. 群聊级沉浸阅读与智能编辑器
@@ -50,7 +50,7 @@
 
 ### 3. 全通道消息、社交名片与个人空间
 - **消息中心**：整合 `@我`、`回复我`、`私信` 与系统通知；点击左侧频道或个人中心子页自动强制刷新，并默认按「未读优先、时间倒序」排列。点开 `@我` / `回复我` 或点击分类「官方标为全部已读」均直接同步官方已读状态并回读确认（失败保持未读并提示）；私信和系统通知分开显示（全清时同步回读双端状态），未核实归属的未读与名片/个人中心总角标保持一致。
-- **用户名片与二次空间**：点击头像自动查最后一条评论的正文和时间，不用帖子标题顶替，并在气泡、楼中楼与名片标题旁展示站点原生角色徽章。管理记录在指标上方，点处罚标签查看详情。名片可单次点击一键关注（加载中自动衔接同步）、加本地好友、屏蔽或赠送星辰。点「转账」，核对收款人、填写金额，再点「确认转账」。若结果未确认，请先查账单，不要重复转账；帖子内的星辰收款卡不受影响。空间列表右侧只留时间，评论楼层保留在帖子标题下；门图标打开 NodeSeek 对应页面。
+- **用户名片与二次空间**：点击头像自动查最后一条评论的正文和时间，不用帖子标题顶替，并在气泡、楼中楼与名片标题旁展示分级角色徽章（`骗子/封禁/禁言中` 高危醒目色，管理/中介/开发者/认证账号柔和区分）。管理记录在指标上方，点处罚标签查看详情。名片可单次点击一键关注（加载中自动衔接同步）、加本地好友、屏蔽或赠送星辰。点「转账」，核对收款人、填写金额，再点「确认转账」。若结果未确认，请先查账单，不要重复转账；帖子内的星辰收款卡不受影响。空间列表右侧只留时间（自动解析并持久化缓存），评论楼层保留在帖子标题下；全量/增量索引支持随时「停止」中断。
 - **资产统计与自动签到**：支持 100 页鸡腿账簿汇总、全量星辰双向流水分析与排行榜导出（明细默认极简双栏并支持头像/用户名实时解析），以及每日固定/随机自动签到；发帖奖励与其它进度共用格子卡，按 `4 帖 × 5 鸡腿`、五格展示，读不到时显示 `— / 20`。
 
 ### 4. 右栏社区生态集成
@@ -67,7 +67,7 @@
 2. 点击直链安装：**[安装 SeekChat（GitHub Raw）](https://raw.githubusercontent.com/suifeng2026/SeekChat/main/dist/nodeseek-chat-ui.user.js)**。
 3. 刷新任意 NodeSeek 页面即自动启用；如需切换回原生布局，点击门图标。
 
-验证新功能可从 [dev 脚本直链](https://raw.githubusercontent.com/suifeng2026/SeekChat/dev/dist/nodeseek-chat-ui.user.js) 手动覆盖安装；脚本内置自动更新源仍为 `main`。
+验证新功能可从 [dev 全量版直链](https://raw.githubusercontent.com/suifeng2026/SeekChat/dev/dist/nodeseek-chat-ui.user.js) 或 [dev 精简核心版直链 (`Core`)](https://raw.githubusercontent.com/suifeng2026/SeekChat/dev/dist/nodeseek-chat-ui.core.user.js) 手动覆盖安装；脚本内置自动更新源仍为 `main`。
 
 ---
 
@@ -79,18 +79,20 @@
 ├── DEVELOPMENT.md                 # 架构分层规范、接口契约与演进路线图
 ├── MCP_AGENT_GUIDE.md             # 已有 DOM 检查与脱敏接口样本路引
 ├── dist/
-│   ├── nodeseek-chat-ui.meta.js   # 更新检测元文件
-│   └── nodeseek-chat-ui.user.js   # 正式发布单文件产物
+│   ├── nodeseek-chat-ui.meta.js      # 全量版更新检测元文件
+│   ├── nodeseek-chat-ui.user.js      # 正式发布单文件产物（Full）
+│   ├── nodeseek-chat-ui.core.meta.js # 核心精简版更新检测元文件
+│   └── nodeseek-chat-ui.core.user.js # 精简核心版单文件产物（不含右栏生态服务与 Hub 统计扩展）
 └── src/
     ├── 00-meta.js                 # UserScript 元信息与 @connect 权限白名单
-    ├── 01-config-icons.js         # 存储键、全局状态、线性 SVG 图标集与防闪屏守卫
-    ├── 02-utils-api.js            # IndexedDB/缓存治理、签名封装、FeedEngine 与插槽注册表
-    ├── 03-styles.js               # macOS CSS 变量令牌、三主题、组件皮肤与去胶囊样式
+    ├── 01-config-icons.js         # 存储键、全局状态、统一 1.75 线宽 SVG 图标集与防闪屏守卫
+    ├── 02-utils-api/              # 按域拆分的底层基建（存储网络/安全净化/社交已读/规则更新/搜索裁决）
+    ├── 03-styles/                 # 按域拆分的 macOS CSS 变量令牌、三主题与组件样式
     ├── 04-nodeimage.js            # NodeImage 图床鉴权、剪贴板/拖拽直传与批量图库
-    ├── 05-shell-composer.js       # 四栏桌面骨架、统一编辑器、灯箱与正文增强管线
+    ├── 05-shell-composer/         # 四栏桌面骨架、统一编辑器、灯箱与正文增强管线
     ├── 06-channels-messages.js    # 频道瀑布流、已读足迹、未读轮询与全通道消息中心
     ├── 07-post-chat.js            # 帖子解析、楼中楼建树、智能楼层同色与悬停互动
-    ├── 08-profile-right.js        # 名片空间、管理记录查询、右栏生态面板与个人中心
+    ├── 08-profile-right/          # 名片空间、管理记录查询、右栏生态面板与个人中心
     ├── themes/                    # 主题插槽目录（支持 custom-*.js 后置无冲突加载）
     ├── plugins/                   # 功能插件插槽目录（支持 custom-*.js 与独立启停开关）
     └── 09-main.js                 # SPA 路由劫持、万能外部扩展隔离观察器与启动入口
@@ -99,6 +101,9 @@
 ```bash
 # 正式发布构建（生成 dist/nodeseek-chat-ui.user.js 与 .meta.js 并执行语法校验）
 node build.mjs
+
+# 精简核心版构建（仅包含工作台设置基座，不含右栏生态服务与个人中心百页统计，生成 dist/nodeseek-chat-ui.core.user.js）
+node build.mjs --core
 
 # 本地二开防覆盖构建（移除远程更新源并隔离命名空间）
 node build.mjs --local

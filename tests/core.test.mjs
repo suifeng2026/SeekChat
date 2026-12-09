@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { collectCoreSourceFiles, readCoreModule, resolveOrderedCoreEntries } from "../build.mjs";
 
 function loadUtilsContext() {
   const lsMap = new Map();
@@ -62,6 +63,7 @@ function loadUtilsContext() {
       UPDATE_CHECK: "nsc_v7_update_check",
       SEARCH_HISTORY: "nsc_v7_search_history",
       HEAD_COLLAPSED: "nsc_v7_head_collapsed",
+      NODEIMAGE_API_KEY: "nsc_nodeimage_api_key",
     },
     CHANNELS: [
       { id: "home", name: "首页", path: "/" },
@@ -88,7 +90,7 @@ function loadUtilsContext() {
     },
   };
   sandbox.window = sandbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sandbox, { filename: "src/02-utils-api.js" });
   return sandbox;
 }
@@ -341,7 +343,7 @@ test("hydrateSecureStorage migrates legacy localStorage keys to GM_setValue and 
     state: { ...ctx.state, seekMailKey: "", userPlugins: [] },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
   sbox.hydrateSecureStorage();
   assert.equal(gmData.get("nsc_v7_seek_mail_key"), "sk_test_123");
@@ -372,7 +374,7 @@ test("extractPostMetaFromTempScript extracts rawMarkdown for OP and comments", (
 });
 
 test("parsePagesFromDoc detects ..N last page links and temp-script postPageCount", () => {
-  const postChatSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "07-post-chat.js"), "utf8");
+  const postChatSrc = readCoreModule("07-post-chat");
   const match = postChatSrc.match(/function parsePagesFromDoc\([\s\S]*?\n  \}/);
   assert.ok(match, "parsePagesFromDoc must exist in 07-post-chat.js");
   const localCtx = {
@@ -532,7 +534,7 @@ test("readMap hydration merges IDB history safely and clearReadMapAll prevents r
     state: { ...ctx.state, readMap: { "ls_1": { postId: "ls_1", replies: 1, ts: 1000 } } },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
 
   // 1) IDB 里已有历史全量数据
@@ -608,8 +610,10 @@ test("decodeCfEmailsInRoot validates strict email format before creating mailto"
   assert.equal(goodEl._attrs.get("href"), "mailto:user@example.com");
 });
 
-test("07-post-chat security & markdown invariants: strip id (DOM Clobbering) and native :::: tabs", () => {
-  const postChatSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "07-post-chat.js"), "utf8");
+test("07-post-chat & 02-utils-api security & markdown invariants: strip id (DOM Clobbering) and native :::: tabs", () => {
+  const utilsSrc = readCoreModule("02-utils-api");
+  const postChatSrc = readCoreModule("07-post-chat");
+  assert.equal(utilsSrc.includes('node.setAttribute("id", trimId)'), false, "DOM Clobbering id must be stripped");
   assert.equal(postChatSrc.includes('node.setAttribute("id", trimId)'), false, "DOM Clobbering id must be stripped");
   assert.ok(postChatSrc.includes(":::: tabs") && postChatSrc.includes("::: tab-item"), "magic tabs must serialize to NodeSeek native syntax");
 });
@@ -718,7 +722,7 @@ test("withHiddenIframe clears previous poll interval when load fires multiple ti
     state: { ...ctx.state },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
 
   let pollCalls = 0;
@@ -867,7 +871,7 @@ test("SearchDispatcher.searchPostsRemote deduplicates, filters by category, cach
     },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
   const sd = sbox.getSearchDispatcher();
 
@@ -909,7 +913,7 @@ test("Security invariants: no USER_PLUGINS privilege migration from localStorage
     state: { ...ctx.state, userPlugins: [] },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
   sbox.hydrateSecureStorage(true);
   assert.equal(gmData.has("nsc_v7_user_plugins"), false);
@@ -944,7 +948,7 @@ test("SEC-3: sanitizePluginCss blocks >6 nested comments, @font-face, src:, imag
   assert.equal(/evil\.test/i.test(clean), false);
   assert.ok(clean.includes("color: green"));
 
-  const stylesSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "03-styles.js"), "utf8");
+  const stylesSrc = readCoreModule("03-styles");
   const headNodes = [];
   const themeSbox = {
     ...ctx,
@@ -1016,7 +1020,7 @@ test("STATE-4: togglePostCollection serializes concurrent clicks and ensureColle
     },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
 
   // Concurrent clicks on the same postId must serialize/lock
@@ -1084,7 +1088,7 @@ test("NET-2: extractCookiePairFromHeaders merges multiple set-cookie lines and f
     },
   };
   sbox.window = sbox;
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
   await sbox.fetchFromRulingsWeb("Alice");
   const searchCall = gmCalls.find((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
@@ -1094,7 +1098,7 @@ test("NET-2: extractCookiePairFromHeaders merges multiple set-cookie lines and f
 });
 
 test("NET-3: NodeImage.gmRequest sets anonymous: true when withAuth sends X-API-Key and false for cookie auth", async () => {
-  const niSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "04-nodeimage.js"), "utf8");
+  const niSrc = readCoreModule("04-nodeimage");
   const gmCalls = [];
   const sbox = {
     console, Map, Set, Array, Object, String, Number, Boolean, JSON, Promise, Error, AbortController, setTimeout, clearTimeout,
@@ -1210,9 +1214,9 @@ test("NET-1 & NET-5: core-right-services delegates requestServiceJson to fetchJs
 });
 
 test("SEC-1 & SEC-4: mountNativeWidgetsIntoApp sanitizes native panel links and sys-notice it.html fallback is sanitized in list and Hub", () => {
-  const chSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "06-channels-messages.js"), "utf8");
-  const profSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "08-profile-right.js"), "utf8");
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const chSrc = readCoreModule("06-channels-messages");
+  const profSrc = readCoreModule("08-profile-right");
+  const utilsSrc = readCoreModule("02-utils-api");
 
   // SEC-1: mountNativeWidgetsIntoApp rejects javascript: hrefs via safeUrl
   const rulingDst = { href: "/ruling" };
@@ -1302,7 +1306,7 @@ test("SEC-1 & SEC-4: mountNativeWidgetsIntoApp sanitizes native panel links and 
 });
 
 test("safeUrl works without global location, parseNodeSeekUrl parses NodeSeek routes, and togglePostCollection blocks incomplete preload", async () => {
-  const utilsSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "02-utils-api.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
   let fetchCalls = 0;
   const sbox = {
     console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
@@ -1335,4 +1339,358 @@ test("safeUrl works without global location, parseNodeSeekUrl parses NodeSeek ro
   const res = await sbox.togglePostCollection("55");
   assert.equal(res.ok, false);
   assert.equal(fetchCalls, 1, "only preload read should run; failed preload must block blind collection toggle");
+});
+
+test("isSafeDictKey and cache/JSON guards block __proto__/constructor/prototype pollution", async () => {
+  const lsMap = new Map();
+  lsMap.set("nsc_v7_read_map", '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"100":{"postId":"100","replies":2,"ts":1}}');
+  const utilsSrc = readCoreModule("02-utils-api");
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    AbortController, setTimeout, clearTimeout,
+    localStorage: {
+      getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+      setItem: (k, v) => lsMap.set(k, String(v)),
+      removeItem: (k) => lsMap.delete(k),
+    },
+    LS: {
+      READ_MAP: "nsc_v7_read_map",
+      USER_CACHE: "nsc_v7_user_cache",
+      RULING_CACHE: "nsc_v7_ruling_cache",
+      NODEIMAGE_API_KEY: "nsc_nodeimage_api_key",
+      SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
+      USER_PLUGINS: "nsc_v7_user_plugins",
+      RULE_POSTS: "nsc_v7_rule_posts",
+      RULE_PRESETS_INIT: "nsc_v7_rule_presets_init",
+    },
+    state: {
+      readMap: {},
+      userCache: {},
+      rulingCache: {},
+      rulePosts: [],
+      userPlugins: [],
+      updateInfo: { current: "7.29.21" },
+    },
+    document: { getElementById: () => null, querySelector: () => null },
+    renderLeftNav() {},
+  };
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+
+  assert.equal(sbox.isSafeDictKey("123"), true);
+  assert.equal(sbox.isSafeDictKey("0"), true);
+  assert.equal(sbox.isSafeDictKey(""), false);
+  assert.equal(sbox.isSafeDictKey("__proto__"), false);
+  assert.equal(sbox.isSafeDictKey("constructor"), false);
+  assert.equal(sbox.isSafeDictKey("prototype"), false);
+
+  const loaded = sbox.loadJson("nsc_v7_read_map", {});
+  assert.equal(Object.prototype.hasOwnProperty.call(loaded, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(loaded, "constructor"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(loaded, "prototype"), false);
+  assert.equal(loaded["100"]?.replies, 2);
+  assert.equal(({}).polluted, undefined);
+
+  // markPostOpenedAsRead & getReadStatus ignore unsafe keys
+  sbox.markPostOpenedAsRead({ postId: "__proto__", replies: 99 });
+  sbox.markPostOpenedAsRead({ postId: "constructor", replies: 99 });
+  assert.equal(Object.prototype.hasOwnProperty.call(sbox.state.readMap, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(sbox.state.readMap, "constructor"), false);
+  assert.deepEqual({ ...sbox.getReadStatus("toString", 0) }, { status: "unread", delta: 0 });
+
+  // hydrateReadMapFromIdb skips unsafe keys from IDB payload
+  sbox.nscIdbGet = async () => JSON.parse(`{"__proto__":{"polluted":true},"prototype":{"x":1},"200":{"postId":"200","replies":5,"ts":${Date.now()}}}`);
+  sbox.nscIdbSet = async () => {};
+  await sbox.hydrateReadMapFromIdb();
+  assert.equal(Object.prototype.hasOwnProperty.call(sbox.state.readMap, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(sbox.state.readMap, "prototype"), false);
+  assert.equal(sbox.state.readMap["200"]?.replies, 5);
+  assert.equal(({}).polluted, undefined);
+});
+
+test("fetchRemoteMetaText and ensureRulingsWebSession send anonymous: true", async () => {
+  const utilsSrc = readCoreModule("02-utils-api");
+  const gmCalls = [];
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    AbortController, setTimeout, clearTimeout,
+    LS: {},
+    state: { updateInfo: { current: "7.29.21" } },
+    document: { getElementById: () => null, querySelector: () => null },
+    GM_xmlhttpRequest(opts) {
+      gmCalls.push(opts);
+      opts.onload({
+        status: 200,
+        responseText: opts.url.includes("session") ? '{"success":true,"csrfToken":"tok"}' : "// ==UserScript==",
+        responseHeaders: "set-cookie: ns_search_session=abc; Path=/\r\n",
+      });
+    },
+  };
+  vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+
+  await sbox.fetchRemoteMetaText("https://example.com/meta.js");
+  await sbox.ensureRulingsWebSession(true);
+  assert.equal(gmCalls.length, 2);
+  assert.equal(gmCalls[0].anonymous, true);
+  assert.equal(gmCalls[1].anonymous, true);
+});
+
+test("04-nodeimage reuses LS.NODEIMAGE_API_KEY + secure storage, focuses modal on open, blocks dock paste hijack, and inserts into edit modal with _ensureWriteMode", () => {
+  const utilsSrc = readCoreModule("02-utils-api");
+  const niSrc = readCoreModule("04-nodeimage");
+
+  const gmStore = new Map();
+  const lsStore = new Map([["nsc_nodeimage_api_key", "legacy-key"]]);
+  const elements = new Map();
+  const makeEl = (tag = "div", id = "") => {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      value: "",
+      textContent: "",
+      tabIndex: 0,
+      selectionStart: 0,
+      selectionEnd: 0,
+      dataset: {},
+      style: {},
+      children: [],
+      focusedCount: 0,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: (c) => classes.has(c),
+      },
+      focus() { this.focusedCount++; },
+      setAttribute() {},
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(ev, fn, cap) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push({ fn, cap: Boolean(cap) });
+      },
+      fire(ev, eventObj) {
+        for (const h of listeners.get(ev) || []) h.fn(eventObj);
+      },
+      setRangeText(txt, s, e) {
+        this.value = this.value.slice(0, s) + txt + this.value.slice(e);
+        this.selectionStart = this.selectionEnd = s + txt.length;
+      },
+      dispatchEvent() {},
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    if (id) elements.set(id, el);
+    return el;
+  };
+
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    AbortController, setTimeout, clearTimeout,
+    Event: function Event(t, o) { this.type = t; this.bubbles = Boolean(o && o.bubbles); },
+    LS: { NODEIMAGE_API_KEY: "nsc_nodeimage_api_key", SEEK_MAIL_KEY: "nsc_v7_seek_mail_key", USER_PLUGINS: "nsc_v7_user_plugins", RULE_POSTS: "r", RULE_PRESETS_INIT: "ri" },
+    ICONS: { refresh: "", close: "", external: "" },
+    state: { nodeImagePageSize: 6, activePmPeer: null, rulePosts: [], userPlugins: [] },
+    localStorage: {
+      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => lsStore.set(k, String(v)),
+      removeItem: (k) => lsStore.delete(k),
+    },
+    GM_getValue: (k, d) => (gmStore.has(k) ? gmStore.get(k) : d),
+    GM_setValue: (k, v) => gmStore.set(k, v),
+    document: {
+      body: makeEl("body"),
+      createElement: (tag) => makeEl(tag),
+      getElementById: (id) => elements.get(id) || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+  };
+  sbox.window = sbox;
+  vm.createContext(sbox);
+  vm.runInContext(utilsSrc + "\n" + niSrc + "\nthis.NodeImage = NodeImage;", sbox, { filename: "04-nodeimage.js" });
+
+  // 1. Legacy localStorage key migrated via hydrateSecureStorage and exposed via NodeImage.getKey()
+  assert.equal(sbox.NodeImage.getKey(), "legacy-key");
+  assert.equal(gmStore.get("nsc_nodeimage_api_key"), "legacy-key");
+  assert.equal(lsStore.has("nsc_nodeimage_api_key"), false);
+
+  // 2. openNodeImageModal focuses #nsc-ni-backdrop and bindPasteAndDrop ignores dock paste while modal is open
+  const niBackdrop = makeEl("div", "nsc-ni-backdrop");
+  niBackdrop._refreshAuthUi = () => {};
+  niBackdrop._loadNiImages = () => {};
+  vm.runInContext("niBackdrop = document.getElementById('nsc-ni-backdrop');", sbox);
+  sbox.openNodeImageModal("chat");
+  assert.equal(niBackdrop.classList.contains("is-open"), true);
+  assert.equal(niBackdrop.tabIndex, -1);
+  assert.equal(niBackdrop.focusedCount, 1);
+
+  const dock = makeEl("div", "nsc-composer-dock");
+  sbox.NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
+  let prevented = false;
+  dock.fire("paste", {
+    clipboardData: { files: [{ type: "image/png" }] },
+    preventDefault() { prevented = true; },
+    stopPropagation() {},
+  });
+  assert.equal(prevented, false, "dock paste handler must ignore paste while #nsc-ni-backdrop is open");
+
+  // 3. insertToTarget routes to edit modal when #nsc-edit-backdrop.is-open and calls _ensureWriteMode
+  const editBd = makeEl("div", "nsc-edit-backdrop");
+  editBd.classList.add("is-open");
+  let writeModeCalls = 0;
+  const editComp = makeEl("div", "nsc-edit-unified-composer");
+  editComp._ensureWriteMode = () => { writeModeCalls++; };
+  const editTa = makeEl("textarea", "nsc-edit-unified-ta");
+  sbox.NodeImage.insertToTarget("chat", "![img](https://cdn.nodeimage.com/i/1.png)");
+  assert.equal(writeModeCalls, 1);
+  assert.equal(editTa.value, "![img](https://cdn.nodeimage.com/i/1.png)\n");
+});
+
+test("build.mjs helpers resolve directory-based core modules in lexical order and validate module reads", () => {
+  const { coreFiles, metaFile, mainFile } = resolveOrderedCoreEntries();
+  assert.equal(metaFile?.label, "00-meta.js");
+  assert.equal(mainFile?.label, "09-main.js");
+  const utilsLabels = coreFiles.map((e) => e.label).filter((l) => l.startsWith("02-utils-api/"));
+  assert.deepEqual(utilsLabels, [
+    "02-utils-api/01-storage-net.js",
+    "02-utils-api/02-security-sanitize.js",
+    "02-utils-api/03-user-social-readmap.js",
+    "02-utils-api/04-rules-updates-plugins.js",
+    "02-utils-api/05-feed-search-rulings.js",
+  ]);
+  const corePaths = collectCoreSourceFiles();
+  assert.ok(corePaths.some((p) => p.endsWith(path.join("02-utils-api", "01-storage-net.js"))));
+  assert.equal(corePaths.some((p) => path.basename(p) === "00-meta.js"), false);
+  assert.equal(corePaths.some((p) => path.basename(p) === "09-main.js"), true);
+  assert.equal(readCoreModule("02-utils-api"), readCoreModule("02-utils-api.js"));
+  assert.equal(readCoreModule("07-post-chat"), readCoreModule("07-post-chat.js"));
+  assert.throws(() => readCoreModule("99-nonexistent-module"), /Core module not found/);
+});
+
+test("gmRequestJson supports FormData without forcing application/json and preserves JSON defaults", async () => {
+  class FakeFormData {}
+  const gmCalls = [];
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Promise, Error, AbortController,
+    FormData: FakeFormData,
+    setTimeout, clearTimeout,
+    LS: {},
+    state: { userPlugins: [], updateInfo: { current: "7.29.21" } },
+    document: { getElementById: () => null, querySelector: () => null },
+    GM_xmlhttpRequest(opts) {
+      gmCalls.push(opts);
+      opts.onload({ status: 200, responseText: JSON.stringify({ success: true }) });
+    },
+  };
+  vm.runInNewContext(readCoreModule("02-utils-api"), sbox, { filename: "src/02-utils-api" });
+
+  const fd = new FakeFormData();
+  await sbox.gmRequestJson("https://api.example.com/upload", {
+    method: "POST",
+    headers: { "X-API-Key": "k1" },
+    body: fd,
+    anonymous: true,
+  });
+  assert.equal(gmCalls[0].data, fd);
+  assert.equal(gmCalls[0].headers["Content-Type"], undefined);
+  assert.equal(gmCalls[0].headers["X-API-Key"], "k1");
+
+  await sbox.gmRequestJson("https://api.example.com/json", {
+    method: "POST",
+    body: { a: 1 },
+  });
+  assert.equal(gmCalls[1].data, '{"a":1}');
+  assert.equal(gmCalls[1].headers["Content-Type"], "application/json");
+
+  await sbox.gmRequestJson("https://api.example.com/custom-ct", {
+    method: "POST",
+    headers: { "content-type": "text/plain" },
+    body: "hello",
+  });
+  assert.equal(gmCalls[2].headers["Content-Type"], undefined);
+  assert.equal(gmCalls[2].headers["content-type"], "text/plain");
+});
+
+test("fetchPostPageDoc, resolveUidByPostUrl, and standalone _sanitizeHtmlWithWhitelist handle edge cases cleanly", async () => {
+  const fetchReqs = [];
+  const fakeDoc = {
+    querySelector: (sel) => {
+      if (sel !== ".nsk-post .content-item") return null;
+      return {
+        querySelector: (inner) => {
+          if (inner.includes(".author-name")) {
+            return { getAttribute: () => "/space/7788", textContent: " Alice " };
+          }
+          return null;
+        },
+      };
+    },
+  };
+  class FakeDOMParser {
+    parseFromString(html) {
+      return html.includes("ok-post") ? fakeDoc : { querySelector: () => null };
+    }
+  }
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams,
+    Promise, Error, AbortController, DOMParser: FakeDOMParser,
+    setTimeout, clearTimeout,
+    LS: { USER_CACHE: "nsc_v7_user_cache" },
+    state: { userCache: {}, userPlugins: [], updateInfo: { current: "7.29.21" } },
+    location: { origin: "https://www.nodeseek.com", pathname: "/" },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: {
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: () => ({
+        content: { childNodes: [] },
+        set innerHTML(_) {},
+        get innerHTML() { return '<a href="https://example.com">ok</a>'; },
+      }),
+    },
+    fetch: async (url, opts) => {
+      fetchReqs.push({ url, opts });
+      if (url === "/post-404-1") return { ok: false, status: 404, text: async () => "" };
+      if (url === "/post-999-1") return { ok: true, status: 200, text: async () => "ok-post" };
+      return { ok: false, status: 500, text: async () => "" };
+    },
+  };
+  vm.runInNewContext(readCoreModule("02-utils-api"), sbox, { filename: "src/02-utils-api" });
+
+  // 1. fetchPostPageDoc(pid) returns null on 404 and parsed doc on 200; URL mode throws on HTTP error
+  const ac = new AbortController();
+  assert.equal(await sbox.fetchPostPageDoc("404", { signal: ac.signal }), null);
+  assert.equal(fetchReqs[0].url, "/post-404-1");
+  assert.equal(fetchReqs[0].opts.credentials, "include");
+  assert.equal(await sbox.fetchPostPageDoc("999"), fakeDoc);
+  await assert.rejects(() => sbox.fetchPostPageDoc("/post-500-1"), /HTTP 500/);
+
+  // 2. resolveUidByPostUrl extracts UID, caches userCache, and rejects invalid URLs
+  assert.equal(await sbox.resolveUidByPostUrl("not-a-post-url"), "");
+  assert.equal(await sbox.resolveUidByPostUrl("/post-404-1"), "");
+  const uid = await sbox.resolveUidByPostUrl("https://www.nodeseek.com/post-999-1#3", "FallbackName");
+  assert.equal(uid, "7788");
+  assert.equal(sbox.state.userCache["7788"]?.name, "Alice");
+
+  // 3. _sanitizeHtmlWithWhitelist does not throw ReferenceError when parseNsAppLink is absent
+  let removedAttrs = [];
+  const fakeAnchor = {
+    nodeType: 1,
+    tagName: "A",
+    attributes: [{ name: "href", value: "https://example.com" }, { name: "id", value: "evil" }],
+    childNodes: [],
+    getAttribute: (k) => (k === "href" ? "https://example.com" : null),
+    setAttribute() {},
+    removeAttribute(k) { removedAttrs.push(k); },
+  };
+  sbox.document.createElement = () => ({
+    content: { childNodes: [fakeAnchor] },
+    set innerHTML(_) {},
+    get innerHTML() { return '<a href="https://example.com">ok</a>'; },
+  });
+  assert.doesNotThrow(() => sbox.sanitizePostHtml('<a id="evil" href="https://example.com">ok</a>'));
+  assert.ok(removedAttrs.includes("id"));
 });

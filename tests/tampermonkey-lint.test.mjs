@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { buildUserScript, collectCoreSourceFiles, readCoreModule } from "../build.mjs";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const DIST_USER_JS = path.join(ROOT, "dist", "nodeseek-chat-ui.user.js");
 const DIST_META_JS = path.join(ROOT, "dist", "nodeseek-chat-ui.meta.js");
+const DIST_CORE_USER_JS = path.join(ROOT, "dist", "nodeseek-chat-ui.core.user.js");
+const DIST_CORE_META_JS = path.join(ROOT, "dist", "nodeseek-chat-ui.core.meta.js");
 const PKG_JSON = path.join(ROOT, "package.json");
 const META_SRC = path.join(ROOT, "src", "00-meta.js");
 const CFG_SRC = path.join(ROOT, "src", "01-config-icons.js");
@@ -284,6 +287,47 @@ test("UserScript dist builds pass full JS syntax parse and metadata sync checks"
   assert.ok(distCode.includes("// ==UserScript==") && distCode.includes("// ==/UserScript=="));
 });
 
+test("Core build profile excludes analytics/right-services plugins, retains workbench-base, and passes vm.Script + lint checks", () => {
+  const coreBuild = buildUserScript({ core: true, dryRun: true });
+  assert.equal(coreBuild.profile, "core");
+  assert.equal(path.basename(coreBuild.outUserJs), "nodeseek-chat-ui.core.user.js");
+  assert.equal(path.basename(coreBuild.outMetaJs), "nodeseek-chat-ui.core.meta.js");
+
+  const pluginNames = coreBuild.pluginFiles.map((f) => path.basename(f.fullPath));
+  assert.ok(pluginNames.includes("core-workbench-base.js"), "core build must retain core-workbench-base.js");
+  assert.equal(pluginNames.includes("core-hub-analytics.js"), false, "core build must exclude core-hub-analytics.js");
+  assert.equal(pluginNames.includes("core-right-services.js"), false, "core build must exclude core-right-services.js");
+
+  assert.match(coreBuild.meta, /^\/\/\s*@name\s+SeekChat Core$/m);
+  assert.match(coreBuild.meta, /^\/\/\s*@updateURL\s+.*\/dist\/nodeseek-chat-ui\.core\.meta\.js$/m);
+  assert.match(coreBuild.meta, /^\/\/\s*@downloadURL\s+.*\/dist\/nodeseek-chat-ui\.core\.user\.js$/m);
+  assert.match(
+    coreBuild.output,
+    /const NSC_BUILD_PROFILE = "core";\s*\n\s*const NSC_DISCOVERED_MODULES =/
+  );
+  assert.equal(coreBuild.output.includes("Module: plugins/core-hub-analytics.js"), false);
+  assert.equal(coreBuild.output.includes("Module: plugins/core-right-services.js"), false);
+  assert.ok(coreBuild.output.includes("Module: plugins/core-workbench-base.js"));
+
+  assert.doesNotThrow(() => new vm.Script(coreBuild.output, { filename: "dist/nodeseek-chat-ui.core.user.js" }));
+  assert.deepEqual(findUselessCalls(coreBuild.output), []);
+  assert.deepEqual(findControlRegexes(coreBuild.output), []);
+
+  const coreLocal = buildUserScript({ core: true, local: true, dryRun: true });
+  assert.equal(path.basename(coreLocal.outUserJs), "nodeseek-chat-ui.core.local.user.js");
+  assert.equal(coreLocal.outMetaJs, null);
+  assert.match(coreLocal.meta, /^\/\/\s*@name\s+SeekChat Core \(Local\)$/m);
+  assert.doesNotMatch(coreLocal.meta, /^\/\/\s*@(updateURL|downloadURL)\b/m);
+  assert.doesNotThrow(() => new vm.Script(coreLocal.output, { filename: "dist/nodeseek-chat-ui.core.local.user.js" }));
+
+  if (fs.existsSync(DIST_CORE_USER_JS) && fs.existsSync(DIST_CORE_META_JS)) {
+    const distCoreCode = fs.readFileSync(DIST_CORE_USER_JS, "utf8");
+    const distCoreMeta = fs.readFileSync(DIST_CORE_META_JS, "utf8");
+    assert.doesNotThrow(() => new vm.Script(distCoreCode, { filename: "dist/nodeseek-chat-ui.core.user.js" }));
+    assert.match(distCoreMeta, /^\/\/\s*@name\s+SeekChat Core$/m);
+  }
+});
+
 test("Tampermonkey lint rule scanners catch bad patterns and pass on clean dist", () => {
   // Red-case verification for detectors
   assert.equal(findUselessCalls(`fn.call(undefined, a, b);`).length, 1);
@@ -305,10 +349,10 @@ test("Tampermonkey lint rule scanners catch bad patterns and pass on clean dist"
 });
 
 test("Critical Tampermonkey runtime invariants: global helpers, no duplicate registerTheme keys, loop closure hygiene", () => {
-  const utilsSrc = fs.readFileSync(path.join(ROOT, "src", "02-utils-api.js"), "utf8");
-  const nodeImageSrc = fs.readFileSync(path.join(ROOT, "src", "04-nodeimage.js"), "utf8");
-  const composerSrc = fs.readFileSync(path.join(ROOT, "src", "05-shell-composer.js"), "utf8");
-  const postChatSrc = fs.readFileSync(path.join(ROOT, "src", "07-post-chat.js"), "utf8");
+  const utilsSrc = readCoreModule("02-utils-api");
+  const nodeImageSrc = readCoreModule("04-nodeimage");
+  const composerSrc = readCoreModule("05-shell-composer");
+  const postChatSrc = readCoreModule("07-post-chat");
 
   // 确保 linkifyFloorReferences 引用的 findCachedUidByName 在 02-utils-api.js 已全局定义
   assert.match(utilsSrc, /\bfunction\s+findCachedUidByName\s*\(/);
@@ -343,11 +387,12 @@ test("Single-Authority architectural lint: every LS.* key is declared in 01-conf
       const rawLsHits = src.match(/["'`]nsc_v7_[a-z0-9_]+["'`]/gi) || [];
       assert.deepEqual(rawLsHits, [], `${rel} must reference LS.* instead of raw "nsc_v7_*" strings`);
     }
-    if (path.basename(file) !== "02-utils-api.js") {
+    const relNorm = rel.replace(/\\/g, "/");
+    if (!relNorm.startsWith("src/02-utils-api")) {
       assert.equal(
-        /\bfunction\s+(?:safeUrl|parseNodeSeekUrl|sanitizeExternalHttpUrl|parseFlexibleDate|formatChineseTime|resolveUidByUsername|resolveUidViaSpaceIframe|parseSearchTerms|highlightSearchMatch|matchSpaceOrHubItem|sanitizePluginCss|scanMarkdownFences|createKeyedInFlight|createLatestGuard|createActionLock|createSearchDispatcher|escHtml|gmRequestJson|hexToRgb|relLuminance|contrastRatio)\s*\(/.test(src),
+        /\bfunction\s+(?:safeUrl|parseNodeSeekUrl|sanitizeExternalHttpUrl|parseFlexibleDate|formatChineseTime|resolveUidByUsername|resolveUidViaSpaceIframe|resolveUidByPostUrl|fetchPostPageDoc|parseSearchTerms|highlightSearchMatch|matchSpaceOrHubItem|sanitizePluginCss|sanitizePostHtml|sanitizeSignatureHtml|renderSimpleMarkdown|scanMarkdownFences|createKeyedInFlight|createLatestGuard|createActionLock|createSearchDispatcher|escHtml|gmRequestJson|hexToRgb|relLuminance|contrastRatio)\s*\(/.test(src),
         false,
-        `${rel} must reuse single-authority helpers from 02-utils-api.js`
+        `${rel} must reuse single-authority helpers from 02-utils-api`
       );
       assert.equal(
         /\bnew\s+Function\s*\(|\beval\s*\(/.test(scanJsLexemes(src).strippedCode),
@@ -356,20 +401,38 @@ test("Single-Authority architectural lint: every LS.* key is declared in 01-conf
       );
     }
   }
+
+  const externalSrc = collectSrcFiles()
+    .filter((file) => path.basename(file) !== "01-config-icons.js")
+    .map((file) => fs.readFileSync(file, "utf8"))
+    .join("\n");
+  for (const key of declaredKeys) {
+    assert.ok(
+      new RegExp(`\\bLS\\.${key}\\b`).test(externalSrc),
+      `LS.${key} declared in 01-config-icons.js has no external usage`
+    );
+  }
+
+  const iconsBlockMatch = cfgSrc.match(/const\s+ICONS\s*=\s*Object\.freeze\(\{([\s\S]*?)\n  \}\);/);
+  assert.ok(iconsBlockMatch, "ICONS dictionary must exist in src/01-config-icons.js");
+  const declaredIcons = Array.from(iconsBlockMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*:/gm), (m) => m[1]);
+  const allSrc = collectSrcFiles().map((file) => fs.readFileSync(file, "utf8")).join("\n");
+  for (const iconKey of declaredIcons) {
+    assert.ok(
+      new RegExp(`\\bICONS\\.${iconKey}\\b`).test(allSrc),
+      `ICONS.${iconKey} declared in 01-config-icons.js has no usage in src/`
+    );
+  }
 });
 
 test("Cross-module top-level function uniqueness & no-dupe-keys / no-raw-nsc-temp-pid lint", () => {
   const topLevelFnOwners = new Map();
-  const coreFiles = fs
-    .readdirSync(path.join(ROOT, "src"))
-    .filter((f) => /^\d{2}-.*\.js$/.test(f) && f !== "00-meta.js")
-    .sort()
-    .map((f) => path.join(ROOT, "src", f));
+  const coreFiles = collectCoreSourceFiles();
 
   for (const file of coreFiles) {
     const src = fs.readFileSync(file, "utf8");
     const rel = path.relative(ROOT, file);
-    for (const m of src.matchAll(/^  function\s+([A-Za-z0-9_$]+)\s*\(/gm)) {
+    for (const m of src.matchAll(/^  (?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/gm)) {
       const fnName = m[1];
       if (topLevelFnOwners.has(fnName)) {
         assert.fail(`Duplicate top-level function "${fnName}" in ${rel} and ${topLevelFnOwners.get(fnName)}`);

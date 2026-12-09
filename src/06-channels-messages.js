@@ -612,7 +612,13 @@
       renderSearchHistoryBar();
     };
     input.setAttribute("aria-controls", bar.id);
-    input.addEventListener("focus", open);
+    input.addEventListener("focus", () => {
+      if (bar.dataset.suppressFocusOpen === "1") {
+        delete bar.dataset.suppressFocusOpen;
+        return;
+      }
+      open();
+    });
     input.addEventListener("click", open);
     for (const el of [wrap, bar]) {
       el.addEventListener("focusout", (e) => {
@@ -699,11 +705,30 @@
         removeSearchHistoryEntry(entry.q, entry.kind);
         renderSearchHistoryBar();
       });
-      del.textContent = "✕";
+      del.innerHTML = typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕";
+      del.setAttribute("aria-label", `删除历史：${entry.q}`);
       wrap.append(chip, del);
       chips.appendChild(wrap);
     }
     bar.appendChild(chips);
+    const foot = document.createElement("div");
+    foot.className = "nsc-search-hist-foot";
+    const clearAllBtn = makeButton("nsc-search-hist-clear", "clear-all", "清空搜索历史", () => {
+      clearSearchHistory();
+      delete bar.dataset.engaged;
+      bar._nscHistorySignature = "[]";
+      bar.replaceChildren();
+      bar.classList.toggle("is-open", false);
+      if (input) {
+        bar.dataset.suppressFocusOpen = "1";
+        input.focus({ preventScroll: true });
+        delete bar.dataset.suppressFocusOpen;
+      }
+    });
+    clearAllBtn.id = "nsc-search-hist-clear-all";
+    clearAllBtn.textContent = "清空";
+    foot.appendChild(clearAllBtn);
+    bar.appendChild(foot);
     chips.scrollLeft = oldScroll;
     if (focusIndex !== -1) {
       const buttons = Array.from(bar.querySelectorAll("button"));
@@ -754,6 +779,9 @@
     if (page === 1) {
       const input = document.getElementById("nsc-feed-search");
       input?._nscCancelDebounce?.();
+      const histBar = document.getElementById("nsc-search-history-bar");
+      if (histBar) delete histBar.dataset.engaged;
+      renderSearchHistoryBar();
       state.searchKeyword = cleanQ.toLowerCase();
       document.getElementById("nsc-feed-search-clear")?.classList.add("is-visible");
       resetScroll = !previous || previous.query.toLowerCase() !== state.searchKeyword ||
@@ -1602,8 +1630,8 @@
       }
       const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
       rows.sort((a, b) => {
-        const ta = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(a.created_at) : new Date(a.created_at).getTime()) || 0;
-        const tb = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(b.created_at) : new Date(b.created_at).getTime()) || 0;
+        const ta = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(a.created_at) : 0) || 0;
+        const tb = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(b.created_at) : 0) || 0;
         return ta - tb || (Number(a.id) || 0) - (Number(b.id) || 0);
       });
       state.pmMessages = rows;
@@ -1691,8 +1719,15 @@
   function resolveKnownPostTitle(postId) {
     if (!postId) return "";
     const pid = String(postId);
-    if (state.postTitleCache[pid]) return state.postTitleCache[pid];
-    if (state.readMap[pid] && state.readMap[pid].title) return state.readMap[pid].title;
+    const safePid = typeof isSafeDictKey === "function"
+      ? isSafeDictKey(pid)
+      : (pid !== "__proto__" && pid !== "constructor" && pid !== "prototype");
+    if (safePid && Object.prototype.hasOwnProperty.call(state.postTitleCache, pid) && state.postTitleCache[pid]) {
+      return state.postTitleCache[pid];
+    }
+    if (safePid && Object.prototype.hasOwnProperty.call(state.readMap, pid) && state.readMap[pid] && state.readMap[pid].title) {
+      return state.readMap[pid].title;
+    }
     for (const ch of Object.values(state.channelData)) {
       const hit = ch && ch.items && ch.items.find((x) => x.postId === pid && x.title);
       if (hit) return hit.title;
@@ -1791,8 +1826,18 @@
     const isStarLike = /星辰点赞/.test(src);
     if (isChicken || isStarLike) {
       const tag = isChicken
-        ? { label: "🍗", title: "投喂鸡腿", cls: "nsc-sn-kw-reward" }
-        : { label: "⭐", title: "点赞", cls: "nsc-sn-kw-comment" };
+        ? {
+            label: "投喂鸡腿",
+            html: `<span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.leg ? ICONS.leg : "🍗"}</span>`,
+            title: "投喂鸡腿",
+            cls: "nsc-sn-kw-reward",
+          }
+        : {
+            label: "点赞",
+            html: `<span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.like ? ICONS.like : "⭐"}</span>`,
+            title: "点赞",
+            cls: "nsc-sn-kw-comment",
+          };
       let uname = userInfo ? userInfo.name : "";
       if (!uname) {
         const um = plain.match(/被用户\s*([^\s，。]+)\s*(?:投喂鸡腿|星辰点赞)/);
@@ -1955,12 +2000,20 @@
         if (seenPids.has(pid)) continue;
         seenPids.add(pid);
         try {
-          const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
-          if (resp.ok) {
-            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+          let doc = null;
+          if (typeof fetchPostPageDoc === "function") {
+            doc = await fetchPostPageDoc(pid);
+          } else {
+            const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+            const resp = await req(`/post-${pid}-1`, { credentials: "include" });
+            if (resp && resp.ok) {
+              doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            }
+          }
+          if (doc) {
             const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
             const title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
-            if (title) {
+            if (title && (typeof isSafeDictKey !== "function" || isSafeDictKey(pid))) {
               state.postTitleCache[pid] = title;
               for (const item of state.sysNoticeList.items) {
                 if (item.firstPost && item.firstPost.postId === pid) {
@@ -2200,7 +2253,7 @@
       const exitBtn = document.createElement("button");
       exitBtn.type = "button";
       exitBtn.className = "nsc-mini-btn";
-      exitBtn.textContent = "← 返回列表";
+      exitBtn.innerHTML = `<span class="nsc-btn-ico">${typeof ICONS !== "undefined" && ICONS.arrowLeft ? ICONS.arrowLeft : "←"}</span><span>返回列表</span>`;
       exitBtn.dataset.searchAction = "exit";
       exitBtn.addEventListener("click", () => {
         const input = document.getElementById("nsc-feed-search");
@@ -2211,7 +2264,12 @@
         document.getElementById("nsc-feed-search-clear")?.classList.remove("is-visible");
         applyListSearchInput("", { resetScroll: true });
         // The return button is removed; keep keyboard focus in the list header.
-        input?.focus({ preventScroll: true });
+        if (input) {
+          const histBar = document.getElementById("nsc-search-history-bar");
+          if (histBar) histBar.dataset.suppressFocusOpen = "1";
+          input.focus({ preventScroll: true });
+          if (histBar) delete histBar.dataset.suppressFocusOpen;
+        }
       });
       bar.appendChild(exitBtn);
 
@@ -2269,7 +2327,7 @@
       backBtn.type = "button";
       backBtn.className = "nsc-mini-btn";
       backBtn.title = `返回 ${backCh.name}`;
-      backBtn.textContent = "← 返回";
+      backBtn.innerHTML = `<span class="nsc-btn-ico">${typeof ICONS !== "undefined" && ICONS.arrowLeft ? ICONS.arrowLeft : "←"}</span><span>返回</span>`;
       backBtn.addEventListener("click", () => switchChannel(backCh.id, false));
 
       const tip = document.createElement("span");
@@ -2301,19 +2359,17 @@
       btnAll.classList.add("nsc-chrome-btn");
       btnAll.dataset.toolbarAction = "mark-all";
 
-      const sw = document.createElement("div");
-      sw.className = "nsc-ns-switch";
-      sw.setAttribute("role", "group");
-      sw.setAttribute("aria-label", "通知排序与筛选");
+      const actionBtns = document.createElement("div");
+      actionBtns.className = "nsc-list-action-btns";
 
       const btnLatest = document.createElement("button");
       btnLatest.type = "button";
       const isLatestRefreshing = Boolean(
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
-      btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
+      btnLatest.className = "nsc-mini-btn" + (isLatestRefreshing ? " is-active" : "");
       btnLatest.title = "刷新通知";
-      btnLatest.textContent = "最新";
+      btnLatest.innerHTML = `<span class="nsc-btn-ico">${ICONS.refresh}</span><span>最新</span>`;
       btnLatest.dataset.toolbarAction = "latest";
       btnLatest.addEventListener("click", () => {
         state.notifFilterReadOnly = false;
@@ -2327,7 +2383,8 @@
 
       const btnRead = document.createElement("button");
       btnRead.type = "button";
-      btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
+      btnRead.className = "nsc-mini-btn" + (state.notifFilterReadOnly ? " is-active" : "");
+      btnRead.setAttribute("aria-pressed", String(Boolean(state.notifFilterReadOnly)));
       btnRead.title = state.notifFilterReadOnly ? "显示全部通知" : "只看已读通知";
       btnRead.textContent = "已读";
       btnRead.dataset.toolbarAction = "read-filter";
@@ -2337,10 +2394,10 @@
         renderTopicList();
       });
 
-      sw.appendChild(btnLatest);
-      sw.appendChild(btnRead);
+      actionBtns.appendChild(btnLatest);
+      actionBtns.appendChild(btnRead);
       bar.appendChild(btnAll);
-      bar.appendChild(sw);
+      bar.appendChild(actionBtns);
       restoreToolbarFocus(bar, focusAction);
       return;
     }
@@ -2452,9 +2509,7 @@
     });
 
     const rightBtns = document.createElement("div");
-    rightBtns.className = "nsc-ns-switch";
-    rightBtns.setAttribute("role", "group");
-    rightBtns.setAttribute("aria-label", "阅读状态筛选");
+    rightBtns.className = "nsc-list-action-btns";
 
     const curChId = state.activeChannel;
     const isUnreadRefreshing = Boolean(
@@ -2462,9 +2517,9 @@
     );
     const btnUnread = document.createElement("button");
     btnUnread.type = "button";
-    btnUnread.className = "nsc-ns-switch-item" + (isUnreadRefreshing ? " is-active" : "");
+    btnUnread.className = "nsc-mini-btn" + (isUnreadRefreshing ? " is-active is-spinning" : "");
     btnUnread.title = "刷新，未读和新回复优先";
-    btnUnread.textContent = "未读";
+    btnUnread.innerHTML = `<span class="nsc-btn-ico">${ICONS.refresh}</span><span>未读</span>`;
     btnUnread.addEventListener("click", () => {
       const targetCh = state.activeChannel;
       state.readFilterMode = "all";
@@ -2479,7 +2534,8 @@
 
     const btnReadHistory = document.createElement("button");
     btnReadHistory.type = "button";
-    btnReadHistory.className = "nsc-ns-switch-item" + (state.readFilterMode === "read" ? " is-active" : "");
+    btnReadHistory.className = "nsc-mini-btn" + (state.readFilterMode === "read" ? " is-active" : "");
+    btnReadHistory.setAttribute("aria-pressed", String(state.readFilterMode === "read"));
     btnReadHistory.title = "切换本版已读足迹";
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
@@ -2953,7 +3009,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, kind);
         return;
       }
@@ -3021,7 +3077,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "pm");
         return;
       }
@@ -3072,7 +3128,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
@@ -3103,8 +3159,8 @@
         const actorName = it.actorName || "系统通知";
         const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
         const badgesHtml = isMergedLikeLeg
-          ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
-          : `<span class="${escHtml(it.tag.cls)}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${escHtml(it.tag.label)}</span>`;
+          ? `<span class="nsc-sn-kw-comment" title="点赞"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.like ? ICONS.like : "⭐"}</span></span><span class="nsc-sn-kw-reward" title="投喂鸡腿"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.leg ? ICONS.leg : "🍗"}</span></span>`
+          : `<span class="${escHtml(it.tag.cls)}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${it.tag.html || escHtml(it.tag.label)}</span>`;
         const actorHtml = it.actorUid
           ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
           : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
@@ -3323,7 +3379,7 @@
         return;
       }
       if (sess.error && list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">搜索失败: ${escHtml(sess.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">搜索失败: ${escHtml(sess.error)}</div>`;
         return;
       }
       if (list.length === 0) {
@@ -3437,7 +3493,7 @@
       return;
     }
     if (error && items.length === 0) {
-      scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(error)}</div>`;
+      scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(error)}</div>`;
       return;
     }
 

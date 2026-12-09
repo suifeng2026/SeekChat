@@ -27,15 +27,17 @@
 
   function formatTs(input) {
     if (!input) return "";
-    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : new Date(input).getTime();
-    if (!Number.isNaN(ms) && ms > 0) return formatRelativeFromMs(ms);
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : 0;
+    if (Number.isFinite(ms) && ms > 0 && typeof formatRelativeFromMs === "function") {
+      return formatRelativeFromMs(ms);
+    }
     return String(input);
   }
 
   function formatFullDate(input) {
     if (!input) return "";
-    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : new Date(input).getTime();
-    if (!ms || Number.isNaN(ms)) return String(input);
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : 0;
+    if (!Number.isFinite(ms) || ms <= 0) return String(input);
     try {
       return new Date(ms).toLocaleString("zh-CN", { hour12: false });
     } catch (_) {
@@ -60,24 +62,7 @@
       });
       return out && typeof out === "object" && "data" in out ? out.data : out;
     }
-    const ctrl = !opts.signal && typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || 15000) : null;
-    try {
-      const resp = await fetch(url, {
-        method: opts.method || "GET",
-        headers: opts.headers || {},
-        ...(opts.body != null ? { body: opts.body } : {}),
-        ...(opts.signal ? { signal: opts.signal } : (ctrl ? { signal: ctrl.signal } : {})),
-        credentials,
-      });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const out = await resp.json();
-      return out && typeof out === "object" && "data" in out ? out.data : out;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    throw new Error("网络请求依赖未就绪");
   }
 
   function ensureServicesStyles() {
@@ -156,7 +141,7 @@
       }
       body.dark-layout .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-buy-btn:hover {
-        background: #16a34a; color: #fff; border-color: #16a34a;
+        background: var(--nsc-success, #16a34a); color: #fff; border-color: var(--nsc-success, #16a34a);
       }
       .nsc-rs-buy-btn .nsc-ext-ico {
         width: 10px; height: 10px; margin-left: 1px; vertical-align: 0;
@@ -1004,7 +989,7 @@
         return;
       }
       if (restockState.merchantsError) {
-        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.merchantsError)}</div>`;
+        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(restockState.merchantsError)}</div>`;
         return;
       }
       let filtered = restockState.merchants.filter((m) => {
@@ -1130,7 +1115,7 @@
         return;
       }
       if (restockState.eventsError) {
-        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.eventsError)}</div>`;
+        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(restockState.eventsError)}</div>`;
         return;
       }
       const isEvRestock = (ev) => {
@@ -1240,7 +1225,7 @@
       return;
     }
     if (restockState.productsError) {
-      listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.productsError)}</div>`;
+      listHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(restockState.productsError)}</div>`;
       return;
     }
 
@@ -1380,6 +1365,13 @@
     }
   }
 
+  function renderOtpBadgeInnerHtml(otp, copied = false) {
+    const ico = copied
+      ? (typeof ICONS !== "undefined" && ICONS.check ? ICONS.check : "✓")
+      : (typeof ICONS !== "undefined" && ICONS.copy ? ICONS.copy : "📋");
+    return `<span class="nsc-btn-ico">${ico}</span><span>${escHtml(otp)}</span>`;
+  }
+
   function ensureMailDetailModal() {
     let bd = document.getElementById("nsc-mail-detail-backdrop");
     if (bd) return bd;
@@ -1399,7 +1391,7 @@
               <button type="button" class="nsc-ns-switch-item" data-smmode="text">纯文本</button>
             </div>
             <a class="nsc-mini-btn" id="nsc-sm-modal-ext" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">在 Seek.li 打开<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-sm-modal-close" style="padding:3px 9px;">✕</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-sm-modal-close" aria-label="关闭" style="padding:3px 9px;">${typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕"}</button>
           </div>
         </div>
         <div class="nsc-sm-modal-body" id="nsc-sm-modal-body"></div>
@@ -1444,7 +1436,7 @@
       subjEl.textContent = "加载失败";
       metaEl.textContent = "";
       otpHost.innerHTML = "";
-      bodyEl.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(seekMailState.detailError)}</div>`;
+      bodyEl.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(seekMailState.detailError)}</div>`;
       return;
     }
 
@@ -1467,15 +1459,15 @@
       pill.type = "button";
       pill.className = "nsc-sm-otp-badge";
       pill.title = "点击复制验证码";
-      pill.textContent = `📋 ${otp}`;
+      pill.innerHTML = renderOtpBadgeInnerHtml(otp, false);
       pill.addEventListener("click", async () => {
         const ok = await copyTextToClipboard(otp);
         if (ok) {
-          pill.textContent = `✓ ${otp}`;
+          pill.innerHTML = renderOtpBadgeInnerHtml(otp, true);
           pill.classList.add("is-copied");
           setTimeout(() => {
             if (pill.isConnected) {
-              pill.textContent = `📋 ${otp}`;
+              pill.innerHTML = renderOtpBadgeInnerHtml(otp, false);
               pill.classList.remove("is-copied");
             }
           }, 1400);
@@ -1565,7 +1557,7 @@
           <button type="button" class="nsc-icon-btn" id="nsc-sm-help-btn" title="${escHtml(scopeHint)}" aria-label="权限说明" style="width:20px;height:20px;color:var(--nsc-muted);">${ICONS.note}</button>
         </span>
         <div style="display:inline-flex;align-items:center;gap:2px;">
-          ${curKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:#ff3b30;">${ICONS.trash}</button>` : ""}
+          ${curKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:var(--nsc-danger, #ff3b30);">${ICONS.trash}</button>` : ""}
           ${isSettingsEdit ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-cancel-cfg" title="返回" style="width:24px;height:24px;">${ICONS.close}</button>` : ""}
         </div>
       </div>
@@ -1688,7 +1680,7 @@
         const ok = await copyTextToClipboard(addr);
         if (ok) {
           copyBtn.innerHTML = ICONS.check;
-          copyBtn.style.color = "#16a34a";
+          copyBtn.style.color = "var(--nsc-success, #16a34a)";
           setTimeout(() => {
             if (copyBtn.isConnected) {
               copyBtn.innerHTML = ICONS.copy;
@@ -1752,7 +1744,7 @@
     pop.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <span style="font-size:11.5px;font-weight:700;">新建临时/别名邮箱</span>
-        <button type="button" class="nsc-mini-btn" id="nsc-sm-pop-close" style="padding:1px 6px;">✕</button>
+        <button type="button" class="nsc-mini-btn" id="nsc-sm-pop-close" aria-label="关闭" style="padding:1px 6px;">${typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕"}</button>
       </div>
       <div style="display:flex;align-items:center;gap:5px;">
         <input type="text" class="nsc-search-input" id="nsc-sm-new-addr" autocomplete="off" data-lpignore="true" placeholder="前缀或完整地址 (如 test@seek.li)" style="flex:1;height:27px;font-size:11.5px;" />
@@ -1784,7 +1776,7 @@
     checkBtn.addEventListener("click", async () => {
       const addr = normalizeAddr();
       if (!addr) {
-        msgEl.style.color = "#ff3b30";
+        msgEl.style.color = "var(--nsc-danger, #ff3b30)";
         msgEl.textContent = "请输入邮箱地址或前缀";
         return;
       }
@@ -1799,11 +1791,11 @@
           });
           if (!msgEl.isConnected) return;
           const available = res?.available ?? res?.ok ?? res?.valid ?? true;
-          msgEl.style.color = available ? "#16a34a" : "#ff3b30";
+          msgEl.style.color = available ? "var(--nsc-success, #16a34a)" : "var(--nsc-danger, #ff3b30)";
           msgEl.textContent = res?.message || (available ? `✓ ${addr} 可用` : `✕ ${addr} 已被占用或不可用`);
         } catch (err) {
           if (msgEl.isConnected) {
-            msgEl.style.color = "#ff3b30";
+            msgEl.style.color = "var(--nsc-danger, #ff3b30)";
             msgEl.textContent = err.message || "检查失败";
           }
         } finally {
@@ -1819,7 +1811,7 @@
       const addr = normalizeAddr();
       if (!addr || seekMailState.createBusy) {
         if (!addr) {
-          msgEl.style.color = "#ff3b30";
+          msgEl.style.color = "var(--nsc-danger, #ff3b30)";
           msgEl.textContent = "请输入邮箱地址或前缀";
         }
         return;
@@ -1846,7 +1838,7 @@
         }
       } catch (err) {
         if (msgEl.isConnected) {
-          msgEl.style.color = "#ff3b30";
+          msgEl.style.color = "var(--nsc-danger, #ff3b30)";
           msgEl.textContent = err.message || "创建失败";
         }
       } finally {
@@ -1893,7 +1885,7 @@
     if (seekMailState.error) {
       const errBox = document.createElement("div");
       errBox.className = "nsc-rs-empty";
-      errBox.innerHTML = `<div style="color:#ff3b30;">${escHtml(seekMailState.error)}</div><button type="button" class="nsc-mini-btn" id="nsc-sm-err-cfg">检查 API Key</button>`;
+      errBox.innerHTML = `<div style="color:var(--nsc-danger, #ff3b30);">${escHtml(seekMailState.error)}</div><button type="button" class="nsc-mini-btn" id="nsc-sm-err-cfg">检查 API Key</button>`;
       errBox.querySelector("#nsc-sm-err-cfg").addEventListener("click", () => {
         seekMailState.showSettings = true;
         renderSeekMailPanel(host);
@@ -1930,7 +1922,7 @@
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <div style="font-size:12.5px;font-weight:${isRead ? "500" : "700"};color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;">${escHtml(m.subject || "(无主题)")}</div>
-          ${otp ? `<button type="button" class="nsc-sm-otp-badge" title="一键复制验证码">📋 ${escHtml(otp)}</button>` : ""}
+          ${otp ? `<button type="button" class="nsc-sm-otp-badge" title="一键复制验证码">${renderOtpBadgeInnerHtml(otp, false)}</button>` : ""}
         </div>
         ${snippet || to ? `<div style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(to ? `[${to}] ` : "")}${escHtml(String(snippet).replace(/\s+/g, " ").slice(0, 80))}</div>` : ""}
       `;
@@ -1941,11 +1933,11 @@
           e.stopPropagation();
           const ok = await copyTextToClipboard(otp);
           if (ok) {
-            otpBtn.textContent = `✓ ${otp}`;
+            otpBtn.innerHTML = renderOtpBadgeInnerHtml(otp, true);
             otpBtn.classList.add("is-copied");
             setTimeout(() => {
               if (otpBtn.isConnected) {
-                otpBtn.textContent = `📋 ${otp}`;
+                otpBtn.innerHTML = renderOtpBadgeInnerHtml(otp, false);
                 otpBtn.classList.remove("is-copied");
               }
             }, 1400);
@@ -2384,7 +2376,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">完整网页版<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-ag-close" style="padding:3px 9px;">✕</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-ag-close" aria-label="关闭" style="padding:3px 9px;">${typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕"}</button>
           </div>
         </div>
         <div class="nsc-ag-subbar" id="nsc-ag-auth-strip"></div>
@@ -2447,7 +2439,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" class="nsc-mini-btn" id="nsc-ag-recheck-auth">刷新登录态</button>
-          <button type="button" class="nsc-mini-btn" id="nsc-ag-logout-btn" style="color:#ff3b30;">退出</button>
+          <button type="button" class="nsc-mini-btn" id="nsc-ag-logout-btn" style="color:var(--nsc-danger, #ff3b30);">退出</button>
         </div>
       `;
       strip.querySelector("#nsc-ag-recheck-auth").addEventListener("click", async () => {
@@ -2475,7 +2467,7 @@
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
         <span class="nsc-rs-pill is-out">未登录中介系统</span>
         <span style="color:var(--nsc-muted);">浏览在线中介无需登录；私聊、拉交易群与查看消息需先授权</span>
-        ${agentState.authError ? `<span style="color:#ff3b30;">${escHtml(agentState.authError)}</span>` : ""}
+        ${agentState.authError ? `<span style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.authError)}</span>` : ""}
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
         <button type="button" class="nsc-mac-btn primary" id="nsc-ag-cauth-btn" style="height:28px;font-size:12px;" ${agentState.authBusy ? "disabled" : ""}>${agentState.authBusy ? "等待授权中..." : "使用 NodeSeek 一键授权登录"}</button>
@@ -2565,7 +2557,7 @@
       return;
     }
     if (agentState.agentsError) {
-      gridHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(agentState.agentsError)}</div>`;
+      gridHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.agentsError)}</div>`;
       return;
     }
 
@@ -2716,7 +2708,7 @@
     if (agentState.conversationsLoading && agentState.conversations.length === 0) {
       convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:var(--nsc-muted);">加载会话中...</div>`;
     } else if (agentState.conversationsError) {
-      convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:#ff3b30;">${escHtml(agentState.conversationsError)}</div>`;
+      convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.conversationsError)}</div>`;
     } else if (agentState.conversations.length === 0) {
       convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:var(--nsc-muted);">暂无会话</div>`;
     } else {
@@ -2772,7 +2764,7 @@
     if (agentState.messagesLoading && agentState.messages.length === 0) {
       msgsHost.innerHTML = `<div class="nsc-rs-empty">加载消息中...</div>`;
     } else if (agentState.messagesError) {
-      msgsHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(agentState.messagesError)}</div>`;
+      msgsHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.messagesError)}</div>`;
     } else if (agentState.messages.length === 0) {
       msgsHost.innerHTML = `<div class="nsc-rs-empty">暂无聊天记录</div>`;
     } else {
@@ -2941,7 +2933,7 @@
       return;
     }
     if (agentState.creditError) {
-      resHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(agentState.creditError)}</div>`;
+      resHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.creditError)}</div>`;
       return;
     }
 
@@ -2972,9 +2964,9 @@
       box.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div style="font-size:14px;font-weight:700;">${escHtml(u.nickname || u.username || u.name || `用户 #${u.id || ""}`)}</div>
-          <button type="button" class="nsc-mini-btn" id="nsc-ag-credit-back">← 返回列表</button>
+          <button type="button" class="nsc-mini-btn" id="nsc-ag-credit-back"><span class="nsc-btn-ico">${typeof ICONS !== "undefined" && ICONS.arrowLeft ? ICONS.arrowLeft : "←"}</span><span>返回列表</span></button>
         </div>
-        ${risk.flagged ? `<div style="font-size:12px;color:#ff3b30;font-weight:600;">⚠ 风险用户：${escHtml(risk.reason || "交易前请咨询中介")}</div>` : ""}
+        ${risk.flagged ? `<div style="font-size:12px;color:var(--nsc-danger, #ff3b30);font-weight:600;">⚠ 风险用户：${escHtml(risk.reason || "交易前请咨询中介")}</div>` : ""}
         <div class="nsc-ag-stats">
           <div>完成交易: <strong>${escHtml(String(st.trades ?? st.completed_count ?? 0))} 场</strong></div>
           <div>累计金额: <strong>${escHtml(String(st.amount ?? "--"))}</strong></div>

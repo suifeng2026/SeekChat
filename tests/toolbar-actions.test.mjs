@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const read = (file) => readFileSync(new URL(`../src/${file}.js`, import.meta.url), "utf8");
+const read = (file) => readCoreModule(file);
 const shell = read("05-shell-composer");
 const channels = read("06-channels-messages");
 const edit = read("07-post-chat");
@@ -57,7 +57,7 @@ function setup() {
   });
   const config = read("01-config-icons");
   const utils = read("02-utils-api");
-  const icons = config.slice(config.indexOf("  const ICONS ="), config.indexOf("  const STICKER_GROUPS"));
+  const icons = config.slice(config.indexOf("  const svgIcon ="), config.indexOf("  const STICKER_GROUPS"));
   const helpers = utils.slice(utils.indexOf("  const _CTRL_RANGE ="), utils.indexOf("  function parseNodeSeekUrl")) +
     utils.match(/  function escHtml\(str\) \{[\s\S]*?\n  \}/)[0];
   vm.runInContext(icons + helpers + shell + channels + profile, ctx);
@@ -174,7 +174,7 @@ test("the edit modal keeps its named door, distinct from the reading toolbar ext
   assert.match(template, /\$\{chromeIconLabel\("原帖查看"\)\}[^>]*>\$\{ICONS\.doorOut\}<\//);
   assert.doesNotMatch(shell, /chromeIconLabel\("原帖查看"\)/);
   assert.match(edit, /nsc-edit-orig-link"\)\.href = isTopic \? `\/post-\$\{pid\}-1` : `\/post-\$\{pid\}-\$\{obj\.pageNum \|\| 1\}#\$\{obj\.floorId\}`/);
-  assert.match(icons.external, /stroke-width="1\.6".*M13\.5 3\.5h7v7m0-7L10 14/);
+  assert.match(icons.external, /stroke-width="1\.75".*M13\.5 3\.5h7v7m0-7L10 14/);
   assert.notEqual(icons.external, icons.doorOut);
   const styles = read("03-styles");
   assert.match(styles, /\.nsc-subbar-search > \.nsc-search-wrap \{ flex: 1 1 0; \}/);
@@ -190,4 +190,40 @@ test("space and Hub use compact index and sync controls without changing their m
   }
   assert.match(profile, /setToolbarActionBusy\(fullBtn, st\.fullLoading && st\._indexMode !== "sync"/);
   assert.match(profile, /setToolbarActionBusy\(syncBtn, st\.fullLoading && st\._indexMode === "sync"/);
+});
+
+test("channel toolbars separate transient refresh and read toggles from segmented switches", () => {
+  const { ctx, state, list, icons } = setup();
+  state.activeChannel = "reply-me";
+  state.notifFilterReadOnly = false;
+  ctx.renderListToolbar();
+  const latestBtn = control(list, "latest");
+  const readFilterBtn = control(list, "read-filter");
+  assert.ok(latestBtn && readFilterBtn);
+  assert.equal(latestBtn.className, "nsc-mini-btn");
+  assert.ok(latestBtn.innerHTML.includes(icons.refresh) && latestBtn.innerHTML.includes("最新"));
+  assert.equal(readFilterBtn.className, "nsc-mini-btn");
+  assert.equal(readFilterBtn.getAttribute("aria-pressed"), "false");
+  readFilterBtn.click();
+  assert.equal(state.notifFilterReadOnly, true);
+  assert.equal(control(list, "read-filter").getAttribute("aria-pressed"), "true");
+  assert.match(control(list, "read-filter").className, /\bis-active\b/);
+  assert.equal(list.children.some((ch) => ch.className === "nsc-ns-switch"), false);
+
+  state.activeChannel = "home";
+  state.sortMode = "reply";
+  state.readFilterMode = "all";
+  state.channelData = { home: { loading: false } };
+  ctx.renderListToolbar();
+  assert.equal(list.children[0].className, "nsc-ns-switch");
+  assert.equal(list.children[1].className, "nsc-list-action-btns");
+  const [btnUnread, btnReadHistory] = list.children[1].children;
+  assert.equal(btnUnread.className, "nsc-mini-btn");
+  assert.ok(btnUnread.innerHTML.includes(icons.refresh) && btnUnread.innerHTML.includes("未读"));
+  assert.equal(btnReadHistory.className, "nsc-mini-btn");
+  assert.equal(btnReadHistory.getAttribute("aria-pressed"), "false");
+  btnReadHistory.click();
+  assert.equal(state.readFilterMode, "read");
+  assert.equal(list.children[1].children[1].getAttribute("aria-pressed"), "true");
+  assert.match(list.children[1].children[1].className, /\bis-active\b/);
 });

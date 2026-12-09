@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
 function load(overrides = {}) {
   const room = { pid: "42", pages: [{ num: 1 }, { num: 7 }], flatComments: [{ floorId: "4", pageNum: 1 }] };
@@ -17,8 +17,8 @@ function load(overrides = {}) {
     document: { body: { classList: { contains: () => true } }, getElementById: () => null },
     ...overrides,
   });
-  for (const file of ["02-utils-api.js", "05-shell-composer.js", "07-post-chat.js"]) {
-    vm.runInContext(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), ctx);
+  for (const file of ["02-utils-api", "05-shell-composer", "07-post-chat"]) {
+    vm.runInContext(readCoreModule(file), ctx);
   }
   ctx.fetchPostPageDoc = async (url) => {
     calls.push(["fetch", url]);
@@ -220,6 +220,7 @@ test("sanitizePostHtml preserves internal NodeSeek links in-app while forcing ta
     URL,
     location: { origin: "https://www.nodeseek.com", pathname: "/post-42-1" },
     document: {
+      cookie: "csrf_token=tok",
       body: { classList: { contains: () => true } },
       getElementById: () => null,
       createElement: (tag) => {
@@ -281,6 +282,7 @@ test("linkifyFloorReferences binds floor jumps only for current-post or fragment
     NodeFilter: { SHOW_TEXT: 4, FILTER_REJECT: 2, FILTER_ACCEPT: 1 },
     location: { origin: "https://www.nodeseek.com", pathname: "/post-42-1" },
     document: {
+      cookie: "csrf_token=tok",
       body: { classList: { contains: () => true } },
       getElementById: () => null,
       querySelector: () => null,
@@ -328,7 +330,7 @@ test("handleChatMessageLinkClick routes internal NodeSeek links inside the SPA a
     location: { origin: "https://www.nodeseek.com", pathname: "/post-42-1" },
   });
   assert.equal(typeof ctx.handleChatMessageLinkClick, "function");
-  const composerSource = readFileSync(new URL("../src/05-shell-composer.js", import.meta.url), "utf8");
+  const composerSource = readCoreModule("05-shell-composer");
   assert.ok(/msgsEl\.addEventListener\("click",[\s\S]{0,60}handleChatMessageLinkClick/.test(composerSource), "msgsEl must delegate click to handleChatMessageLinkClick");
 
   const calls = [];
@@ -417,4 +419,194 @@ test("handleChatMessageLinkClick routes internal NodeSeek links inside the SPA a
     assert.equal(ev.defaultPrevented, false);
   }
   assert.deepEqual(calls, []);
+});
+
+test("isNativePage dislike prompts confirmation and wraps native vote clicks in _voteActionLock", async () => {
+  const confirms = [];
+  let confirmResult = false;
+  const clicks = [];
+  const makeMenu = (title) => ({
+    title,
+    classList: { contains: () => false },
+    getAttribute: (k) => (k === "title" ? title : null),
+    querySelector: () => ({ textContent: "1" }),
+    click() { clicks.push(title); },
+  });
+  const menus = [makeMenu("点赞"), makeMenu("反对")];
+  const nativeLi = {
+    querySelectorAll: () => menus,
+    querySelector: (sel) => menus.find((m) => sel.includes(`"${m.title}"`)) || null,
+  };
+  const { ctx } = load({
+    CSS: { escape: String },
+    window: { confirm: (msg) => { confirms.push(msg); return confirmResult; } },
+    document: {
+      cookie: "csrf_token=tok",
+      body: { classList: { contains: () => true } },
+      getElementById: () => null,
+      querySelector: (sel) => (sel.includes("#nsk-frame") ? nativeLi : null),
+    },
+  });
+  ctx.renderReactionPills = () => {};
+
+  const obj = { floorId: "5", commentId: "50", uid: "20", likes: 1, dislikes: 1 };
+  // 1. Cancelled dislike must NOT click native button
+  await ctx.triggerReplyOrVote(obj, "反对", true, null);
+  assert.equal(confirms.length, 1);
+  assert.match(confirms[0], /2 个鸡腿/);
+  assert.deepEqual(clicks, []);
+
+  // 2. Confirmed dislike clicks once; concurrent click during 350ms settle is locked out
+  confirmResult = true;
+  const p1 = ctx.triggerReplyOrVote(obj, "反对", true, null);
+  const p2 = ctx.triggerReplyOrVote(obj, "反对", true, null);
+  await Promise.all([p1, p2]);
+  assert.deepEqual(clicks, ["反对"]);
+
+  // 3. Upvote on native page also respects _voteActionLock against rapid double-click
+  clicks.length = 0;
+  const u1 = ctx.triggerReplyOrVote(obj, "点赞", true, null);
+  const u2 = ctx.triggerReplyOrVote(obj, "点赞", true, null);
+  await Promise.all([u1, u2]);
+  assert.deepEqual(clicks, ["点赞"]);
+});
+
+test("openEditModal guards against double-submit, binds paste on editHost, and isolates stale async save responses", async () => {
+  function makeDomEl(tag = "div", id = "") {
+    const listeners = new Map();
+    const classes = new Set();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      value: "",
+      textContent: "",
+      disabled: false,
+      style: {},
+      dataset: {},
+      children,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      focus() {},
+      appendChild(c) { children.push(c); return c; },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      fire(ev, event = {}) {
+        for (const fn of listeners.get(ev) || []) fn(event);
+      },
+      querySelector(sel) {
+        if (sel.startsWith("#")) {
+          const tid = sel.slice(1);
+          if (this.id === tid) return this;
+          for (const ch of children) {
+            const hit = ch.querySelector?.(sel);
+            if (hit) return hit;
+          }
+          return null;
+        }
+        return null;
+      },
+      querySelectorAll: () => [],
+    };
+    return el;
+  }
+
+  const byId = new Map();
+  let bd = null;
+  const pasteBindings = [];
+  const fetchDeferreds = [];
+  const { ctx, room } = load({
+    ICONS: { screenDefault: "", screenMedium: "", screenWide: "", doorOut: "", close: "" },
+    chromeIconLabel: () => "",
+    getNodeSeekPostHeaders: () => ({ "Content-Type": "application/json" }),
+    htmlToMarkdown: (h) => h,
+    NodeImage: {
+      bindPasteAndDrop(el, mode, statusSel) { pasteBindings.push({ el, mode, statusSel }); },
+      syncDots() {},
+    },
+    fetch: () => new Promise((resolve) => { fetchDeferreds.push(resolve); }),
+    document: {
+      cookie: "csrf_token=tok",
+      body: {
+        classList: { contains: () => true },
+        appendChild(node) {
+          bd = node;
+          byId.set(node.id, node);
+          // Populate minimal inner controls expected by openEditModal
+          const ids = [
+            ["nsc-edit-screen-seg", "div"],
+            ["nsc-edit-head-title", "span"],
+            ["nsc-edit-orig-link", "a"],
+            ["nsc-edit-close", "button"],
+            ["nsc-edit-title-row", "div"],
+            ["nsc-edit-rank", "select"],
+            ["nsc-edit-title", "input"],
+            ["nsc-edit-editor-host", "div"],
+            ["nsc-edit-status", "span"],
+            ["nsc-edit-cancel", "button"],
+            ["nsc-edit-submit", "button"],
+          ];
+          for (const [cid, tag] of ids) {
+            const c = makeDomEl(tag, cid);
+            byId.set(cid, c);
+            node.appendChild(c);
+          }
+          node.querySelector = (sel) => {
+            if (sel === "#nsc-edit-content") return byId.get("nsc-edit-content") || null;
+            if (sel === "#nsc-edit-unified-ta") return null;
+            if (sel.startsWith("#")) return byId.get(sel.slice(1)) || null;
+            return null;
+          };
+          Object.defineProperty(byId.get("nsc-edit-editor-host"), "innerHTML", {
+            set() {
+              const ta = makeDomEl("textarea", "nsc-edit-content");
+              byId.set("nsc-edit-content", ta);
+              byId.get("nsc-edit-editor-host").appendChild(ta);
+            },
+          });
+        },
+      },
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: () => null,
+      createElement: (tag) => makeDomEl(tag),
+    },
+  });
+  room.flatComments = [{ floorId: "4", commentId: "400", pageNum: 1, rawMarkdown: "old text" }];
+  ctx.buildUnifiedComposer = null;
+
+  ctx.openEditModal(room.flatComments[0], false);
+  assert.equal(pasteBindings.length, 1);
+  assert.equal(pasteBindings[0].el.id, "nsc-edit-editor-host");
+  assert.equal(pasteBindings[0].mode, "edit");
+
+  const submitBtn = byId.get("nsc-edit-submit");
+  const ta = byId.get("nsc-edit-content");
+  const statusEl = byId.get("nsc-edit-status");
+  ta.value = "edited text";
+
+  // Rapid double-submit (click + Ctrl+Enter) must fire only one fetch
+  submitBtn.fire("click");
+  ta.fire("keydown", { ctrlKey: true, key: "Enter", preventDefault() {} });
+  assert.equal(fetchDeferreds.length, 1);
+  assert.equal(submitBtn.disabled, true);
+
+  // Close and reopen modal on another floor while first request is still pending
+  byId.get("nsc-edit-cancel").fire("click");
+  assert.equal(bd.classList.contains("is-open"), false);
+  ctx.openEditModal({ floorId: "5", commentId: "500", pageNum: 1, rawMarkdown: "second text" }, false);
+  assert.equal(bd.classList.contains("is-open"), true);
+  assert.equal(submitBtn.disabled, false);
+
+  // Resolve the stale first request; it must NOT close or clobber the new session
+  fetchDeferreds[0]({ ok: true, status: 200, json: async () => ({ success: true }) });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(bd.classList.contains("is-open"), true);
+  assert.equal(submitBtn.disabled, false);
+  assert.notEqual(statusEl.textContent, "修改成功，正在刷新内容...");
 });

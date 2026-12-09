@@ -1101,7 +1101,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <input type="text" id="nsc-rule-filter-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="筛选已收纳版规标题、作者或版块..." value="${escHtml(_rulesFilterQuery)}" style="flex:1;height:26px;font-size:11.5px;" />
           ${_rulesScanStatus ? `<span id="nsc-rule-scan-msg" style="font-size:11px;color:var(--nsc-accent);flex:0 0 auto;">${escHtml(_rulesScanStatus)}</span>` : ""}
         </div>
-        <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:8px;"></div>
+        <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-bottom:8px;"></div>
         <div class="nsc-base-order-list" id="nsc-rule-list"></div>
       `;
 
@@ -1215,7 +1215,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             </div>
             <div class="nsc-base-order-ops">
               <button type="button" class="nsc-mini-btn nsc-rule-open-btn">阅读</button>
-              <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:#ff3b30;">移除</button>
+              <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:var(--nsc-danger, #ff3b30);">移除</button>
             </div>
           `;
           const openRule = () => {
@@ -1490,7 +1490,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           gRow.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;">
               <strong style="font-size:12px;">${escHtml(grp.label)} (${grp.items.length})</strong>
-              <button type="button" class="nsc-mini-btn nsc-stk-del-grp" style="color:#ff3b30;">删除分组</button>
+              <button type="button" class="nsc-mini-btn nsc-stk-del-grp" style="color:var(--nsc-danger, #ff3b30);">删除分组</button>
             </div>
             <div class="nsc-base-sticker-preview"></div>
           `;
@@ -1655,7 +1655,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <input type="text" id="nsc-ext-title" class="nsc-search-input" value="${escHtml(cur.title || "")}" placeholder="扩展名称..." style="flex:1;max-width:360px;height:28px;font-weight:600;" />
           <div style="display:inline-flex;gap:6px;">
             <button type="button" class="nsc-mini-btn" id="nsc-ext-save">保存备忘</button>
-            <button type="button" class="nsc-mini-btn" id="nsc-ext-del" style="color:#ff3b30;">删除</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-ext-del" style="color:var(--nsc-danger, #ff3b30);">删除</button>
             <button type="button" class="nsc-send-btn" id="nsc-ext-apply" style="height:26px;">复制并前往配置</button>
           </div>
         </div>
@@ -1733,7 +1733,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           msgEl.style.color = "var(--nsc-accent)";
         } else {
           msgEl.textContent = "自动复制失败，请手动全选文本框内容复制";
-          msgEl.style.color = "#ff3b30";
+          msgEl.style.color = "var(--nsc-danger, #ff3b30)";
         }
       });
 
@@ -1998,7 +1998,7 @@ sdk.registerUserAction({
           <input type="text" id="nsc-up-desc" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="插件说明（可选）" value="${escHtml(editingItem ? editingItem.desc : "")}" style="flex:1.5;min-width:200px;height:27px;" />
         </div>
         <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:150px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
-        <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
+        <div id="nsc-up-err" style="display:none;font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
             <input type="checkbox" id="nsc-up-trust-chk" style="accent-color:var(--nsc-accent);cursor:pointer;" />
@@ -2085,7 +2085,7 @@ sdk.registerUserAction({
             </div>
             <div style="display:inline-flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-mini-btn nsc-up-edit">编辑</button>
-              <button type="button" class="nsc-mini-btn nsc-up-del" style="color:#ff3b30;">删除</button>
+              <button type="button" class="nsc-mini-btn nsc-up-del" style="color:var(--nsc-danger, #ff3b30);">删除</button>
               <button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
             </div>
           `;
@@ -2204,41 +2204,6 @@ sdk.registerUserAction({
       body.appendChild(compatBox);
     }
 
-    async function resolveUidByPostUrl(postUrl, expectedAuthor = "") {
-      const m = String(postUrl || "").match(/\/post-(\d+)/);
-      if (!m) return "";
-      const pid = m[1];
-      try {
-        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
-        if (!resp.ok) return "";
-        const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-        const opItem = doc.querySelector(".nsk-post .content-item");
-        if (!opItem) return "";
-        const authorLink = opItem.querySelector('.author-name[href*="/space/"]');
-        const avImg = opItem.querySelector('.avatar-wrapper img[src*="/avatar/"]');
-        const spaceMatch = (authorLink ? authorLink.getAttribute("href") || "" : "").match(/\/space\/(\d+)/);
-        const avMatch = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
-        const uid = (spaceMatch && spaceMatch[1]) || (avMatch && avMatch[1]) || "";
-        if (!uid) return "";
-        const name = (authorLink ? authorLink.textContent.trim() : "") || expectedAuthor;
-        if (name && state.userCache && typeof state.userCache === "object") {
-          state.userCache[uid] = {
-            ...(state.userCache[uid] || {}),
-            v: (state.userCache[uid] && state.userCache[uid].v) || 1,
-            uid,
-            name,
-            avatar: `/avatar/${uid}.png`,
-            ts: Date.now(),
-          };
-          if (typeof pruneTimedCache === "function") pruneTimedCache(state.userCache, 400, 300);
-          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.USER_CACHE, state.userCache);
-        }
-        return uid;
-      } catch (_) {
-        return "";
-      }
-    }
-
     const CREDIT_UID_TTL_MS = 30 * 24 * 3600 * 1000;
     const _creditUidCache = new Map();
     const _creditUidInFlight = new Map();
@@ -2296,7 +2261,7 @@ sdk.registerUserAction({
       const work = (async () => {
         let uid = "";
         const nsPostLink = (item.links || []).find((lk) => lk && /nodeseek\.com\/post-\d+/i.test(lk.url || ""));
-        if (nsPostLink) {
+        if (nsPostLink && typeof resolveUidByPostUrl === "function") {
           uid = await resolveUidByPostUrl(nsPostLink.url, author);
         }
         if (!uid && typeof resolveUidByUsername === "function") {

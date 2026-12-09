@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const source = readFileSync(new URL("../src/05-shell-composer.js", import.meta.url), "utf8");
+const source = readCoreModule("05-shell-composer");
 
 function load(globals) {
   const ctx = vm.createContext({ registerBubbleEnhancer() {}, ...globals });
@@ -11,7 +11,7 @@ function load(globals) {
   return ctx;
 }
 
-const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
+const styles = readCoreModule("03-styles");
 
 function element() {
   const classes = new Set();
@@ -361,7 +361,7 @@ test("reading toolbar keeps Original after Share across redraws, but drops it fo
       body: { classList: { contains: (cls) => cls === "nsc-app-active" } } },
   });
   for (const file of ["06-channels-messages", "07-post-chat"]) {
-    vm.runInContext(readFileSync(new URL(`../src/${file}.js`, import.meta.url), "utf8"), ctx);
+    vm.runInContext(readCoreModule(file), ctx);
   }
   for (const fn of ["syncChatSubtitleStats", "syncChatPagerUi", "syncPageRailUi", "applyMessageFilters", "enrichVisibleMemberBadges", "renderPmMessages"]) ctx[fn] = () => {};
   const buttons = () => actions.children.flatMap((group) => group.children);
@@ -446,8 +446,107 @@ test("resolveChannelIdFromPath maps category routes including trailing slashes",
     createLatestGuard: () => ({}), createKeyedInFlight: () => ({}), createActionLock: () => ({}),
     registerAuthResetHook() {}, LS: {},
   });
-  vm.runInContext(readFileSync(new URL("../src/06-channels-messages.js", import.meta.url), "utf8"), ctx);
+  vm.runInContext(readCoreModule("06-channels-messages"), ctx);
   assert.equal(ctx.resolveChannelIdFromPath("/categories/tech/"), "tech");
   assert.equal(ctx.resolveChannelIdFromPath("/page-3"), "home");
   assert.equal(ctx.resolveChannelIdFromPath("/post-100-1"), null);
+});
+
+test("mobile edge handles, scrim, pinned split list mode, and 769-860px right drawer work and match CSS", () => {
+  assert.match(styles, /#nsc-edge-nav-btn\s*\{\s*top:\s*44%;\s*\}/);
+  assert.match(styles, /#nsc-edge-list-btn\s*\{\s*top:\s*64%;\s*\}/);
+  assert.match(styles, /#nsc-edge-right-btn\s*\{[^}]*top:\s*52%;\s*\}/);
+  assert.match(styles, /\.nsc-edge-handle\s*\{[^}]*width:\s*24px;\s*height:\s*48px;\s*min-height:\s*44px;/);
+  assert.match(styles, /\.nsc-mobile-scrim/);
+  assert.match(styles, /#nsc-app-shell\.is-mobile-list-pinned #nsc-shell-list\s*\{[^}]*height:\s*34dvh;\s*min-height:\s*150px;\s*max-height:\s*42dvh;/);
+  assert.match(styles, /\.nsc-search-hist-chips\s*\{[^}]*flex-wrap:\s*wrap;[^}]*max-height:\s*76px;\s*overflow-y:\s*auto;\s*overflow-x:\s*hidden;/);
+  assert.match(styles, /\.nsc-search-hist-foot\b/);
+  assert.match(styles, /#nsc-search-hist-clear-all\b/);
+
+  const shell = element();
+  const body = element();
+  body.classList.toggle("nsc-app-active", true);
+  const media = Object.assign(element(), { matches: true });
+  const ids = [
+    "shell-nav", "mobile-nav-btn", "mobile-list-btn", "shell-right", "mobile-right-btn",
+    "shell-list", "shell-chat", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages",
+    "edge-nav-btn", "edge-list-btn", "edge-right-btn", "mobile-list-pin-btn", "mobile-scrim",
+  ];
+  const nodes = Object.fromEntries(ids.map((id) => [`#nsc-${id}`, element()]));
+  const [nav, navBtn, listBtn, right, rightBtn, list, , , , , , edgeNavBtn, edgeListBtn, edgeRightBtn, listPinBtn, scrim] = Object.values(nodes);
+  const doc = Object.assign(element(), { body, getElementById: (id) => id === "nsc-app-shell" ? shell : nodes[`#${id}`] });
+  doc.removeEventListener = (name) => doc.addEventListener(name, undefined);
+  for (const node of Object.values(nodes)) {
+    node.focus = () => { doc.activeElement = node; node.focused = true; };
+    node.contains = (target) => node === target;
+    node.classList.remove = (name) => node.classList.toggle(name, false);
+    node.removeAttribute = (name) => node.setAttribute(name, null);
+  }
+  shell.querySelector = (id) => nodes[id];
+  shell.contains = (node) => Object.values(nodes).includes(node);
+  const lsWrites = [];
+  const win = {
+    innerWidth: 390,
+    matchMedia: () => media,
+    addEventListener: (ev, cb) => { win[`_on_${ev}`] = cb; },
+  };
+  const state = { chatViewSeq: 0, paneCollapsed: {} };
+  const ctx = load({
+    state,
+    queueMicrotask,
+    LS: { MOBILE_LIST_PINNED: "nsc_v7_mobile_list_pinned" },
+    safeGetLs: () => "",
+    safeSetLs: (...args) => lsWrites.push(args),
+    ICONS: { sidebarList: "<list/>", pin: "<pin/>" },
+    document: doc,
+    window: win,
+  });
+
+  ctx.bindMobileShell(shell);
+  assert.equal(shell.classList.contains("is-mobile-list-pinned"), false);
+
+  // Edge handle opens nav drawer and syncs aria-expanded + .is-active
+  edgeNavBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "nav");
+  assert.equal(edgeNavBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(edgeNavBtn.classList.contains("is-active"), true);
+  assert.equal(navBtn.getAttribute("aria-expanded"), "true");
+
+  // Scrim click closes open drawer
+  scrim.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(edgeNavBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(edgeNavBtn.classList.contains("is-active"), false);
+
+  // Pinning topic list switches to split mode and clicking a topic keeps list pinned
+  edgeListBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "list");
+  listPinBtn.fire("click");
+  assert.equal(state.mobileListPinned, true);
+  assert.equal(shell.classList.contains("is-mobile-list-pinned"), true);
+  assert.equal(shell.dataset.mobileDrawer, undefined);
+  assert.equal(listPinBtn.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(lsWrites.at(-1), ["nsc_v7_mobile_list_pinned", "1"]);
+
+  // Clicking topic in pinned split mode does not unpin
+  list.fire("click", { target: { closest: (sel) => sel.includes(".nsc-topic-item") ? {} : null } });
+  assert.equal(shell.classList.contains("is-mobile-list-pinned"), true);
+
+  // Unpinning restores overlay drawer mode
+  listPinBtn.fire("click");
+  assert.equal(state.mobileListPinned, false);
+  assert.equal(shell.classList.contains("is-mobile-list-pinned"), false);
+  assert.deepEqual(lsWrites.at(-1), ["nsc_v7_mobile_list_pinned", "0"]);
+
+  // 769-860px landscape/tablet gap: mobile.matches is false, innerWidth is 820 -> edgeRightBtn still opens right drawer and closes on resize > 860
+  media.matches = false;
+  media.fire("change");
+  win.innerWidth = 820;
+  edgeRightBtn.fire("click");
+  assert.equal(shell.dataset.mobileDrawer, "right");
+  assert.equal(rightBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(edgeRightBtn.getAttribute("aria-expanded"), "true");
+  win.innerWidth = 1024;
+  win._on_resize?.();
+  assert.equal(shell.dataset.mobileDrawer, undefined);
 });

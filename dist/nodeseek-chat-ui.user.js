@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.21
+// @version      7.29.22
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -89,9 +89,10 @@
     UI_PRESETS: "nsc_v7_ui_presets",
     BATCH_QUERY_DELAY: "nsc_v7_batch_query_delay",
     CREDIT_UID_CACHE: "nsc_v7_credit_uid_cache",
+    NODEIMAGE_API_KEY: "nsc_nodeimage_api_key",
     NODEIMAGE_PAGE_SIZE: "nsc_v7_nodeimage_page_size",
     HOME_SWR: "nsc_v7_home_swr",
-    MV_STRATEGY_PREFIX: "nsc_v7_mv_strategy_",
+    MOBILE_LIST_PINNED: "nsc_v7_mobile_list_pinned",
     HEAD_COLLAPSED: "nsc_v7_head_collapsed",
     SEARCH_HISTORY: "nsc_v7_search_history",
     TEMP_NATIVE_PID: "nsc_temp_native_pid",
@@ -153,110 +154,114 @@
     return;
   }
 
+  const svgIcon = (body, vb = "0 0 24 24", sw = 1.75, fill = "none", attrs = "") =>
+    `<svg${attrs ? ` ${attrs}` : ""} viewBox="${vb}" fill="${fill}" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+
+  const _SVG_HEART_BODY = `<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/>`;
+  const _SVG_PIN_BODY = `<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>`;
+  const _SVG_CHEVRON_UP_BODY = `<polyline points="18 15 12 9 6 15"/>`;
+  const _SVG_CHEVRON_DOWN_BODY = `<polyline points="6 9 12 15 18 9"/>`;
+
   const ICONS = Object.freeze({
-    home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>`,
-    history: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
-    daily: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/></svg>`,
-    tech: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
-    info: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>`,
-    review: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
-    trade: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/></svg>`,
-    carpool: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
-    promotion: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 13v-2z"/><path d="M11 14v5a2 2 0 0 1-4 0v-4"/></svg>`,
-    life: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
-    dev: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 10l3 2-3 2"/><line x1="12" y1="14" x2="17" y2="14"/></svg>`,
-    photo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>`,
-    expose: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
-    inside: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
-    sandbox: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>`,
-    eye: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
-    award: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
-    atMe: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>`,
-    replyMe: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
-    pm: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>`,
-    quote: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4.2-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4.2-4 5"/></svg>`,
-    like: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v10"/><path d="M14 9V5.5a2.5 2.5 0 0 0-2.5-2.5l-4 7v10h9.4a2 2 0 0 0 2-1.6l1.3-6.5A2 2 0 0 0 18.2 9H14z"/></svg>`,
-    dislike: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V4"/><path d="M10 15v3.5a2.5 2.5 0 0 0 2.5 2.5l4-7V4H7.1a2 2 0 0 0-2 1.6l-1.3 6.5A2 2 0 0 0 5.8 15H10z"/></svg>`,
-    leg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 14.5c2.7-2.7 3.9-6.6 1.6-8.9-2.3-2.3-6.2-1.1-8.9 1.6-1.9 1.9-2.4 4.5-1.5 6.3l-2.9 2.9a1.8 1.8 0 0 0-.4 2.1 1.8 1.8 0 0 0 2.1.4l2.9-2.9c1.8.9 4.4.4 7.1-1.5z"/><circle cx="3.8" cy="18.2" r="1.1"/><circle cx="5.8" cy="20.2" r="1.1"/></svg>`,
-    pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
-    reply: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
-    sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
-    dusk: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10a4 4 0 0 0-4 4h8a4 4 0 0 0-4-4Z"/><path d="M2 18h20"/><path d="M5 21h14"/><path d="M12 3v3"/><path d="m5.6 7.6 2.1 2.1"/><path d="m18.4 7.6-2.1 2.1"/></svg>`,
-    moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
-    ruling: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
-    partner: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`,
-    links: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
-    bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
-    trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
-    theme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M6.34 17.66l-1.41 1.41"/><path d="M19.07 4.93l-1.41 1.41"/></svg>`,
-    smile: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>`,
-    edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
-    bookmark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
-    opOnly: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
-    layers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
-    copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
-    check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
-    update: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
-    stardust: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><ellipse cx="12" cy="12" rx="9.5" ry="3.7" transform="rotate(-24 12 12)"/><circle cx="18.6" cy="6.2" r="1" fill="currentColor" stroke="none"/><circle cx="5.8" cy="17.8" r="0.9" fill="currentColor" stroke="none"/></svg>`,
-    refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
-    sliders: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
-    palette: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/></svg>`,
-    up: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
-    down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
-    undo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`,
-    redo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>`,
-    fullscreen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
-    screenDefault: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
-    screenMedium: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><polyline points="9 9 12 6 15 9"/><polyline points="9 15 12 18 15 15"/></svg>`,
-    screenWide: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/></svg>`,
-    command: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>`,
-    sidebarNav: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="5.5" y1="9" x2="6.8" y2="9"/><line x1="5.5" y1="12" x2="6.8" y2="12"/><line x1="5.5" y1="15" x2="6.8" y2="15"/></svg>`,
-    sidebarList: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><line x1="8" y1="16" x2="13" y2="16"/></svg>`,
-    sidebarRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.2" y1="9.5" x2="18.5" y2="9.5"/><line x1="17.2" y1="13" x2="18.5" y2="13"/></svg>`,
-    eraser: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21h10"/><path d="M5.5 13.5l8-8a2.1 2.1 0 0 1 3 0l3 3a2.1 2.1 0 0 1 0 3l-6.5 6.5a2 2 0 0 1-1.4.6H7.2a2 2 0 0 1-1.4-.6l-1.3-1.3a2.1 2.1 0 0 1 0-3z"/><path d="M10.5 8.5l5 5"/></svg>`,
-    bold: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/></svg>`,
-    italic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="4" x2="10" y2="4"/><line x1="14" y1="20" x2="5" y2="20"/><line x1="15" y1="4" x2="9" y2="20"/></svg>`,
-    strike: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" y1="12" x2="20" y2="12"/></svg>`,
-    heading: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16"/><path d="M18 4v16"/><path d="M6 12h12"/></svg>`,
-    listUl: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="5" cy="6" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="5" cy="18" r="1" fill="currentColor"/></svg>`,
-    listOl: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/></svg>`,
-    codeInline: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="13.5" y1="5" x2="10.5" y2="19"/></svg>`,
-    codeBlock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="9 9 6.5 12 9 15"/><polyline points="15 9 17.5 12 15 15"/></svg>`,
-    terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 9 10.5 12 7 15"/><line x1="12.5" y1="15" x2="17" y2="15"/></svg>`,
-    table: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="12" y1="4" x2="12" y2="20"/></svg>`,
-    hr: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="8" y2="12"/><circle cx="12" cy="12" r="1" fill="currentColor"/><line x1="16" y1="12" x2="20" y2="12"/></svg>`,
-    tip: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>`,
-    note: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><circle cx="12" cy="8" r="0.8" fill="currentColor"/></svg>`,
-    details: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="9 13 12 16 15 13"/></svg>`,
-    tabs: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="4" x2="9" y2="9"/><line x1="15" y1="4" x2="15" y2="9"/></svg>`,
-    imgHost: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
-    tools: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
-    insert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>`,
-    zoomIn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`,
-    minus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
-    plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>`,
-    pinSolid: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
-    imgLink: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 17l4.5-4.5a1.5 1.5 0 0 1 2.1 0L13 15"/><path d="M14 14l2-2a2 2 0 0 1 2.8 2.8l-1.8 1.8"/></svg>`,
-    chevronLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
-    chevronRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
-    chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
-    chevronUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
-    share: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
-    close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-    doorOut: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6M10 12h10m-4-4 4 4-4 4"/></svg>`,
-    doorIn: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6M4 12h11m-4-4 4 4-4 4"/></svg>`,
-    external: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 13.5v5a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13.5 3.5h7v7m0-7L10 14"/></svg>`,
-    server: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>`,
-    creditCard: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
-    shieldCheck: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
-    key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
-    puzzle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>`,
-    bolt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
-    heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
-    search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
-    userFollow: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>`,
-    userFollowing: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
-    shieldOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/></svg>`,
+    home: svgIcon(`<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/>`),
+    history: svgIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
+    daily: svgIcon(`<path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>`),
+    tech: svgIcon(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>`),
+    info: svgIcon(`<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>`),
+    review: svgIcon(`<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>`),
+    trade: svgIcon(`<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/>`),
+    carpool: svgIcon(`<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>`),
+    promotion: svgIcon(`<path d="M3 11l18-5v12L3 13v-2z"/><path d="M11 14v5a2 2 0 0 1-4 0v-4"/>`),
+    life: svgIcon(_SVG_HEART_BODY),
+    dev: svgIcon(`<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 10l3 2-3 2"/><line x1="12" y1="14" x2="17" y2="14"/>`),
+    photo: svgIcon(`<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>`),
+    expose: svgIcon(`<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>`),
+    inside: svgIcon(`<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`),
+    sandbox: svgIcon(`<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/>`),
+    eye: svgIcon(`<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>`),
+    award: svgIcon(`<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>`),
+    atMe: svgIcon(`<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>`),
+    replyMe: svgIcon(`<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`),
+    pm: svgIcon(`<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>`),
+    quote: svgIcon(`<path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4.2-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4.2-4 5"/>`),
+    like: svgIcon(`<path d="M7 10v10"/><path d="M14 9V5.5a2.5 2.5 0 0 0-2.5-2.5l-4 7v10h9.4a2 2 0 0 0 2-1.6l1.3-6.5A2 2 0 0 0 18.2 9H14z"/>`),
+    dislike: svgIcon(`<path d="M17 14V4"/><path d="M10 15v3.5a2.5 2.5 0 0 0 2.5 2.5l4-7V4H7.1a2 2 0 0 0-2 1.6l-1.3 6.5A2 2 0 0 0 5.8 15H10z"/>`),
+    leg: svgIcon(`<path d="M15.5 14.5c2.7-2.7 3.9-6.6 1.6-8.9-2.3-2.3-6.2-1.1-8.9 1.6-1.9 1.9-2.4 4.5-1.5 6.3l-2.9 2.9a1.8 1.8 0 0 0-.4 2.1 1.8 1.8 0 0 0 2.1.4l2.9-2.9c1.8.9 4.4.4 7.1-1.5z"/><circle cx="3.8" cy="18.2" r="1.1"/><circle cx="5.8" cy="20.2" r="1.1"/>`),
+    pin: svgIcon(_SVG_PIN_BODY),
+    reply: svgIcon(`<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>`),
+    sun: svgIcon(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`),
+    dusk: svgIcon(`<path d="M12 10a4 4 0 0 0-4 4h8a4 4 0 0 0-4-4Z"/><path d="M2 18h20"/><path d="M5 21h14"/><path d="M12 3v3"/><path d="m5.6 7.6 2.1 2.1"/><path d="m18.4 7.6-2.1 2.1"/>`),
+    moon: svgIcon(`<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`),
+    ruling: svgIcon(`<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>`),
+    partner: svgIcon(`<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>`),
+    links: svgIcon(`<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`),
+    bell: svgIcon(`<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>`),
+    trash: svgIcon(`<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>`),
+    edit: svgIcon(`<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>`),
+    bookmark: svgIcon(`<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>`),
+    opOnly: svgIcon(`<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>`),
+    layers: svgIcon(`<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>`),
+    copy: svgIcon(`<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`),
+    check: svgIcon(`<polyline points="20 6 9 17 4 12"/>`),
+    update: svgIcon(`<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`),
+    stardust: svgIcon(`<circle cx="12" cy="12" r="3.2"/><ellipse cx="12" cy="12" rx="9.5" ry="3.7" transform="rotate(-24 12 12)"/><circle cx="18.6" cy="6.2" r="1" fill="currentColor" stroke="none"/><circle cx="5.8" cy="17.8" r="0.9" fill="currentColor" stroke="none"/>`),
+    refresh: svgIcon(`<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>`),
+    sliders: svgIcon(`<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>`),
+    palette: svgIcon(`<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>`),
+    up: svgIcon(_SVG_CHEVRON_UP_BODY),
+    down: svgIcon(_SVG_CHEVRON_DOWN_BODY),
+    undo: svgIcon(`<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`),
+    redo: svgIcon(`<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`),
+    fullscreen: svgIcon(`<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>`),
+    screenDefault: svgIcon(`<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>`),
+    screenMedium: svgIcon(`<rect x="5" y="3" width="14" height="18" rx="2"/><polyline points="9 9 12 6 15 9"/><polyline points="9 15 12 18 15 15"/>`),
+    screenWide: svgIcon(`<rect x="2" y="5" width="20" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/>`),
+    sidebarNav: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="5.5" y1="9" x2="6.8" y2="9"/><line x1="5.5" y1="12" x2="6.8" y2="12"/><line x1="5.5" y1="15" x2="6.8" y2="15"/>`),
+    sidebarList: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><line x1="8" y1="16" x2="13" y2="16"/>`),
+    sidebarRight: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.2" y1="9.5" x2="18.5" y2="9.5"/><line x1="17.2" y1="13" x2="18.5" y2="13"/>`),
+    eraser: svgIcon(`<path d="M7 21h10"/><path d="M5.5 13.5l8-8a2.1 2.1 0 0 1 3 0l3 3a2.1 2.1 0 0 1 0 3l-6.5 6.5a2 2 0 0 1-1.4.6H7.2a2 2 0 0 1-1.4-.6l-1.3-1.3a2.1 2.1 0 0 1 0-3z"/><path d="M10.5 8.5l5 5"/>`),
+    bold: svgIcon(`<path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/>`),
+    italic: svgIcon(`<line x1="19" y1="4" x2="10" y2="4"/><line x1="14" y1="20" x2="5" y2="20"/><line x1="15" y1="4" x2="9" y2="20"/>`),
+    strike: svgIcon(`<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" y1="12" x2="20" y2="12"/>`),
+    heading: svgIcon(`<path d="M6 4v16"/><path d="M18 4v16"/><path d="M6 12h12"/>`),
+    listUl: svgIcon(`<line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="5" cy="6" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="5" cy="18" r="1" fill="currentColor"/>`),
+    listOl: svgIcon(`<line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>`),
+    codeInline: svgIcon(`<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="13.5" y1="5" x2="10.5" y2="19"/>`),
+    codeBlock: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="9 9 6.5 12 9 15"/><polyline points="15 9 17.5 12 15 15"/>`),
+    terminal: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 9 10.5 12 7 15"/><line x1="12.5" y1="15" x2="17" y2="15"/>`),
+    table: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="12" y1="4" x2="12" y2="20"/>`),
+    hr: svgIcon(`<line x1="4" y1="12" x2="8" y2="12"/><circle cx="12" cy="12" r="1" fill="currentColor"/><line x1="16" y1="12" x2="20" y2="12"/>`),
+    tip: svgIcon(`<path d="M9 18h6"/><path d="M10 21h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/>`),
+    note: svgIcon(`<circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><circle cx="12" cy="8" r="0.8" fill="currentColor"/>`),
+    details: svgIcon(`<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="9 13 12 16 15 13"/>`),
+    tabs: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="4" x2="9" y2="9"/><line x1="15" y1="4" x2="15" y2="9"/>`),
+    imgHost: svgIcon(`<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>`),
+    tools: svgIcon(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`),
+    insert: svgIcon(`<path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/>`),
+    zoomIn: svgIcon(`<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>`),
+    minus: svgIcon(`<line x1="6" y1="12" x2="18" y2="12"/>`),
+    plus: svgIcon(`<line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/>`),
+    pinSolid: svgIcon(_SVG_PIN_BODY, "0 0 24 24", 1.4, "currentColor"),
+    imgLink: svgIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 17l4.5-4.5a1.5 1.5 0 0 1 2.1 0L13 15"/><path d="M14 14l2-2a2 2 0 0 1 2.8 2.8l-1.8 1.8"/>`),
+    arrowLeft: svgIcon(`<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>`),
+    chevronLeft: svgIcon(`<polyline points="15 18 9 12 15 6"/>`),
+    chevronRight: svgIcon(`<polyline points="9 18 15 12 9 6"/>`),
+    chevronDown: svgIcon(_SVG_CHEVRON_DOWN_BODY),
+    chevronUp: svgIcon(_SVG_CHEVRON_UP_BODY),
+    share: svgIcon(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>`),
+    close: svgIcon(`<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>`),
+    doorOut: svgIcon(`<path d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6M10 12h10m-4-4 4 4-4 4"/>`, "0 0 24 24", 1.75, "none", `aria-hidden="true"`),
+    doorIn: svgIcon(`<path d="M13 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6M4 12h11m-4-4 4 4-4 4"/>`, "0 0 24 24", 1.75, "none", `aria-hidden="true"`),
+    external: svgIcon(`<path d="M19 13.5v5a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13.5 3.5h7v7m0-7L10 14"/>`, "0 0 24 24", 1.75, "none", `aria-hidden="true"`),
+    shieldCheck: svgIcon(`<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>`),
+    key: svgIcon(`<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>`),
+    puzzle: svgIcon(`<path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/>`),
+    bolt: svgIcon(`<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>`),
+    heart: svgIcon(_SVG_HEART_BODY),
+    search: svgIcon(`<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>`),
+    userFollow: svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>`),
+    userFollowing: svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/>`),
+    shieldOff: svgIcon(`<circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/>`),
   });
 
   const STICKER_GROUPS = [
@@ -517,7 +522,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.21",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.22",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -539,7 +544,7 @@
   };
 
   // ==========================================================================
-  // Module: 02-utils-api.js
+  // Module: 02-utils-api/01-storage-net.js
   // ==========================================================================
   function safeSetLs(key, val) {
     try {
@@ -559,10 +564,16 @@
     }
   }
 
+  function isSafeDictKey(k) {
+    const s = String(k ?? "");
+    return Boolean(s) && s !== "__proto__" && s !== "constructor" && s !== "prototype";
+  }
+
   function loadJson(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
+      if (!raw) return fallback;
+      return JSON.parse(raw, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
     } catch (_) {
       return fallback;
     }
@@ -641,15 +652,16 @@
     }
     state.seekMailKey = mailKey;
 
-    let niKey = String(secureGet("nsc_nodeimage_api_key", "") || "");
-    const legacyNiKey = readLegacyLs("nsc_nodeimage_api_key");
+    const niKeyName = (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
+    let niKey = String(secureGet(niKeyName, "") || "");
+    const legacyNiKey = readLegacyLs(niKeyName);
     if (legacyNiKey !== null) {
       const cleanNi = String(legacyNiKey || "").trim();
       if (cleanNi && !niKey) {
         niKey = cleanNi;
-        secureSet("nsc_nodeimage_api_key", cleanNi);
+        secureSet(niKeyName, cleanNi);
       }
-      safeRemoveLs("nsc_nodeimage_api_key");
+      safeRemoveLs(niKeyName);
     }
 
     let plugins = secureGet(LS.USER_PLUGINS, null);
@@ -1050,6 +1062,9 @@
 
   function pruneTimedCache(mapObj, maxKeys = 400, keepKeys = 300) {
     if (!mapObj || typeof mapObj !== "object") return;
+    for (const k of Object.keys(mapObj)) {
+      if (!isSafeDictKey(k)) delete mapObj[k];
+    }
     const keys = Object.keys(mapObj);
     if (keys.length <= maxKeys) return;
     keys
@@ -1405,6 +1420,127 @@
     return out;
   }
 
+  function gmHttpRequest(opts) {
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest !== "function") {
+        reject(new Error("GM_xmlhttpRequest 不可用"));
+        return;
+      }
+      GM_xmlhttpRequest({
+        method: opts.method || "GET",
+        url: opts.url,
+        headers: opts.headers || {},
+        data: opts.data,
+        timeout: opts.timeout || 12000,
+        anonymous: Boolean(opts.anonymous),
+        onload: (res) => resolve(res),
+        onerror: () => reject(new Error("网络请求失败")),
+        ontimeout: () => reject(new Error("请求超时")),
+      });
+    });
+  }
+
+  function gmRequestJson(url, { method = "GET", headers = {}, body = null, anonymous = true, withCredentials = false, timeout = 15000, signal = null } = {}) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        const abErr = new Error("Aborted");
+        abErr.name = "AbortError";
+        reject(abErr);
+        return;
+      }
+      const upper = String(method || "GET").toUpperCase();
+      const hasBody = body !== null && body !== undefined && upper !== "GET" && upper !== "HEAD";
+      const isFormData = typeof FormData === "function" && body instanceof FormData;
+      const payload = hasBody ? (isFormData || typeof body === "string" ? body : JSON.stringify(body)) : undefined;
+      const hasContentType = Boolean(headers && (headers["Content-Type"] || headers["content-type"]));
+      const reqHeaders = {
+        Accept: "application/json, text/plain, */*",
+        ...(hasBody && !isFormData && !hasContentType ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      };
+      const parseResponse = (status, text) => {
+        const json = safeJsonParse(text || "", null);
+        if (status >= 200 && status < 300) {
+          return { status, data: json !== null ? json : text };
+        }
+        const errMsg = (json && (json.message || json.error || json.msg || json.detail)) || `HTTP ${status}`;
+        const err = new Error(String(errMsg));
+        err.status = status;
+        err.data = json;
+        throw err;
+      };
+      if (typeof GM_xmlhttpRequest === "function") {
+        let settled = false;
+        let onAbort = null;
+        const reqHandle = GM_xmlhttpRequest({
+          method: upper,
+          url,
+          headers: reqHeaders,
+          data: payload,
+          anonymous: Boolean(anonymous),
+          withCredentials: Boolean(withCredentials),
+          timeout,
+          onload: (res) => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
+            try { resolve(parseResponse(res.status, res.responseText || "")); } catch (err) { reject(err); }
+          },
+          onerror: () => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
+            reject(new Error("网络请求失败"));
+          },
+          ontimeout: () => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
+            reject(new Error("请求超时"));
+          },
+        });
+        if (signal) {
+          onAbort = () => {
+            if (settled) return;
+            settled = true;
+            if (reqHandle && typeof reqHandle.abort === "function") { try { reqHandle.abort(); } catch (_) {} }
+            const abErr = new Error("Aborted");
+            abErr.name = "AbortError";
+            reject(abErr);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+        return;
+      }
+      fetchWithTimeout(url, {
+        method: upper,
+        headers: reqHeaders,
+        body: payload,
+        credentials: withCredentials ? "include" : (anonymous ? "omit" : "same-origin"),
+        timeoutMs: timeout,
+        signal,
+      })
+        .then(async (resp) => parseResponse(resp.status, await resp.text().catch(() => "")))
+        .then(resolve, reject);
+    });
+  }
+
+  async function fetchPostPageDoc(target, opts = {}) {
+    const raw = String(target ?? "").trim();
+    const isPid = /^\d+$/.test(raw);
+    const url = isPid ? `/post-${raw}-1` : raw;
+    if (!url) return null;
+    const fetchOpts = { credentials: "include" };
+    if (opts && opts.signal) fetchOpts.signal = opts.signal;
+    if (opts && opts.cache) fetchOpts.cache = opts.cache;
+    const resp = await fetchWithTimeout(url, fetchOpts);
+    if (!resp.ok) {
+      if (isPid && opts?.throwOnError !== true) return null;
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return new DOMParser().parseFromString(await resp.text(), "text/html");
+  }
+
   function parseTempScriptConfig(doc) {
     const el = doc && doc.getElementById("temp-script");
     if (!el || !el.textContent) return null;
@@ -1625,6 +1761,13 @@
     return { text, title };
   }
 
+  function formatUtcMsToBeijingStr(utcMs) {
+    if (!utcMs || Number.isNaN(utcMs)) return "";
+    const bj = new Date(utcMs + 8 * 3600000);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`;
+  }
+
   function getPostIdFromPath(pathname) {
     const m = String(pathname || "").match(/\/post-(\d+)/);
     return m ? m[1] : null;
@@ -1639,531 +1782,6 @@
     return isBrowsePath(location.pathname);
   }
 
-  function detectCurrentUser() {
-    const el = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
-    if (el) {
-      const name = el.textContent.trim();
-      const m = (el.getAttribute("href") || "").match(/\/space\/(\d+)/);
-      if (name) state.currentUser = name;
-      if (m) state.currentUserId = Number(m[1]);
-      if (name || m) {
-        const nextViewer = { username: state.currentUser || "", uid: state.currentUserId ? String(state.currentUserId) : "" };
-        if (
-          !state.seekViewerCache ||
-          state.seekViewerCache.username !== nextViewer.username ||
-          state.seekViewerCache.uid !== nextViewer.uid
-        ) {
-          state.seekViewerCache = nextViewer;
-          scheduleSaveJson(LS.SEEK_VIEWER_CACHE, nextViewer);
-        }
-      }
-    }
-  }
-
-  const _uidResolveCoalescer = createKeyedInFlight();
-  const _uidMemLru = new Map();
-  const _uidFailCooldown = new Map();
-  const UID_LRU_MAX = 400;
-  const UID_FAIL_TTL_MS = 5 * 60 * 1000;
-
-  function _cacheUidLru(lowerName, uid) {
-    if (!lowerName || !uid) return;
-    if (_uidMemLru.has(lowerName)) _uidMemLru.delete(lowerName);
-    _uidMemLru.set(lowerName, uid);
-    if (_uidMemLru.size > UID_LRU_MAX) {
-      const oldest = _uidMemLru.keys().next().value;
-      if (oldest !== undefined) _uidMemLru.delete(oldest);
-    }
-  }
-
-  function findCachedUidByName(name) {
-    if (!name) return "";
-    const target = String(name).trim();
-    const lower = target.toLowerCase();
-    if (_uidMemLru.has(lower)) {
-      const hit = _uidMemLru.get(lower);
-      _cacheUidLru(lower, hit);
-      return hit;
-    }
-    if (!state.userCache) return "";
-    let ciMatch = "";
-    for (const [uid, info] of Object.entries(state.userCache)) {
-      if (!info || !info.name) continue;
-      if (info.name === target) return String(uid);
-      if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
-    }
-    if (ciMatch) _cacheUidLru(lower, ciMatch);
-    return ciMatch;
-  }
-
-  function extractUidFromSpaceDocSafe(doc, html, expectedName) {
-    if (!doc) return "";
-    const cleanLower = String(expectedName || "").trim().toLowerCase();
-    const metaUrl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
-    const metaHref = metaUrl ? (metaUrl.getAttribute("href") || metaUrl.getAttribute("content") || "") : "";
-    const metaM = metaHref.match(/\/space\/(\d+)/);
-    if (metaM && metaM[1]) return metaM[1];
-
-    const cfg = parseTempScriptConfig(doc);
-    if (cfg) {
-      let foundId = "";
-      const walkFind = (node) => {
-        if (!node || typeof node !== "object" || foundId) return;
-        if (Array.isArray(node)) {
-          for (const x of node) walkFind(x);
-          return;
-        }
-        const nm = node.member_name || node.username || node.name;
-        const idVal = node.member_id || node.uid || node.user_id;
-        if (nm && idVal && /^\d+$/.test(String(idVal)) && String(nm).trim().toLowerCase() === cleanLower) {
-          foundId = String(idVal);
-          return;
-        }
-        for (const k of Object.keys(node)) {
-          walkFind(node[k]);
-        }
-      };
-      walkFind(cfg);
-      if (foundId) return foundId;
-    }
-
-    // 严格剥离页眉、右侧登录用户卡与全局导航，防止错绑为当前登录者自己
-    const scopeSelectors = ["#nsk-body-left", ".nsk-container", "main"];
-    const excludedSelector = ".user-card, #nsk-right-panel-container, .nsc-right-user, header, nav, #nsk-head, .hover-user-card, .nsk-new-member-board";
-    for (const sel of scopeSelectors) {
-      const root = doc.querySelector(sel);
-      if (!root) continue;
-      const clone = root.cloneNode(true);
-      clone.querySelectorAll(excludedSelector).forEach((n) => n.remove());
-      const spaceLinks = clone.querySelectorAll('a[href*="/space/"]');
-      for (const a of spaceLinks) {
-        const sm = (a.getAttribute("href") || "").match(/\/space\/(\d+)/);
-        if (sm && sm[1]) {
-          const txt = (a.textContent || "").trim().toLowerCase();
-          if (!txt || txt === cleanLower) return sm[1];
-        }
-      }
-      const avImg = clone.querySelector('img[src*="/avatar/"]');
-      const avM = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
-      if (avM && avM[1]) return avM[1];
-    }
-
-    if (html && cleanLower) {
-      const escaped = expectedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const nearRe = new RegExp(`"(?:member_id|uid)"\\s*:\\s*(\\d+)[^}]{0,180}"(?:member_name|username|name)"\\s*:\\s*"${escaped}"`, "i");
-      const revRe = new RegExp(`"(?:member_name|username|name)"\\s*:\\s*"${escaped}"[^}]{0,180}"(?:member_id|uid)"\\s*:\\s*(\\d+)`, "i");
-      const m1 = String(html).match(nearRe) || String(html).match(revRe);
-      if (m1 && m1[1]) return m1[1];
-    }
-    return "";
-  }
-
-  async function resolveUidByUsername(username, { allowHtmlFallback = false, force = false } = {}) {
-    const clean = String(username || "").trim();
-    if (!clean) return "";
-    if (/^\d+$/.test(clean)) return clean;
-    const lower = clean.toLowerCase();
-    if (!force) {
-      const cached = findCachedUidByName(clean);
-      if (cached) return cached;
-      const failTs = _uidFailCooldown.get(lower) || 0;
-      if (failTs && Date.now() - failTs < UID_FAIL_TTL_MS) return "";
-    }
-    return _uidResolveCoalescer.run(`${lower}:${allowHtmlFallback ? 1 : 0}`, async () => {
-      let uid = "";
-      let name = clean;
-      let detailRef = null;
-      try {
-        const resp = await fetchWithTimeout(`/api/account/getInfo/${encodeURIComponent(clean)}`, {
-          headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-        });
-        if (resp.ok) {
-          const text = await resp.text().catch(() => "");
-          const json = safeJsonParse(text, null);
-          const detail = json && json.detail;
-          if (json && json.success !== false && detail) {
-            const rawId = detail.member_id || detail.id || detail.uid;
-            if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
-              uid = String(rawId).trim();
-              name = String(detail.member_name || detail.username || clean).trim();
-              detailRef = detail;
-            }
-          }
-        }
-      } catch (_) {}
-
-      if (!uid && allowHtmlFallback) {
-        try {
-          const resp = await fetchWithTimeout(`/space/${encodeURIComponent(clean)}`, {
-            credentials: "include",
-            timeoutMs: 12000,
-          });
-          if (resp.ok) {
-            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
-            if (urlM && urlM[1]) {
-              uid = urlM[1];
-            } else if (typeof DOMParser === "function") {
-              const html = await resp.text();
-              const doc = new DOMParser().parseFromString(html, "text/html");
-              uid = extractUidFromSpaceDocSafe(doc, html, clean);
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (!uid) {
-        _uidFailCooldown.set(lower, Date.now());
-        if (_uidFailCooldown.size > 300) {
-          const firstKey = _uidFailCooldown.keys().next().value;
-          if (firstKey !== undefined) _uidFailCooldown.delete(firstKey);
-        }
-        return "";
-      }
-
-      _uidFailCooldown.delete(lower);
-      _cacheUidLru(lower, uid);
-      if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
-      const prev = state.userCache[uid] || {};
-      state.userCache[uid] = {
-        ...prev,
-        v: detailRef ? 2 : (prev.v || 1),
-        uid,
-        name: name || prev.name || clean,
-        avatar: prev.avatar || `/avatar/${uid}.png`,
-        ...(detailRef && detailRef.rank !== undefined ? { level: `Lv ${detailRef.rank}` } : {}),
-        ...(detailRef && detailRef.coin !== undefined ? { legs: String(detailRef.coin) } : {}),
-        ...(detailRef && detailRef.stardust !== undefined ? { stars: String(detailRef.stardust) } : {}),
-        ts: Date.now(),
-      };
-      pruneTimedCache(state.userCache, 400, 300);
-      scheduleSaveJson(LS.USER_CACHE, state.userCache);
-      return uid;
-    });
-  }
-
-  function getCurrentUserRank() {
-    const uid = state.currentUserId !== undefined && state.currentUserId !== null && state.currentUserId !== ""
-      ? String(state.currentUserId)
-      : "";
-    const cachedLevel = uid && state.userCache ? state.userCache[uid]?.level : null;
-    if (cachedLevel !== undefined && cachedLevel !== null) {
-      const m = String(cachedLevel).match(/(\d+)/);
-      if (m) {
-        const lv = Number(m[1]);
-        if (Number.isInteger(lv) && lv >= 0 && lv <= 6) return lv;
-      }
-    }
-    const cards = document.querySelectorAll(".nsc-right-user .user-card, #nsk-right-panel-container .user-card");
-    for (const card of cards) {
-      const text = card.textContent || "";
-      const m = text.match(/Lv\.?\s*(\d+)/i);
-      if (m) {
-        const lv = Number(m[1]);
-        if (Number.isInteger(lv) && lv >= 0 && lv <= 6) return lv;
-      }
-    }
-    return null;
-  }
-
-  function isFriend(name) {
-    if (!name) return false;
-    if (state.friends.some((f) => f.name === name)) return true;
-    return state.followData.items.some((f) => f.name === name) && !state.removedFriends.has(name);
-  }
-
-  function rebuildBlacklistSet() {
-    state.blacklistNameSet = new Set((state.blacklist || []).map((b) => b.name).filter(Boolean));
-  }
-  rebuildBlacklistSet();
-
-  function isBlacklisted(name) {
-    return Boolean(name && state.blacklistNameSet.has(name));
-  }
-
-  function isMemberHidden(name) {
-    return isBlacklisted(name) || state.removedFans.has(name);
-  }
-
-  function toggleFriend(member, { localOnly = false } = {}) {
-    if (!member || !member.name) return;
-    if (localOnly ? state.friends.some((f) => f.name === member.name) : isFriend(member.name)) {
-      state.friends = state.friends.filter((f) => f.name !== member.name);
-      if (!localOnly) state.removedFriends.add(member.name);
-    } else {
-      if (!localOnly) state.removedFriends.delete(member.name);
-      if (!state.friends.some((f) => f.name === member.name)) {
-        state.friends.unshift({ uid: member.uid || "", name: member.name, avatar: member.avatar || "" });
-      }
-    }
-    // A local friend action must not silently undo an official block.
-    if (!localOnly) saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
-    saveJson(LS.FRIENDS, state.friends);
-    renderRightBody();
-  }
-
-  const _blockListCoalescer = createKeyedInFlight();
-  let _blockListRevision = 0;
-
-  async function fetchServerBlockList(silent = false, force = false, verify = false) {
-    const store = state.blockListState;
-    const revision = verify ? ++_blockListRevision : _blockListRevision;
-    const current = () => store === state.blockListState && revision === _blockListRevision;
-    let lastSyncTs = 0;
-    try { lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0; } catch (_) {}
-    if (silent && !force && !verify && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
-      state.blockListState.items = state.blacklist;
-      state.blockListState.loaded = true;
-      return state.blacklist;
-    }
-    return _blockListCoalescer.run(revision, async () => {
-      if (!current()) return null;
-      store.loading = true;
-      store.error = null;
-      if (!silent && state.rightTab === "blacklist") renderRightBody();
-
-      try {
-        const json = await fetchJsonWithTimeout("/api/block-list/list", {
-          headers: { Accept: "application/json, text/plain, */*" },
-          credentials: "include",
-          timeoutMs: 12000,
-          cache: "no-store",
-        });
-        if (!current()) return null;
-        const raw = Array.isArray(json?.data) ? json.data : json?.list;
-        if (json?.success === false || !Array.isArray(raw) || raw.some((row) => !row || typeof row !== "object")) {
-          throw new Error("无法验证官方屏蔽列表");
-        }
-        const mapped = [];
-        const seen = new Set();
-        for (const it of raw) {
-          const rawUid = it.block_member_id ?? it.member_id ?? it.uid;
-          const rawName = it.block_member_name ?? it.member_name ?? it.username ?? it.name;
-          const uid = typeof rawUid === "string" || typeof rawUid === "number" ? String(rawUid).trim() : "";
-          const name = typeof rawName === "string" ? rawName.trim() : "";
-          if ((uid && !/^[1-9]\d*$/.test(uid)) || (!name && !uid)) throw new Error("无法验证官方屏蔽列表");
-          const key = uid ? `uid:${uid}` : `name:${name}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          mapped.push({
-            uid,
-            name: name || `用户#${uid}`,
-            avatar: uid ? `/avatar/${uid}.png` : "",
-          });
-        }
-        store.items = mapped;
-        store.loaded = true;
-        state.blacklist = mapped;
-        rebuildBlacklistSet();
-        saveJson(LS.BLACKLIST, state.blacklist);
-        safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
-        renderTopicList();
-        applyMessageFilters();
-        return mapped;
-      } catch (err) {
-        if (current()) store.error = err.message;
-        return null;
-      } finally {
-        if (current()) {
-          store.loading = false;
-          if (!silent && state.rightTab === "blacklist") renderRightBody();
-        }
-      }
-    });
-  }
-
-  function isOfficiallyBlocked(member, list = state.blacklist) {
-    const name = String(member?.name || "").trim();
-    const uid = String(member?.uid || "");
-    return list.some((b) => uid && b.uid ? String(b.uid) === uid : Boolean(name && b.name === name));
-  }
-
-  const _blockAction = createActionLock();
-
-  async function setOfficialBlock(member, desired) {
-    const result = await _blockAction.run("official-block", () => applyOfficialBlock(member, desired));
-    return result?.locked ? { ok: false, message: "屏蔽操作进行中" } : result;
-  }
-
-  async function applyOfficialBlock(member, desired) {
-    if (!member || (!member.name && !member.uid)) return { ok: false, message: "无效用户" };
-    const name = String(member.name || "").trim();
-    const store = state.blockListState;
-    const before = await fetchServerBlockList(true, true);
-    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
-    if (!before) return { ok: false, message: "未能读取官方屏蔽列表，未提交" };
-    const action = desired ? "added" : "removed";
-    if (isOfficiallyBlocked(member, before) === desired) return { ok: true, action };
-    let targetUid = member.uid;
-
-    if (!desired) {
-      if (!targetUid) targetUid = before.find((b) => b.name === name)?.uid;
-      if (!targetUid && name) {
-        targetUid = await resolveUidByUsername(name);
-      }
-      if (!/^[1-9]\d*$/.test(String(targetUid || "")) || !Number.isSafeInteger(Number(targetUid))) {
-        return { ok: false, message: "未能获取该用户的 UID，无法从服务端移除黑名单" };
-      }
-    } else if (!name) return { ok: false, message: "请输入用户名" };
-    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
-    try {
-      if (!desired) await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
-      else await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
-    } catch (err) {
-      return { ok: false, message: err.message };
-    }
-    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
-    const list = await fetchServerBlockList(true, true, true);
-    if (store !== state.blockListState || !list) return { ok: false, message: "未能读取官方屏蔽状态，无法确认操作结果" };
-    if (isOfficiallyBlocked({ name, uid: targetUid }, list) !== desired) {
-      return { ok: false, message: "官方屏蔽列表未确认变更" };
-    }
-    renderRightBody();
-    return { ok: true, action };
-  }
-
-  const READ_MAP_IDB_KEY = "read_map_v1";
-  const READ_MAP_MAX_ITEMS = 10000;
-  const READ_MAP_KEEP_ITEMS = 8000;
-  const READ_MAP_TTL_MS = 365 * 24 * 60 * 60 * 1000;
-  let _readMapIdbHydrated = false;
-  let _readMapHydratePromise = null;
-  let _readMapEpoch = 0;
-
-  function pruneReadMapInPlace(mapObj) {
-    if (!mapObj || typeof mapObj !== "object") return;
-    const cutoff = Date.now() - READ_MAP_TTL_MS;
-    const keys = Object.keys(mapObj);
-    for (const k of keys) {
-      const rec = mapObj[k];
-      if (!rec || (rec.ts && rec.ts < cutoff)) delete mapObj[k];
-    }
-    const rem = Object.keys(mapObj);
-    if (rem.length > READ_MAP_MAX_ITEMS) {
-      rem
-        .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
-        .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
-        .forEach((k) => delete mapObj[k]);
-    }
-  }
-
-  function buildReadMapLsMirror(mapObj) {
-    const entries = Object.entries(mapObj || {})
-      .sort((a, b) => ((b[1] && b[1].ts) || 0) - ((a[1] && a[1].ts) || 0))
-      .slice(0, 500);
-    const out = {};
-    for (const [k, v] of entries) out[k] = v;
-    return out;
-  }
-
-  async function hydrateReadMapFromIdb() {
-    if (_readMapIdbHydrated) return state.readMap;
-    if (_readMapHydratePromise) return _readMapHydratePromise;
-    const startEpoch = _readMapEpoch;
-    const p = (async () => {
-      const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
-      if (startEpoch !== _readMapEpoch) return state.readMap;
-      if (idbData && typeof idbData === "object") {
-        let merged = false;
-        for (const [k, v] of Object.entries(idbData)) {
-          if (!v) continue;
-          const cur = state.readMap[k];
-          if (!cur) {
-            state.readMap[k] = { ...v, replies: Number(v.replies) || 0 };
-            merged = true;
-          } else {
-            const curTs = Number(cur.ts) || 0;
-            const idbTs = Number(v.ts) || 0;
-            const maxReplies = Math.max(Number(cur.replies) || 0, Number(v.replies) || 0);
-            if (idbTs > curTs) {
-              state.readMap[k] = { ...cur, ...v, replies: maxReplies };
-              merged = true;
-            } else if (maxReplies > (Number(cur.replies) || 0)) {
-              state.readMap[k] = { ...v, ...cur, replies: maxReplies };
-              merged = true;
-            }
-          }
-        }
-        pruneReadMapInPlace(state.readMap);
-        _readMapIdbHydrated = true;
-        if (merged) {
-          scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
-          if (typeof renderLeftNav === "function") renderLeftNav();
-        }
-      } else {
-        _readMapIdbHydrated = true;
-        if (Object.keys(state.readMap).length > 0) {
-          await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
-        }
-      }
-      return state.readMap;
-    })().finally(() => {
-      if (_readMapHydratePromise === p) _readMapHydratePromise = null;
-    });
-    _readMapHydratePromise = p;
-    return p;
-  }
-
-  let _readMapIdbTimer = 0;
-  function scheduleSaveReadMapIdb(delayMs = 1500) {
-    if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
-    const schedEpoch = _readMapEpoch;
-    _readMapIdbTimer = setTimeout(async () => {
-      _readMapIdbTimer = 0;
-      if (!_readMapIdbHydrated && schedEpoch === _readMapEpoch) {
-        await hydrateReadMapFromIdb();
-      }
-      if (schedEpoch !== _readMapEpoch) return;
-      await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
-    }, delayMs);
-  }
-
-  function clearReadMapAll() {
-    _readMapEpoch += 1;
-    _readMapHydratePromise = null;
-    _readMapIdbHydrated = true;
-    if (_readMapIdbTimer) {
-      clearTimeout(_readMapIdbTimer);
-      _readMapIdbTimer = 0;
-    }
-    if (_saveJsonTimers.has(LS.READ_MAP)) {
-      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
-      _saveJsonTimers.delete(LS.READ_MAP);
-    }
-    state.readMap = {};
-    saveJson(LS.READ_MAP, {});
-    nscIdbDelete(READ_MAP_IDB_KEY);
-  }
-
-  function markPostOpenedAsRead(meta) {
-    if (!meta || !meta.postId) return;
-    const prev = state.readMap[meta.postId] || {};
-    const replies = Math.max(Number(prev.replies) || 0, Number(meta.replies) || 0);
-    state.readMap[meta.postId] = {
-      postId: meta.postId,
-      url: meta.url || prev.url || `/post-${meta.postId}-1`,
-      title: meta.title || prev.title || `帖子 #${meta.postId}`,
-      author: meta.author || prev.author || "",
-      avatar: meta.avatar || prev.avatar || "",
-      category: meta.category || prev.category || "",
-      replies,
-      ts: Date.now(),
-    };
-    pruneReadMapInPlace(state.readMap);
-    scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
-    scheduleSaveReadMapIdb();
-    renderLeftNav();
-  }
-
-  function getReadStatus(postId, repliesCount) {
-    const rec = state.readMap[postId];
-    if (!rec) return { status: "unread", delta: 0 };
-    const delta = (Number(repliesCount) || 0) - (Number(rec.replies) || 0);
-    if (delta > 0) return { status: "updated", delta };
-    return { status: "read", delta: 0 };
-  }
-
   function getLevelTierNumber(levelText) {
     const m = String(levelText || "").match(/(\d+)/);
     if (!m) return 0;
@@ -2171,697 +1789,569 @@
     return Number.isInteger(n) && n >= 1 && n <= 6 ? n : (n > 6 ? 6 : 0);
   }
 
-  const PRESET_RULE_POSTS = [
-    {
-      postId: "2",
-      url: "/post-2-1",
-      title: "论坛内容限制与违规处罚 2.0",
-      author: "Lloyd",
-      avatar: "/avatar/1.png",
-      category: "Dev",
-      tag: "全站版规",
-      isPreset: true,
-    },
-    {
-      postId: "3",
-      url: "/post-3-1",
-      title: "【新手必看】论坛运行机制",
-      author: "Lloyd",
-      avatar: "/avatar/1.png",
-      category: "Dev",
-      tag: "新手必看",
-      isPreset: true,
-    },
-    {
-      postId: "673",
-      url: "/post-673-1",
-      title: "交易版块规定及中介索引",
-      author: "酒神",
-      avatar: "/avatar/1.png",
-      category: "交易",
-      tag: "交易版规",
-      isPreset: true,
-    },
-    {
-      postId: "736085",
-      url: "/post-736085-1",
-      title: "『新规试行』用户交易/拼车等级限制",
-      author: "酒神",
-      avatar: "/avatar/1.png",
-      category: "Dev",
-      tag: "交易/拼车",
-      isPreset: true,
-    },
-    {
-      postId: "11214",
-      url: "/post-11214-1",
-      title: "关于 Aff 推广的规定（试行）",
-      author: "酒神",
-      avatar: "/avatar/1.png",
-      category: "Dev",
-      tag: "推广版规",
-      isPreset: true,
-    },
-    {
-      postId: "6800",
-      url: "/post-6800-1",
-      title: "推广板块规定与合作商家申请说明",
-      author: "酒神",
-      avatar: "/avatar/1.png",
-      category: "推广",
-      tag: "推广版规",
-      isPreset: true,
-    },
-    {
-      postId: "1",
-      url: "/post-1-1",
-      title: "隐私协议和服务条款",
-      author: "Lloyd",
-      avatar: "/avatar/1.png",
-      category: "Dev",
-      tag: "站点条款",
-      isPreset: true,
-    },
-  ];
+  // ==========================================================================
+  // Module: 02-utils-api/02-security-sanitize.js
+  // ==========================================================================
+  const _SAFE_HTML_BASE_TAGS = new Set([
+    "P", "BR", "DIV", "SPAN", "STRONG", "B", "EM", "I", "U", "S", "DEL",
+    "CODE", "PRE", "BLOCKQUOTE", "UL", "OL", "LI",
+    "H1", "H2", "H3", "H4", "H5", "H6", "HR",
+    "TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD",
+    "A", "IMG", "DETAILS", "SUMMARY", "KBD", "MARK", "SUB", "SUP", "INPUT",
+  ]);
+  const _DROP_HTML_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OBJECT", "EMBED", "APPLET",
+    "SVG", "MATH", "FORM", "TEXTAREA", "SELECT", "BUTTON", "OPTION",
+    "LINK", "META", "BASE", "FRAME", "FRAMESET", "AUDIO", "CANVAS",
+    "MAP", "AREA", "TITLE", "HEAD", "HTML", "BODY",
+    "XMP", "NOEMBED", "NOFRAMES", "PLAINTEXT", "LISTING",
+  ]);
 
-  const OFFICIAL_STAFF_AUTHORS = new Set(["lloyd", "酒神", "dajie000", "admin", "administrator", "nodeseek"]);
-  const RULE_TITLE_RE = /(?:版规|规定|规则|新规|处罚|运行机制|违规|公告|声明|中介索引|条款|申诉|新手必看)/i;
+  const _CTRL_RANGE_POST = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
+  const _HTML_URL_COMPACT_RE = new RegExp(`[${_CTRL_RANGE_POST}\\s]+`, "g");
+  const _HTML_URL_CTRL_RE = new RegExp(`[${_CTRL_RANGE_POST}]+`, "g");
 
-  function ensurePresetRulePostsInit() {
-    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
-    let isInit = false;
-    try { isInit = localStorage.getItem(LS.RULE_PRESETS_INIT) === "1"; } catch (_) {}
-    if (isInit) return;
-    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
-    const merged = [...state.rulePosts];
-    for (const p of PRESET_RULE_POSTS) {
-      if (!existing.has(p.postId)) {
-        merged.push({ ...p, replies: 0, addedAt: Date.now() });
-      }
+  function _sanitizeHtmlUrl(raw, { allowMailto = false, allowNsapp = false, allowHash = false, allowProtocolRelative = false } = {}) {
+    const rawStr = String(raw || "").trim();
+    if (!rawStr) return "";
+    let compact = rawStr.replace(_HTML_URL_COMPACT_RE, "");
+    if (!compact) return "";
+    let cleanVal = rawStr.replace(_HTML_URL_CTRL_RE, "");
+    if (allowHash && compact.startsWith("#")) {
+      return cleanVal;
     }
-    state.rulePosts = merged;
-    saveJson(LS.RULE_POSTS, state.rulePosts);
-    safeSetLs(LS.RULE_PRESETS_INIT, "1");
-  }
-  ensurePresetRulePostsInit();
-
-  function restorePresetRulePosts() {
-    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
-    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
-    let added = 0;
-    for (const p of PRESET_RULE_POSTS) {
-      if (!existing.has(p.postId)) {
-        state.rulePosts.push({ ...p, replies: 0, addedAt: Date.now() });
-        added++;
-      }
-    }
-    saveJson(LS.RULE_POSTS, state.rulePosts);
-    safeSetLs(LS.RULE_PRESETS_INIT, "1");
-    return added;
-  }
-
-  function isLikelyOfficialRulePost(it) {
-    if (!it || !it.postId) return false;
-    const title = String(it.title || "").trim();
-    const author = String(it.author || "").trim().toLowerCase();
-    const isStaff = Boolean(author && OFFICIAL_STAFF_AUTHORS.has(author));
-    const hasRuleKw = RULE_TITLE_RE.test(title);
-    if (isStaff && (hasRuleKw || /^(?:Dev|内版|交易|推广|日常)$/i.test(String(it.category || "")))) return true;
-    return hasRuleKw && /(?:论坛|板块|版块|社区|交易|拼车|推广|aff|管理|等级|处罚)/i.test(title);
-  }
-
-  async function scanSmartRulePosts({ fetchRemote = true } = {}) {
-    ensurePresetRulePostsInit();
-    const pool = new Map();
-    const pushItem = (it) => {
-      if (!it || !it.postId) return;
-      const pid = String(it.postId);
-      if (!pool.has(pid)) pool.set(pid, it);
-    };
-    for (const ch of Object.values(state.channelData || {})) {
-      if (ch && Array.isArray(ch.items)) ch.items.forEach(pushItem);
-    }
-    for (const h of Object.values(state.hotCache || {})) {
-      if (h && Array.isArray(h.items)) h.items.forEach(pushItem);
-    }
-    for (const rec of Object.values(state.readMap || {})) {
-      pushItem(rec);
-    }
-    if (fetchRemote && typeof parsePostListFromDoc === "function") {
-      for (const path of ["/categories/dev", "/categories/inside"]) {
-        try {
-          const resp = await fetch(path, { credentials: "include" });
-          if (resp.ok) {
-            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-            parsePostListFromDoc(doc).forEach(pushItem);
-          }
-        } catch (_) {}
-      }
-    }
-    const existing = new Set((state.rulePosts || []).map((r) => String(r && r.postId)));
-    const addedItems = [];
-    for (const it of pool.values()) {
-      const pid = String(it.postId);
-      if (existing.has(pid) || !isLikelyOfficialRulePost(it)) continue;
-      const isStaff = OFFICIAL_STAFF_AUTHORS.has(String(it.author || "").trim().toLowerCase());
-      const entry = {
-        postId: pid,
-        url: it.url || `/post-${pid}-1`,
-        title: String(it.title || `管理帖 #${pid}`).trim(),
-        author: String(it.author || "").trim(),
-        avatar: String(it.avatar || "").trim(),
-        category: String(it.category || "").trim(),
-        tag: isStaff ? "管理层" : "智能收纳",
-        replies: Number(it.replies) || 0,
-        addedAt: Date.now(),
-      };
-      state.rulePosts.unshift(entry);
-      existing.add(pid);
-      addedItems.push(entry);
-    }
-    if (addedItems.length > 0) {
-      saveJson(LS.RULE_POSTS, state.rulePosts);
-    }
-    return addedItems;
-  }
-
-  function toggleRulePost(meta) {
-    const pid = String((meta && meta.postId) || "").trim();
-    if (!pid) return false;
-    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
-    const idx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
-    let added = false;
-    if (idx >= 0) {
-      state.rulePosts.splice(idx, 1);
-    } else {
-      added = true;
-      state.rulePosts.unshift({
-        postId: pid,
-        url: meta.url || `/post-${pid}-1`,
-        title: String(meta.title || `版规帖 #${pid}`).trim(),
-        author: String(meta.author || "").trim(),
-        avatar: String(meta.avatar || "").trim(),
-        category: String(meta.category || "").trim(),
-        tag: String(meta.tag || "已收藏").trim(),
-        replies: Number(meta.replies) || 0,
-        addedAt: Date.now(),
-      });
-    }
-    saveJson(LS.RULE_POSTS, state.rulePosts);
-    if (typeof renderTopicList === "function") renderTopicList();
-    return added;
-  }
-
-  async function addRulePostByInput(rawInput, customTitle = "") {
-    const raw = String(rawInput || "").trim();
-    const m = raw.match(/(?:post-|^#?)(\d+)/i);
-    if (!m) throw new Error("请输入有效的帖子链接或帖子 ID（如 /post-12345-1）");
-    const pid = m[1];
-    let title = String(customTitle || "").trim();
-    let author = "";
-    let avatar = "";
-    let category = "";
-    if (!title) {
+    if (compact.startsWith("/") && !compact.startsWith("//")) {
       try {
-        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
-        if (resp.ok) {
-          const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-          const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
-          title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
-          const opAuthorEl = doc.querySelector(".nsk-post .content-item .author-name");
-          if (opAuthorEl) author = opAuthorEl.textContent.trim();
-          const opAvEl = doc.querySelector(".nsk-post .content-item .avatar-wrapper img");
-          if (opAvEl) avatar = opAvEl.getAttribute("src") || "";
-          const catEl = doc.querySelector(".nsk-post a[href*='/categories/']");
-          if (catEl) category = catEl.textContent.trim();
-        }
+        const u = new URL(cleanVal, location.origin);
+        if (u.origin === location.origin) return cleanVal;
       } catch (_) {}
-    }
-    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
-    const existingIdx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
-    const entry = {
-      postId: pid,
-      url: `/post-${pid}-1`,
-      title: title || `版规帖 #${pid}`,
-      author,
-      avatar,
-      category,
-      tag: OFFICIAL_STAFF_AUTHORS.has(author.toLowerCase()) ? "管理层" : "手动收藏",
-      replies: 0,
-      addedAt: Date.now(),
-    };
-    if (existingIdx >= 0) state.rulePosts[existingIdx] = { ...state.rulePosts[existingIdx], ...entry };
-    else state.rulePosts.unshift(entry);
-    saveJson(LS.RULE_POSTS, state.rulePosts);
-    if (typeof renderTopicList === "function") renderTopicList();
-    return entry;
-  }
-
-  function syncUserCardNotifyBadge() {
-    const total =
-      (Number(state.unreadCounts.atMe) || 0) +
-      (Number(state.unreadCounts.reply) || 0) +
-      (Number(state.unreadCounts.message) || 0) +
-      (Number(state.unreadCounts.sysNotice) || 0);
-    for (const el of document.querySelectorAll(".user-card .notify-count")) {
-      el.textContent = String(total);
-      el.style.display = total > 0 ? "inline" : "none";
-    }
-  }
-
-  const _collectionActionLock = createActionLock();
-  let _collectionsPromise = null;
-  let _collectionsAbortCtrl = null;
-  async function ensureCollectionsLoaded(force = false) {
-    const uid = String(state.currentUserId || "");
-    if (state.collectionsLoaded && !force) return;
-    if (_collectionsPromise && !force) return _collectionsPromise;
-    if (force && _collectionsAbortCtrl) {
-      try { _collectionsAbortCtrl.abort(); } catch (_) {}
-      _collectionsAbortCtrl = null;
-      _collectionsPromise = null;
-    }
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    _collectionsAbortCtrl = ctrl;
-    const myPromise = (async () => {
-      try {
-        const nextSet = new Set();
-        let complete = true;
-        for (let page = 1; page <= 50; page++) {
-          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
-            complete = false;
-            return;
-          }
-          const json = await fetchJsonWithTimeout(`/api/statistics/list-collection?page=${page}`, {
-            headers: { Accept: "application/json, text/plain, */*" },
-            credentials: "include",
-            timeoutMs: 12000,
-            ...(ctrl ? { signal: ctrl.signal } : {}),
-          }).catch(() => {
-            complete = false;
-            return null;
-          });
-          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
-            complete = false;
-            return;
-          }
-          if (!json) {
-            complete = false;
-            break;
-          }
-          const rows = (json && (json.collections || json.data || json.list)) || [];
-          if (!Array.isArray(rows) || rows.length === 0) break;
-          let addedOnPage = 0;
-          for (const it of rows) {
-            const pid = String(it.post_id || it.postId || it.id || "").trim();
-            if (pid && !nextSet.has(pid)) {
-              nextSet.add(pid);
-              addedOnPage++;
-            }
-          }
-          if (rows.length < 15 || addedOnPage === 0) break;
-        }
-        if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) return;
-        if (complete) {
-          state.collectedSet = nextSet;
-          state.collectionsLoaded = true;
-          saveJson(LS.COLLECTIONS, Array.from(nextSet).slice(0, 1000));
-        } else if (nextSet.size > 0) {
-          for (const pid of nextSet) state.collectedSet.add(pid);
-          saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
-        }
-        if (state.currentRoom && state.currentPostId) {
-          const colBtn = document.getElementById("nsc-collect-post-btn");
-          if (colBtn) {
-            const on = state.collectedSet.has(String(state.currentPostId));
-            colBtn.classList.toggle("is-active", on);
-            colBtn.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
-          }
-        }
-      } catch (_) {
-      } finally {
-        if (_collectionsPromise === myPromise) _collectionsPromise = null;
-        if (_collectionsAbortCtrl === ctrl) _collectionsAbortCtrl = null;
-      }
-    })();
-    _collectionsPromise = myPromise;
-    return myPromise;
-  }
-
-  async function togglePostCollection(postId, btnEl = null) {
-    const pid = String(postId || "").trim();
-    if (!pid) return { ok: false };
-    const uid = String(state.currentUserId || "");
-    const res = await _collectionActionLock.run(pid, async () => {
-      if (btnEl) btnEl.disabled = true;
-      try {
-        if (!state.collectionsLoaded) {
-          await ensureCollectionsLoaded(false);
-          if (!state.collectionsLoaded && _collectionsPromise) {
-            await _collectionsPromise;
-          }
-          if (String(state.currentUserId || "") !== uid) {
-            return { ok: false, aborted: true };
-          }
-          if (!state.collectionsLoaded) {
-            return { ok: false, message: "收藏列表尚未完成同步，请重试" };
-          }
-        }
-        const isCollected = state.collectedSet.has(pid);
-        const action = isCollected ? "remove" : "add";
-        const resp = await fetchWithTimeout("/api/statistics/collection", {
-          method: "POST",
-          credentials: "include",
-          headers: getNodeSeekPostHeaders(),
-          body: JSON.stringify({ action, postId: Number(pid) }),
-          timeoutMs: 12000,
-        });
-        const json = await resp.json().catch(() => ({}));
-        if (String(state.currentUserId || "") !== uid) {
-          return { ok: false, aborted: true };
-        }
-        if (!resp.ok || json.success === false) {
-          throw new Error(json.message || `HTTP ${resp.status}`);
-        }
-        if (action === "add") state.collectedSet.add(pid);
-        else state.collectedSet.delete(pid);
-        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
-        state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
-
-        if (btnEl) {
-          const on = state.collectedSet.has(pid);
-          btnEl.classList.toggle("is-active", on);
-          btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
-        }
-        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
-        if (colStatSpan) {
-          const m = colStatSpan.textContent.match(/(\d+)/);
-          if (m) {
-            const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
-            colStatSpan.textContent = `收藏 ${nextCnt}`;
-          }
-        }
-        return { ok: true, collected: action === "add" };
-      } catch (err) {
-        return { ok: false, message: err.message };
-      } finally {
-        if (btnEl) btnEl.disabled = false;
-      }
-    });
-    return res && res.skipped ? { ok: false, skipped: true } : res;
-  }
-
-  function getScriptUpdateTargets() {
-    const script = typeof GM_info !== "undefined" && GM_info.script ? GM_info.script : null;
-    const metaStr = typeof GM_info !== "undefined" && GM_info.scriptMetaStr ? GM_info.scriptMetaStr : "";
-    const parseMetaField = (field) => {
-      const m = metaStr.match(new RegExp(`^\\s*//\\s*@${field}\\s+([^\\s]+)`, "im"));
-      return m ? m[1].trim() : "";
-    };
-    const updateUrl = String((script && script.updateURL) || parseMetaField("updateURL") || "").trim();
-    const downloadUrl = String((script && script.downloadURL) || parseMetaField("downloadURL") || updateUrl || "").trim();
-    const isHttp = (u) => /^https?:\/\//i.test(u);
-    return {
-      metaUrl: isHttp(updateUrl) ? updateUrl : (isHttp(downloadUrl) ? downloadUrl : ""),
-      downloadUrl: isHttp(downloadUrl) ? downloadUrl : (isHttp(updateUrl) ? updateUrl : ""),
-    };
-  }
-
-  function compareSemver(a, b) {
-    const pa = String(a || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-    const pb = String(b || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-    const len = Math.max(pa.length, pb.length);
-    for (let i = 0; i < len; i++) {
-      const va = pa[i] || 0;
-      const vb = pb[i] || 0;
-      if (va > vb) return 1;
-      if (va < vb) return -1;
-    }
-    return 0;
-  }
-
-  function renderUpdateButton() {
-    const btn = document.getElementById("nsc-update-btn");
-    if (!btn) return;
-    const targets = getScriptUpdateTargets();
-    const u = state.updateInfo;
-    if (!targets.metaUrl) {
-      btn.classList.remove("has-update");
-      btn.disabled = true;
-      btn.style.opacity = "0.72";
-      btn.style.cursor = "default";
-      btn.title = `当前 v${u.current} · 未配置 @updateURL（本地/独立构建模式，已禁用远程覆盖更新）`;
-      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>本地 v${escHtml(u.current)}</span></span>`;
-      return;
-    }
-    btn.disabled = false;
-    btn.style.opacity = "";
-    btn.style.cursor = "";
-    btn.classList.toggle("has-update", Boolean(u.hasUpdate));
-    if (u.checking) {
-      btn.title = `正在检查更新（当前 v${u.current}）...`;
-      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>检测中...</span></span>`;
-      return;
-    }
-    if (u.hasUpdate && u.latest) {
-      btn.title = `发现新版本 v${u.latest}（当前 v${u.current}），点击一键更新`;
-      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>更新 v${escHtml(u.latest)}</span></span><span class="nsc-nav-badge">新</span>`;
-      return;
-    }
-    if (u.error) {
-      btn.title = `检测失败 (${u.error})，点击重试`;
-      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>检测失败</span></span>`;
-      return;
-    }
-    if (u.justChecked) {
-      btn.title = `当前已是最新版本 v${u.current}`;
-      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.check}<span>已是最新</span></span>`;
-      return;
-    }
-    btn.title = `当前 v${u.current} · 每小时自动检测一次，点击立即检查更新`;
-    btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>检查更新</span></span>`;
-  }
-
-  function parseRawGithubUrl(rawUrl) {
-    const m = String(rawUrl || "").trim().match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i);
-    if (!m) return null;
-    return {
-      owner: m[1],
-      repo: m[2],
-      branch: m[3],
-      restPath: m[4].replace(/[?#].*$/, ""),
-    };
-  }
-
-  function extractShaFromGitRefs(refsText, branch) {
-    const safeBranch = String(branch || "main").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const m = String(refsText || "").match(new RegExp(`([0-9a-f]{40})\\s+refs/heads/${safeBranch}(?:\\x00|\\r|\\n|$)`, "i"));
-    return (m && m[1]) ? m[1] : "";
-  }
-
-  async function resolveLatestGithubSha(owner, repo, branch) {
-    try {
-      const refsText = await fetchRemoteMetaText(
-        `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}.git/info/refs?service=git-upload-pack`
-      );
-      const sha = extractShaFromGitRefs(refsText, branch);
-      if (sha) return sha;
-    } catch (_) {}
-
-    try {
-      const apiText = await fetchRemoteMetaText(`https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(branch)}`);
-      const json = safeJsonParse(apiText, null);
-      return (json && json.sha) ? String(json.sha) : "";
-    } catch (_) {
       return "";
     }
+    if (allowProtocolRelative && compact.startsWith("//")) {
+      compact = `https:${compact}`;
+      cleanVal = `https:${cleanVal}`;
+    }
+    if (allowMailto && /^mailto:/i.test(compact)) {
+      const addr = cleanVal.replace(/^mailto:/i, "").trim();
+      if (typeof isSafeMailtoAddress === "function" ? isSafeMailtoAddress(addr) : /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(addr) && !addr.includes("?")) {
+        return `mailto:${addr}`;
+      }
+      return "";
+    }
+    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|\/|$)/i.test(compact)) {
+      return cleanVal;
+    }
+    if (/^https?:/i.test(compact)) {
+      try {
+        const u = new URL(cleanVal);
+        if (u.protocol === "http:" || u.protocol === "https:") return cleanVal;
+      } catch (_) {}
+    }
+    return "";
   }
 
-  async function resolveFreshGithubInstallUrl(downloadUrl, latestVersion, knownSha = "") {
-    const rawUrl = String(downloadUrl || "").trim();
-    if (!rawUrl) return "";
-    const parsed = parseRawGithubUrl(rawUrl);
-    if (!parsed) return rawUrl;
-    const { owner, repo, branch, restPath } = parsed;
-    const cleanVer = String(latestVersion || "").replace(/^v/i, "").trim();
+  function _cleanSafeClassAttr(rawCls) {
+    return String(rawCls || "")
+      .split(/\s+/)
+      .filter((c) => /^[a-zA-Z0-9_-]+$/.test(c) && !/^nsc-/i.test(c))
+      .join(" ");
+  }
 
-    if (/^\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?$/.test(cleanVer)) {
-      const probePath = /\.user\.js$/i.test(restPath) ? restPath.replace(/\.user\.js$/i, ".meta.js") : restPath;
-      for (const tagRef of [`v${cleanVer}`, cleanVer]) {
-        const probeUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${probePath}`;
-        const tagUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${restPath}`;
-        try {
-          const text = await fetchRemoteMetaText(probeUrl);
-          const vm = text.match(/\/\/\s*@version\s+([^\s]+)/i);
-          if (vm && compareSemver(vm[1].trim(), cleanVer) >= 0) {
-            return tagUrl;
+  function _sanitizeHtmlWithWhitelist(html, { allowVideoTags = false } = {}) {
+    if (!html) return "";
+    const tpl = document.createElement("template");
+    tpl.innerHTML = String(html);
+
+    const walkClean = (parentNode) => {
+      for (const node of Array.from(parentNode.childNodes)) {
+        if (node.nodeType === 8) {
+          node.remove();
+          continue;
+        }
+        if (node.nodeType !== 1) continue;
+        const tag = node.tagName.toUpperCase();
+        const isVideoTag = allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE");
+        if (_DROP_HTML_TAGS.has(tag) || (!allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE"))) {
+          node.remove();
+          continue;
+        }
+        if (!_SAFE_HTML_BASE_TAGS.has(tag) && !isVideoTag) {
+          walkClean(node);
+          while (node.firstChild) parentNode.insertBefore(node.firstChild, node);
+          node.remove();
+          continue;
+        }
+
+        if (tag === "INPUT") {
+          const inpType = (node.getAttribute("type") || "").toLowerCase();
+          if (inpType !== "checkbox") {
+            node.remove();
+            continue;
           }
-        } catch (_) {}
+          const isChecked = node.hasAttribute("checked");
+          for (const attr of Array.from(node.attributes)) {
+            node.removeAttribute(attr.name);
+          }
+          node.setAttribute("type", "checkbox");
+          node.setAttribute("disabled", "");
+          if (isChecked) node.setAttribute("checked", "");
+          continue;
+        }
+
+        if (tag === "IFRAME") {
+          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
+          if (!safeSrc) {
+            node.remove();
+            continue;
+          }
+          const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function" ? resolveSafeVideoIframeUrl(safeSrc) : "";
+          if (!resolvedIframeUrl) {
+            if (/^https?:\/\//i.test(safeSrc)) {
+              const link = document.createElement("a");
+              link.setAttribute("href", safeSrc);
+              link.setAttribute("target", "_blank");
+              link.setAttribute("rel", "noopener noreferrer");
+              link.textContent = safeSrc;
+              node.replaceWith(link);
+            } else {
+              node.remove();
+            }
+            continue;
+          }
+          const w = node.getAttribute("width") || "";
+          const h = node.getAttribute("height") || "";
+          const cls = _cleanSafeClassAttr(node.getAttribute("class"));
+          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+          node.setAttribute("src", resolvedIframeUrl);
+          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
+          node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
+          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
+          if (cls) node.setAttribute("class", cls);
+          while (node.firstChild) node.firstChild.remove();
+          continue;
+        }
+
+        if (tag === "VIDEO") {
+          const rawSrc = node.getAttribute("src");
+          const safeSrc = rawSrc ? _sanitizeHtmlUrl(rawSrc, { allowProtocolRelative: true }) : "";
+          const rawPoster = node.getAttribute("poster");
+          const safePoster = rawPoster ? _sanitizeHtmlUrl(rawPoster, { allowProtocolRelative: true }) : "";
+          const w = node.getAttribute("width") || "";
+          const h = node.getAttribute("height") || "";
+          const cls = _cleanSafeClassAttr(node.getAttribute("class"));
+          const hasControls = node.hasAttribute("controls");
+          const hasLoop = node.hasAttribute("loop");
+          const hasMuted = node.hasAttribute("muted");
+          const hasPlaysinline = node.hasAttribute("playsinline");
+          const preload = (node.getAttribute("preload") || "").toLowerCase();
+          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+          if (safeSrc) node.setAttribute("src", safeSrc);
+          if (safePoster) node.setAttribute("poster", safePoster);
+          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
+          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
+          if (hasControls) node.setAttribute("controls", "");
+          if (hasLoop) node.setAttribute("loop", "");
+          if (hasMuted) node.setAttribute("muted", "");
+          if (hasPlaysinline) node.setAttribute("playsinline", "");
+          if (preload === "none" || preload === "metadata" || preload === "auto") node.setAttribute("preload", preload);
+          if (cls) node.setAttribute("class", cls);
+          walkClean(node);
+          continue;
+        }
+
+        if (tag === "SOURCE") {
+          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
+          const mime = (node.getAttribute("type") || "").trim();
+          const cls = _cleanSafeClassAttr(node.getAttribute("class"));
+          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+          if (safeSrc) node.setAttribute("src", safeSrc);
+          if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:\s*;\s*codecs=[^;]+)?$/i.test(mime)) node.setAttribute("type", mime);
+          if (cls) node.setAttribute("class", cls);
+          continue;
+        }
+
+        // 已识别的协议卡片目标仅作数据保留，不交给浏览器导航。
+        const nsApp = tag === "A" && typeof parseNsAppLink === "function" ? parseNsAppLink(node) : null;
+        for (const attr of Array.from(node.attributes)) {
+          const nm = attr.name.toLowerCase();
+          const val = attr.value || "";
+          if (nm === "class") {
+            const cleanCls = _cleanSafeClassAttr(val);
+            if (cleanCls) node.setAttribute("class", cleanCls);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "id") {
+            // 剥离不可信内容中的裸 id，防止 DOM Clobbering 劫持 #temp-script / #nsk-frame / #nsc-* 查询
+            node.removeAttribute(attr.name);
+          } else if (nm === "data-ansicode") {
+            if (/^\d+$/.test(val.trim())) node.setAttribute("data-ansicode", val.trim());
+            else node.removeAttribute(attr.name);
+          } else if (nm === "data-cfemail") {
+            if (/^[0-9a-fA-F]+$/.test(val.trim())) node.setAttribute("data-cfemail", val.trim());
+            else node.removeAttribute(attr.name);
+          } else if (nm === "alt" || nm === "title") {
+            // 保留文本提示属性
+          } else if ((nm === "colspan" || nm === "rowspan") && (tag === "TH" || tag === "TD")) {
+            if (/^\d+$/.test(val.trim())) node.setAttribute(nm, val.trim());
+            else node.removeAttribute(attr.name);
+          } else if (nm === "align" && (tag === "TH" || tag === "TD")) {
+            const al = val.trim().toLowerCase();
+            if (al === "left" || al === "center" || al === "right") node.setAttribute("align", al);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "style" && (tag === "TH" || tag === "TD")) {
+            const am = val.match(/\btext-align\s*:\s*(left|center|right)\b/i);
+            if (am) node.setAttribute("style", `text-align:${am[1].toLowerCase()}`);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "loading" && tag === "IMG") {
+            const lv = val.trim().toLowerCase();
+            if (lv === "lazy" || lv === "eager") node.setAttribute("loading", lv);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "decoding" && tag === "IMG") {
+            const dv = val.trim().toLowerCase();
+            if (dv === "async" || dv === "sync" || dv === "auto") node.setAttribute("decoding", dv);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "open" && tag === "DETAILS") {
+            node.setAttribute("open", "");
+          } else if (nm === "href" && tag === "A") {
+            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowHash: true });
+            if (safeHref) node.setAttribute("href", safeHref);
+            else node.removeAttribute(attr.name);
+          } else if (nm === "src" && tag === "IMG") {
+            const safeImgSrc = _sanitizeHtmlUrl(val, {});
+            if (safeImgSrc) node.setAttribute("src", safeImgSrc);
+            else node.removeAttribute(attr.name);
+          } else {
+            node.removeAttribute(attr.name);
+          }
+        }
+
+        if (tag === "A") {
+          if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
+          const finalHref = node.getAttribute("href") || "";
+          if (finalHref && !finalHref.startsWith("#")) {
+            const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(finalHref) : null;
+            if (!parsed || !parsed.isInternalSpa) {
+              node.setAttribute("target", "_blank");
+              node.setAttribute("rel", "noopener noreferrer");
+            }
+          }
+        }
+        if (tag === "PRE") {
+          node.querySelectorAll("button, .copy-code, .copy-btn").forEach((n) => n.remove());
+        }
+        walkClean(node);
       }
-    }
+    };
 
-    const sha = knownSha || await resolveLatestGithubSha(owner, repo, branch);
-    if (sha) {
-      return `https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${restPath}`;
-    }
-
-    return rawUrl;
+    walkClean(tpl.content);
+    return tpl.innerHTML.trim();
   }
 
-  async function openSeekChatUpdateInstall() {
-    const targets = getScriptUpdateTargets();
-    if (!targets.downloadUrl) return;
-    const u = state.updateInfo;
-    let url = u.installUrl || "";
-    if (!url || url === targets.downloadUrl) {
-      url = await resolveFreshGithubInstallUrl(targets.downloadUrl, u.latest);
-      u.installUrl = url;
-    }
-    if (!url) url = targets.downloadUrl;
-    try {
-      if (typeof GM_openInTab === "function") {
-        GM_openInTab(url, { active: true, insert: true, setParent: true });
-        return;
-      }
-    } catch (_) {}
-    window.open(url, "_blank", "noopener,noreferrer");
+  function sanitizeSignatureHtml(html) {
+    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: false });
   }
 
-  function fetchRemoteMetaText(url) {
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest === "function") {
-        GM_xmlhttpRequest({
-          method: "GET",
-          url,
-          headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
-          timeout: 10000,
-          onload: (res) => {
-            if (res.status >= 200 && res.status < 300) resolve(res.responseText || "");
-            else reject(new Error(`HTTP ${res.status}`));
-          },
-          onerror: () => reject(new Error("网络请求失败")),
-          ontimeout: () => reject(new Error("请求超时")),
-        });
-        return;
-      }
-      fetch(url, { cache: "no-store" })
-        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then(resolve, reject);
-    });
+  function sanitizePostHtml(html) {
+    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: true });
   }
 
-  const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+  let _nscMdParser = null;
+  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
+  const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
 
-  async function checkSeekChatUpdate(manual = false) {
-    const u = state.updateInfo;
-    const targets = getScriptUpdateTargets();
-    if (!targets.metaUrl) {
-      u.hasUpdate = false;
-      u.checking = false;
-      renderUpdateButton();
-      return;
+  function _renderPreviewInline(raw, depth = 0, allowLink = true) {
+    if (depth >= 8) return escHtml(raw);
+    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
+    const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
+    let out = "";
+    let end = 0;
+    for (const match of raw.matchAll(tokens)) {
+      out += escHtml(raw.slice(end, match.index));
+      end = match.index + match[0].length;
+      const { code, img, label, url, strong, em, del } = match.groups;
+      if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
+      else if (img) {
+        const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
+        out += src ? `<img src="${escHtml(src)}" alt="${escHtml(label)}" loading="lazy">` : escHtml(match[0]);
+      } else if (url) {
+        const href = allowLink && _sanitizeHtmlUrl(url, { allowMailto: true, allowNsapp: true, allowHash: true });
+        out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
+      } else if (strong) out += `<strong>${inline(strong)}</strong>`;
+      else if (em) out += `<em>${inline(em)}</em>`;
+      else out += `<del>${inline(del)}</del>`;
     }
-    if (u.checking) return;
-    if (!manual) {
-      const cached = loadJson(LS.UPDATE_CHECK, null);
-      if (
-        cached &&
-        cached.ts &&
-        cached.metaUrl === targets.metaUrl &&
-        Date.now() - cached.ts < UPDATE_CHECK_INTERVAL_MS &&
-        cached.latest
-      ) {
-        u.latest = cached.latest;
-        u.installUrl = cached.installUrl || "";
-        u.hasUpdate = compareSemver(cached.latest, u.current) > 0;
-        renderUpdateButton();
-        return;
+    return out + escHtml(raw.slice(end));
+  }
+
+  function _previewFenceInfo(lines) {
+    const fences = [];
+    scanMarkdownFences(lines, (_, info) => { fences.push(info); });
+    return fences;
+  }
+
+  function _renderFallbackMarkdown(lines, depth = 0) {
+    if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
+    const fences = _previewFenceInfo(lines);
+    const heading = /^(#{1,6})\s+(.+)$/;
+    const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+    const quote = /^\s*>[ \t]?/;
+    const list = /^\s*(?:(\d+)\.|[-*+])\s+/;
+    const hasPipe = (line) => /(?<!\\)\|/.test(line);
+    const splitRow = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "")
+      .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+    const tableAt = (i) => {
+      if (!lines[i + 1] || !hasPipe(lines[i])) return null;
+      const cols = splitRow(lines[i + 1]);
+      if (!cols.every((col) => /^:?-{2,}:?$/.test(col))) return null;
+      const headers = splitRow(lines[i]);
+      return headers.length === cols.length ? { cols, headers } : null;
+    };
+    const startsBlock = (i) => fences[i].isOpening || heading.test(lines[i]) || rule.test(lines[i])
+      || quote.test(lines[i]) || list.test(lines[i]) || tableAt(i);
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i++]; // 每个分支至少消费当前行，段落也不例外。
+      if (!line.trim()) continue;
+      const fence = fences[i - 1];
+      const h = line.match(heading);
+      const item = line.match(list);
+      if (fence.isOpening) {
+        const lang = line.trimStart().slice(fence.fenceLen).trim().split(/\s/, 1)[0].replace(/[^a-zA-Z0-9_+-]/g, "");
+        const start = i;
+        while (i < lines.length && !fences[i].isClosing) i++;
+        blocks.push(`<pre><code${lang ? ` class="language-${lang}"` : ""}>${escHtml(lines.slice(start, i).join("\n"))}</code></pre>`);
+        if (i < lines.length) i++;
+      } else if (h) {
+        const level = h[1].length;
+        blocks.push(`<h${level}>${_renderPreviewInline(h[2].trim())}</h${level}>`);
+      } else if (rule.test(line)) {
+        blocks.push("<hr>");
+      } else if (quote.test(line)) {
+        const body = [line.replace(quote, "")];
+        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
+        const marker = body[0].match(_PREVIEW_ALERT);
+        if (marker) {
+          const type = marker[1].toUpperCase();
+          body[0] = body[0].slice(marker[0].length);
+          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
+        } else {
+          blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
+        }
+      } else if (item) {
+        const tag = item[1] ? "ol" : "ul";
+        const listItem = (text) => {
+          const task = text.match(_PREVIEW_TASK);
+          const check = task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>` : "";
+          return `<li>${check}${_renderPreviewInline(task ? text.slice(task[0].length) : text)}</li>`;
+        };
+        const items = [listItem(line.slice(item[0].length))];
+        while (i < lines.length && !rule.test(lines[i])) {
+          const next = lines[i].match(list);
+          if (!next || Boolean(next[1]) !== Boolean(item[1])) break;
+          items.push(listItem(lines[i++].slice(next[0].length)));
+        }
+        blocks.push(`<${tag}>${items.join("")}</${tag}>`);
+      } else {
+        const table = tableAt(i - 1);
+        if (table) {
+          const { cols, headers } = table;
+          const cells = (row, tag) => `<tr>${cols.map((col, k) => {
+            const align = col.endsWith(":") ? (col.startsWith(":") ? "center" : "right") : (col.startsWith(":") ? "left" : "");
+            return `<${tag}${align ? ` align="${align}"` : ""}>${_renderPreviewInline(row[k] || "")}</${tag}>`;
+          }).join("")}</tr>`;
+          const rows = [];
+          i++;
+          while (i < lines.length && !fences[i].isOpening && !heading.test(lines[i]) && !quote.test(lines[i])
+            && !list.test(lines[i]) && hasPipe(lines[i])) rows.push(cells(splitRow(lines[i++]), "td"));
+          blocks.push(`<table><thead>${cells(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`);
+        } else {
+          const paragraph = [line];
+          while (i < lines.length && lines[i].trim() && !startsBlock(i)) paragraph.push(lines[i++]);
+          blocks.push(`<p>${paragraph.map((text) => _renderPreviewInline(text)).join("<br>")}</p>`);
+        }
       }
     }
-    u.checking = true;
-    u.error = "";
-    u.justChecked = false;
-    renderUpdateButton();
-    try {
-      let text = "";
-      let knownSha = "";
-      const ghMeta = parseRawGithubUrl(targets.metaUrl);
-      if (manual && ghMeta) {
-        knownSha = await resolveLatestGithubSha(ghMeta.owner, ghMeta.repo, ghMeta.branch);
-        if (knownSha) {
-          const shaMetaUrl = `https://raw.githubusercontent.com/${ghMeta.owner}/${ghMeta.repo}/${knownSha}/${ghMeta.restPath}`;
-          try {
-            text = await fetchRemoteMetaText(shaMetaUrl);
-          } catch (_) {
-            text = "";
+    return blocks.join("\n");
+  }
+
+  function _postProcessRenderedPreviewHtml(rawHtml) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = rawHtml;
+    const firstText = (el) => {
+      const first = el.firstChild;
+      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
+      const text = node?.nodeName === "P" ? node.firstChild : node;
+      return text?.nodeType === 3 ? text : null;
+    };
+    for (const bq of tpl.content.querySelectorAll("blockquote")) {
+      const text = firstText(bq);
+      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
+      if (!marker) continue;
+      const next = text.nextSibling;
+      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
+      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
+      const type = marker[1].toUpperCase();
+      const div = document.createElement("div");
+      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
+      const title = document.createElement("p");
+      title.className = "markdown-alert-title";
+      title.textContent = type;
+      div.appendChild(title);
+      while (bq.firstChild) div.appendChild(bq.firstChild);
+      bq.replaceWith(div);
+    }
+    for (const li of tpl.content.querySelectorAll("li")) {
+      const text = firstText(li);
+      const task = text?.nodeValue.match(_PREVIEW_TASK);
+      if (!task) continue;
+      text.nodeValue = text.nodeValue.slice(task[0].length);
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.disabled = true;
+      if (task[1] !== " ") check.setAttribute("checked", "");
+      text.parentNode.insertBefore(check, text);
+    }
+    return tpl.innerHTML;
+  }
+
+  function _renderPreviewBlocks(lines, renderCore, depth = 0) {
+    if (depth >= 24) return renderCore(lines);
+    const fences = _previewFenceInfo(lines);
+    const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
+    const details = new Map();
+    const stack = [];
+    const colonDetails = new Map();
+    const colonStack = [];
+    // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
+    const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
+    const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
+    const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
+    const colonDetailsOpen = /^\s*:::\s*details(?:\s+(.*))?$/i;
+    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
+    const colonClose = /^\s*(:{3,4})\s*$/;
+    for (let i = 0; i < lines.length; i++) {
+      if (protectedLine(i)) continue;
+      const line = lines[i];
+      const opening = line.match(detailsOpen);
+      if (opening) {
+        const [, attributes, rest] = opening;
+        const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
+        const attrNames = attributes.matchAll(/\s+([^\s=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s]+))?/g);
+        const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
+        if (inline) details.set(i, { end: i, open, rest: inline[1] });
+        else stack.push({ start: i, open, rest });
+      } else if (/^\s*<\/details\s*>\s*$/i.test(line) && stack.length) {
+        const { start, open, rest } = stack.pop();
+        details.set(start, { end: i, open, rest });
+      } else {
+        const tabsHit = line.match(tabsOpen);
+        if (tabsHit) {
+          colonStack.push({ kind: "tabs", cols: tabsHit[1].length });
+          continue;
+        }
+        const colonDetailHit = line.match(colonDetailsOpen);
+        if (colonDetailHit) {
+          colonStack.push({ kind: "details", start: i, title: (colonDetailHit[1] || "").trim() });
+          continue;
+        }
+        const closeHit = colonStack.length ? line.match(colonClose) : null;
+        if (closeHit) {
+          const top = colonStack[colonStack.length - 1];
+          if (top.kind === "tabs" && closeHit[1].length >= top.cols) {
+            colonStack.pop();
+          } else if (top.kind === "details" && closeHit[1].length === 3) {
+            colonStack.pop();
+            colonDetails.set(top.start, { end: i, title: top.title });
           }
         }
       }
-      if (!text) {
-        const sep = targets.metaUrl.includes("?") ? "&" : "?";
-        const url = manual ? `${targets.metaUrl}${sep}_t=${Date.now()}` : targets.metaUrl;
-        text = await fetchRemoteMetaText(url);
+    }
+
+    const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
+    const chunks = [];
+    let start = 0;
+    const flush = (end) => { if (start < end) chunks.push(renderCore(lines.slice(start, end))); };
+    for (let i = 0; i < lines.length; i++) {
+      if (protectedLine(i)) continue;
+      const fold = details.get(i);
+      if (fold) {
+        const body = [fold.rest, ...(fold.end === i ? [] : lines.slice(i + 1, fold.end))].join("\n");
+        const title = body.match(summary);
+        const label = title ? _renderPreviewInline(title[2].trim()) : "点击展开";
+        const content = (title ? body.slice(title[0].length) : body).split("\n");
+        flush(i);
+        chunks.push(`<details${fold.open ? " open" : ""}><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
+        i = fold.end;
+        start = i + 1;
+        continue;
       }
-      const m = text.match(/\/\/\s*@version\s+([^\s]+)/i);
-      const latest = m ? m[1].trim() : "";
-      if (!latest) throw new Error("未解析到版本号");
-      u.latest = latest;
-      u.hasUpdate = compareSemver(latest, u.current) > 0;
-      u.installUrl = u.hasUpdate
-        ? await resolveFreshGithubInstallUrl(targets.downloadUrl, latest, knownSha)
-        : targets.downloadUrl;
-      u.justChecked = manual && !u.hasUpdate;
-      saveJson(LS.UPDATE_CHECK, { latest, metaUrl: targets.metaUrl, installUrl: u.installUrl, ts: Date.now() });
-      if (u.justChecked) {
-        setTimeout(() => {
-          u.justChecked = false;
-          renderUpdateButton();
-        }, 2000);
+      const colonFold = colonDetails.get(i);
+      if (colonFold) {
+        const label = colonFold.title ? _renderPreviewInline(colonFold.title) : "点击展开";
+        const content = lines.slice(i + 1, colonFold.end);
+        flush(i);
+        chunks.push(`<details><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
+        i = colonFold.end;
+        start = i + 1;
+        continue;
       }
-    } catch (err) {
-      u.error = err.message || "检测失败";
-    } finally {
-      u.checking = false;
-      renderUpdateButton();
+      const tabs = lines[i].match(tabsOpen);
+      if (!tabs) continue;
+      const cols = tabs[1].length;
+      const items = [];
+      let item = null;
+      let closed = false;
+      let j = i + 1;
+      for (; j < lines.length; j++) {
+        if (protectedLine(j)) continue;
+        if (details.has(j)) { j = details.get(j).end; continue; }
+        if (colonDetails.has(j)) { j = colonDetails.get(j).end; continue; }
+        const line = lines[j];
+        if (tabsOpen.test(line)) break;
+        const next = line.match(tabsItem);
+        const close = /^\s*:{3,4}\s*$/.test(line) ? line.trim().length : 0;
+        if (next || close) {
+          if (item) items.push({ ...item, end: j });
+          item = next ? { title: next[1], start: j + 1 } : null;
+          if (close >= cols) { closed = true; break; }
+        }
+      }
+      if (!closed || !items.length) continue;
+      flush(i);
+      const rendered = items.map((tab) => `<div class="nsk-magic-tab-title">${escHtml(tab.title)}</div><div class="nsk-magic-tab-body">${_renderPreviewBlocks(lines.slice(tab.start, tab.end), renderCore, depth + 1)}</div>`);
+      chunks.push(`<div class="nsk-magic-tabs">${rendered.join("")}</div>`);
+      i = j;
+      start = i + 1;
     }
+    flush(lines.length);
+    return chunks.join("\n");
   }
 
-  function getChannelUnreadCount(channelId) {
-    if (channelId === "history") return 0;
-    if (channelId === "at-me") return Number(state.unreadCounts.atMe) || 0;
-    if (channelId === "reply-me") return Number(state.unreadCounts.reply) || 0;
-    if (channelId === "pm") return Number(state.unreadCounts.message) || 0;
-    if (channelId === "sys-notice") return Number(state.unreadCounts.sysNotice) || 0;
-    const data = state.channelData[channelId];
-    if (!data || !data.items) return 0;
-    let count = 0;
-    for (const it of data.items) {
-      if (isBlacklisted(it.author)) continue;
-      const st = getReadStatus(it.postId, it.replies).status;
-      if (st === "unread" || st === "updated") count++;
+  function renderSimpleMarkdown(md, opts = {}) {
+    if (!md) return "";
+    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
+    const renderCore = (chunk) => {
+      try {
+        const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+        const mdCtor = pageWin.markdownit || window.markdownit;
+        if (typeof mdCtor === "function") {
+          if (!_nscMdParser) {
+            _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
+            if (typeof _nscMdParser.enable === "function") {
+              try { _nscMdParser.enable(["table", "strikethrough"]); } catch (_) {}
+            }
+          }
+          return _postProcessRenderedPreviewHtml(_nscMdParser.render(chunk.join("\n")));
+        }
+      } catch (_) {}
+      return _renderFallbackMarkdown(chunk);
+    };
+    const rendered = _renderPreviewBlocks(lines, renderCore);
+    if (opts && opts.allowVideo === true) {
+      return typeof sanitizePostHtml === "function" ? sanitizePostHtml(rendered) : escHtml(rendered);
     }
-    return count;
-  }
-
-  // =========================================================================
-  // 扩展插槽注册表与共享 FeedEngine 底座
-  // =========================================================================
-  function upsertRegistryItem(list, item, sortFn = null) {
-    if (!item || !item.id) return;
-    const idx = list.findIndex((x) => x.id === item.id);
-    if (idx >= 0) list[idx] = { ...list[idx], ...item };
-    else list.push(item);
-    if (typeof sortFn === "function") list.sort(sortFn);
-  }
-
-  function removeRegistryItem(list, id) {
-    if (!Array.isArray(list) || !id) return false;
-    const idx = list.findIndex((x) => x.id === id);
-    if (idx >= 0) {
-      list.splice(idx, 1);
-      return true;
-    }
-    return false;
+    return typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(rendered) : escHtml(rendered);
   }
 
   const BUILTIN_THEME_IDS = new Set(["light", "dusk", "dark"]);
@@ -3103,897 +2593,6 @@
       }
     }
     return out;
-  }
-
-  function registerTheme(manifest) {
-    if (!manifest || !manifest.id || !manifest.name) return;
-    const themeId = String(manifest.id).trim();
-    if (
-      BUILTIN_THEME_IDS.has(themeId.toLowerCase()) &&
-      Array.isArray(state.registry.themes) &&
-      state.registry.themes.some((t) => t && t.id === themeId)
-    ) {
-      return;
-    }
-    upsertRegistryItem(state.registry.themes, {
-      baseScheme: manifest.baseScheme === "dark" ? "dark" : "light",
-      order: 50,
-      ...manifest,
-      id: themeId,
-      tokens: sanitizeThemeTokens(manifest.tokens),
-      extraCss: sanitizePluginCss(manifest.extraCss || ""),
-    }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
-    if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
-  }
-
-  function registerHubTab(tabSpec) {
-    if (!tabSpec || !tabSpec.id || !tabSpec.label) return;
-    const nextSpec = { order: 80, ...tabSpec };
-    if (tabSpec.nativeHref != null && tabSpec.nativeHref !== "") {
-      nextSpec.nativeHref = safeUrl(tabSpec.nativeHref, true) || "/notification";
-    } else {
-      delete nextSpec.nativeHref;
-    }
-    upsertRegistryItem(state.registry.hubTabs, nextSpec, (a, b) => (a.order ?? 80) - (b.order ?? 80));
-  }
-
-  function registerHubSubView(tabId, handler) {
-    if (!tabId || !handler) return;
-    state.registry.hubSubViews[tabId] = handler;
-  }
-
-  async function copyTextToClipboard(text) {
-    const val = String(text || "");
-    if (!val) return false;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(val);
-        return true;
-      }
-    } catch (_) {}
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = val;
-      ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0;";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      return Boolean(ok);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function registerBubbleEnhancer(spec) {
-    if (!spec || !spec.id || typeof spec.run !== "function") return;
-    upsertRegistryItem(state.registry.bubbleEnhancers, { priority: 50, ...spec }, (a, b) => (a.priority ?? 50) - (b.priority ?? 50));
-  }
-
-  function registerUserAction(spec) {
-    if (!spec || !spec.id || typeof spec.onClick !== "function") return;
-    upsertRegistryItem(state.registry.userActions, { order: 50, places: ["profile"], ...spec }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
-  }
-
-  function registerNavItem(spec) {
-    if (!spec || !spec.id || !spec.name) return;
-    upsertRegistryItem(state.registry.navItems, { order: 90, group: "board", ...spec }, (a, b) => (a.order ?? 90) - (b.order ?? 90));
-  }
-
-  function isBubbleEnhancerEnabled(id) {
-    return !(state.disabledEnhancers && state.disabledEnhancers.has(String(id || "")));
-  }
-
-  function setBubbleEnhancerEnabled(id, enabled) {
-    const key = String(id || "");
-    if (!key) return;
-    if (!state.disabledEnhancers) state.disabledEnhancers = new Set();
-    if (enabled) state.disabledEnhancers.delete(key);
-    else state.disabledEnhancers.add(key);
-    saveJson(LS.DISABLED_ENHANCERS, Array.from(state.disabledEnhancers));
-  }
-
-  function isPluginEnabled(pluginId) {
-    const key = String(pluginId || "");
-    if (!key || key === "plugins/core-workbench-base.js") return true;
-    return !(state.disabledPlugins && state.disabledPlugins.has(key));
-  }
-
-  function setPluginEnabled(pluginId, enabled) {
-    const key = String(pluginId || "");
-    if (!key || key === "plugins/core-workbench-base.js") return;
-    if (!state.disabledPlugins) state.disabledPlugins = new Set();
-    if (enabled) state.disabledPlugins.delete(key);
-    else state.disabledPlugins.add(key);
-    saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
-    if (key.startsWith("user-plugin:")) {
-      const uid = key.slice("user-plugin:".length);
-      const rec = Array.isArray(state.userPlugins) ? state.userPlugins.find((p) => p && p.id === uid) : null;
-      if (rec) {
-        rec.enabled = Boolean(enabled);
-        secureSet(LS.USER_PLUGINS, state.userPlugins);
-        if (enabled) activateUserPluginSpec(rec);
-        else deactivateUserPluginSpec(rec.id);
-      }
-    } else if (key.startsWith("ext-plugin:")) {
-      const eid = key.slice("ext-plugin:".length);
-      const rec = Array.isArray(state.runtimeUserPlugins) ? state.runtimeUserPlugins.find((p) => p && p.id === eid) : null;
-      if (rec) {
-        rec.enabled = Boolean(enabled);
-        if (enabled) activateUserPluginSpec({ ...rec, id: `ext:${eid}` });
-        else deactivateUserPluginSpec(`ext:${eid}`);
-      }
-    }
-    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
-    if (typeof renderLeftNav === "function") renderLeftNav();
-    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-  }
-
-  const _userPluginCleanupMap = new Map();
-
-  function normalizeUserPluginId(rawId, fallbackName) {
-    const cleaned = String(rawId || fallbackName || `plugin_${Date.now().toString(36)}`)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    return cleaned || `plugin_${Date.now().toString(36)}`;
-  }
-
-  function buildScopedSdkApi(pluginId) {
-    const cleanups = [];
-    const safePrefix = `up_${pluginId}`;
-    return {
-      cleanups,
-      sdk: {
-        version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
-        pluginId,
-        registerTheme(manifest) {
-          if (!manifest || !manifest.id || !manifest.name) return;
-          const themeId = String(manifest.id).trim();
-          if (!themeId || BUILTIN_THEME_IDS.has(themeId.toLowerCase())) return;
-          const safeManifest = {
-            ...manifest,
-            id: themeId,
-            tokens: sanitizeThemeTokens(manifest.tokens),
-            extraCss: sanitizePluginCss(manifest.extraCss || ""),
-          };
-          registerTheme(safeManifest);
-          cleanups.push(() => {
-            if (!BUILTIN_THEME_IDS.has(themeId.toLowerCase())) {
-              removeRegistryItem(state.registry.themes, themeId);
-              if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
-            }
-          });
-        },
-        registerNavItem(spec) {
-          if (!spec || !spec.id) return;
-          const id = `${safePrefix}:${spec.id}`;
-          registerNavItem({ ...spec, id });
-          cleanups.push(() => {
-            removeRegistryItem(state.registry.navItems, id);
-            if (typeof renderLeftNav === "function") renderLeftNav();
-          });
-          if (typeof renderLeftNav === "function") renderLeftNav();
-        },
-        registerHubTab(spec) {
-          if (!spec || !spec.id) return;
-          const id = `${safePrefix}:${spec.id}`;
-          registerHubTab({ ...spec, id });
-          cleanups.push(() => {
-            removeRegistryItem(state.registry.hubTabs, id);
-            if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-          });
-          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-        },
-        registerBubbleEnhancer(spec) {
-          if (!spec || !spec.id || typeof spec.run !== "function") return;
-          const id = `${safePrefix}:${spec.id}`;
-          registerBubbleEnhancer({ ...spec, id });
-          cleanups.push(() => removeRegistryItem(state.registry.bubbleEnhancers, id));
-        },
-        registerUserAction(spec) {
-          if (!spec || !spec.id || typeof spec.onClick !== "function") return;
-          const id = `${safePrefix}:${spec.id}`;
-          registerUserAction({ ...spec, id });
-          cleanups.push(() => removeRegistryItem(state.registry.userActions, id));
-        },
-        injectCss(cssText) {
-          const styleEl = document.createElement("style");
-          styleEl.dataset.nscUserPluginStyle = pluginId;
-          styleEl.textContent = sanitizePluginCss(cssText);
-          (document.head || document.documentElement).appendChild(styleEl);
-          cleanups.push(() => styleEl.remove());
-          return styleEl;
-        },
-        openPost(meta) {
-          if (typeof openPostInChat === "function") openPostInChat(meta);
-        },
-        openExternalUrl(url) {
-          return openExternalUrl(url);
-        },
-        escHtml,
-        copyText: copyTextToClipboard,
-        getStateSnapshot() {
-          return {
-            currentUser: state.currentUser,
-            currentUserId: state.currentUserId,
-            activeChannel: state.activeChannel,
-            currentPostId: state.currentPostId,
-            themeMode: state.themeMode,
-          };
-        },
-      },
-    };
-  }
-
-  function deactivateUserPluginSpec(pluginId) {
-    const list = _userPluginCleanupMap.get(pluginId);
-    if (Array.isArray(list)) {
-      for (const fn of list) {
-        try { fn(); } catch (_) {}
-      }
-      _userPluginCleanupMap.delete(pluginId);
-    }
-  }
-
-  function activateUserPluginSpec(spec) {
-    if (!spec || !spec.id) return { ok: false, error: "插件缺少 id" };
-    deactivateUserPluginSpec(spec.id);
-    if (spec.enabled === false) return { ok: true, skipped: true };
-    const { sdk, cleanups } = buildScopedSdkApi(spec.id);
-    const frozenSdk = Object.freeze(sdk);
-    const frozenIcons = Object.freeze({ ...ICONS });
-    try {
-      const code = String(spec.code || "").trim();
-      if (code) {
-        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱）
-        const fn = new Function("sdk", "ICONS", `"use strict";\n${code}`);
-        const ret = fn(frozenSdk, frozenIcons);
-        if (typeof ret === "function") cleanups.push(ret);
-      } else if (typeof spec.setup === "function") {
-        const ret = spec.setup(frozenSdk, frozenIcons);
-        if (typeof ret === "function") cleanups.push(ret);
-      }
-      _userPluginCleanupMap.set(spec.id, cleanups);
-      return { ok: true };
-    } catch (err) {
-      for (const fn of cleanups) { try { fn(); } catch (_) {} }
-      return { ok: false, error: (err && err.message) || "插件执行异常" };
-    }
-  }
-
-  function mountAllSavedUserPlugins() {
-    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
-    for (const p of state.userPlugins) {
-      if (p && p.id && p.enabled !== false && isPluginEnabled(`user-plugin:${p.id}`)) {
-        activateUserPluginSpec(p);
-      }
-    }
-  }
-
-  function upsertUserPlugin(inputSpec) {
-    if (!inputSpec || typeof inputSpec !== "object") throw new Error("插件定义无效");
-    const name = String(inputSpec.name || "").trim();
-    const id = normalizeUserPluginId(inputSpec.id, name);
-    const code = String(inputSpec.code || "").trim();
-    if (!name) throw new Error("请填写插件名称");
-    if (!code) throw new Error("请填写插件代码");
-    const entry = {
-      id,
-      name,
-      version: String(inputSpec.version || "1.0.0").trim(),
-      author: String(inputSpec.author || "自定义").trim(),
-      desc: String(inputSpec.desc || "用户扩展插件").trim(),
-      code,
-      enabled: inputSpec.enabled !== false,
-      updatedAt: Date.now(),
-    };
-    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
-    const idx = state.userPlugins.findIndex((p) => p && p.id === id);
-    if (idx >= 0) state.userPlugins[idx] = entry;
-    else state.userPlugins.push(entry);
-    secureSet(LS.USER_PLUGINS, state.userPlugins);
-    if (entry.enabled) {
-      const res = activateUserPluginSpec(entry);
-      if (!res.ok) throw new Error(res.error || "插件运行报错");
-    } else {
-      deactivateUserPluginSpec(id);
-    }
-    return entry;
-  }
-
-  function removeUserPlugin(pluginId) {
-    const id = String(pluginId || "").trim();
-    if (!id) return;
-    deactivateUserPluginSpec(id);
-    if (Array.isArray(state.userPlugins)) {
-      state.userPlugins = state.userPlugins.filter((p) => p && p.id !== id);
-      secureSet(LS.USER_PLUGINS, state.userPlugins);
-    }
-    if (state.disabledPlugins && state.disabledPlugins.delete(`user-plugin:${id}`)) {
-      saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
-    }
-  }
-
-  function initGlobalSeekChatSdk() {
-    const sdkObj = {
-      version: (state.updateInfo && state.updateInfo.current) || "7.26.0",
-      registerTheme(manifest) {
-        if (!manifest || !manifest.id || !manifest.name) return;
-        const themeId = String(manifest.id).trim();
-        if (!themeId || BUILTIN_THEME_IDS.has(themeId.toLowerCase())) return;
-        registerTheme({
-          ...manifest,
-          id: themeId,
-          tokens: sanitizeThemeTokens(manifest.tokens),
-          extraCss: sanitizePluginCss(manifest.extraCss || ""),
-        });
-      },
-      registerHubTab,
-      registerHubSubView,
-      registerBubbleEnhancer,
-      registerUserAction,
-      registerNavItem,
-      registerExternalPlugin(manifest) {
-        if (!manifest || !manifest.id || typeof manifest.setup !== "function") {
-          throw new Error("registerExternalPlugin 需要提供 { id, name, setup(sdk) }");
-        }
-        const id = normalizeUserPluginId(manifest.id, manifest.name);
-        const entry = {
-          id,
-          name: String(manifest.name || id),
-          version: String(manifest.version || "1.0.0"),
-          author: String(manifest.author || "外部脚本"),
-          desc: String(manifest.desc || "通过 window.SeekChatSDK 挂载的外部插件"),
-          setup: manifest.setup,
-          enabled: isPluginEnabled(`ext-plugin:${id}`),
-        };
-        if (!Array.isArray(state.runtimeUserPlugins)) state.runtimeUserPlugins = [];
-        upsertRegistryItem(state.runtimeUserPlugins, entry);
-        if (entry.enabled) activateUserPluginSpec({ ...entry, id: `ext:${id}` });
-        if (typeof renderLeftNav === "function") renderLeftNav();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-        return id;
-      },
-      getRegistryStats() {
-        return {
-          themes: (state.registry.themes || []).length,
-          hubTabs: (state.registry.hubTabs || []).length,
-          bubbleEnhancers: (state.registry.bubbleEnhancers || []).length,
-          userActions: (state.registry.userActions || []).length,
-          navItems: (state.registry.navItems || []).length,
-          userPlugins: (state.userPlugins || []).length,
-          externalPlugins: (state.runtimeUserPlugins || []).length,
-        };
-      },
-    };
-    window.SeekChatSDK = Object.freeze(sdkObj);
-    try {
-      window.dispatchEvent(new CustomEvent("seekchat:ready", { detail: { version: sdkObj.version } }));
-    } catch (_) {}
-  }
-
-  function runBubbleEnhancers(containerEl, ctx = {}) {
-    if (!containerEl) return;
-    for (const enh of state.registry.bubbleEnhancers) {
-      if (ctx.preview && enh.preview !== true) continue;
-      if (!isBubbleEnhancerEnabled(enh.id)) continue;
-      try {
-        enh.run(containerEl, ctx);
-      } catch (_) {}
-    }
-  }
-
-  function applyOrderedConfig(baseList, cfg, protectedIds = []) {
-    const order = Array.isArray(cfg && cfg.order) ? cfg.order : [];
-    const hiddenSet = new Set(Array.isArray(cfg && cfg.hidden) ? cfg.hidden : []);
-    for (const pid of protectedIds) hiddenSet.delete(pid);
-    const rankMap = new Map(order.map((id, idx) => [id, idx]));
-    const sorted = [...baseList].sort((a, b) => {
-      const ra = rankMap.has(a.id) ? rankMap.get(a.id) : 10000 + baseList.indexOf(a);
-      const rb = rankMap.has(b.id) ? rankMap.get(b.id) : 10000 + baseList.indexOf(b);
-      return ra - rb;
-    });
-    return sorted.map((item) => ({ ...item, hidden: hiddenSet.has(item.id) }));
-  }
-
-  function getOrderedChannels(includeHidden = false) {
-    const merged = [...CHANNELS, ...state.registry.navItems];
-    const items = applyOrderedConfig(merged, state.navConfig, ["home"]);
-    return includeHidden ? items : items.filter((x) => !x.hidden);
-  }
-
-  function getOrderedRightTabs(includeHidden = false) {
-    const items = applyOrderedConfig(RIGHT_TABS, state.rightConfig, []);
-    if (includeHidden) return items;
-    const visible = items.filter((x) => !x.hidden);
-    return visible.length > 0 ? visible : [items[0]].filter(Boolean);
-  }
-
-  function getEffectiveStickerGroups() {
-    const custom = Array.isArray(state.customStickers) ? state.customStickers : [];
-    const validCustom = custom
-      .filter((g) => g && g.id && g.label && Array.isArray(g.items) && g.items.length > 0)
-      .map((g) => ({ ...g, isCustom: true }));
-    return [...STICKER_GROUPS, ...validCustom];
-  }
-
-  const _feedMutexLocks = new Map();
-  const _feedEngines = new Map();
-
-  function createFeedEngine(spec) {
-    if (!spec || !spec.key || typeof spec.fetchPage !== "function") {
-      throw new Error("createFeedEngine requires key and fetchPage");
-    }
-    if (_feedEngines.has(spec.key)) return _feedEngines.get(spec.key);
-
-    const st = {
-      items: [],
-      seenKeys: new Set(),
-      page: 0,
-      cursor: null,
-      hasMore: true,
-      loading: false,
-      running: false,
-      error: null,
-      progress: { done: 0, total: 0 },
-      runSeq: 0,
-      abortCtrl: null,
-      lastDoneAt: 0,
-    };
-
-    const notify = () => {
-      if (typeof spec.onUpdate === "function") {
-        try { spec.onUpdate(getSnapshot()); } catch (_) {}
-      }
-    };
-
-    const getSnapshot = () => ({
-      items: st.items,
-      page: st.page,
-      cursor: st.cursor,
-      hasMore: st.hasMore,
-      loading: st.loading,
-      running: st.running,
-      error: st.error,
-      progress: { ...st.progress },
-      lastDoneAt: st.lastDoneAt,
-    });
-
-    const abort = () => {
-      st.runSeq += 1;
-      if (st.abortCtrl) {
-        try { st.abortCtrl.abort(); } catch (_) {}
-        st.abortCtrl = null;
-      }
-      st.loading = false;
-      st.running = false;
-      if (spec.mutexGroup && _feedMutexLocks.get(spec.mutexGroup) === spec.key) {
-        _feedMutexLocks.delete(spec.mutexGroup);
-      }
-      notify();
-    };
-
-    const reset = () => {
-      abort();
-      st.items = [];
-      st.seenKeys.clear();
-      st.page = 0;
-      st.cursor = null;
-      st.hasMore = true;
-      st.error = null;
-      st.progress = { done: 0, total: 0 };
-      st.lastDoneAt = 0;
-      notify();
-    };
-
-    const appendRows = (rows) => {
-      let added = 0;
-      for (const r of rows || []) {
-        const k = typeof spec.keyOf === "function" ? spec.keyOf(r) : null;
-        if (k !== null && k !== undefined) {
-          const sk = String(k);
-          if (st.seenKeys.has(sk)) continue;
-          st.seenKeys.add(sk);
-        }
-        st.items.push(r);
-        added++;
-      }
-      return added;
-    };
-
-    const loadNext = async () => {
-      if (st.loading || !st.hasMore) return getSnapshot();
-      const seq = ++st.runSeq;
-      st.loading = true;
-      st.error = null;
-      st.abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
-      notify();
-      try {
-        const nextPage = st.page + 1;
-        const res = await spec.fetchPage({ page: nextPage, cursor: st.cursor, signal: st.abortCtrl ? st.abortCtrl.signal : undefined });
-        if (seq !== st.runSeq) return getSnapshot();
-        const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
-        const added = appendRows(rows);
-        st.page = nextPage;
-        st.cursor = res && res.nextCursor !== undefined ? res.nextCursor : st.cursor;
-        st.hasMore = Boolean(res && res.hasMore) && rows.length > 0 && (typeof spec.keyOf !== "function" || added > 0);
-      } catch (err) {
-        if (seq !== st.runSeq || (err && err.name === "AbortError")) return getSnapshot();
-        st.error = err && err.message ? err.message : "加载失败";
-      } finally {
-        if (seq === st.runSeq) {
-          st.loading = false;
-          st.abortCtrl = null;
-          notify();
-        }
-      }
-      return getSnapshot();
-    };
-
-    const runBatch = async ({ maxPages = 100, delayMs = spec.delayMs ?? 150 } = {}) => {
-      if (st.running) return getSnapshot();
-      if (spec.mutexGroup) {
-        const holder = _feedMutexLocks.get(spec.mutexGroup);
-        if (holder && holder !== spec.key) {
-          st.error = `已有同类扫描任务运行中 (${holder})，请稍候`;
-          notify();
-          return getSnapshot();
-        }
-        _feedMutexLocks.set(spec.mutexGroup, spec.key);
-      }
-      const seq = ++st.runSeq;
-      st.items = [];
-      st.seenKeys.clear();
-      st.page = 0;
-      st.cursor = null;
-      st.hasMore = true;
-      st.running = true;
-      st.loading = true;
-      st.error = null;
-      st.progress = { done: 0, total: maxPages };
-      st.abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
-      notify();
-
-      try {
-        for (let p = 1; p <= maxPages; p++) {
-          if (seq !== st.runSeq) break;
-          const res = await spec.fetchPage({ page: p, cursor: st.cursor, signal: st.abortCtrl ? st.abortCtrl.signal : undefined });
-          if (seq !== st.runSeq) break;
-          const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
-          if (rows.length === 0) {
-            st.hasMore = false;
-            st.progress.done = p;
-            break;
-          }
-          const prevCursor = st.cursor;
-          const added = appendRows(rows);
-          st.page = p;
-          st.cursor = res && res.nextCursor !== undefined ? res.nextCursor : st.cursor;
-          const cursorAdvanced = res && res.nextCursor !== undefined && res.nextCursor !== prevCursor;
-          const stagnantPage = typeof spec.keyOf === "function" && added === 0 && !cursorAdvanced;
-          st.hasMore = Boolean(res && res.hasMore) && !stagnantPage;
-          st.progress.done = p;
-          notify();
-          if (!st.hasMore || p >= maxPages) break;
-          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-        }
-        if (seq === st.runSeq) st.lastDoneAt = Date.now();
-      } catch (err) {
-        if (seq === st.runSeq && !(err && err.name === "AbortError")) {
-          st.error = err && err.message ? err.message : "批量拉取失败";
-        }
-      } finally {
-        if (seq === st.runSeq) {
-          st.loading = false;
-          st.running = false;
-          st.abortCtrl = null;
-          if (spec.mutexGroup && _feedMutexLocks.get(spec.mutexGroup) === spec.key) {
-            _feedMutexLocks.delete(spec.mutexGroup);
-          }
-          notify();
-        }
-      }
-      return getSnapshot();
-    };
-
-    const api = { loadNext, runBatch, abort, reset, getState: getSnapshot };
-    _feedEngines.set(spec.key, api);
-    return api;
-  }
-
-  function isSafePaneSkinUrl(raw) {
-    const u = String(raw || "").trim();
-    if (!u) return false;
-    if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(u)) return true;
-    return Boolean(safeUrl(u, true));
-  }
-
-  function applyPaneSkinCssToEl(el, rawUrl, cfg) {
-    if (!el) return;
-    const trimmed = String(rawUrl || "").trim();
-    const isRasterData = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(trimmed);
-    const validUrl = !isSafePaneSkinUrl(trimmed)
-      ? ""
-      : (isRasterData ? trimmed : safeUrl(trimmed, true));
-    const safeCssUrl = validUrl
-      ? `url("${validUrl.replace(/["\\\n\r]/g, (ch) => encodeURIComponent(ch))}")`
-      : "none";
-    const opacity = validUrl ? Math.min(1, Math.max(0, Number(cfg.opacity ?? 0.25))) : 0;
-    const blur = Math.min(24, Math.max(0, Number(cfg.blur ?? 0)));
-    const fit = cfg.fit === "contain" ? "contain" : cfg.fit === "repeat" ? "auto" : "cover";
-    const rep = cfg.fit === "repeat" ? "repeat" : "no-repeat";
-    el.classList.toggle("has-pane-skin", Boolean(validUrl && opacity > 0));
-    el.style.setProperty("--nsc-pane-bg-img", validUrl ? safeCssUrl : "none");
-    el.style.setProperty("--nsc-pane-bg-opacity", String(opacity));
-    el.style.setProperty("--nsc-pane-bg-blur", `${blur}px`);
-    el.style.setProperty("--nsc-pane-bg-size", fit);
-    el.style.setProperty("--nsc-pane-bg-repeat", rep);
-  }
-
-  function applyPaneSkinsToDom() {
-    const skins = state.paneSkins || {};
-    for (const spec of PANE_SKIN_SPECS) {
-      const el = document.querySelector(spec.selector);
-      if (!el) continue;
-      const cfg = skins[spec.id] || {};
-      if (cfg.hasLocalImg) {
-        const cached = _paneSkinLocalCache.get(spec.id);
-        if (cached) {
-          applyPaneSkinCssToEl(el, cached, cfg);
-          continue;
-        }
-        applyPaneSkinCssToEl(el, "", cfg);
-        nscIdbGet(`pane_skin_img_${spec.id}`).then((dataUrl) => {
-          if (typeof dataUrl === "string" && dataUrl) {
-            _paneSkinLocalCache.set(spec.id, dataUrl);
-            const curCfg = (state.paneSkins && state.paneSkins[spec.id]) || {};
-            if (curCfg.hasLocalImg) {
-              const targetEl = document.querySelector(spec.selector);
-              if (targetEl) applyPaneSkinCssToEl(targetEl, dataUrl, curCfg);
-            }
-          }
-        }).catch(() => {});
-        continue;
-      }
-      const url = String(cfg.url || "").trim();
-      applyPaneSkinCssToEl(el, url, cfg);
-    }
-  }
-
-  function applyChatPrefsToDom() {
-    const p = state.chatPrefs || {};
-    const root = document.documentElement;
-    if (!root) return;
-    const lh = Math.min(2.2, Math.max(1.2, Number(p.lineHeight || 1.55)));
-    const gap = Math.min(28, Math.max(4, Number(p.msgGap || 12)));
-    const mw = Math.min(720, Math.max(220, Number(p.imgMaxW || 480)));
-    const mh = Math.min(680, Math.max(160, Number(p.imgMaxH || 320)));
-    root.style.setProperty("--nsc-chat-line-height", String(lh));
-    root.style.setProperty("--nsc-chat-msg-gap", `${gap}px`);
-    root.style.setProperty("--nsc-chat-img-max-w", `${mw}px`);
-    root.style.setProperty("--nsc-chat-img-max-h", `${mh}px`);
-  }
-
-  function syncUiPresetsToDom() {
-    const root = document.documentElement;
-    const body = document.body;
-    if (!root) return;
-    const ui = state.uiPresets || {};
-    const lc = ui.levelCustom || {};
-    const radius = Math.min(20, Math.max(0, Number(lc.radius ?? 10)));
-    root.style.setProperty("--nsc-kpi-radius", `${radius}px`);
-    root.style.setProperty("--nsc-kpi-align", lc.align === "left" ? "flex-start" : "center");
-    root.style.setProperty("--nsc-kpi-text-align", lc.align === "left" ? "left" : "center");
-    if (body) {
-      body.dataset.nscKpiStyle = ui.levelStyle || "card";
-      body.dataset.nscFeedStyle = ui.feedStyle || "minimal";
-      body.dataset.nscFeedLayout = ui.feedLayout || "grid";
-      body.dataset.nscKpiIcon = lc.showIcon === false ? "0" : "1";
-      body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
-      body.dataset.nscKpiBar = lc.barStyle || "solid";
-      body.dataset.nscBoardLayout = ui.boardLayout || "center";
-      body.dataset.nscSnColor = ui.sysNoticeTitleColor || "text";
-    }
-
-    const snColorMode = ui.sysNoticeTitleColor || "text";
-    const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
-    const parseRgbTuple = (col, fb = [0, 122, 255]) => {
-      const s = String(col || "").trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-      if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
-      const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
-      if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
-      return fb;
-    };
-    const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
-      ? String(ui.sysNoticeTitleCustomColor).trim()
-      : "#007aff";
-    root.style.removeProperty("--nsc-sn-post-color");
-    if (body) {
-      if (snColorMode === "custom") body.style.setProperty("--nsc-sn-post-color", safeSnHex);
-      else body.style.removeProperty("--nsc-sn-post-color");
-    }
-
-    let ntStyle = document.getElementById("nsc-nav-tuning-style");
-    const nt = ui.navTuning && typeof ui.navTuning === "object" ? ui.navTuning : null;
-    if (nt && (nt.enabled || (nt.unreadDotColor && nt.unreadDotColor !== "auto"))) {
-      const safeNt = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const decls = [];
-      if (nt.enabled) {
-        decls.push(`--nsc-nav-browse-fg: ${safeNt(nt.browseFg, "#007aff")};`);
-        decls.push(`--nsc-nav-browse-active: ${safeNt(nt.browseActive, "#1f6feb")};`);
-        decls.push(`--nsc-nav-msg-fg: ${safeNt(nt.msgFg, "#db2777")};`);
-        decls.push(`--nsc-nav-msg-active: ${safeNt(nt.msgActive, "#f45b9a")};`);
-        decls.push(`--nsc-nav-board-fg: ${safeNt(nt.boardFg, "#5856d6")};`);
-        decls.push(`--nsc-nav-board-active: ${safeNt(nt.boardActive, "#007aff")};`);
-        decls.push(`--nsc-nav-admin-fg: ${safeNt(nt.adminFg, "#8b7355")};`);
-      }
-      const dotMode = nt.unreadDotColor || "auto";
-      const dotPresetMap = {
-        cyan: { bg: "#38bdf8", glow: "rgba(56, 189, 248, 0.50)" },
-        emerald: { bg: "#10b981", glow: "rgba(16, 185, 129, 0.48)" },
-        coral: { bg: "#fb7185", glow: "rgba(251, 113, 133, 0.48)" },
-        amber: { bg: "#f59e0b", glow: "rgba(245, 158, 11, 0.48)" },
-        violet: { bg: "#a78bfa", glow: "rgba(167, 139, 250, 0.50)" },
-      };
-      if (dotMode === "custom") {
-        const cHex = safeNt(nt.unreadDotCustom, "#38bdf8");
-        const [dr, dg, db] = parseRgbTuple(cHex, [56, 189, 248]);
-        decls.push(`--nsc-unread-dot-bg: ${cHex};`);
-        decls.push(`--nsc-unread-dot-glow: rgba(${dr}, ${dg}, ${db}, 0.40);`);
-      } else if (dotPresetMap[dotMode]) {
-        decls.push(`--nsc-unread-dot-bg: ${dotPresetMap[dotMode].bg};`);
-        decls.push(`--nsc-unread-dot-glow: ${dotPresetMap[dotMode].glow};`);
-      }
-      if (!ntStyle && document.head) {
-        ntStyle = document.createElement("style");
-        ntStyle.id = "nsc-nav-tuning-style";
-        document.head.appendChild(ntStyle);
-      }
-      if (ntStyle) {
-        ntStyle.textContent = decls.length > 0
-          ? `body.nsc-app-active, body.nsc-app-active.dark-layout, body.nsc-app-active.nsc-theme-dusk { ${decls.join(" ")} }`
-          : "";
-      }
-      if (body) body.classList.toggle("nsc-nav-tuning-on", Boolean(nt.enabled));
-    } else {
-      if (body) body.classList.remove("nsc-nav-tuning-on");
-      if (ntStyle) ntStyle.textContent = "";
-    }
-
-    const ct = ui.customTheme || {};
-    const customVars = [
-      "--nsc-bg", "--nsc-bg-elev", "--nsc-bg-card", "--nsc-bg-nav",
-      "--nsc-bg-list", "--nsc-bg-chat", "--nsc-bg-right", "--nsc-bubble-other",
-      "--nsc-text", "--nsc-muted", "--nsc-border", "--nsc-hover", "--nsc-accent",
-      "--nsc-accent-soft", "--nsc-active-item", "--nsc-thread-bg", "--nsc-quote-bg",
-      "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
-      "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
-      "--nsc-code-bg", "--nsc-code-text",
-      "--nsc-sel-bg", "--nsc-sel-fg", "--nsc-sel-self-bg", "--nsc-sel-self-fg",
-      "--nsc-sel-code-bg", "--nsc-sel-code-fg",
-    ];
-    let ctStyle = document.getElementById("nsc-custom-theme-style");
-    if (ct.enabled) {
-      if (body) body.classList.add("nsc-custom-theme-on");
-      const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const relLum = (rgb) => {
-        const [r, g, b] = rgb.map((v) => {
-          const x = v / 255;
-          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
-      const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
-      const schemeDefaults = {
-        light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", muted: "#6e6e73", border: "rgba(0,0,0,0.08)", hover: "rgba(0,0,0,0.045)", threadBg: "rgba(238,241,246,0.85)", quoteBg: "rgba(0,0,0,0.045)", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
-        dusk: { bg: "#efe6d6", cardBg: "#faf4e8", text: "#3a3025", muted: "#665746", border: "rgba(115,86,52,0.14)", hover: "rgba(120,88,52,0.075)", threadBg: "rgba(228,217,198,0.90)", quoteBg: "rgba(120,88,52,0.085)", accent: "#b8621c", codeBg: "#e9e4d9", codeText: "#2d2926" },
-        dark: { bg: "#181a1f", cardBg: "#22252c", text: "#e5e7eb", muted: "#a8abb4", border: "rgba(255,255,255,0.105)", hover: "rgba(255,255,255,0.075)", threadBg: "rgba(38,41,49,0.92)", quoteBg: "rgba(255,255,255,0.075)", accent: "#0a84ff", codeBg: "rgba(15,23,42,0.72)", codeText: "#e2e8f0" },
-      }[baseScheme];
-      const bg = safeColor(ct.bg, schemeDefaults.bg);
-      const cardBg = safeColor(ct.cardBg, schemeDefaults.cardBg);
-      const navBg = safeColor(ct.navBg, bg);
-      const listBg = safeColor(ct.listBg, cardBg);
-      const chatBg = safeColor(ct.chatBg, bg);
-      const rightBg = safeColor(ct.rightBg, cardBg);
-      const otherBubble = safeColor(ct.otherBg, cardBg);
-      const text = safeColor(ct.text, schemeDefaults.text);
-      const accent = safeColor(ct.accent, schemeDefaults.accent);
-      const [ar, ag, ab] = parseRgbTuple(accent, [0, 122, 255]);
-      const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.21" : "0.13"})`;
-      const activeItem = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.24" : "0.14"})`;
-      const selfBg = safeColor(ct.selfBg, accent);
-      const selfLum = relLum(parseRgbTuple(selfBg, [0, 122, 255]));
-      const selfIsLight = selfLum > 0.38;
-      const autoSelfText = selfIsLight ? "#111827" : "#ffffff";
-      const selfText = safeColor(ct.selfText, autoSelfText);
-      const selfChipBg = selfIsLight ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.20)";
-      const selfQuoteBg = selfIsLight ? "rgba(0, 0, 0, 0.065)" : "rgba(0, 0, 0, 0.18)";
-      const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
-      const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
-      const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
-      const blendRgb = (baseRgb, topRgb, alpha) =>
-        baseRgb.map((v, idx) => Math.round(v * (1 - alpha) + topRgb[idx] * alpha));
-      const contrastRgb = (rgb1, rgb2) => {
-        const l1 = relLum(rgb1);
-        const l2 = relLum(rgb2);
-        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-      };
-      const pickContrastFg = (bgRgb, prefText) => {
-        const prefRgb = parseRgbTuple(prefText, [29, 29, 31]);
-        if (contrastRgb(bgRgb, prefRgb) >= 4.5) return prefText;
-        const cDark = contrastRgb(bgRgb, [17, 24, 39]);
-        const cLight = contrastRgb(bgRgb, [255, 255, 255]);
-        return cLight >= cDark ? "#ffffff" : "#111827";
-      };
-      const accentRgb = [ar, ag, ab];
-      const cardRgb = parseRgbTuple(otherBubble, baseScheme === "dark" ? [47, 51, 61] : [255, 255, 255]);
-      const selAlpha = baseScheme === "dark" ? 0.36 : 0.24;
-      const selBg = `rgba(${ar}, ${ag}, ${ab}, ${selAlpha})`;
-      const selFg = pickContrastFg(blendRgb(cardRgb, accentRgb, selAlpha), text);
-      const selfRgb = parseRgbTuple(selfBg, accentRgb);
-      const selfSelAlpha = selfIsLight ? 0.18 : 0.44;
-      const selfSelTint = selfIsLight ? [15, 23, 42] : [15, 23, 42];
-      const selfSelBg = `rgba(15, 23, 42, ${selfSelAlpha})`;
-      const selfSelFg = pickContrastFg(blendRgb(selfRgb, selfSelTint, selfSelAlpha), selfText);
-      const codeRgb = parseRgbTuple(codeBg, baseScheme === "dark" ? [15, 23, 42] : [241, 245, 249]);
-      const codeIsLight = relLum(codeRgb) > 0.38;
-      const codeSelAlpha = codeIsLight ? 0.24 : 0.36;
-      const codeSelTint = codeIsLight ? accentRgb : [56, 189, 248];
-      const codeSelBg = `rgba(${codeSelTint[0]}, ${codeSelTint[1]}, ${codeSelTint[2]}, ${codeSelAlpha})`;
-      const codeSelFg = pickContrastFg(blendRgb(codeRgb, codeSelTint, codeSelAlpha), codeText);
-      if (!ctStyle && document.head) {
-        ctStyle = document.createElement("style");
-        ctStyle.id = "nsc-custom-theme-style";
-        document.head.appendChild(ctStyle);
-      }
-      if (ctStyle) {
-        ctStyle.textContent = `
-          body.nsc-app-active.nsc-custom-theme-on[data-nsc-theme],
-          body.nsc-app-active.nsc-custom-theme-on.dark-layout[data-nsc-theme],
-          body.nsc-app-active.nsc-custom-theme-on.nsc-theme-dusk[data-nsc-theme],
-          body.nsc-app-active.nsc-custom-theme-on {
-            --nsc-bg: ${bg};
-            --nsc-bg-elev: ${cardBg};
-            --nsc-bg-card: ${cardBg};
-            --nsc-bg-nav: ${navBg};
-            --nsc-bg-list: ${listBg};
-            --nsc-bg-chat: ${chatBg};
-            --nsc-bg-right: ${rightBg};
-            --nsc-bubble-other: ${otherBubble};
-            --nsc-text: ${text};
-            --nsc-muted: ${schemeDefaults.muted};
-            --nsc-border: ${schemeDefaults.border};
-            --nsc-hover: ${schemeDefaults.hover};
-            --nsc-thread-bg: ${schemeDefaults.threadBg};
-            --nsc-quote-bg: ${schemeDefaults.quoteBg};
-            --nsc-accent: ${accent};
-            --nsc-accent-soft: ${accentSoft};
-            --nsc-active-item: ${activeItem};
-            --nsc-bubble-self: ${selfBg};
-            --nsc-bubble-self-text: ${selfText};
-            --nsc-bubble-self-chip-bg: ${selfChipBg};
-            --nsc-bubble-self-quote-bg: ${selfQuoteBg};
-            --nsc-bubble-self-border: ${selfBorder};
-            --nsc-code-bg: ${codeBg};
-            --nsc-code-text: ${codeText};
-            --nsc-sel-bg: ${selBg};
-            --nsc-sel-fg: ${selFg};
-            --nsc-sel-self-bg: ${selfSelBg};
-            --nsc-sel-self-fg: ${selfSelFg};
-            --nsc-sel-code-bg: ${codeSelBg};
-            --nsc-sel-code-fg: ${codeSelFg};
-          }
-        `;
-      }
-      for (const v of customVars) root.style.removeProperty(v);
-    } else {
-      if (body) body.classList.remove("nsc-custom-theme-on");
-      if (ctStyle) ctStyle.textContent = "";
-      for (const v of customVars) root.style.removeProperty(v);
-    }
   }
 
   function detectThirdPartyEnv() {
@@ -4291,11 +2890,2228 @@
     }
   }
 
-  function formatUtcMsToBeijingStr(utcMs) {
-    if (!utcMs || Number.isNaN(utcMs)) return "";
-    const bj = new Date(utcMs + 8 * 3600000);
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`;
+  function normalizeHexColor(val, fallback = "#000000") {
+    const s = String(val || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+    }
+    if (/^#[0-9a-fA-F]{8}$/.test(s)) return s.slice(0, 7).toLowerCase();
+    return normalizeHexColor(fallback, "#000000");
+  }
+
+  function hexToRgb(hex) {
+    const n = normalizeHexColor(hex, "#000000");
+    return [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16)];
+  }
+
+  function relLuminance(hex) {
+    const [r, g, b] = hexToRgb(hex).map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function contrastRatio(hex1, hex2) {
+    const l1 = relLuminance(hex1);
+    const l2 = relLuminance(hex2);
+    const hi = Math.max(l1, l2);
+    const lo = Math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
+    const cLight = contrastRatio(bgHex, lightCandidate);
+    const cDark = contrastRatio(bgHex, darkCandidate);
+    return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
+  }
+
+  async function copyTextToClipboard(text) {
+    const val = String(text || "");
+    if (!val) return false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ==========================================================================
+  // Module: 02-utils-api/03-user-social-readmap.js
+  // ==========================================================================
+  function detectCurrentUser() {
+    const el = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
+    if (el) {
+      const name = el.textContent.trim();
+      const m = (el.getAttribute("href") || "").match(/\/space\/(\d+)/);
+      if (name) state.currentUser = name;
+      if (m) state.currentUserId = Number(m[1]);
+      if (name || m) {
+        const nextViewer = { username: state.currentUser || "", uid: state.currentUserId ? String(state.currentUserId) : "" };
+        if (
+          !state.seekViewerCache ||
+          state.seekViewerCache.username !== nextViewer.username ||
+          state.seekViewerCache.uid !== nextViewer.uid
+        ) {
+          state.seekViewerCache = nextViewer;
+          scheduleSaveJson(LS.SEEK_VIEWER_CACHE, nextViewer);
+        }
+      }
+    }
+  }
+
+  const _uidResolveCoalescer = createKeyedInFlight();
+  const _uidMemLru = new Map();
+  const _uidFailCooldown = new Map();
+  const UID_LRU_MAX = 400;
+  const UID_FAIL_TTL_MS = 5 * 60 * 1000;
+
+  function _cacheUidLru(lowerName, uid) {
+    if (!lowerName || !uid) return;
+    if (_uidMemLru.has(lowerName)) _uidMemLru.delete(lowerName);
+    _uidMemLru.set(lowerName, uid);
+    if (_uidMemLru.size > UID_LRU_MAX) {
+      const oldest = _uidMemLru.keys().next().value;
+      if (oldest !== undefined) _uidMemLru.delete(oldest);
+    }
+  }
+
+  function findCachedUidByName(name) {
+    if (!name) return "";
+    const target = String(name).trim();
+    const lower = target.toLowerCase();
+    if (_uidMemLru.has(lower)) {
+      const hit = _uidMemLru.get(lower);
+      _cacheUidLru(lower, hit);
+      return hit;
+    }
+    if (!state.userCache) return "";
+    let ciMatch = "";
+    for (const [uid, info] of Object.entries(state.userCache)) {
+      if (!info || !info.name) continue;
+      if (info.name === target) return String(uid);
+      if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+    }
+    if (ciMatch) _cacheUidLru(lower, ciMatch);
+    return ciMatch;
+  }
+
+  function extractUidFromSpaceDocSafe(doc, html, expectedName) {
+    if (!doc) return "";
+    const cleanLower = String(expectedName || "").trim().toLowerCase();
+    const metaUrl = doc.querySelector('link[rel="canonical"], meta[property="og:url"]');
+    const metaHref = metaUrl ? (metaUrl.getAttribute("href") || metaUrl.getAttribute("content") || "") : "";
+    const metaM = metaHref.match(/\/space\/(\d+)/);
+    if (metaM && metaM[1]) return metaM[1];
+
+    const cfg = parseTempScriptConfig(doc);
+    if (cfg) {
+      let foundId = "";
+      const walkFind = (node) => {
+        if (!node || typeof node !== "object" || foundId) return;
+        if (Array.isArray(node)) {
+          for (const x of node) walkFind(x);
+          return;
+        }
+        const nm = node.member_name || node.username || node.name;
+        const idVal = node.member_id || node.uid || node.user_id;
+        if (nm && idVal && /^\d+$/.test(String(idVal)) && String(nm).trim().toLowerCase() === cleanLower) {
+          foundId = String(idVal);
+          return;
+        }
+        for (const k of Object.keys(node)) {
+          walkFind(node[k]);
+        }
+      };
+      walkFind(cfg);
+      if (foundId) return foundId;
+    }
+
+    // 严格剥离页眉、右侧登录用户卡与全局导航，防止错绑为当前登录者自己
+    const scopeSelectors = ["#nsk-body-left", ".nsk-container", "main"];
+    const excludedSelector = ".user-card, #nsk-right-panel-container, .nsc-right-user, header, nav, #nsk-head, .hover-user-card, .nsk-new-member-board";
+    for (const sel of scopeSelectors) {
+      const root = doc.querySelector(sel);
+      if (!root) continue;
+      const clone = root.cloneNode(true);
+      clone.querySelectorAll(excludedSelector).forEach((n) => n.remove());
+      const spaceLinks = clone.querySelectorAll('a[href*="/space/"]');
+      for (const a of spaceLinks) {
+        const sm = (a.getAttribute("href") || "").match(/\/space\/(\d+)/);
+        if (sm && sm[1]) {
+          const txt = (a.textContent || "").trim().toLowerCase();
+          if (!txt || txt === cleanLower) return sm[1];
+        }
+      }
+      const avImg = clone.querySelector('img[src*="/avatar/"]');
+      const avM = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
+      if (avM && avM[1]) return avM[1];
+    }
+
+    if (html && cleanLower) {
+      const escaped = expectedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const nearRe = new RegExp(`"(?:member_id|uid)"\\s*:\\s*(\\d+)[^}]{0,180}"(?:member_name|username|name)"\\s*:\\s*"${escaped}"`, "i");
+      const revRe = new RegExp(`"(?:member_name|username|name)"\\s*:\\s*"${escaped}"[^}]{0,180}"(?:member_id|uid)"\\s*:\\s*(\\d+)`, "i");
+      const m1 = String(html).match(nearRe) || String(html).match(revRe);
+      if (m1 && m1[1]) return m1[1];
+    }
+    return "";
+  }
+
+  async function resolveUidByUsername(username, { allowHtmlFallback = false, force = false } = {}) {
+    const clean = String(username || "").trim();
+    if (!clean) return "";
+    if (/^\d+$/.test(clean)) return clean;
+    const lower = clean.toLowerCase();
+    if (!force) {
+      const cached = findCachedUidByName(clean);
+      if (cached) return cached;
+      const failTs = _uidFailCooldown.get(lower) || 0;
+      if (failTs && Date.now() - failTs < UID_FAIL_TTL_MS) return "";
+    }
+    return _uidResolveCoalescer.run(`${lower}:${allowHtmlFallback ? 1 : 0}`, async () => {
+      let uid = "";
+      let name = clean;
+      let detailRef = null;
+      try {
+        const resp = await fetchWithTimeout(`/api/account/getInfo/${encodeURIComponent(clean)}`, {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+          timeoutMs: 12000,
+        });
+        if (resp.ok) {
+          const text = await resp.text().catch(() => "");
+          const json = safeJsonParse(text, null);
+          const detail = json && json.detail;
+          if (json && json.success !== false && detail) {
+            const rawId = detail.member_id || detail.id || detail.uid;
+            if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
+              uid = String(rawId).trim();
+              name = String(detail.member_name || detail.username || clean).trim();
+              detailRef = detail;
+            }
+          }
+        }
+      } catch (_) {}
+
+      if (!uid && allowHtmlFallback) {
+        try {
+          const resp = await fetchWithTimeout(`/space/${encodeURIComponent(clean)}`, {
+            credentials: "include",
+            timeoutMs: 12000,
+          });
+          if (resp.ok) {
+            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
+            if (urlM && urlM[1]) {
+              uid = urlM[1];
+            } else if (typeof DOMParser === "function") {
+              const html = await resp.text();
+              const doc = new DOMParser().parseFromString(html, "text/html");
+              uid = extractUidFromSpaceDocSafe(doc, html, clean);
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!uid) {
+        _uidFailCooldown.set(lower, Date.now());
+        if (_uidFailCooldown.size > 300) {
+          const firstKey = _uidFailCooldown.keys().next().value;
+          if (firstKey !== undefined) _uidFailCooldown.delete(firstKey);
+        }
+        return "";
+      }
+
+      if (!isSafeDictKey(uid)) return "";
+      _uidFailCooldown.delete(lower);
+      _cacheUidLru(lower, uid);
+      if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
+      const prev = (Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) || {};
+      state.userCache[uid] = {
+        ...prev,
+        v: detailRef ? 2 : (prev.v || 1),
+        uid,
+        name: name || prev.name || clean,
+        avatar: prev.avatar || `/avatar/${uid}.png`,
+        ...(detailRef && detailRef.rank !== undefined ? { level: `Lv ${detailRef.rank}` } : {}),
+        ...(detailRef && detailRef.coin !== undefined ? { legs: String(detailRef.coin) } : {}),
+        ...(detailRef && detailRef.stardust !== undefined ? { stars: String(detailRef.stardust) } : {}),
+        ts: Date.now(),
+      };
+      pruneTimedCache(state.userCache, 400, 300);
+      scheduleSaveJson(LS.USER_CACHE, state.userCache);
+      return uid;
+    });
+  }
+
+  async function resolveUidByPostUrl(postUrl, expectedAuthor = "") {
+    const m = String(postUrl || "").match(/\/post-(\d+)/);
+    if (!m) return "";
+    const pid = m[1];
+    try {
+      const doc = await fetchPostPageDoc(pid);
+      if (!doc) return "";
+      const opItem = doc.querySelector(".nsk-post .content-item");
+      if (!opItem) return "";
+      const authorLink = opItem.querySelector('.author-name[href*="/space/"]');
+      const avImg = opItem.querySelector('.avatar-wrapper img[src*="/avatar/"]');
+      const spaceMatch = (authorLink ? authorLink.getAttribute("href") || "" : "").match(/\/space\/(\d+)/);
+      const avMatch = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
+      const uid = (spaceMatch && spaceMatch[1]) || (avMatch && avMatch[1]) || "";
+      if (!uid || !isSafeDictKey(uid)) return "";
+      const name = (authorLink ? authorLink.textContent.trim() : "") || expectedAuthor;
+      if (name && state.userCache && typeof state.userCache === "object") {
+        const prev = (Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) || {};
+        state.userCache[uid] = {
+          ...prev,
+          v: prev.v || 1,
+          uid,
+          name,
+          avatar: `/avatar/${uid}.png`,
+          ts: Date.now(),
+        };
+        pruneTimedCache(state.userCache, 400, 300);
+        scheduleSaveJson(LS.USER_CACHE, state.userCache);
+      }
+      return uid;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function getCurrentUserRank() {
+    const uid = state.currentUserId !== undefined && state.currentUserId !== null && state.currentUserId !== ""
+      ? String(state.currentUserId)
+      : "";
+    const cachedLevel = isSafeDictKey(uid) && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid)
+      ? state.userCache[uid]?.level
+      : null;
+    if (cachedLevel !== undefined && cachedLevel !== null) {
+      const m = String(cachedLevel).match(/(\d+)/);
+      if (m) {
+        const lv = Number(m[1]);
+        if (Number.isInteger(lv) && lv >= 0 && lv <= 6) return lv;
+      }
+    }
+    const cards = document.querySelectorAll(".nsc-right-user .user-card, #nsk-right-panel-container .user-card");
+    for (const card of cards) {
+      const text = card.textContent || "";
+      const m = text.match(/Lv\.?\s*(\d+)/i);
+      if (m) {
+        const lv = Number(m[1]);
+        if (Number.isInteger(lv) && lv >= 0 && lv <= 6) return lv;
+      }
+    }
+    return null;
+  }
+
+  function isFriend(name) {
+    if (!name) return false;
+    if (state.friends.some((f) => f.name === name)) return true;
+    return state.followData.items.some((f) => f.name === name) && !state.removedFriends.has(name);
+  }
+
+  function rebuildBlacklistSet() {
+    state.blacklistNameSet = new Set((state.blacklist || []).map((b) => b.name).filter(Boolean));
+  }
+  rebuildBlacklistSet();
+
+  function isBlacklisted(name) {
+    return Boolean(name && state.blacklistNameSet.has(name));
+  }
+
+  function isMemberHidden(name) {
+    return isBlacklisted(name) || state.removedFans.has(name);
+  }
+
+  function toggleFriend(member, { localOnly = false } = {}) {
+    if (!member || !member.name) return;
+    if (localOnly ? state.friends.some((f) => f.name === member.name) : isFriend(member.name)) {
+      state.friends = state.friends.filter((f) => f.name !== member.name);
+      if (!localOnly) state.removedFriends.add(member.name);
+    } else {
+      if (!localOnly) state.removedFriends.delete(member.name);
+      if (!state.friends.some((f) => f.name === member.name)) {
+        state.friends.unshift({ uid: member.uid || "", name: member.name, avatar: member.avatar || "" });
+      }
+    }
+    // A local friend action must not silently undo an official block.
+    if (!localOnly) saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
+    saveJson(LS.FRIENDS, state.friends);
+    renderRightBody();
+  }
+
+  const _blockListCoalescer = createKeyedInFlight();
+  let _blockListRevision = 0;
+
+  async function fetchServerBlockList(silent = false, force = false, verify = false) {
+    const store = state.blockListState;
+    const revision = verify ? ++_blockListRevision : _blockListRevision;
+    const current = () => store === state.blockListState && revision === _blockListRevision;
+    let lastSyncTs = 0;
+    try { lastSyncTs = Number(localStorage.getItem(LS.BLACKLIST_TS)) || 0; } catch (_) {}
+    if (silent && !force && !verify && lastSyncTs > 0 && Date.now() - lastSyncTs < 30 * 60 * 1000) {
+      state.blockListState.items = state.blacklist;
+      state.blockListState.loaded = true;
+      return state.blacklist;
+    }
+    return _blockListCoalescer.run(revision, async () => {
+      if (!current()) return null;
+      store.loading = true;
+      store.error = null;
+      if (!silent && state.rightTab === "blacklist") renderRightBody();
+
+      try {
+        const json = await fetchJsonWithTimeout("/api/block-list/list", {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+          timeoutMs: 12000,
+          cache: "no-store",
+        });
+        if (!current()) return null;
+        const raw = Array.isArray(json?.data) ? json.data : json?.list;
+        if (json?.success === false || !Array.isArray(raw) || raw.some((row) => !row || typeof row !== "object")) {
+          throw new Error("无法验证官方屏蔽列表");
+        }
+        const mapped = [];
+        const seen = new Set();
+        for (const it of raw) {
+          const rawUid = it.block_member_id ?? it.member_id ?? it.uid;
+          const rawName = it.block_member_name ?? it.member_name ?? it.username ?? it.name;
+          const uid = typeof rawUid === "string" || typeof rawUid === "number" ? String(rawUid).trim() : "";
+          const name = typeof rawName === "string" ? rawName.trim() : "";
+          if ((uid && !/^[1-9]\d*$/.test(uid)) || (!name && !uid)) throw new Error("无法验证官方屏蔽列表");
+          const key = uid ? `uid:${uid}` : `name:${name}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          mapped.push({
+            uid,
+            name: name || `用户#${uid}`,
+            avatar: uid ? `/avatar/${uid}.png` : "",
+          });
+        }
+        store.items = mapped;
+        store.loaded = true;
+        state.blacklist = mapped;
+        rebuildBlacklistSet();
+        saveJson(LS.BLACKLIST, state.blacklist);
+        safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
+        renderTopicList();
+        applyMessageFilters();
+        return mapped;
+      } catch (err) {
+        if (current()) store.error = err.message;
+        return null;
+      } finally {
+        if (current()) {
+          store.loading = false;
+          if (!silent && state.rightTab === "blacklist") renderRightBody();
+        }
+      }
+    });
+  }
+
+  function isOfficiallyBlocked(member, list = state.blacklist) {
+    const name = String(member?.name || "").trim();
+    const uid = String(member?.uid || "");
+    return list.some((b) => uid && b.uid ? String(b.uid) === uid : Boolean(name && b.name === name));
+  }
+
+  const _blockAction = createActionLock();
+
+  async function setOfficialBlock(member, desired) {
+    const result = await _blockAction.run("official-block", () => applyOfficialBlock(member, desired));
+    return result?.locked ? { ok: false, message: "屏蔽操作进行中" } : result;
+  }
+
+  async function applyOfficialBlock(member, desired) {
+    if (!member || (!member.name && !member.uid)) return { ok: false, message: "无效用户" };
+    const name = String(member.name || "").trim();
+    const store = state.blockListState;
+    const before = await fetchServerBlockList(true, true);
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    if (!before) return { ok: false, message: "未能读取官方屏蔽列表，未提交" };
+    const action = desired ? "added" : "removed";
+    if (isOfficiallyBlocked(member, before) === desired) return { ok: true, action };
+    let targetUid = member.uid;
+
+    if (!desired) {
+      if (!targetUid) targetUid = before.find((b) => b.name === name)?.uid;
+      if (!targetUid && name) {
+        targetUid = await resolveUidByUsername(name);
+      }
+      if (!/^[1-9]\d*$/.test(String(targetUid || "")) || !Number.isSafeInteger(Number(targetUid))) {
+        return { ok: false, message: "未能获取该用户的 UID，无法从服务端移除黑名单" };
+      }
+    } else if (!name) return { ok: false, message: "请输入用户名" };
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    try {
+      if (!desired) await apiPostJson("/api/block-list/del", { block_member_id: Number(targetUid) }, { timeoutMs: 12000 });
+      else await apiPostJson("/api/block-list/add", { block_member_name: name }, { timeoutMs: 12000 });
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+    if (store !== state.blockListState) return { ok: false, message: "登录状态已变化" };
+    const list = await fetchServerBlockList(true, true, true);
+    if (store !== state.blockListState || !list) return { ok: false, message: "未能读取官方屏蔽状态，无法确认操作结果" };
+    if (isOfficiallyBlocked({ name, uid: targetUid }, list) !== desired) {
+      return { ok: false, message: "官方屏蔽列表未确认变更" };
+    }
+    renderRightBody();
+    return { ok: true, action };
+  }
+
+  const READ_MAP_IDB_KEY = "read_map_v1";
+  const READ_MAP_MAX_ITEMS = 10000;
+  const READ_MAP_KEEP_ITEMS = 8000;
+  const READ_MAP_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+  let _readMapIdbHydrated = false;
+  let _readMapHydratePromise = null;
+  let _readMapEpoch = 0;
+
+  function pruneReadMapInPlace(mapObj) {
+    if (!mapObj || typeof mapObj !== "object") return;
+    const cutoff = Date.now() - READ_MAP_TTL_MS;
+    const keys = Object.keys(mapObj);
+    for (const k of keys) {
+      const rec = mapObj[k];
+      if (!isSafeDictKey(k) || !rec || (rec.ts && rec.ts < cutoff)) delete mapObj[k];
+    }
+    const rem = Object.keys(mapObj);
+    if (rem.length > READ_MAP_MAX_ITEMS) {
+      rem
+        .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
+        .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
+        .forEach((k) => delete mapObj[k]);
+    }
+  }
+
+  function buildReadMapLsMirror(mapObj) {
+    const entries = Object.entries(mapObj || {})
+      .filter(([k]) => isSafeDictKey(k))
+      .sort((a, b) => ((b[1] && b[1].ts) || 0) - ((a[1] && a[1].ts) || 0))
+      .slice(0, 500);
+    const out = {};
+    for (const [k, v] of entries) {
+      if (isSafeDictKey(k)) out[k] = v;
+    }
+    return out;
+  }
+
+  async function hydrateReadMapFromIdb() {
+    if (_readMapIdbHydrated) return state.readMap;
+    if (_readMapHydratePromise) return _readMapHydratePromise;
+    const startEpoch = _readMapEpoch;
+    const p = (async () => {
+      const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
+      if (startEpoch !== _readMapEpoch) return state.readMap;
+      if (idbData && typeof idbData === "object") {
+        let merged = false;
+        for (const [k, v] of Object.entries(idbData)) {
+          if (!isSafeDictKey(k) || !v || typeof v !== "object") continue;
+          const cur = Object.prototype.hasOwnProperty.call(state.readMap, k) ? state.readMap[k] : null;
+          if (!cur) {
+            state.readMap[k] = { ...v, replies: Number(v.replies) || 0 };
+            merged = true;
+          } else {
+            const curTs = Number(cur.ts) || 0;
+            const idbTs = Number(v.ts) || 0;
+            const maxReplies = Math.max(Number(cur.replies) || 0, Number(v.replies) || 0);
+            if (idbTs > curTs) {
+              state.readMap[k] = { ...cur, ...v, replies: maxReplies };
+              merged = true;
+            } else if (maxReplies > (Number(cur.replies) || 0)) {
+              state.readMap[k] = { ...v, ...cur, replies: maxReplies };
+              merged = true;
+            }
+          }
+        }
+        pruneReadMapInPlace(state.readMap);
+        _readMapIdbHydrated = true;
+        if (merged) {
+          scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+          if (typeof renderLeftNav === "function") renderLeftNav();
+        }
+      } else {
+        _readMapIdbHydrated = true;
+        if (Object.keys(state.readMap).length > 0) {
+          await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+        }
+      }
+      return state.readMap;
+    })().finally(() => {
+      if (_readMapHydratePromise === p) _readMapHydratePromise = null;
+    });
+    _readMapHydratePromise = p;
+    return p;
+  }
+
+  let _readMapIdbTimer = 0;
+  function scheduleSaveReadMapIdb(delayMs = 1500) {
+    if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
+    const schedEpoch = _readMapEpoch;
+    _readMapIdbTimer = setTimeout(async () => {
+      _readMapIdbTimer = 0;
+      if (!_readMapIdbHydrated && schedEpoch === _readMapEpoch) {
+        await hydrateReadMapFromIdb();
+      }
+      if (schedEpoch !== _readMapEpoch) return;
+      await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
+    }, delayMs);
+  }
+
+  function clearReadMapAll() {
+    _readMapEpoch += 1;
+    _readMapHydratePromise = null;
+    _readMapIdbHydrated = true;
+    if (_readMapIdbTimer) {
+      clearTimeout(_readMapIdbTimer);
+      _readMapIdbTimer = 0;
+    }
+    if (_saveJsonTimers.has(LS.READ_MAP)) {
+      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
+      _saveJsonTimers.delete(LS.READ_MAP);
+    }
+    state.readMap = {};
+    saveJson(LS.READ_MAP, {});
+    nscIdbDelete(READ_MAP_IDB_KEY);
+  }
+
+  function markPostOpenedAsRead(meta) {
+    if (!meta || !isSafeDictKey(meta.postId)) return;
+    const postId = String(meta.postId);
+    const prev = (Object.prototype.hasOwnProperty.call(state.readMap, postId) && state.readMap[postId]) || {};
+    const replies = Math.max(Number(prev.replies) || 0, Number(meta.replies) || 0);
+    state.readMap[postId] = {
+      postId,
+      url: meta.url || prev.url || `/post-${postId}-1`,
+      title: meta.title || prev.title || `帖子 #${postId}`,
+      author: meta.author || prev.author || "",
+      avatar: meta.avatar || prev.avatar || "",
+      category: meta.category || prev.category || "",
+      replies,
+      ts: Date.now(),
+    };
+    pruneReadMapInPlace(state.readMap);
+    scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+    scheduleSaveReadMapIdb();
+    renderLeftNav();
+  }
+
+  function getReadStatus(postId, repliesCount) {
+    if (!isSafeDictKey(postId)) return { status: "unread", delta: 0 };
+    const rec = Object.prototype.hasOwnProperty.call(state.readMap, postId) ? state.readMap[postId] : null;
+    if (!rec) return { status: "unread", delta: 0 };
+    const delta = (Number(repliesCount) || 0) - (Number(rec.replies) || 0);
+    if (delta > 0) return { status: "updated", delta };
+    return { status: "read", delta: 0 };
+  }
+
+  const _collectionActionLock = createActionLock();
+  let _collectionsPromise = null;
+  let _collectionsAbortCtrl = null;
+  async function ensureCollectionsLoaded(force = false) {
+    const uid = String(state.currentUserId || "");
+    if (state.collectionsLoaded && !force) return;
+    if (_collectionsPromise && !force) return _collectionsPromise;
+    if (force && _collectionsAbortCtrl) {
+      try { _collectionsAbortCtrl.abort(); } catch (_) {}
+      _collectionsAbortCtrl = null;
+      _collectionsPromise = null;
+    }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    _collectionsAbortCtrl = ctrl;
+    const myPromise = (async () => {
+      try {
+        const nextSet = new Set();
+        let complete = true;
+        for (let page = 1; page <= 50; page++) {
+          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
+            complete = false;
+            return;
+          }
+          const json = await fetchJsonWithTimeout(`/api/statistics/list-collection?page=${page}`, {
+            headers: { Accept: "application/json, text/plain, */*" },
+            credentials: "include",
+            timeoutMs: 12000,
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          }).catch(() => {
+            complete = false;
+            return null;
+          });
+          if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) {
+            complete = false;
+            return;
+          }
+          if (!json) {
+            complete = false;
+            break;
+          }
+          const rows = (json && (json.collections || json.data || json.list)) || [];
+          if (!Array.isArray(rows) || rows.length === 0) break;
+          let addedOnPage = 0;
+          for (const it of rows) {
+            const pid = String(it.post_id || it.postId || it.id || "").trim();
+            if (pid && !nextSet.has(pid)) {
+              nextSet.add(pid);
+              addedOnPage++;
+            }
+          }
+          if (rows.length < 15 || addedOnPage === 0) break;
+        }
+        if ((ctrl && ctrl.signal.aborted) || String(state.currentUserId || "") !== uid) return;
+        if (complete) {
+          state.collectedSet = nextSet;
+          state.collectionsLoaded = true;
+          saveJson(LS.COLLECTIONS, Array.from(nextSet).slice(0, 1000));
+        } else if (nextSet.size > 0) {
+          for (const pid of nextSet) state.collectedSet.add(pid);
+          saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
+        }
+        if (state.currentRoom && state.currentPostId) {
+          const colBtn = document.getElementById("nsc-collect-post-btn");
+          if (colBtn) {
+            const on = state.collectedSet.has(String(state.currentPostId));
+            colBtn.classList.toggle("is-active", on);
+            colBtn.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
+          }
+        }
+      } catch (_) {
+      } finally {
+        if (_collectionsPromise === myPromise) _collectionsPromise = null;
+        if (_collectionsAbortCtrl === ctrl) _collectionsAbortCtrl = null;
+      }
+    })();
+    _collectionsPromise = myPromise;
+    return myPromise;
+  }
+
+  async function togglePostCollection(postId, btnEl = null) {
+    const pid = String(postId || "").trim();
+    if (!pid) return { ok: false };
+    const uid = String(state.currentUserId || "");
+    const res = await _collectionActionLock.run(pid, async () => {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        if (!state.collectionsLoaded) {
+          await ensureCollectionsLoaded(false);
+          if (!state.collectionsLoaded && _collectionsPromise) {
+            await _collectionsPromise;
+          }
+          if (String(state.currentUserId || "") !== uid) {
+            return { ok: false, aborted: true };
+          }
+          if (!state.collectionsLoaded) {
+            return { ok: false, message: "收藏列表尚未完成同步，请重试" };
+          }
+        }
+        const isCollected = state.collectedSet.has(pid);
+        const action = isCollected ? "remove" : "add";
+        const resp = await fetchWithTimeout("/api/statistics/collection", {
+          method: "POST",
+          credentials: "include",
+          headers: getNodeSeekPostHeaders(),
+          body: JSON.stringify({ action, postId: Number(pid) }),
+          timeoutMs: 12000,
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (String(state.currentUserId || "") !== uid) {
+          return { ok: false, aborted: true };
+        }
+        if (!resp.ok || json.success === false) {
+          throw new Error(json.message || `HTTP ${resp.status}`);
+        }
+        if (action === "add") state.collectedSet.add(pid);
+        else state.collectedSet.delete(pid);
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
+
+        if (btnEl) {
+          const on = state.collectedSet.has(pid);
+          btnEl.classList.toggle("is-active", on);
+          btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
+        }
+        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
+        if (colStatSpan) {
+          const m = colStatSpan.textContent.match(/(\d+)/);
+          if (m) {
+            const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
+            colStatSpan.textContent = `收藏 ${nextCnt}`;
+          }
+        }
+        return { ok: true, collected: action === "add" };
+      } catch (err) {
+        return { ok: false, message: err.message };
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    });
+    return res && res.skipped ? { ok: false, skipped: true } : res;
+  }
+
+  const _authResetHooks = new Map();
+  const _authLoginHooks = new Map();
+
+  function registerAuthResetHook(id, fn) {
+    if (!id || typeof fn !== "function") return;
+    _authResetHooks.set(String(id), fn);
+  }
+
+  function runAuthResetHooks(prevUid, nextUid) {
+    for (const fn of _authResetHooks.values()) {
+      try { fn(prevUid, nextUid); } catch (_) {}
+    }
+  }
+
+  function registerAuthLoginHook(id, fn) {
+    if (!id || typeof fn !== "function") return;
+    _authLoginHooks.set(String(id), fn);
+  }
+
+  function runAuthLoginHooks(nextUid, prevUid) {
+    for (const fn of _authLoginHooks.values()) {
+      try { fn(nextUid, prevUid); } catch (_) {}
+    }
+  }
+
+  // ==========================================================================
+  // Module: 02-utils-api/04-rules-updates-plugins.js
+  // ==========================================================================
+  const PRESET_RULE_POSTS = [
+    {
+      postId: "2",
+      url: "/post-2-1",
+      title: "论坛内容限制与违规处罚 2.0",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "全站版规",
+      isPreset: true,
+    },
+    {
+      postId: "3",
+      url: "/post-3-1",
+      title: "【新手必看】论坛运行机制",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "新手必看",
+      isPreset: true,
+    },
+    {
+      postId: "673",
+      url: "/post-673-1",
+      title: "交易版块规定及中介索引",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "交易",
+      tag: "交易版规",
+      isPreset: true,
+    },
+    {
+      postId: "736085",
+      url: "/post-736085-1",
+      title: "『新规试行』用户交易/拼车等级限制",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "交易/拼车",
+      isPreset: true,
+    },
+    {
+      postId: "11214",
+      url: "/post-11214-1",
+      title: "关于 Aff 推广的规定（试行）",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "推广版规",
+      isPreset: true,
+    },
+    {
+      postId: "6800",
+      url: "/post-6800-1",
+      title: "推广板块规定与合作商家申请说明",
+      author: "酒神",
+      avatar: "/avatar/1.png",
+      category: "推广",
+      tag: "推广版规",
+      isPreset: true,
+    },
+    {
+      postId: "1",
+      url: "/post-1-1",
+      title: "隐私协议和服务条款",
+      author: "Lloyd",
+      avatar: "/avatar/1.png",
+      category: "Dev",
+      tag: "站点条款",
+      isPreset: true,
+    },
+  ];
+
+  const OFFICIAL_STAFF_AUTHORS = new Set(["lloyd", "酒神", "dajie000", "admin", "administrator", "nodeseek"]);
+  const RULE_TITLE_RE = /(?:版规|规定|规则|新规|处罚|运行机制|违规|公告|声明|中介索引|条款|申诉|新手必看)/i;
+
+  function ensurePresetRulePostsInit() {
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    let isInit = false;
+    try { isInit = localStorage.getItem(LS.RULE_PRESETS_INIT) === "1"; } catch (_) {}
+    if (isInit) return;
+    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
+    const merged = [...state.rulePosts];
+    for (const p of PRESET_RULE_POSTS) {
+      if (!existing.has(p.postId)) {
+        merged.push({ ...p, replies: 0, addedAt: Date.now() });
+      }
+    }
+    state.rulePosts = merged;
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    safeSetLs(LS.RULE_PRESETS_INIT, "1");
+  }
+  ensurePresetRulePostsInit();
+
+  function restorePresetRulePosts() {
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const existing = new Set(state.rulePosts.map((r) => String(r && r.postId)));
+    let added = 0;
+    for (const p of PRESET_RULE_POSTS) {
+      if (!existing.has(p.postId)) {
+        state.rulePosts.push({ ...p, replies: 0, addedAt: Date.now() });
+        added++;
+      }
+    }
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    safeSetLs(LS.RULE_PRESETS_INIT, "1");
+    return added;
+  }
+
+  function isLikelyOfficialRulePost(it) {
+    if (!it || !it.postId) return false;
+    const title = String(it.title || "").trim();
+    const author = String(it.author || "").trim().toLowerCase();
+    const isStaff = Boolean(author && OFFICIAL_STAFF_AUTHORS.has(author));
+    const hasRuleKw = RULE_TITLE_RE.test(title);
+    if (isStaff && (hasRuleKw || /^(?:Dev|内版|交易|推广|日常)$/i.test(String(it.category || "")))) return true;
+    return hasRuleKw && /(?:论坛|板块|版块|社区|交易|拼车|推广|aff|管理|等级|处罚)/i.test(title);
+  }
+
+  async function scanSmartRulePosts({ fetchRemote = true } = {}) {
+    ensurePresetRulePostsInit();
+    const pool = new Map();
+    const pushItem = (it) => {
+      if (!it || !it.postId) return;
+      const pid = String(it.postId);
+      if (!pool.has(pid)) pool.set(pid, it);
+    };
+    for (const ch of Object.values(state.channelData || {})) {
+      if (ch && Array.isArray(ch.items)) ch.items.forEach(pushItem);
+    }
+    for (const h of Object.values(state.hotCache || {})) {
+      if (h && Array.isArray(h.items)) h.items.forEach(pushItem);
+    }
+    for (const rec of Object.values(state.readMap || {})) {
+      pushItem(rec);
+    }
+    if (fetchRemote && typeof parsePostListFromDoc === "function") {
+      for (const path of ["/categories/dev", "/categories/inside"]) {
+        try {
+          const resp = await fetch(path, { credentials: "include" });
+          if (resp.ok) {
+            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            parsePostListFromDoc(doc).forEach(pushItem);
+          }
+        } catch (_) {}
+      }
+    }
+    const existing = new Set((state.rulePosts || []).map((r) => String(r && r.postId)));
+    const addedItems = [];
+    for (const it of pool.values()) {
+      const pid = String(it.postId);
+      if (existing.has(pid) || !isLikelyOfficialRulePost(it)) continue;
+      const isStaff = OFFICIAL_STAFF_AUTHORS.has(String(it.author || "").trim().toLowerCase());
+      const entry = {
+        postId: pid,
+        url: it.url || `/post-${pid}-1`,
+        title: String(it.title || `管理帖 #${pid}`).trim(),
+        author: String(it.author || "").trim(),
+        avatar: String(it.avatar || "").trim(),
+        category: String(it.category || "").trim(),
+        tag: isStaff ? "管理层" : "智能收纳",
+        replies: Number(it.replies) || 0,
+        addedAt: Date.now(),
+      };
+      state.rulePosts.unshift(entry);
+      existing.add(pid);
+      addedItems.push(entry);
+    }
+    if (addedItems.length > 0) {
+      saveJson(LS.RULE_POSTS, state.rulePosts);
+    }
+    return addedItems;
+  }
+
+  function toggleRulePost(meta) {
+    const pid = String((meta && meta.postId) || "").trim();
+    if (!pid) return false;
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const idx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
+    let added = false;
+    if (idx >= 0) {
+      state.rulePosts.splice(idx, 1);
+    } else {
+      added = true;
+      state.rulePosts.unshift({
+        postId: pid,
+        url: meta.url || `/post-${pid}-1`,
+        title: String(meta.title || `版规帖 #${pid}`).trim(),
+        author: String(meta.author || "").trim(),
+        avatar: String(meta.avatar || "").trim(),
+        category: String(meta.category || "").trim(),
+        tag: String(meta.tag || "已收藏").trim(),
+        replies: Number(meta.replies) || 0,
+        addedAt: Date.now(),
+      });
+    }
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    if (typeof renderTopicList === "function") renderTopicList();
+    return added;
+  }
+
+  async function addRulePostByInput(rawInput, customTitle = "") {
+    const raw = String(rawInput || "").trim();
+    const m = raw.match(/(?:post-|^#?)(\d+)/i);
+    if (!m) throw new Error("请输入有效的帖子链接或帖子 ID（如 /post-12345-1）");
+    const pid = m[1];
+    let title = String(customTitle || "").trim();
+    let author = "";
+    let avatar = "";
+    let category = "";
+    if (!title) {
+      try {
+        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
+        if (resp.ok) {
+          const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+          const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
+          title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
+          const opAuthorEl = doc.querySelector(".nsk-post .content-item .author-name");
+          if (opAuthorEl) author = opAuthorEl.textContent.trim();
+          const opAvEl = doc.querySelector(".nsk-post .content-item .avatar-wrapper img");
+          if (opAvEl) avatar = opAvEl.getAttribute("src") || "";
+          const catEl = doc.querySelector(".nsk-post a[href*='/categories/']");
+          if (catEl) category = catEl.textContent.trim();
+        }
+      } catch (_) {}
+    }
+    if (!Array.isArray(state.rulePosts)) state.rulePosts = [];
+    const existingIdx = state.rulePosts.findIndex((r) => String(r.postId) === pid);
+    const entry = {
+      postId: pid,
+      url: `/post-${pid}-1`,
+      title: title || `版规帖 #${pid}`,
+      author,
+      avatar,
+      category,
+      tag: OFFICIAL_STAFF_AUTHORS.has(author.toLowerCase()) ? "管理层" : "手动收藏",
+      replies: 0,
+      addedAt: Date.now(),
+    };
+    if (existingIdx >= 0) state.rulePosts[existingIdx] = { ...state.rulePosts[existingIdx], ...entry };
+    else state.rulePosts.unshift(entry);
+    saveJson(LS.RULE_POSTS, state.rulePosts);
+    if (typeof renderTopicList === "function") renderTopicList();
+    return entry;
+  }
+
+  function syncUserCardNotifyBadge() {
+    const total =
+      (Number(state.unreadCounts.atMe) || 0) +
+      (Number(state.unreadCounts.reply) || 0) +
+      (Number(state.unreadCounts.message) || 0) +
+      (Number(state.unreadCounts.sysNotice) || 0);
+    for (const el of document.querySelectorAll(".user-card .notify-count")) {
+      el.textContent = String(total);
+      el.style.display = total > 0 ? "inline" : "none";
+    }
+  }
+
+  function getScriptUpdateTargets() {
+    const script = typeof GM_info !== "undefined" && GM_info.script ? GM_info.script : null;
+    const metaStr = typeof GM_info !== "undefined" && GM_info.scriptMetaStr ? GM_info.scriptMetaStr : "";
+    const parseMetaField = (field) => {
+      const m = metaStr.match(new RegExp(`^\\s*//\\s*@${field}\\s+([^\\s]+)`, "im"));
+      return m ? m[1].trim() : "";
+    };
+    const updateUrl = String((script && script.updateURL) || parseMetaField("updateURL") || "").trim();
+    const downloadUrl = String((script && script.downloadURL) || parseMetaField("downloadURL") || updateUrl || "").trim();
+    const isHttp = (u) => /^https?:\/\//i.test(u);
+    return {
+      metaUrl: isHttp(updateUrl) ? updateUrl : (isHttp(downloadUrl) ? downloadUrl : ""),
+      downloadUrl: isHttp(downloadUrl) ? downloadUrl : (isHttp(updateUrl) ? updateUrl : ""),
+    };
+  }
+
+  function compareSemver(a, b) {
+    const pa = String(a || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const va = pa[i] || 0;
+      const vb = pb[i] || 0;
+      if (va > vb) return 1;
+      if (va < vb) return -1;
+    }
+    return 0;
+  }
+
+  function renderUpdateButton() {
+    const btn = document.getElementById("nsc-update-btn");
+    if (!btn) return;
+    const targets = getScriptUpdateTargets();
+    const u = state.updateInfo;
+    if (!targets.metaUrl) {
+      btn.classList.remove("has-update");
+      btn.disabled = true;
+      btn.style.opacity = "0.72";
+      btn.style.cursor = "default";
+      btn.title = `当前 v${u.current} · 未配置 @updateURL（本地/独立构建模式，已禁用远程覆盖更新）`;
+      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>本地 v${escHtml(u.current)}</span></span>`;
+      return;
+    }
+    btn.disabled = false;
+    btn.style.opacity = "";
+    btn.style.cursor = "";
+    btn.classList.toggle("has-update", Boolean(u.hasUpdate));
+    if (u.checking) {
+      btn.title = `正在检查更新（当前 v${u.current}）...`;
+      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>检测中...</span></span>`;
+      return;
+    }
+    if (u.hasUpdate && u.latest) {
+      btn.title = `发现新版本 v${u.latest}（当前 v${u.current}），点击一键更新`;
+      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>更新 v${escHtml(u.latest)}</span></span><span class="nsc-nav-badge">新</span>`;
+      return;
+    }
+    if (u.error) {
+      btn.title = `检测失败 (${u.error})，点击重试`;
+      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>检测失败</span></span>`;
+      return;
+    }
+    if (u.justChecked) {
+      btn.title = `当前已是最新版本 v${u.current}`;
+      btn.innerHTML = `<span class="nsc-nav-left">${ICONS.check}<span>已是最新</span></span>`;
+      return;
+    }
+    btn.title = `当前 v${u.current} · 每小时自动检测一次，点击立即检查更新`;
+    btn.innerHTML = `<span class="nsc-nav-left">${ICONS.update}<span>检查更新</span></span>`;
+  }
+
+  function parseRawGithubUrl(rawUrl) {
+    const m = String(rawUrl || "").trim().match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i);
+    if (!m) return null;
+    return {
+      owner: m[1],
+      repo: m[2],
+      branch: m[3],
+      restPath: m[4].replace(/[?#].*$/, ""),
+    };
+  }
+
+  function extractShaFromGitRefs(refsText, branch) {
+    const safeBranch = String(branch || "main").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = String(refsText || "").match(new RegExp(`([0-9a-f]{40})\\s+refs/heads/${safeBranch}(?:\\x00|\\r|\\n|$)`, "i"));
+    return (m && m[1]) ? m[1] : "";
+  }
+
+  async function resolveLatestGithubSha(owner, repo, branch) {
+    try {
+      const refsText = await fetchRemoteMetaText(
+        `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}.git/info/refs?service=git-upload-pack`
+      );
+      const sha = extractShaFromGitRefs(refsText, branch);
+      if (sha) return sha;
+    } catch (_) {}
+
+    try {
+      const apiText = await fetchRemoteMetaText(`https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(branch)}`);
+      const json = safeJsonParse(apiText, null);
+      return (json && json.sha) ? String(json.sha) : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function resolveFreshGithubInstallUrl(downloadUrl, latestVersion, knownSha = "") {
+    const rawUrl = String(downloadUrl || "").trim();
+    if (!rawUrl) return "";
+    const parsed = parseRawGithubUrl(rawUrl);
+    if (!parsed) return rawUrl;
+    const { owner, repo, branch, restPath } = parsed;
+    const cleanVer = String(latestVersion || "").replace(/^v/i, "").trim();
+
+    if (/^\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?$/.test(cleanVer)) {
+      const probePath = /\.user\.js$/i.test(restPath) ? restPath.replace(/\.user\.js$/i, ".meta.js") : restPath;
+      for (const tagRef of [`v${cleanVer}`, cleanVer]) {
+        const probeUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${probePath}`;
+        const tagUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${restPath}`;
+        try {
+          const text = await fetchRemoteMetaText(probeUrl);
+          const vm = text.match(/\/\/\s*@version\s+([^\s]+)/i);
+          if (vm && compareSemver(vm[1].trim(), cleanVer) >= 0) {
+            return tagUrl;
+          }
+        } catch (_) {}
+      }
+    }
+
+    const sha = knownSha || await resolveLatestGithubSha(owner, repo, branch);
+    if (sha) {
+      return `https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${restPath}`;
+    }
+
+    return rawUrl;
+  }
+
+  async function openSeekChatUpdateInstall() {
+    const targets = getScriptUpdateTargets();
+    if (!targets.downloadUrl) return;
+    const u = state.updateInfo;
+    let url = u.installUrl || "";
+    if (!url || url === targets.downloadUrl) {
+      url = await resolveFreshGithubInstallUrl(targets.downloadUrl, u.latest);
+      u.installUrl = url;
+    }
+    if (!url) url = targets.downloadUrl;
+    try {
+      if (typeof GM_openInTab === "function") {
+        GM_openInTab(url, { active: true, insert: true, setParent: true });
+        return;
+      }
+    } catch (_) {}
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function fetchRemoteMetaText(url) {
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest === "function") {
+        GM_xmlhttpRequest({
+          method: "GET",
+          url,
+          headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+          anonymous: true,
+          timeout: 10000,
+          onload: (res) => {
+            if (res.status >= 200 && res.status < 300) resolve(res.responseText || "");
+            else reject(new Error(`HTTP ${res.status}`));
+          },
+          onerror: () => reject(new Error("网络请求失败")),
+          ontimeout: () => reject(new Error("请求超时")),
+        });
+        return;
+      }
+      fetch(url, { cache: "no-store", credentials: "omit" })
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(resolve, reject);
+    });
+  }
+
+  const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+  async function checkSeekChatUpdate(manual = false) {
+    const u = state.updateInfo;
+    const targets = getScriptUpdateTargets();
+    if (!targets.metaUrl) {
+      u.hasUpdate = false;
+      u.checking = false;
+      renderUpdateButton();
+      return;
+    }
+    if (u.checking) return;
+    if (!manual) {
+      const cached = loadJson(LS.UPDATE_CHECK, null);
+      if (
+        cached &&
+        cached.ts &&
+        cached.metaUrl === targets.metaUrl &&
+        Date.now() - cached.ts < UPDATE_CHECK_INTERVAL_MS &&
+        cached.latest
+      ) {
+        u.latest = cached.latest;
+        u.installUrl = cached.installUrl || "";
+        u.hasUpdate = compareSemver(cached.latest, u.current) > 0;
+        renderUpdateButton();
+        return;
+      }
+    }
+    u.checking = true;
+    u.error = "";
+    u.justChecked = false;
+    renderUpdateButton();
+    try {
+      let text = "";
+      let knownSha = "";
+      const ghMeta = parseRawGithubUrl(targets.metaUrl);
+      if (manual && ghMeta) {
+        knownSha = await resolveLatestGithubSha(ghMeta.owner, ghMeta.repo, ghMeta.branch);
+        if (knownSha) {
+          const shaMetaUrl = `https://raw.githubusercontent.com/${ghMeta.owner}/${ghMeta.repo}/${knownSha}/${ghMeta.restPath}`;
+          try {
+            text = await fetchRemoteMetaText(shaMetaUrl);
+          } catch (_) {
+            text = "";
+          }
+        }
+      }
+      if (!text) {
+        const sep = targets.metaUrl.includes("?") ? "&" : "?";
+        const url = manual ? `${targets.metaUrl}${sep}_t=${Date.now()}` : targets.metaUrl;
+        text = await fetchRemoteMetaText(url);
+      }
+      const m = text.match(/\/\/\s*@version\s+([^\s]+)/i);
+      const latest = m ? m[1].trim() : "";
+      if (!latest) throw new Error("未解析到版本号");
+      u.latest = latest;
+      u.hasUpdate = compareSemver(latest, u.current) > 0;
+      u.installUrl = u.hasUpdate
+        ? await resolveFreshGithubInstallUrl(targets.downloadUrl, latest, knownSha)
+        : targets.downloadUrl;
+      u.justChecked = manual && !u.hasUpdate;
+      saveJson(LS.UPDATE_CHECK, { latest, metaUrl: targets.metaUrl, installUrl: u.installUrl, ts: Date.now() });
+      if (u.justChecked) {
+        setTimeout(() => {
+          u.justChecked = false;
+          renderUpdateButton();
+        }, 2000);
+      }
+    } catch (err) {
+      u.error = err.message || "检测失败";
+    } finally {
+      u.checking = false;
+      renderUpdateButton();
+    }
+  }
+
+  function getChannelUnreadCount(channelId) {
+    if (channelId === "history") return 0;
+    if (channelId === "at-me") return Number(state.unreadCounts.atMe) || 0;
+    if (channelId === "reply-me") return Number(state.unreadCounts.reply) || 0;
+    if (channelId === "pm") return Number(state.unreadCounts.message) || 0;
+    if (channelId === "sys-notice") return Number(state.unreadCounts.sysNotice) || 0;
+    const data = state.channelData[channelId];
+    if (!data || !data.items) return 0;
+    let count = 0;
+    for (const it of data.items) {
+      if (isBlacklisted(it.author)) continue;
+      const st = getReadStatus(it.postId, it.replies).status;
+      if (st === "unread" || st === "updated") count++;
+    }
+    return count;
+  }
+
+  // =========================================================================
+  // 扩展插槽注册表与共享 FeedEngine 底座
+  // =========================================================================
+  function upsertRegistryItem(list, item, sortFn = null) {
+    if (!item || !item.id) return;
+    const idx = list.findIndex((x) => x.id === item.id);
+    if (idx >= 0) list[idx] = { ...list[idx], ...item };
+    else list.push(item);
+    if (typeof sortFn === "function") list.sort(sortFn);
+  }
+
+  function removeRegistryItem(list, id) {
+    if (!Array.isArray(list) || !id) return false;
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  function registerTheme(manifest) {
+    if (!manifest || !manifest.id || !manifest.name) return;
+    const themeId = String(manifest.id).trim();
+    if (
+      BUILTIN_THEME_IDS.has(themeId.toLowerCase()) &&
+      Array.isArray(state.registry.themes) &&
+      state.registry.themes.some((t) => t && t.id === themeId)
+    ) {
+      return;
+    }
+    upsertRegistryItem(state.registry.themes, {
+      baseScheme: manifest.baseScheme === "dark" ? "dark" : "light",
+      order: 50,
+      ...manifest,
+      id: themeId,
+      tokens: sanitizeThemeTokens(manifest.tokens),
+      extraCss: sanitizePluginCss(manifest.extraCss || ""),
+    }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
+    if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
+  }
+
+  function registerHubTab(tabSpec) {
+    if (!tabSpec || !tabSpec.id || !tabSpec.label) return;
+    const nextSpec = { order: 80, ...tabSpec };
+    if (tabSpec.nativeHref != null && tabSpec.nativeHref !== "") {
+      nextSpec.nativeHref = safeUrl(tabSpec.nativeHref, true) || "/notification";
+    } else {
+      delete nextSpec.nativeHref;
+    }
+    upsertRegistryItem(state.registry.hubTabs, nextSpec, (a, b) => (a.order ?? 80) - (b.order ?? 80));
+  }
+
+  function registerHubSubView(tabId, handler) {
+    if (!tabId || !handler) return;
+    state.registry.hubSubViews[tabId] = handler;
+  }
+
+  function registerBubbleEnhancer(spec) {
+    if (!spec || !spec.id || typeof spec.run !== "function") return;
+    upsertRegistryItem(state.registry.bubbleEnhancers, { priority: 50, ...spec }, (a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+  }
+
+  function registerUserAction(spec) {
+    if (!spec || !spec.id || typeof spec.onClick !== "function") return;
+    upsertRegistryItem(state.registry.userActions, { order: 50, places: ["profile"], ...spec }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
+  }
+
+  function registerNavItem(spec) {
+    if (!spec || !spec.id || !spec.name) return;
+    upsertRegistryItem(state.registry.navItems, { order: 90, group: "board", ...spec }, (a, b) => (a.order ?? 90) - (b.order ?? 90));
+  }
+
+  function isBubbleEnhancerEnabled(id) {
+    return !(state.disabledEnhancers && state.disabledEnhancers.has(String(id || "")));
+  }
+
+  function setBubbleEnhancerEnabled(id, enabled) {
+    const key = String(id || "");
+    if (!key) return;
+    if (!state.disabledEnhancers) state.disabledEnhancers = new Set();
+    if (enabled) state.disabledEnhancers.delete(key);
+    else state.disabledEnhancers.add(key);
+    saveJson(LS.DISABLED_ENHANCERS, Array.from(state.disabledEnhancers));
+  }
+
+  function isPluginEnabled(pluginId) {
+    const key = String(pluginId || "");
+    if (!key || key === "plugins/core-workbench-base.js") return true;
+    return !(state.disabledPlugins && state.disabledPlugins.has(key));
+  }
+
+  function setPluginEnabled(pluginId, enabled) {
+    const key = String(pluginId || "");
+    if (!key || key === "plugins/core-workbench-base.js") return;
+    if (!state.disabledPlugins) state.disabledPlugins = new Set();
+    if (enabled) state.disabledPlugins.delete(key);
+    else state.disabledPlugins.add(key);
+    saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    if (key.startsWith("user-plugin:")) {
+      const uid = key.slice("user-plugin:".length);
+      const rec = Array.isArray(state.userPlugins) ? state.userPlugins.find((p) => p && p.id === uid) : null;
+      if (rec) {
+        rec.enabled = Boolean(enabled);
+        secureSet(LS.USER_PLUGINS, state.userPlugins);
+        if (enabled) activateUserPluginSpec(rec);
+        else deactivateUserPluginSpec(rec.id);
+      }
+    } else if (key.startsWith("ext-plugin:")) {
+      const eid = key.slice("ext-plugin:".length);
+      const rec = Array.isArray(state.runtimeUserPlugins) ? state.runtimeUserPlugins.find((p) => p && p.id === eid) : null;
+      if (rec) {
+        rec.enabled = Boolean(enabled);
+        if (enabled) activateUserPluginSpec({ ...rec, id: `ext:${eid}` });
+        else deactivateUserPluginSpec(`ext:${eid}`);
+      }
+    }
+    if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof renderLeftNav === "function") renderLeftNav();
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+  }
+
+  const _userPluginCleanupMap = new Map();
+
+  function normalizeUserPluginId(rawId, fallbackName) {
+    const cleaned = String(rawId || fallbackName || `plugin_${Date.now().toString(36)}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return cleaned || `plugin_${Date.now().toString(36)}`;
+  }
+
+  function buildScopedSdkApi(pluginId) {
+    const cleanups = [];
+    const safePrefix = `up_${pluginId}`;
+    return {
+      cleanups,
+      sdk: {
+        version: (state.updateInfo && state.updateInfo.current) || "",
+        pluginId,
+        registerTheme(manifest) {
+          if (!manifest || !manifest.id || !manifest.name) return;
+          const themeId = String(manifest.id).trim();
+          if (!themeId || BUILTIN_THEME_IDS.has(themeId.toLowerCase())) return;
+          const safeManifest = {
+            ...manifest,
+            id: themeId,
+            tokens: sanitizeThemeTokens(manifest.tokens),
+            extraCss: sanitizePluginCss(manifest.extraCss || ""),
+          };
+          registerTheme(safeManifest);
+          cleanups.push(() => {
+            if (!BUILTIN_THEME_IDS.has(themeId.toLowerCase())) {
+              removeRegistryItem(state.registry.themes, themeId);
+              if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
+            }
+          });
+        },
+        registerNavItem(spec) {
+          if (!spec || !spec.id) return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerNavItem({ ...spec, id });
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.navItems, id);
+            if (typeof renderLeftNav === "function") renderLeftNav();
+          });
+          if (typeof renderLeftNav === "function") renderLeftNav();
+        },
+        registerHubTab(spec) {
+          if (!spec || !spec.id) return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerHubTab({ ...spec, id });
+          cleanups.push(() => {
+            removeRegistryItem(state.registry.hubTabs, id);
+            if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+          });
+          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        },
+        registerBubbleEnhancer(spec) {
+          if (!spec || !spec.id || typeof spec.run !== "function") return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerBubbleEnhancer({ ...spec, id });
+          cleanups.push(() => removeRegistryItem(state.registry.bubbleEnhancers, id));
+        },
+        registerUserAction(spec) {
+          if (!spec || !spec.id || typeof spec.onClick !== "function") return;
+          const id = `${safePrefix}:${spec.id}`;
+          registerUserAction({ ...spec, id });
+          cleanups.push(() => removeRegistryItem(state.registry.userActions, id));
+        },
+        injectCss(cssText) {
+          const styleEl = document.createElement("style");
+          styleEl.dataset.nscUserPluginStyle = pluginId;
+          styleEl.textContent = sanitizePluginCss(cssText);
+          (document.head || document.documentElement).appendChild(styleEl);
+          cleanups.push(() => styleEl.remove());
+          return styleEl;
+        },
+        openPost(meta) {
+          if (typeof openPostInChat === "function") openPostInChat(meta);
+        },
+        openExternalUrl(url) {
+          return openExternalUrl(url);
+        },
+        escHtml,
+        copyText: copyTextToClipboard,
+        getStateSnapshot() {
+          return {
+            currentUser: state.currentUser,
+            currentUserId: state.currentUserId,
+            activeChannel: state.activeChannel,
+            currentPostId: state.currentPostId,
+            themeMode: state.themeMode,
+          };
+        },
+      },
+    };
+  }
+
+  function deactivateUserPluginSpec(pluginId) {
+    const list = _userPluginCleanupMap.get(pluginId);
+    if (Array.isArray(list)) {
+      for (const fn of list) {
+        try { fn(); } catch (_) {}
+      }
+      _userPluginCleanupMap.delete(pluginId);
+    }
+  }
+
+  function activateUserPluginSpec(spec) {
+    if (!spec || !spec.id) return { ok: false, error: "插件缺少 id" };
+    deactivateUserPluginSpec(spec.id);
+    if (spec.enabled === false) return { ok: true, skipped: true };
+    const { sdk, cleanups } = buildScopedSdkApi(spec.id);
+    const frozenSdk = Object.freeze(sdk);
+    const frozenIcons = Object.freeze({ ...ICONS });
+    try {
+      const code = String(spec.code || "").trim();
+      if (code) {
+        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱）
+        const fn = new Function("sdk", "ICONS", `"use strict";\n${code}`);
+        const ret = fn(frozenSdk, frozenIcons);
+        if (typeof ret === "function") cleanups.push(ret);
+      } else if (typeof spec.setup === "function") {
+        const ret = spec.setup(frozenSdk, frozenIcons);
+        if (typeof ret === "function") cleanups.push(ret);
+      }
+      _userPluginCleanupMap.set(spec.id, cleanups);
+      return { ok: true };
+    } catch (err) {
+      for (const fn of cleanups) { try { fn(); } catch (_) {} }
+      return { ok: false, error: (err && err.message) || "插件执行异常" };
+    }
+  }
+
+  function mountAllSavedUserPlugins() {
+    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
+    for (const p of state.userPlugins) {
+      if (p && p.id && p.enabled !== false && isPluginEnabled(`user-plugin:${p.id}`)) {
+        activateUserPluginSpec(p);
+      }
+    }
+  }
+
+  function upsertUserPlugin(inputSpec) {
+    if (!inputSpec || typeof inputSpec !== "object") throw new Error("插件定义无效");
+    const name = String(inputSpec.name || "").trim();
+    const id = normalizeUserPluginId(inputSpec.id, name);
+    const code = String(inputSpec.code || "").trim();
+    if (!name) throw new Error("请填写插件名称");
+    if (!code) throw new Error("请填写插件代码");
+    const entry = {
+      id,
+      name,
+      version: String(inputSpec.version || "1.0.0").trim(),
+      author: String(inputSpec.author || "自定义").trim(),
+      desc: String(inputSpec.desc || "用户扩展插件").trim(),
+      code,
+      enabled: inputSpec.enabled !== false,
+      updatedAt: Date.now(),
+    };
+    if (!Array.isArray(state.userPlugins)) state.userPlugins = [];
+    const idx = state.userPlugins.findIndex((p) => p && p.id === id);
+    if (idx >= 0) state.userPlugins[idx] = entry;
+    else state.userPlugins.push(entry);
+    secureSet(LS.USER_PLUGINS, state.userPlugins);
+    if (entry.enabled) {
+      const res = activateUserPluginSpec(entry);
+      if (!res.ok) throw new Error(res.error || "插件运行报错");
+    } else {
+      deactivateUserPluginSpec(id);
+    }
+    return entry;
+  }
+
+  function removeUserPlugin(pluginId) {
+    const id = String(pluginId || "").trim();
+    if (!id) return;
+    deactivateUserPluginSpec(id);
+    if (Array.isArray(state.userPlugins)) {
+      state.userPlugins = state.userPlugins.filter((p) => p && p.id !== id);
+      secureSet(LS.USER_PLUGINS, state.userPlugins);
+    }
+    if (state.disabledPlugins && state.disabledPlugins.delete(`user-plugin:${id}`)) {
+      saveJson(LS.DISABLED_PLUGINS, Array.from(state.disabledPlugins));
+    }
+  }
+
+  function initGlobalSeekChatSdk() {
+    const sdkObj = {
+      version: (state.updateInfo && state.updateInfo.current) || "",
+      registerTheme(manifest) {
+        if (!manifest || !manifest.id || !manifest.name) return;
+        const themeId = String(manifest.id).trim();
+        if (!themeId || BUILTIN_THEME_IDS.has(themeId.toLowerCase())) return;
+        registerTheme({
+          ...manifest,
+          id: themeId,
+          tokens: sanitizeThemeTokens(manifest.tokens),
+          extraCss: sanitizePluginCss(manifest.extraCss || ""),
+        });
+      },
+      registerHubTab,
+      registerHubSubView,
+      registerBubbleEnhancer,
+      registerUserAction,
+      registerNavItem,
+      registerExternalPlugin(manifest) {
+        if (!manifest || !manifest.id || typeof manifest.setup !== "function") {
+          throw new Error("registerExternalPlugin 需要提供 { id, name, setup(sdk) }");
+        }
+        const id = normalizeUserPluginId(manifest.id, manifest.name);
+        const entry = {
+          id,
+          name: String(manifest.name || id),
+          version: String(manifest.version || "1.0.0"),
+          author: String(manifest.author || "外部脚本"),
+          desc: String(manifest.desc || "通过 window.SeekChatSDK 挂载的外部插件"),
+          setup: manifest.setup,
+          enabled: isPluginEnabled(`ext-plugin:${id}`),
+        };
+        if (!Array.isArray(state.runtimeUserPlugins)) state.runtimeUserPlugins = [];
+        upsertRegistryItem(state.runtimeUserPlugins, entry);
+        if (entry.enabled) activateUserPluginSpec({ ...entry, id: `ext:${id}` });
+        if (typeof renderLeftNav === "function") renderLeftNav();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        return id;
+      },
+      getRegistryStats() {
+        return {
+          themes: (state.registry.themes || []).length,
+          hubTabs: (state.registry.hubTabs || []).length,
+          bubbleEnhancers: (state.registry.bubbleEnhancers || []).length,
+          userActions: (state.registry.userActions || []).length,
+          navItems: (state.registry.navItems || []).length,
+          userPlugins: (state.userPlugins || []).length,
+          externalPlugins: (state.runtimeUserPlugins || []).length,
+        };
+      },
+    };
+    window.SeekChatSDK = Object.freeze(sdkObj);
+    try {
+      window.dispatchEvent(new CustomEvent("seekchat:ready", { detail: { version: sdkObj.version } }));
+    } catch (_) {}
+  }
+
+  function runBubbleEnhancers(containerEl, ctx = {}) {
+    if (!containerEl) return;
+    for (const enh of state.registry.bubbleEnhancers) {
+      if (ctx.preview && enh.preview !== true) continue;
+      if (!isBubbleEnhancerEnabled(enh.id)) continue;
+      try {
+        enh.run(containerEl, ctx);
+      } catch (_) {}
+    }
+  }
+
+  function applyOrderedConfig(baseList, cfg, protectedIds = []) {
+    const order = Array.isArray(cfg && cfg.order) ? cfg.order : [];
+    const hiddenSet = new Set(Array.isArray(cfg && cfg.hidden) ? cfg.hidden : []);
+    for (const pid of protectedIds) hiddenSet.delete(pid);
+    const rankMap = new Map(order.map((id, idx) => [id, idx]));
+    const sorted = [...baseList].sort((a, b) => {
+      const ra = rankMap.has(a.id) ? rankMap.get(a.id) : 10000 + baseList.indexOf(a);
+      const rb = rankMap.has(b.id) ? rankMap.get(b.id) : 10000 + baseList.indexOf(b);
+      return ra - rb;
+    });
+    return sorted.map((item) => ({ ...item, hidden: hiddenSet.has(item.id) }));
+  }
+
+  function getOrderedChannels(includeHidden = false) {
+    const merged = [...CHANNELS, ...state.registry.navItems];
+    const items = applyOrderedConfig(merged, state.navConfig, ["home"]);
+    return includeHidden ? items : items.filter((x) => !x.hidden);
+  }
+
+  function getOrderedRightTabs(includeHidden = false) {
+    const items = applyOrderedConfig(RIGHT_TABS, state.rightConfig, []);
+    if (includeHidden) return items;
+    const visible = items.filter((x) => !x.hidden);
+    return visible.length > 0 ? visible : [items[0]].filter(Boolean);
+  }
+
+  function getEffectiveStickerGroups() {
+    const custom = Array.isArray(state.customStickers) ? state.customStickers : [];
+    const validCustom = custom
+      .filter((g) => g && g.id && g.label && Array.isArray(g.items) && g.items.length > 0)
+      .map((g) => ({ ...g, isCustom: true }));
+    return [...STICKER_GROUPS, ...validCustom];
+  }
+
+  function isSafePaneSkinUrl(raw) {
+    const u = String(raw || "").trim();
+    if (!u) return false;
+    if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(u)) return true;
+    return Boolean(safeUrl(u, true));
+  }
+
+  function applyPaneSkinCssToEl(el, rawUrl, cfg) {
+    if (!el) return;
+    const trimmed = String(rawUrl || "").trim();
+    const isRasterData = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(trimmed);
+    const validUrl = !isSafePaneSkinUrl(trimmed)
+      ? ""
+      : (isRasterData ? trimmed : safeUrl(trimmed, true));
+    const safeCssUrl = validUrl
+      ? `url("${validUrl.replace(/["\\\n\r]/g, (ch) => encodeURIComponent(ch))}")`
+      : "none";
+    const opacity = validUrl ? Math.min(1, Math.max(0, Number(cfg.opacity ?? 0.25))) : 0;
+    const blur = Math.min(24, Math.max(0, Number(cfg.blur ?? 0)));
+    const fit = cfg.fit === "contain" ? "contain" : cfg.fit === "repeat" ? "auto" : "cover";
+    const rep = cfg.fit === "repeat" ? "repeat" : "no-repeat";
+    el.classList.toggle("has-pane-skin", Boolean(validUrl && opacity > 0));
+    el.style.setProperty("--nsc-pane-bg-img", validUrl ? safeCssUrl : "none");
+    el.style.setProperty("--nsc-pane-bg-opacity", String(opacity));
+    el.style.setProperty("--nsc-pane-bg-blur", `${blur}px`);
+    el.style.setProperty("--nsc-pane-bg-size", fit);
+    el.style.setProperty("--nsc-pane-bg-repeat", rep);
+  }
+
+  function applyPaneSkinsToDom() {
+    const skins = state.paneSkins || {};
+    for (const spec of PANE_SKIN_SPECS) {
+      const el = document.querySelector(spec.selector);
+      if (!el) continue;
+      const cfg = skins[spec.id] || {};
+      if (cfg.hasLocalImg) {
+        const cached = _paneSkinLocalCache.get(spec.id);
+        if (cached) {
+          applyPaneSkinCssToEl(el, cached, cfg);
+          continue;
+        }
+        applyPaneSkinCssToEl(el, "", cfg);
+        nscIdbGet(`pane_skin_img_${spec.id}`).then((dataUrl) => {
+          if (typeof dataUrl === "string" && dataUrl) {
+            _paneSkinLocalCache.set(spec.id, dataUrl);
+            const curCfg = (state.paneSkins && state.paneSkins[spec.id]) || {};
+            if (curCfg.hasLocalImg) {
+              const targetEl = document.querySelector(spec.selector);
+              if (targetEl) applyPaneSkinCssToEl(targetEl, dataUrl, curCfg);
+            }
+          }
+        }).catch(() => {});
+        continue;
+      }
+      const url = String(cfg.url || "").trim();
+      applyPaneSkinCssToEl(el, url, cfg);
+    }
+  }
+
+  function applyChatPrefsToDom() {
+    const p = state.chatPrefs || {};
+    const root = document.documentElement;
+    if (!root) return;
+    const lh = Math.min(2.2, Math.max(1.2, Number(p.lineHeight || 1.55)));
+    const gap = Math.min(28, Math.max(4, Number(p.msgGap || 12)));
+    const mw = Math.min(720, Math.max(220, Number(p.imgMaxW || 480)));
+    const mh = Math.min(680, Math.max(160, Number(p.imgMaxH || 320)));
+    root.style.setProperty("--nsc-chat-line-height", String(lh));
+    root.style.setProperty("--nsc-chat-msg-gap", `${gap}px`);
+    root.style.setProperty("--nsc-chat-img-max-w", `${mw}px`);
+    root.style.setProperty("--nsc-chat-img-max-h", `${mh}px`);
+  }
+
+  function syncUiPresetsToDom() {
+    const root = document.documentElement;
+    const body = document.body;
+    if (!root) return;
+    const ui = state.uiPresets || {};
+    const lc = ui.levelCustom || {};
+    const radius = Math.min(20, Math.max(0, Number(lc.radius ?? 10)));
+    root.style.setProperty("--nsc-kpi-radius", `${radius}px`);
+    root.style.setProperty("--nsc-kpi-align", lc.align === "left" ? "flex-start" : "center");
+    root.style.setProperty("--nsc-kpi-text-align", lc.align === "left" ? "left" : "center");
+    if (body) {
+      body.dataset.nscKpiStyle = ui.levelStyle || "card";
+      body.dataset.nscFeedStyle = ui.feedStyle || "minimal";
+      body.dataset.nscFeedLayout = ui.feedLayout || "grid";
+      body.dataset.nscKpiIcon = lc.showIcon === false ? "0" : "1";
+      body.dataset.nscKpiTopbar = lc.topBar === false ? "0" : "1";
+      body.dataset.nscKpiBar = lc.barStyle || "solid";
+      body.dataset.nscBoardLayout = ui.boardLayout || "center";
+      body.dataset.nscSnColor = ui.sysNoticeTitleColor || "text";
+    }
+
+    const snColorMode = ui.sysNoticeTitleColor || "text";
+    const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+    const parseRgbTuple = (col, fb = [0, 122, 255]) => {
+      const s = String(col || "").trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+      if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
+      const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+      if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
+      return fb;
+    };
+    const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
+      ? String(ui.sysNoticeTitleCustomColor).trim()
+      : "#007aff";
+    root.style.removeProperty("--nsc-sn-post-color");
+    if (body) {
+      if (snColorMode === "custom") body.style.setProperty("--nsc-sn-post-color", safeSnHex);
+      else body.style.removeProperty("--nsc-sn-post-color");
+    }
+
+    let ntStyle = document.getElementById("nsc-nav-tuning-style");
+    const nt = ui.navTuning && typeof ui.navTuning === "object" ? ui.navTuning : null;
+    if (nt && (nt.enabled || (nt.unreadDotColor && nt.unreadDotColor !== "auto"))) {
+      const safeNt = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const decls = [];
+      if (nt.enabled) {
+        decls.push(`--nsc-nav-browse-fg: ${safeNt(nt.browseFg, "#007aff")};`);
+        decls.push(`--nsc-nav-browse-active: ${safeNt(nt.browseActive, "#1f6feb")};`);
+        decls.push(`--nsc-nav-msg-fg: ${safeNt(nt.msgFg, "#db2777")};`);
+        decls.push(`--nsc-nav-msg-active: ${safeNt(nt.msgActive, "#f45b9a")};`);
+        decls.push(`--nsc-nav-board-fg: ${safeNt(nt.boardFg, "#5856d6")};`);
+        decls.push(`--nsc-nav-board-active: ${safeNt(nt.boardActive, "#007aff")};`);
+        decls.push(`--nsc-nav-admin-fg: ${safeNt(nt.adminFg, "#8b7355")};`);
+      }
+      const dotMode = nt.unreadDotColor || "auto";
+      const dotPresetMap = {
+        cyan: { bg: "#38bdf8", glow: "rgba(56, 189, 248, 0.50)" },
+        emerald: { bg: "#10b981", glow: "rgba(16, 185, 129, 0.48)" },
+        coral: { bg: "#fb7185", glow: "rgba(251, 113, 133, 0.48)" },
+        amber: { bg: "#f59e0b", glow: "rgba(245, 158, 11, 0.48)" },
+        violet: { bg: "#a78bfa", glow: "rgba(167, 139, 250, 0.50)" },
+      };
+      if (dotMode === "custom") {
+        const cHex = safeNt(nt.unreadDotCustom, "#38bdf8");
+        const [dr, dg, db] = parseRgbTuple(cHex, [56, 189, 248]);
+        decls.push(`--nsc-unread-dot-bg: ${cHex};`);
+        decls.push(`--nsc-unread-dot-glow: rgba(${dr}, ${dg}, ${db}, 0.40);`);
+      } else if (dotPresetMap[dotMode]) {
+        decls.push(`--nsc-unread-dot-bg: ${dotPresetMap[dotMode].bg};`);
+        decls.push(`--nsc-unread-dot-glow: ${dotPresetMap[dotMode].glow};`);
+      }
+      if (!ntStyle && document.head) {
+        ntStyle = document.createElement("style");
+        ntStyle.id = "nsc-nav-tuning-style";
+        document.head.appendChild(ntStyle);
+      }
+      if (ntStyle) {
+        ntStyle.textContent = decls.length > 0
+          ? `body.nsc-app-active, body.nsc-app-active.dark-layout, body.nsc-app-active.nsc-theme-dusk { ${decls.join(" ")} }`
+          : "";
+      }
+      if (body) body.classList.toggle("nsc-nav-tuning-on", Boolean(nt.enabled));
+    } else {
+      if (body) body.classList.remove("nsc-nav-tuning-on");
+      if (ntStyle) ntStyle.textContent = "";
+    }
+
+    const ct = ui.customTheme || {};
+    const customVars = [
+      "--nsc-bg", "--nsc-bg-elev", "--nsc-bg-card", "--nsc-bg-nav",
+      "--nsc-bg-list", "--nsc-bg-chat", "--nsc-bg-right", "--nsc-bubble-other",
+      "--nsc-text", "--nsc-muted", "--nsc-border", "--nsc-hover", "--nsc-accent",
+      "--nsc-accent-soft", "--nsc-active-item", "--nsc-thread-bg", "--nsc-quote-bg",
+      "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
+      "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
+      "--nsc-code-bg", "--nsc-code-text",
+      "--nsc-sel-bg", "--nsc-sel-fg", "--nsc-sel-self-bg", "--nsc-sel-self-fg",
+      "--nsc-sel-code-bg", "--nsc-sel-code-fg",
+    ];
+    let ctStyle = document.getElementById("nsc-custom-theme-style");
+    if (ct.enabled) {
+      if (body) body.classList.add("nsc-custom-theme-on");
+      const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
+      const relLum = (rgb) => {
+        const [r, g, b] = rgb.map((v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
+      const schemeDefaults = {
+        light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", muted: "#6e6e73", border: "rgba(0,0,0,0.08)", hover: "rgba(0,0,0,0.045)", threadBg: "rgba(238,241,246,0.85)", quoteBg: "rgba(0,0,0,0.045)", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
+        dusk: { bg: "#efe6d6", cardBg: "#faf4e8", text: "#3a3025", muted: "#665746", border: "rgba(115,86,52,0.14)", hover: "rgba(120,88,52,0.075)", threadBg: "rgba(228,217,198,0.90)", quoteBg: "rgba(120,88,52,0.085)", accent: "#b8621c", codeBg: "#e9e4d9", codeText: "#2d2926" },
+        dark: { bg: "#181a1f", cardBg: "#22252c", text: "#e5e7eb", muted: "#a8abb4", border: "rgba(255,255,255,0.105)", hover: "rgba(255,255,255,0.075)", threadBg: "rgba(38,41,49,0.92)", quoteBg: "rgba(255,255,255,0.075)", accent: "#0a84ff", codeBg: "rgba(15,23,42,0.72)", codeText: "#e2e8f0" },
+      }[baseScheme];
+      const bg = safeColor(ct.bg, schemeDefaults.bg);
+      const cardBg = safeColor(ct.cardBg, schemeDefaults.cardBg);
+      const navBg = safeColor(ct.navBg, bg);
+      const listBg = safeColor(ct.listBg, cardBg);
+      const chatBg = safeColor(ct.chatBg, bg);
+      const rightBg = safeColor(ct.rightBg, cardBg);
+      const otherBubble = safeColor(ct.otherBg, cardBg);
+      const text = safeColor(ct.text, schemeDefaults.text);
+      const accent = safeColor(ct.accent, schemeDefaults.accent);
+      const [ar, ag, ab] = parseRgbTuple(accent, [0, 122, 255]);
+      const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.21" : "0.13"})`;
+      const activeItem = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.24" : "0.14"})`;
+      const selfBg = safeColor(ct.selfBg, accent);
+      const selfLum = relLum(parseRgbTuple(selfBg, [0, 122, 255]));
+      const selfIsLight = selfLum > 0.38;
+      const autoSelfText = selfIsLight ? "#111827" : "#ffffff";
+      const selfText = safeColor(ct.selfText, autoSelfText);
+      const selfChipBg = selfIsLight ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.20)";
+      const selfQuoteBg = selfIsLight ? "rgba(0, 0, 0, 0.065)" : "rgba(0, 0, 0, 0.18)";
+      const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
+      const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
+      const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
+      const blendRgb = (baseRgb, topRgb, alpha) =>
+        baseRgb.map((v, idx) => Math.round(v * (1 - alpha) + topRgb[idx] * alpha));
+      const contrastRgb = (rgb1, rgb2) => {
+        const l1 = relLum(rgb1);
+        const l2 = relLum(rgb2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const pickContrastFg = (bgRgb, prefText) => {
+        const prefRgb = parseRgbTuple(prefText, [29, 29, 31]);
+        if (contrastRgb(bgRgb, prefRgb) >= 4.5) return prefText;
+        const cDark = contrastRgb(bgRgb, [17, 24, 39]);
+        const cLight = contrastRgb(bgRgb, [255, 255, 255]);
+        return cLight >= cDark ? "#ffffff" : "#111827";
+      };
+      const accentRgb = [ar, ag, ab];
+      const cardRgb = parseRgbTuple(otherBubble, baseScheme === "dark" ? [47, 51, 61] : [255, 255, 255]);
+      const selAlpha = baseScheme === "dark" ? 0.36 : 0.24;
+      const selBg = `rgba(${ar}, ${ag}, ${ab}, ${selAlpha})`;
+      const selFg = pickContrastFg(blendRgb(cardRgb, accentRgb, selAlpha), text);
+      const selfRgb = parseRgbTuple(selfBg, accentRgb);
+      const selfSelAlpha = selfIsLight ? 0.18 : 0.44;
+      const selfSelTint = selfIsLight ? [15, 23, 42] : [15, 23, 42];
+      const selfSelBg = `rgba(15, 23, 42, ${selfSelAlpha})`;
+      const selfSelFg = pickContrastFg(blendRgb(selfRgb, selfSelTint, selfSelAlpha), selfText);
+      const codeRgb = parseRgbTuple(codeBg, baseScheme === "dark" ? [15, 23, 42] : [241, 245, 249]);
+      const codeIsLight = relLum(codeRgb) > 0.38;
+      const codeSelAlpha = codeIsLight ? 0.24 : 0.36;
+      const codeSelTint = codeIsLight ? accentRgb : [56, 189, 248];
+      const codeSelBg = `rgba(${codeSelTint[0]}, ${codeSelTint[1]}, ${codeSelTint[2]}, ${codeSelAlpha})`;
+      const codeSelFg = pickContrastFg(blendRgb(codeRgb, codeSelTint, codeSelAlpha), codeText);
+      if (!ctStyle && document.head) {
+        ctStyle = document.createElement("style");
+        ctStyle.id = "nsc-custom-theme-style";
+        document.head.appendChild(ctStyle);
+      }
+      if (ctStyle) {
+        ctStyle.textContent = `
+          body.nsc-app-active.nsc-custom-theme-on[data-nsc-theme],
+          body.nsc-app-active.nsc-custom-theme-on.dark-layout[data-nsc-theme],
+          body.nsc-app-active.nsc-custom-theme-on.nsc-theme-dusk[data-nsc-theme],
+          body.nsc-app-active.nsc-custom-theme-on {
+            --nsc-bg: ${bg};
+            --nsc-bg-elev: ${cardBg};
+            --nsc-bg-card: ${cardBg};
+            --nsc-bg-nav: ${navBg};
+            --nsc-bg-list: ${listBg};
+            --nsc-bg-chat: ${chatBg};
+            --nsc-bg-right: ${rightBg};
+            --nsc-bubble-other: ${otherBubble};
+            --nsc-text: ${text};
+            --nsc-muted: ${schemeDefaults.muted};
+            --nsc-border: ${schemeDefaults.border};
+            --nsc-hover: ${schemeDefaults.hover};
+            --nsc-thread-bg: ${schemeDefaults.threadBg};
+            --nsc-quote-bg: ${schemeDefaults.quoteBg};
+            --nsc-accent: ${accent};
+            --nsc-accent-soft: ${accentSoft};
+            --nsc-active-item: ${activeItem};
+            --nsc-bubble-self: ${selfBg};
+            --nsc-bubble-self-text: ${selfText};
+            --nsc-bubble-self-chip-bg: ${selfChipBg};
+            --nsc-bubble-self-quote-bg: ${selfQuoteBg};
+            --nsc-bubble-self-border: ${selfBorder};
+            --nsc-code-bg: ${codeBg};
+            --nsc-code-text: ${codeText};
+            --nsc-sel-bg: ${selBg};
+            --nsc-sel-fg: ${selFg};
+            --nsc-sel-self-bg: ${selfSelBg};
+            --nsc-sel-self-fg: ${selfSelFg};
+            --nsc-sel-code-bg: ${codeSelBg};
+            --nsc-sel-code-fg: ${codeSelFg};
+          }
+        `;
+      }
+      for (const v of customVars) root.style.removeProperty(v);
+    } else {
+      if (body) body.classList.remove("nsc-custom-theme-on");
+      if (ctStyle) ctStyle.textContent = "";
+      for (const v of customVars) root.style.removeProperty(v);
+    }
+  }
+
+  // ==========================================================================
+  // Module: 02-utils-api/05-feed-search-rulings.js
+  // ==========================================================================
+  const _feedMutexLocks = new Map();
+  const _feedEngines = new Map();
+
+  function createFeedEngine(spec) {
+    if (!spec || !spec.key || typeof spec.fetchPage !== "function") {
+      throw new Error("createFeedEngine requires key and fetchPage");
+    }
+    if (_feedEngines.has(spec.key)) return _feedEngines.get(spec.key);
+
+    const st = {
+      items: [],
+      seenKeys: new Set(),
+      page: 0,
+      cursor: null,
+      hasMore: true,
+      loading: false,
+      running: false,
+      error: null,
+      progress: { done: 0, total: 0 },
+      runSeq: 0,
+      abortCtrl: null,
+      lastDoneAt: 0,
+    };
+
+    const notify = () => {
+      if (typeof spec.onUpdate === "function") {
+        try { spec.onUpdate(getSnapshot()); } catch (_) {}
+      }
+    };
+
+    const getSnapshot = () => ({
+      items: st.items,
+      page: st.page,
+      cursor: st.cursor,
+      hasMore: st.hasMore,
+      loading: st.loading,
+      running: st.running,
+      error: st.error,
+      progress: { ...st.progress },
+      lastDoneAt: st.lastDoneAt,
+    });
+
+    const abort = () => {
+      st.runSeq += 1;
+      if (st.abortCtrl) {
+        try { st.abortCtrl.abort(); } catch (_) {}
+        st.abortCtrl = null;
+      }
+      st.loading = false;
+      st.running = false;
+      if (spec.mutexGroup && _feedMutexLocks.get(spec.mutexGroup) === spec.key) {
+        _feedMutexLocks.delete(spec.mutexGroup);
+      }
+      notify();
+    };
+
+    const reset = () => {
+      abort();
+      st.items = [];
+      st.seenKeys.clear();
+      st.page = 0;
+      st.cursor = null;
+      st.hasMore = true;
+      st.error = null;
+      st.progress = { done: 0, total: 0 };
+      st.lastDoneAt = 0;
+      notify();
+    };
+
+    const appendRows = (rows) => {
+      let added = 0;
+      for (const r of rows || []) {
+        const k = typeof spec.keyOf === "function" ? spec.keyOf(r) : null;
+        if (k !== null && k !== undefined) {
+          const sk = String(k);
+          if (st.seenKeys.has(sk)) continue;
+          st.seenKeys.add(sk);
+        }
+        st.items.push(r);
+        added++;
+      }
+      return added;
+    };
+
+    const loadNext = async () => {
+      if (st.loading || !st.hasMore) return getSnapshot();
+      const seq = ++st.runSeq;
+      st.loading = true;
+      st.error = null;
+      st.abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      notify();
+      try {
+        const nextPage = st.page + 1;
+        const res = await spec.fetchPage({ page: nextPage, cursor: st.cursor, signal: st.abortCtrl ? st.abortCtrl.signal : undefined });
+        if (seq !== st.runSeq) return getSnapshot();
+        const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
+        const added = appendRows(rows);
+        st.page = nextPage;
+        st.cursor = res && res.nextCursor !== undefined ? res.nextCursor : st.cursor;
+        st.hasMore = Boolean(res && res.hasMore) && rows.length > 0 && (typeof spec.keyOf !== "function" || added > 0);
+      } catch (err) {
+        if (seq !== st.runSeq || (err && err.name === "AbortError")) return getSnapshot();
+        st.error = err && err.message ? err.message : "加载失败";
+      } finally {
+        if (seq === st.runSeq) {
+          st.loading = false;
+          st.abortCtrl = null;
+          notify();
+        }
+      }
+      return getSnapshot();
+    };
+
+    const runBatch = async ({ maxPages = 100, delayMs = spec.delayMs ?? 150 } = {}) => {
+      if (st.running) return getSnapshot();
+      if (spec.mutexGroup) {
+        const holder = _feedMutexLocks.get(spec.mutexGroup);
+        if (holder && holder !== spec.key) {
+          st.error = `已有同类扫描任务运行中 (${holder})，请稍候`;
+          notify();
+          return getSnapshot();
+        }
+        _feedMutexLocks.set(spec.mutexGroup, spec.key);
+      }
+      const seq = ++st.runSeq;
+      st.items = [];
+      st.seenKeys.clear();
+      st.page = 0;
+      st.cursor = null;
+      st.hasMore = true;
+      st.running = true;
+      st.loading = true;
+      st.error = null;
+      st.progress = { done: 0, total: maxPages };
+      st.abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      notify();
+
+      try {
+        for (let p = 1; p <= maxPages; p++) {
+          if (seq !== st.runSeq) break;
+          const res = await spec.fetchPage({ page: p, cursor: st.cursor, signal: st.abortCtrl ? st.abortCtrl.signal : undefined });
+          if (seq !== st.runSeq) break;
+          const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
+          if (rows.length === 0) {
+            st.hasMore = false;
+            st.progress.done = p;
+            break;
+          }
+          const prevCursor = st.cursor;
+          const added = appendRows(rows);
+          st.page = p;
+          st.cursor = res && res.nextCursor !== undefined ? res.nextCursor : st.cursor;
+          const cursorAdvanced = res && res.nextCursor !== undefined && res.nextCursor !== prevCursor;
+          const stagnantPage = typeof spec.keyOf === "function" && added === 0 && !cursorAdvanced;
+          st.hasMore = Boolean(res && res.hasMore) && !stagnantPage;
+          st.progress.done = p;
+          notify();
+          if (!st.hasMore || p >= maxPages) break;
+          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        }
+        if (seq === st.runSeq) st.lastDoneAt = Date.now();
+      } catch (err) {
+        if (seq === st.runSeq && !(err && err.name === "AbortError")) {
+          st.error = err && err.message ? err.message : "批量拉取失败";
+        }
+      } finally {
+        if (seq === st.runSeq) {
+          st.loading = false;
+          st.running = false;
+          st.abortCtrl = null;
+          if (spec.mutexGroup && _feedMutexLocks.get(spec.mutexGroup) === spec.key) {
+            _feedMutexLocks.delete(spec.mutexGroup);
+          }
+          notify();
+        }
+      }
+      return getSnapshot();
+    };
+
+    const api = { loadNext, runBatch, abort, reset, getState: getSnapshot };
+    _feedEngines.set(spec.key, api);
+    return api;
   }
 
   function parseRulingPostTarget(postUrl) {
@@ -4552,26 +5368,6 @@
   const _rulingInFlight = new Map();
   const RULING_CACHE_TTL_MS = 60 * 60 * 1000;
 
-  function gmHttpRequest(opts) {
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest !== "function") {
-        reject(new Error("GM_xmlhttpRequest 不可用"));
-        return;
-      }
-      GM_xmlhttpRequest({
-        method: opts.method || "GET",
-        url: opts.url,
-        headers: opts.headers || {},
-        data: opts.data,
-        timeout: opts.timeout || 12000,
-        anonymous: Boolean(opts.anonymous),
-        onload: (res) => resolve(res),
-        onerror: () => reject(new Error("网络请求失败")),
-        ontimeout: () => reject(new Error("请求超时")),
-      });
-    });
-  }
-
   function extractCookiePairFromHeaders(rawHeaders, cookieName) {
     if (!rawHeaders) return "";
     const pairs = [];
@@ -4618,6 +5414,7 @@
           "Sec-Fetch-Mode": "cors",
           "Sec-Fetch-Dest": "empty",
         },
+        anonymous: true,
         timeout: 12000,
       });
       if (res.status === 429) {
@@ -4721,7 +5518,10 @@
       return { ok: false, error: "invalid_username", rows: [] };
     }
     const cacheKey = cleanName.toLowerCase();
-    const cached = state.rulingCache && state.rulingCache[cacheKey];
+    const safeCacheKey = isSafeDictKey(cacheKey);
+    const cached = safeCacheKey && state.rulingCache && Object.prototype.hasOwnProperty.call(state.rulingCache, cacheKey)
+      ? state.rulingCache[cacheKey]
+      : null;
     if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < RULING_CACHE_TTL_MS) {
       return { ok: true, rows: cached.rows, fromCache: true, ts: cached.ts, source: cached.source || "cache" };
     }
@@ -4757,14 +5557,16 @@
 
       const res = (await trySource(fetchFromXxboxxSeek)) || (await trySource(fetchFromRulingsWeb));
       if (res && res.ok) {
-        state.rulingCache[cacheKey] = {
-          ts: Date.now(),
-          username: cleanName,
-          source: res.source || "xxboxx",
-          rows: res.rows,
-        };
-        pruneTimedCache(state.rulingCache, 180, 120);
-        scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
+        if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
+          state.rulingCache[cacheKey] = {
+            ts: Date.now(),
+            username: cleanName,
+            source: res.source || "xxboxx",
+            rows: res.rows,
+          };
+          pruneTimedCache(state.rulingCache, 180, 120);
+          scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
+        }
         return { ok: true, rows: res.rows, fromCache: false, ts: Date.now(), source: res.source };
       }
 
@@ -4810,30 +5612,59 @@
     return items;
   }
 
-  const _authResetHooks = new Map();
-  const _authLoginHooks = new Map();
-
-  function registerAuthResetHook(id, fn) {
-    if (!id || typeof fn !== "function") return;
-    _authResetHooks.set(String(id), fn);
-  }
-
-  function runAuthResetHooks(prevUid, nextUid) {
-    for (const fn of _authResetHooks.values()) {
-      try { fn(prevUid, nextUid); } catch (_) {}
+  function abortAllPostPageRequests() {
+    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
+      if (state[key]) {
+        try { state[key].abort(); } catch (_) {}
+        state[key] = null;
+      }
     }
   }
 
-  function registerAuthLoginHook(id, fn) {
-    if (!id || typeof fn !== "function") return;
-    _authLoginHooks.set(String(id), fn);
+  function mergeIndexedPagesOrdered(existingItems, pageBuckets, startContigPage, keyFn, { prependNewer = false } = {}) {
+    const seen = new Set();
+    const outExisting = [];
+    for (const item of existingItems || []) {
+      const k = keyFn ? keyFn(item) : "";
+      if (k) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
+      outExisting.push(item);
+    }
+    const orderedPages = Array.from(pageBuckets.keys())
+      .filter((p) => p <= startContigPage)
+      .sort((a, b) => a - b);
+    const newlyCollected = [];
+    for (const p of orderedPages) {
+      for (const item of pageBuckets.get(p) || []) {
+        const k = keyFn ? keyFn(item) : "";
+        if (k) {
+          if (seen.has(k)) continue;
+          seen.add(k);
+        }
+        newlyCollected.push(item);
+      }
+    }
+    return prependNewer ? [...newlyCollected, ...outExisting] : [...outExisting, ...newlyCollected];
   }
 
-  function runAuthLoginHooks(nextUid, prevUid) {
-    for (const fn of _authLoginHooks.values()) {
-      try { fn(nextUid, prevUid); } catch (_) {}
+  function computeRailAnchors(totalPages, maxSlots = 11) {
+    const total = Math.max(1, Math.floor(Number(totalPages) || 1));
+    if (total <= 5) return [];
+    const cap = Math.max(5, Math.floor(Number(maxSlots) || 11));
+    if (total <= cap) {
+      return Array.from({ length: total }, (_, i) => i + 1);
     }
+    const out = [1];
+    for (let i = 1; i < cap - 1; i++) {
+      const p = Math.round(1 + (i * (total - 1)) / (cap - 1));
+      if (p > out[out.length - 1] && p < total) out.push(p);
+    }
+    if (out[out.length - 1] !== total) out.push(total);
+    return out;
   }
+
 
   function parseSearchTerms(query) {
     return String(query || "")
@@ -4989,8 +5820,8 @@
         _source: "remote",
       };
       out.push(item);
-      if (uid && state.userCache && typeof state.userCache === "object") {
-        const prev = state.userCache[uid] || {};
+      if (isSafeDictKey(uid) && state.userCache && typeof state.userCache === "object") {
+        const prev = (Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) || {};
         state.userCache[uid] = {
           ...prev,
           v: prev.v || 1,
@@ -5416,126 +6247,6 @@
     };
   }
 
-  function gmRequestJson(url, { method = "GET", headers = {}, body = null, anonymous = true, withCredentials = false, timeout = 15000, signal = null } = {}) {
-    return new Promise((resolve, reject) => {
-      if (signal && signal.aborted) {
-        const abErr = new Error("Aborted");
-        abErr.name = "AbortError";
-        reject(abErr);
-        return;
-      }
-      const upper = String(method || "GET").toUpperCase();
-      const hasBody = body !== null && body !== undefined && upper !== "GET" && upper !== "HEAD";
-      const payload = hasBody ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined;
-      const reqHeaders = {
-        Accept: "application/json, text/plain, */*",
-        ...(hasBody ? { "Content-Type": "application/json" } : {}),
-        ...headers,
-      };
-      const parseResponse = (status, text) => {
-        const json = safeJsonParse(text || "", null);
-        if (status >= 200 && status < 300) {
-          return { status, data: json !== null ? json : text };
-        }
-        const errMsg = (json && (json.message || json.error || json.msg || json.detail)) || `HTTP ${status}`;
-        const err = new Error(String(errMsg));
-        err.status = status;
-        err.data = json;
-        throw err;
-      };
-      if (typeof GM_xmlhttpRequest === "function") {
-        let settled = false;
-        let onAbort = null;
-        const reqHandle = GM_xmlhttpRequest({
-          method: upper,
-          url,
-          headers: reqHeaders,
-          data: payload,
-          anonymous: Boolean(anonymous),
-          withCredentials: Boolean(withCredentials),
-          timeout,
-          onload: (res) => {
-            if (settled) return;
-            settled = true;
-            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
-            try { resolve(parseResponse(res.status, res.responseText || "")); } catch (err) { reject(err); }
-          },
-          onerror: () => {
-            if (settled) return;
-            settled = true;
-            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
-            reject(new Error("网络请求失败"));
-          },
-          ontimeout: () => {
-            if (settled) return;
-            settled = true;
-            if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch (_) {} }
-            reject(new Error("请求超时"));
-          },
-        });
-        if (signal) {
-          onAbort = () => {
-            if (settled) return;
-            settled = true;
-            if (reqHandle && typeof reqHandle.abort === "function") { try { reqHandle.abort(); } catch (_) {} }
-            const abErr = new Error("Aborted");
-            abErr.name = "AbortError";
-            reject(abErr);
-          };
-          signal.addEventListener("abort", onAbort, { once: true });
-        }
-        return;
-      }
-      fetchWithTimeout(url, {
-        method: upper,
-        headers: reqHeaders,
-        body: payload,
-        credentials: withCredentials ? "include" : (anonymous ? "omit" : "same-origin"),
-        timeoutMs: timeout,
-        signal,
-      })
-        .then(async (resp) => parseResponse(resp.status, await resp.text().catch(() => "")))
-        .then(resolve, reject);
-    });
-  }
-
-  function normalizeHexColor(val, fallback = "#000000") {
-    const s = String(val || "").trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
-    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
-      return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
-    }
-    if (/^#[0-9a-fA-F]{8}$/.test(s)) return s.slice(0, 7).toLowerCase();
-    return normalizeHexColor(fallback, "#000000");
-  }
-
-  function hexToRgb(hex) {
-    const n = normalizeHexColor(hex, "#000000");
-    return [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16)];
-  }
-
-  function relLuminance(hex) {
-    const [r, g, b] = hexToRgb(hex).map((v) => {
-      const s = v / 255;
-      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  }
-
-  function contrastRatio(hex1, hex2) {
-    const l1 = relLuminance(hex1);
-    const l2 = relLuminance(hex2);
-    const hi = Math.max(l1, l2);
-    const lo = Math.min(l1, l2);
-    return (hi + 0.05) / (lo + 0.05);
-  }
-
-  function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
-    const cLight = contrastRatio(bgHex, lightCandidate);
-    const cDark = contrastRatio(bgHex, darkCandidate);
-    return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
-  }
-
   const searchDispatcher = createSearchDispatcher();
   function getSearchDispatcher() {
     return searchDispatcher;
@@ -5578,67 +6289,11 @@
     _rulingInFlight.clear();
   });
 
-  function abortAllPostPageRequests() {
-    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
-      if (state[key]) {
-        try { state[key].abort(); } catch (_) {}
-        state[key] = null;
-      }
-    }
-  }
-
-  function mergeIndexedPagesOrdered(existingItems, pageBuckets, startContigPage, keyFn, { prependNewer = false } = {}) {
-    const seen = new Set();
-    const outExisting = [];
-    for (const item of existingItems || []) {
-      const k = keyFn ? keyFn(item) : "";
-      if (k) {
-        if (seen.has(k)) continue;
-        seen.add(k);
-      }
-      outExisting.push(item);
-    }
-    const orderedPages = Array.from(pageBuckets.keys())
-      .filter((p) => p <= startContigPage)
-      .sort((a, b) => a - b);
-    const newlyCollected = [];
-    for (const p of orderedPages) {
-      for (const item of pageBuckets.get(p) || []) {
-        const k = keyFn ? keyFn(item) : "";
-        if (k) {
-          if (seen.has(k)) continue;
-          seen.add(k);
-        }
-        newlyCollected.push(item);
-      }
-    }
-    return prependNewer ? [...newlyCollected, ...outExisting] : [...outExisting, ...newlyCollected];
-  }
-
-  function computeRailAnchors(totalPages, maxSlots = 11) {
-    const total = Math.max(1, Math.floor(Number(totalPages) || 1));
-    if (total <= 5) return [];
-    const cap = Math.max(5, Math.floor(Number(maxSlots) || 11));
-    if (total <= cap) {
-      return Array.from({ length: total }, (_, i) => i + 1);
-    }
-    const out = [1];
-    for (let i = 1; i < cap - 1; i++) {
-      const p = Math.round(1 + (i * (total - 1)) / (cap - 1));
-      if (p > out[out.length - 1] && p < total) out.push(p);
-    }
-    if (out[out.length - 1] !== total) out.push(total);
-    return out;
-  }
-
   // ==========================================================================
-  // Module: 03-styles.js
+  // Module: 03-styles/01-tokens-themes.js
   // ==========================================================================
-  function injectStyles() {
-    if (document.getElementById("nsc-v7-styles")) return;
-    const style = document.createElement("style");
-    style.id = "nsc-v7-styles";
-    style.textContent = `
+  const _STYLE_CHUNKS = [];
+  _STYLE_CHUNKS.push(`
       :root {
         --mac-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
         --nsc-control-radius: 6px;
@@ -5660,6 +6315,8 @@
         --nsc-accent: #007aff;
         --nsc-accent-soft: rgba(0, 122, 255, 0.12);
         --nsc-green: #34c759;
+        --nsc-danger: #ff3b30;
+        --nsc-success: #16a34a;
         --nsc-hover: rgba(0, 0, 0, 0.045);
         --nsc-active-item: rgba(0, 122, 255, 0.13);
         --nsc-shadow: 0 20px 60px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
@@ -5669,6 +6326,12 @@
         --nsc-switch-active-bg: #ffffff;
         --nsc-switch-active-text: #1d1d1f;
         --nsc-switch-divider: rgba(255, 255, 255, 0.25);
+        --nsc-seg-bg: rgba(118, 118, 128, 0.12);
+        --nsc-seg-border: rgba(0, 0, 0, 0.06);
+        --nsc-seg-fg: var(--nsc-muted);
+        --nsc-seg-thumb-bg: #ffffff;
+        --nsc-seg-thumb-fg: #1d1d1f;
+        --nsc-seg-thumb-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
         --nsc-sel-bg: rgba(0, 122, 255, 0.24);
         --nsc-sel-fg: #1d1d1f;
         --nsc-sel-self-bg: rgba(15, 23, 42, 0.44);
@@ -5697,6 +6360,8 @@
         --nsc-accent: #0a84ff;
         --nsc-accent-soft: rgba(10, 132, 255, 0.20);
         --nsc-green: #30d158;
+        --nsc-danger: #ff453a;
+        --nsc-success: #30d158;
         --nsc-hover: rgba(255, 255, 255, 0.075);
         --nsc-active-item: rgba(10, 132, 255, 0.24);
         --nsc-shadow: 0 26px 74px rgba(0, 0, 0, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.07);
@@ -5706,6 +6371,12 @@
         --nsc-switch-active-bg: #3a3f4b;
         --nsc-switch-active-text: #f5f5f7;
         --nsc-switch-divider: rgba(255, 255, 255, 0.12);
+        --nsc-seg-bg: rgba(255, 255, 255, 0.09);
+        --nsc-seg-border: rgba(255, 255, 255, 0.09);
+        --nsc-seg-fg: #a8abb4;
+        --nsc-seg-thumb-bg: #3a3f4b;
+        --nsc-seg-thumb-fg: #f5f5f7;
+        --nsc-seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.32), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
         --nsc-sel-bg: rgba(10, 132, 255, 0.38);
         --nsc-sel-fg: #ffffff;
         --nsc-sel-self-bg: rgba(15, 23, 42, 0.48);
@@ -5739,10 +6410,20 @@
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
       }
       body.nsc-app-active.dark-layout .nsc-op-pill { background: rgba(255, 159, 10, 0.18); color: #ffb340; }
-      body.nsc-app-active.dark-layout .nsc-role-pill { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
-      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="staff"] { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
-      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="mediator"] { background: rgba(167, 139, 250, 0.18); color: #c4b5fd; }
-      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="verified"] { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+      body.nsc-app-active.dark-layout .nsc-role-pill,
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="scammer"],
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="scammer"] { background: #ef4444; color: #ffffff; border: 1px solid rgba(254, 202, 202, 0.38); }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="muted"],
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="muted"] { background: rgba(249, 115, 22, 0.22); color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.42); }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="staff"],
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="staff"] { background: rgba(59, 130, 246, 0.20); color: #93c5fd; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="mediator"],
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="mediator"] { background: rgba(139, 92, 246, 0.20); color: #c4b5fd; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="dev"],
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="dev"] { background: rgba(20, 184, 166, 0.20); color: #5eead4; }
+      body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="verified"],
+      body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="verified"] { background: rgba(16, 185, 129, 0.20); color: #6ee7b7; }
       body.nsc-app-active.dark-layout .nsc-pin-pill { background: rgba(255, 69, 58, 0.18); color: #ff6961; }
       body.nsc-app-active.dark-layout .nsc-react-pill.is-leg { color: #ffb340; }
       body.nsc-app-active.dark-layout .nsc-react-pill.is-dislike { color: #ff6961; }
@@ -5767,6 +6448,8 @@
         --nsc-accent: #b8621c;
         --nsc-accent-soft: rgba(184, 98, 28, 0.13);
         --nsc-green: #2f9e44;
+        --nsc-danger: #e03e36;
+        --nsc-success: #1f9d55;
         --nsc-hover: rgba(120, 88, 52, 0.075);
         --nsc-active-item: rgba(184, 98, 28, 0.15);
         --nsc-shadow: 0 22px 60px rgba(72, 48, 24, 0.15), 0 0 0 1px rgba(115, 86, 52, 0.12);
@@ -5776,6 +6459,12 @@
         --nsc-switch-active-bg: #faf4e8;
         --nsc-switch-active-text: #3a3025;
         --nsc-switch-divider: rgba(250, 244, 232, 0.25);
+        --nsc-seg-bg: rgba(88, 72, 52, 0.10);
+        --nsc-seg-border: rgba(0, 0, 0, 0.06);
+        --nsc-seg-fg: var(--nsc-muted);
+        --nsc-seg-thumb-bg: rgba(255, 252, 245, 0.96);
+        --nsc-seg-thumb-fg: #1d1d1f;
+        --nsc-seg-thumb-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
         --nsc-sel-bg: rgba(184, 98, 28, 0.24);
         --nsc-sel-fg: #2a2118;
         --nsc-sel-self-bg: rgba(15, 23, 42, 0.44);
@@ -5827,41 +6516,13 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-nav-item.group-admin:hover { background: rgba(120, 88, 52, 0.10); color: var(--nsc-nav-admin-fg, #9c4e12); }
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill:not([data-lv]) { background: transparent; color: #3d6094; }
       body.nsc-app-active.nsc-theme-dusk .nsc-role-pill { background: rgba(120, 88, 52, 0.13); color: #594a3a; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="staff"] { background: rgba(194, 59, 43, 0.14); color: #b91c1c; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="mediator"] { background: rgba(109, 40, 217, 0.13); color: #6d28d9; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="verified"] { background: rgba(4, 120, 87, 0.13); color: #047857; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="scammer"] { background: #dc2626; color: #ffffff; border: 1px solid #b91c1c; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="muted"] { background: rgba(249, 115, 22, 0.16); color: #c2410c; border: 1px solid rgba(234, 88, 12, 0.38); }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="staff"] { background: rgba(59, 130, 246, 0.12); color: #1d4ed8; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="mediator"] { background: rgba(139, 92, 246, 0.12); color: #6d28d9; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="dev"] { background: rgba(13, 148, 136, 0.12); color: #0f766e; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-role-pill[data-role-tone="verified"] { background: rgba(16, 185, 129, 0.12); color: #047857; }
 
-      .nsc-chrome-btn {
-        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-        height: 24px; padding: 0 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius);
-        background: var(--nsc-bg-card); color: var(--nsc-text); font: 600 11.5px var(--mac-font);
-        cursor: pointer; white-space: nowrap; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-      }
-      .nsc-chrome-btn[hidden] { display: none; }
-      .nsc-chrome-btn:is(:hover, :focus-visible):not([aria-disabled="true"]) { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-chrome-btn svg { width: 12px; height: 12px; flex: 0 0 12px; }
-      #nsk-head .nsc-chrome-btn { margin-inline-start: 6px; }
-      #nsc-mode-switch-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
-      body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
-      .nsc-chrome-icon {
-        box-sizing: border-box; inline-size: 25px; flex: 0 0 auto; padding: 0;
-        display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
-      }
-      .nsc-chrome-icon > svg { width: 13px; height: 13px; flex: 0 0 13px; }
-      .nsc-chrome-icon[aria-disabled="true"] { opacity: 0.55; cursor: default; }
-      .nsc-chrome-icon[aria-busy="true"] { cursor: progress; }
-      .nsc-chrome-icon:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
-      @media (prefers-reduced-motion: no-preference) {
-        .nsc-chrome-icon.is-spinning > svg { animation: nscSpin 0.8s linear infinite; }
-      }
-      .nsc-chrome-btn:active { background: var(--nsc-active-item); }
-      .nsc-chrome-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
-      .nsc-head-chevron:not(:is(:hover, :focus-visible, :active)) { background: transparent; border-color: transparent; }
-
-      body.nsc-app-active.nsc-head-collapsed :is(#nsk-head, header:has(#nsk-head)) { display: none !important; }
-      body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: calc(100vh - 8px); height: calc(100dvh - 8px); }
-      .nsc-mobile-bar, #nsc-mobile-compose-btn { display: none; }
-      .nsc-chat-title-row .nsc-chrome-btn { flex: 0 0 auto; }
 
       html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
       body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
@@ -5907,6 +6568,52 @@
         border: 1px solid var(--nsc-border) !important;
         box-shadow: 0 8px 28px rgba(0,0,0,0.06) !important;
       }
+
+
+      .nsc-empty-state.is-danger { color: var(--nsc-danger); }
+      .nsc-text-danger { color: var(--nsc-danger); }
+      .nsc-text-success { color: var(--nsc-success); }
+      .nsc-inline-err { display: none; font-size: 11.5px; color: var(--nsc-danger); }
+      .nsc-mini-btn.is-danger { color: var(--nsc-danger); }
+  `);
+
+  // ==========================================================================
+  // Module: 03-styles/02-shell-list.js
+  // ==========================================================================
+  _STYLE_CHUNKS.push(`
+      .nsc-chrome-btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        height: 24px; padding: 0 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius);
+        background: var(--nsc-bg-card); color: var(--nsc-text); font: 600 11.5px var(--mac-font);
+        cursor: pointer; white-space: nowrap; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+      }
+      .nsc-chrome-btn[hidden] { display: none; }
+      .nsc-chrome-btn:is(:hover, :focus-visible):not([aria-disabled="true"]) { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-chrome-btn svg { width: 12px; height: 12px; flex: 0 0 12px; }
+      #nsk-head .nsc-chrome-btn { margin-inline-start: 6px; }
+      #nsc-mode-switch-btn { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
+      body:not(.nsc-app-active) #nsc-mode-switch-btn { background: rgba(128,128,128,0.12); color: inherit; }
+      .nsc-chrome-icon {
+        box-sizing: border-box; inline-size: 25px; flex: 0 0 auto; padding: 0;
+        display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+      }
+      .nsc-chrome-icon > svg { width: 13px; height: 13px; flex: 0 0 13px; }
+      .nsc-chrome-icon[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+      .nsc-chrome-icon[aria-busy="true"] { cursor: progress; }
+      .nsc-chrome-icon:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      @media (prefers-reduced-motion: no-preference) {
+        .nsc-chrome-icon.is-spinning > svg { animation: nscSpin 0.8s linear infinite; }
+      }
+      .nsc-chrome-btn:active { background: var(--nsc-active-item); }
+      .nsc-chrome-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      .nsc-head-chevron:not(:is(:hover, :focus-visible, :active)) { background: transparent; border-color: transparent; }
+
+      body.nsc-app-active.nsc-head-collapsed :is(#nsk-head, header:has(#nsk-head)) { display: none !important; }
+      body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: calc(100vh - 8px); height: calc(100dvh - 8px); }
+      .nsc-mobile-bar, #nsc-mobile-compose-btn { display: none; }
+      .nsc-mobile-edge-handles, .nsc-mobile-scrim, #nsc-mobile-list-pin-btn { display: none; }
+      .nsc-chat-title-row .nsc-chrome-btn { flex: 0 0 auto; }
+
 
       #nsc-app-shell {
         display: none; flex-direction: column; box-sizing: border-box; width: min(1600px, 98.5vw);
@@ -5958,31 +6665,24 @@
       .nsc-mac-dot.yellow { background: #ffbd2e; }
       .nsc-mac-dot.green { background: #27c93f; }
       .nsc-theme-seg {
-        display: inline-flex; align-items: stretch; gap: 0; padding: 2px;
-        border-radius: 6px;
-        background: var(--nsc-switch-track, #8c9198);
-        border: 1px solid var(--nsc-switch-border, rgba(0, 0, 0, 0.22));
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        display: inline-flex; align-items: stretch; gap: 2px; padding: 2px;
+        border-radius: 7px;
+        background: var(--nsc-seg-bg);
+        border: 1px solid var(--nsc-seg-border);
       }
       .nsc-theme-btn {
-        width: 21px; height: 17px; border: none; border-radius: 4px; padding: 0;
-        background: transparent; color: var(--nsc-switch-inactive, #ffffff); cursor: pointer;
+        width: 21px; height: 17px; border: none; border-radius: 5px; padding: 0;
+        background: transparent; color: var(--nsc-seg-fg); cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center;
-        transition: background 0.14s ease, color 0.14s ease;
+        transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
         position: relative;
       }
-      .nsc-theme-btn + .nsc-theme-btn::before {
-        content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; width: 1px;
-        background: var(--nsc-switch-divider, rgba(255, 255, 255, 0.25));
-      }
-      .nsc-theme-btn.is-active::before,
-      .nsc-theme-btn.is-active + .nsc-theme-btn::before { display: none; }
       .nsc-theme-btn svg { width: 11px; height: 11px; }
-      .nsc-theme-btn:not(.is-active):hover { background: rgba(255, 255, 255, 0.14); }
+      .nsc-theme-btn:not(.is-active):hover { background: rgba(128, 128, 128, 0.10); color: var(--nsc-text); }
       .nsc-theme-btn.is-active {
-        background: var(--nsc-switch-active-bg, #ffffff);
+        background: var(--nsc-seg-thumb-bg);
         color: var(--nsc-accent);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+        box-shadow: var(--nsc-seg-thumb-shadow);
       }
 
       .nsc-nav-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overflow-x: hidden; }
@@ -6056,14 +6756,6 @@
         width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
         flex: 0 0 34px; margin-top: 1px; background: var(--nsc-hover);
       }
-      .nsc-sn-avatar-fb {
-        width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px; margin-top: 1px;
-        background: linear-gradient(135deg, #007aff, #5ac8fa); color: #fff;
-        font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center;
-      }
-      body.nsc-theme-dusk .nsc-sn-avatar-fb {
-        background: linear-gradient(135deg, #c97329, #44689e);
-      }
       .nsc-sn-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
       .nsc-sn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
       .nsc-sn-actor-group {
@@ -6074,20 +6766,9 @@
         font-size: 12.5px; color: var(--nsc-text); line-height: 1.4;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       }
-      .nsc-sn-row1 {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        font-size: 12px; line-height: 1.4; color: var(--nsc-text);
-      }
-      .nsc-sn-line {
-        flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      }
       .nsc-sn-time {
         flex: 0 0 auto; font-size: 10.5px; color: var(--nsc-muted);
         display: inline-flex; align-items: center; gap: 4px;
-      }
-      .nsc-sn-title-row {
-        font-size: 11.5px; color: var(--nsc-muted); white-space: nowrap;
-        overflow: hidden; text-overflow: ellipsis; padding-left: 2px;
       }
       .nsc-sn-user {
         color: #0066d6; font-weight: 600; background: rgba(0, 122, 255, 0.10);
@@ -6101,8 +6782,10 @@
       }
       body.dark-layout .nsc-sn-kw-post { color: #4ade80; background: rgba(48, 209, 88, 0.20); }
       .nsc-sn-kw-comment, .nsc-sn-kw-reward {
-        display: inline; flex: 0 0 auto; font-size: 11px;
+        display: inline-flex; align-items: center; flex: 0 0 auto; font-size: 11px;
       }
+      .nsc-sn-kw-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+      .nsc-sn-kw-icon svg { width: 12px; height: 12px; display: block; }
       .nsc-notification-status {
         padding: 7px 10px; margin: 4px 2px 2px; font-size: 11px; line-height: 1.45;
         color: var(--nsc-muted); text-align: center; border-top: 1px dashed var(--nsc-border);
@@ -6157,8 +6840,19 @@
       }
       .nsc-search-history-bar.is-open { display: block; }
       .nsc-search-hist-chips {
-        display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; overflow-x: auto; overflow-y: hidden;
+        display: flex; align-items: center; flex-wrap: wrap; gap: 5px; max-height: 76px; overflow-y: auto; overflow-x: hidden;
       }
+      .nsc-search-hist-foot {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--nsc-border);
+        font-size: 10.5px; color: var(--nsc-muted);
+      }
+      #nsc-search-hist-clear-all {
+        border: none; background: transparent; padding: 1px 5px; border-radius: 5px;
+        color: var(--nsc-muted); font-size: 10.5px; font-weight: 600; cursor: pointer;
+        transition: color 0.12s ease, background 0.12s ease;
+      }
+      #nsc-search-hist-clear-all:hover { color: #ff3b30; background: rgba(255, 59, 48, 0.10); }
       .nsc-search-hist-chip-wrap {
         display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 100%; border-radius: 7px;
         border: 1px solid var(--nsc-border); background: var(--nsc-hover);
@@ -6178,6 +6872,7 @@
         background: transparent; color: var(--nsc-muted); font-size: 10.5px; cursor: pointer; flex: 0 0 auto;
         transition: color 0.12s ease, background 0.12s ease;
       }
+      .nsc-search-hist-act svg { width: 11px; height: 11px; display: block; }
       .nsc-search-hist-act:hover { color: #ff3b30; background: rgba(255, 59, 48, 0.12); }
       .nsc-search-source-badge {
         display: inline-flex; align-items: center; padding: 0 4px; border-radius: 4px;
@@ -6206,6 +6901,20 @@
         width: 100%; padding-right: 28px;
       }
       .nsc-search-input:focus { border-color: var(--nsc-accent); background: var(--nsc-bg-card); }
+      .nsc-search-wrap.has-mode-switch {
+        border: 1px solid var(--nsc-border); border-radius: 8px; background: var(--nsc-hover);
+        padding: 2px 3px 2px 0; box-sizing: border-box; gap: 2px;
+        transition: border-color 0.14s ease, background 0.14s ease;
+      }
+      .nsc-search-wrap.has-mode-switch:focus-within {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+      }
+      .nsc-search-wrap.has-mode-switch .nsc-search-input {
+        border: none; background: transparent; flex: 1; min-width: 0; height: 24px; padding: 0 4px 0 10px;
+      }
+      .nsc-search-wrap.has-mode-switch .nsc-search-input:focus {
+        border: none; background: transparent;
+      }
       .nsc-search-clear {
         position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
         width: 20px; height: 20px; padding: 0; border: none; border-radius: 5px;
@@ -6213,37 +6922,41 @@
         display: none; align-items: center; justify-content: center;
         cursor: pointer; transition: color 0.12s ease, background 0.12s ease;
       }
+      .nsc-search-wrap.has-mode-switch .nsc-search-clear {
+        position: static; transform: none; flex: 0 0 auto; margin-right: 2px;
+      }
+      .nsc-search-wrap.has-mode-switch .nsc-list-mode-switch { flex: 0 0 auto; }
       .nsc-search-clear.is-visible { display: inline-flex; }
       .nsc-search-clear:hover { color: var(--nsc-text); background: var(--nsc-hover); }
       .nsc-search-clear svg { width: 11.5px; height: 11.5px; }
       .nsc-list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+      .nsc-list-action-btns { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+      .nsc-btn-ico { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+      .nsc-btn-ico svg { width: 12px; height: 12px; display: block; }
+      .nsc-stat-ico { display: inline-flex; align-items: center; justify-content: center; margin-right: 2px; vertical-align: -1.5px; color: var(--nsc-muted); }
+      .nsc-stat-ico svg { width: 12px; height: 12px; display: block; }
       .nsc-ns-switch {
-        display: inline-flex; align-items: stretch; flex-wrap: nowrap; border-radius: 6px; overflow: hidden;
-        border: 1px solid var(--nsc-switch-border, rgba(0, 0, 0, 0.22));
-        background: var(--nsc-switch-track, #8c9198);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); flex-shrink: 0; box-sizing: border-box; max-width: 100%;
+        display: inline-flex; align-items: stretch; flex-wrap: nowrap; gap: 2px; padding: 2px;
+        border-radius: 7px; overflow: hidden;
+        border: 1px solid var(--nsc-seg-border);
+        background: var(--nsc-seg-bg);
+        flex-shrink: 0; box-sizing: border-box; max-width: 100%;
       }
       .nsc-ns-switch.is-wrap { flex-wrap: wrap; }
       .nsc-ns-switch-item {
-        border: none; margin: 0; border-radius: 0; padding: 3px 8px;
+        border: none; margin: 0; border-radius: 5px; padding: 2.5px 8px;
         font-size: 11px; font-weight: 600; line-height: 1.35; white-space: nowrap; cursor: pointer;
-        background: transparent; color: var(--nsc-switch-inactive, #ffffff);
-        transition: background 0.14s ease, color 0.14s ease;
-      }
-      .nsc-ns-switch-item + .nsc-ns-switch-item {
-        border-left: 1px solid var(--nsc-switch-divider, rgba(255, 255, 255, 0.22));
-      }
-      .nsc-ns-switch-item.is-active,
-      .nsc-ns-switch-item.is-active + .nsc-ns-switch-item {
-        border-left-color: transparent;
+        background: transparent; color: var(--nsc-seg-fg);
+        transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
       }
       .nsc-ns-switch-item:not(.is-active):hover {
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(128, 128, 128, 0.10);
+        color: var(--nsc-text);
       }
       .nsc-ns-switch-item.is-active {
-        background: var(--nsc-switch-active-bg, #ffffff);
-        color: var(--nsc-switch-active-text, #1d1d1f);
-        box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+        background: var(--nsc-seg-thumb-bg);
+        color: var(--nsc-seg-thumb-fg);
+        box-shadow: var(--nsc-seg-thumb-shadow);
       }
       .nsc-ext-ico {
         display: inline-flex; align-items: center; justify-content: center;
@@ -6436,7 +7149,30 @@
       }
       .nsc-chat-subtitle { font-size: 11px; color: var(--nsc-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .nsc-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; min-width: 0; max-width: 100%; }
-      .nsc-chat-action-group.nsc-mac-toolbar-group { flex-wrap: wrap; max-width: 100%; }
+      .nsc-chat-action-group.nsc-mac-toolbar-group {
+        border: none; background: transparent; box-shadow: none;
+        gap: 4px; flex-wrap: wrap; max-width: 100%; overflow: visible;
+      }
+      .nsc-chat-action-group.nsc-mac-toolbar-group > button,
+      .nsc-chat-action-group.nsc-mac-toolbar-group > a {
+        border: 1px solid var(--nsc-border) !important;
+        border-radius: var(--nsc-control-radius) !important;
+        background: var(--nsc-bg-card);
+      }
+      .nsc-chat-action-group.nsc-mac-toolbar-group > * + * {
+        border-left: 1px solid var(--nsc-border) !important;
+      }
+      .nsc-chat-action-group.nsc-mac-toolbar-group > button:hover:not(:disabled),
+      .nsc-chat-action-group.nsc-mac-toolbar-group > a:hover {
+        background: var(--nsc-hover); color: var(--nsc-text);
+      }
+      .nsc-chat-action-group.nsc-mac-toolbar-group > button.is-active,
+      .nsc-chat-action-group.nsc-mac-toolbar-group > a.is-active {
+        background: var(--nsc-accent-soft); color: var(--nsc-accent); border-color: var(--nsc-accent) !important;
+      }
+      .nsc-chat-action-group.nsc-mac-toolbar-group > button.is-collect.is-active {
+        background: rgba(245, 158, 11, 0.14); color: #d97706; border-color: rgba(245, 158, 11, 0.40) !important;
+      }
       .nsc-chat-action-group.nsc-mac-toolbar-group > .nsc-chat-action-btn {
         min-height: 23px; padding: 2px 6px; font-size: 11px;
       }
@@ -6462,6 +7198,114 @@
       }
       .nsc-floor-jump-btn:hover { background: var(--nsc-accent); color: #fff; }
 
+
+      /* macOS 阅读区顶部去胶囊纯数字分页控件（页: ‹ [1] 2 3 4 5 ... 9 ›；单页自动隐藏） */
+      .nsc-header-pager-host {
+        display: inline-flex; align-items: center; gap: 3px; max-width: 100%; flex: 0 0 auto;
+      }
+      .nsc-header-pager-lbl {
+        font-size: 11px; color: var(--nsc-muted); white-space: nowrap;
+      }
+      .nsc-chat-pager {
+        display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 2px;
+        height: 22px; box-sizing: border-box; padding: 0;
+        background: transparent;
+        font-variant-numeric: tabular-nums;
+        max-width: 100%; overflow-x: auto; scrollbar-width: none;
+      }
+      .nsc-chat-pager::-webkit-scrollbar { display: none; }
+      .nsc-chat-pager .nsc-pager-btn,
+      .nsc-chat-pager .nsc-pager-ellipsis {
+        height: 20px; min-width: 18px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px; margin: 0;
+        background: transparent; color: var(--nsc-muted);
+        font-size: 11px; font-weight: 500;
+        display: inline-flex; align-items: center; justify-content: center;
+        white-space: nowrap; transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+      }
+      .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
+      .nsc-chat-pager .nsc-pager-btn.is-step { min-width: 15px; padding: 0 2px; font-size: 12px; }
+      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 12px; padding: 0 1px; font-size: 10.5px; letter-spacing: -0.5px; opacity: 0.7; }
+      .nsc-chat-pager .nsc-pager-btn:hover:not(:disabled) {
+        background: transparent; color: var(--nsc-accent);
+      }
+      .nsc-chat-pager .nsc-pager-btn:disabled {
+        opacity: 0.32; cursor: default;
+      }
+      .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
+        background: transparent;
+        color: var(--nsc-text);
+        font-weight: 600;
+      }
+      .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current)::after {
+        content: ""; position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
+        width: 6px; height: 1.5px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.78;
+      }
+      .nsc-chat-pager .nsc-pager-btn.is-current,
+      body.nsc-app-active .nsc-chat-pager .nsc-pager-btn.is-current {
+        background: var(--nsc-bg-card) !important;
+        border-color: var(--nsc-border) !important;
+        color: var(--nsc-text) !important; font-weight: 700;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      }
+      body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-current {
+        border-color: rgba(255, 255, 255, 0.20) !important;
+      }
+
+      /* macOS 右侧悬浮磨砂页码索引条（>5 页自动出现，支持点击与按住滑动速览） */
+      .nsc-page-rail {
+        position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+        z-index: 42;
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        padding: 5px 3px; border-radius: 10px;
+        border: 1px solid var(--nsc-border);
+        background: rgba(255, 255, 255, 0.76);
+        backdrop-filter: blur(18px) saturate(180%);
+        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        user-select: none; touch-action: none;
+        opacity: 0.74; transition: opacity 0.16s ease, right 0.16s ease, box-shadow 0.16s ease;
+      }
+      body.nsc-app-active.nsc-theme-dusk .nsc-page-rail {
+        background: rgba(250, 244, 232, 0.84);
+        border-color: rgba(115, 86, 52, 0.20);
+        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
+      }
+      body.nsc-app-active.dark-layout .nsc-page-rail {
+        background: rgba(42, 45, 53, 0.78);
+        border-color: rgba(255, 255, 255, 0.13);
+        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      .nsc-page-rail:hover,
+      .nsc-page-rail.is-scrubbing {
+        opacity: 1;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      }
+      #nsc-app-shell.is-right-collapsed .nsc-page-rail {
+        right: 26px;
+      }
+      .nsc-rail-item {
+        min-width: 22px; height: 18px; padding: 0 4px; border: none; border-radius: 5px;
+        background: transparent; color: var(--nsc-muted);
+        font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+      }
+      .nsc-rail-item:hover {
+        background: var(--nsc-hover); color: var(--nsc-text); transform: scale(1.08);
+      }
+      .nsc-rail-item.is-loaded:not(.is-current) {
+        color: var(--nsc-accent);
+      }
+      .nsc-rail-item.is-current {
+        background: var(--nsc-accent); color: #ffffff; font-weight: 700;
+        box-shadow: 0 1px 4px rgba(0, 122, 255, 0.30);
+      }
+
+  `);
+
+  // ==========================================================================
+  // Module: 03-styles/03-chat-editor.js
+  // ==========================================================================
+  _STYLE_CHUNKS.push(`
       .nsc-chat-messages {
         flex: 1; overflow-y: auto; padding: 14px 18px 18px;
         display: flex; flex-direction: column; gap: var(--nsc-chat-msg-gap, 12px); position: relative;
@@ -6553,9 +7397,12 @@
         padding: 1px 6px; border-radius: 5px; font-weight: 700; white-space: nowrap;
         background: rgba(100, 116, 139, 0.13); color: #475569;
       }
-      .nsc-role-pill[data-role-tone="staff"] { background: rgba(220, 38, 38, 0.12); color: #dc2626; }
-      .nsc-role-pill[data-role-tone="mediator"] { background: rgba(124, 58, 237, 0.12); color: #7c3aed; }
-      .nsc-role-pill[data-role-tone="verified"] { background: rgba(5, 150, 105, 0.13); color: #059669; }
+      .nsc-role-pill[data-role-tone="scammer"] { background: #dc2626; color: #ffffff; border: 1px solid #b91c1c; }
+      .nsc-role-pill[data-role-tone="muted"] { background: rgba(249, 115, 22, 0.16); color: #c2410c; border: 1px solid rgba(234, 88, 12, 0.38); }
+      .nsc-role-pill[data-role-tone="staff"] { background: rgba(59, 130, 246, 0.11); color: #2563eb; }
+      .nsc-role-pill[data-role-tone="mediator"] { background: rgba(139, 92, 246, 0.10); color: #6d28d9; }
+      .nsc-role-pill[data-role-tone="dev"] { background: rgba(13, 148, 136, 0.10); color: #0f766e; }
+      .nsc-role-pill[data-role-tone="verified"] { background: rgba(16, 185, 129, 0.10); color: #047857; }
       .nsc-pin-pill {
         font-size: 10px; padding: 1px 6px; border-radius: 5px;
         background: rgba(255, 59, 48, 0.13); color: #ff3b30; font-weight: 700;
@@ -7433,107 +8280,6 @@
         padding-right: 58px;
       }
 
-      /* macOS 阅读区顶部去胶囊纯数字分页控件（页: ‹ [1] 2 3 4 5 ... 9 ›；单页自动隐藏） */
-      .nsc-header-pager-host {
-        display: inline-flex; align-items: center; gap: 3px; max-width: 100%; flex: 0 0 auto;
-      }
-      .nsc-header-pager-lbl {
-        font-size: 11px; color: var(--nsc-muted); white-space: nowrap;
-      }
-      .nsc-chat-pager {
-        display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 2px;
-        height: 22px; box-sizing: border-box; padding: 0;
-        background: transparent;
-        font-variant-numeric: tabular-nums;
-        max-width: 100%; overflow-x: auto; scrollbar-width: none;
-      }
-      .nsc-chat-pager::-webkit-scrollbar { display: none; }
-      .nsc-chat-pager .nsc-pager-btn,
-      .nsc-chat-pager .nsc-pager-ellipsis {
-        height: 20px; min-width: 18px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px; margin: 0;
-        background: transparent; color: var(--nsc-muted);
-        font-size: 11px; font-weight: 500;
-        display: inline-flex; align-items: center; justify-content: center;
-        white-space: nowrap; transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
-      }
-      .nsc-chat-pager .nsc-pager-btn { cursor: pointer; position: relative; }
-      .nsc-chat-pager .nsc-pager-btn.is-step { min-width: 15px; padding: 0 2px; font-size: 12px; }
-      .nsc-chat-pager .nsc-pager-ellipsis { cursor: default; min-width: 12px; padding: 0 1px; font-size: 10.5px; letter-spacing: -0.5px; opacity: 0.7; }
-      .nsc-chat-pager .nsc-pager-btn:hover:not(:disabled) {
-        background: transparent; color: var(--nsc-accent);
-      }
-      .nsc-chat-pager .nsc-pager-btn:disabled {
-        opacity: 0.32; cursor: default;
-      }
-      .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current) {
-        background: transparent;
-        color: var(--nsc-text);
-        font-weight: 600;
-      }
-      .nsc-chat-pager .nsc-pager-btn.is-loaded:not(.is-current)::after {
-        content: ""; position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
-        width: 6px; height: 1.5px; border-radius: 1px; background: var(--nsc-accent); opacity: 0.78;
-      }
-      .nsc-chat-pager .nsc-pager-btn.is-current,
-      body.nsc-app-active .nsc-chat-pager .nsc-pager-btn.is-current {
-        background: var(--nsc-bg-card) !important;
-        border-color: var(--nsc-border) !important;
-        color: var(--nsc-text) !important; font-weight: 700;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-      }
-      body.nsc-app-active.dark-layout .nsc-chat-pager .nsc-pager-btn.is-current {
-        border-color: rgba(255, 255, 255, 0.20) !important;
-      }
-
-      /* macOS 右侧悬浮磨砂页码索引条（>5 页自动出现，支持点击与按住滑动速览） */
-      .nsc-page-rail {
-        position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
-        z-index: 42;
-        display: flex; flex-direction: column; align-items: center; gap: 2px;
-        padding: 5px 3px; border-radius: 10px;
-        border: 1px solid var(--nsc-border);
-        background: rgba(255, 255, 255, 0.76);
-        backdrop-filter: blur(18px) saturate(180%);
-        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-        user-select: none; touch-action: none;
-        opacity: 0.74; transition: opacity 0.16s ease, right 0.16s ease, box-shadow 0.16s ease;
-      }
-      body.nsc-app-active.nsc-theme-dusk .nsc-page-rail {
-        background: rgba(250, 244, 232, 0.84);
-        border-color: rgba(115, 86, 52, 0.20);
-        box-shadow: 0 6px 22px rgba(72, 48, 24, 0.14), inset 0 1px 0 rgba(255, 252, 244, 0.72);
-      }
-      body.nsc-app-active.dark-layout .nsc-page-rail {
-        background: rgba(42, 45, 53, 0.78);
-        border-color: rgba(255, 255, 255, 0.13);
-        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      }
-      .nsc-page-rail:hover,
-      .nsc-page-rail.is-scrubbing {
-        opacity: 1;
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-      }
-      #nsc-app-shell.is-right-collapsed .nsc-page-rail {
-        right: 26px;
-      }
-      .nsc-rail-item {
-        min-width: 22px; height: 18px; padding: 0 4px; border: none; border-radius: 5px;
-        background: transparent; color: var(--nsc-muted);
-        font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
-        display: inline-flex; align-items: center; justify-content: center;
-        cursor: pointer; transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
-      }
-      .nsc-rail-item:hover {
-        background: var(--nsc-hover); color: var(--nsc-text); transform: scale(1.08);
-      }
-      .nsc-rail-item.is-loaded:not(.is-current) {
-        color: var(--nsc-accent);
-      }
-      .nsc-rail-item.is-current {
-        background: var(--nsc-accent); color: #ffffff; font-weight: 700;
-        box-shadow: 0 1px 4px rgba(0, 122, 255, 0.30);
-      }
-
       .nsc-composer-dock {
         border-top: 1px solid var(--nsc-border);
         background: var(--nsc-bg-right);
@@ -8178,30 +8924,6 @@
         display: none; flex-direction: column; overflow: hidden;
       }
       .nsc-fb-exp-pop.is-open { display: flex; }
-      .nsc-fb-exp-tabs {
-        display: flex; align-items: center; gap: 4px; padding: 5px 10px;
-        border-bottom: 1px solid var(--nsc-border); background: var(--nsc-hover);
-      }
-      .nsc-fb-exp-tab {
-        border: none; background: transparent; color: var(--nsc-muted);
-        font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px; cursor: pointer;
-      }
-      .nsc-fb-exp-tab.is-active { color: var(--nsc-accent); background: var(--nsc-bg-card); }
-      .nsc-fb-exp-grid {
-        box-sizing: border-box;
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
-        column-gap: 6px; row-gap: 6px; justify-items: center; align-items: center;
-        padding: 6px 8px; height: 126px; min-height: 126px; max-height: 126px;
-        overflow-y: auto; overflow-x: hidden;
-        scroll-snap-type: y mandatory; scroll-padding-top: 6px;
-      }
-      .nsc-fb-exp-item {
-        width: 54px; height: 54px; padding: 3px; border: none; border-radius: 8px; box-sizing: border-box;
-        background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center;
-        scroll-snap-align: start;
-      }
-      .nsc-fb-exp-item:hover { background: var(--nsc-accent-soft); }
-      .nsc-fb-exp-item img { width: 48px; height: 48px; object-fit: contain; display: block; }
       .nsc-composer-footer,
       .nsc-composer-dock .topic-select,
       #nsc-np-editor-host .topic-select,
@@ -8220,261 +8942,6 @@
       }
       .nsc-send-btn:disabled { opacity: 0.5; cursor: wait; }
 
-      .nsc-pane-right {
-        width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px);
-        border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
-      }
-      .nsc-right-user { padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
-      .nsc-guest-card {
-        display: flex; flex-direction: column; gap: 10px;
-        padding: 10px; border-radius: 11px;
-        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
-      }
-      .nsc-guest-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-      .nsc-guest-avatar {
-        width: 40px; height: 40px; border-radius: 11px; flex: 0 0 40px;
-        background: var(--nsc-accent-soft); color: var(--nsc-accent);
-        border: 1px solid var(--nsc-border);
-        display: flex; align-items: center; justify-content: center;
-      }
-      .nsc-guest-avatar svg { width: 20px; height: 20px; }
-      .nsc-guest-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-      .nsc-guest-title { font-size: 13px; font-weight: 700; color: var(--nsc-text); }
-      .nsc-guest-desc { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
-      .nsc-guest-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-      .nsc-guest-btn {
-        height: 28px; padding: 0 10px; border-radius: 8px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
-        font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none !important;
-        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-        transition: all 0.13s ease;
-      }
-      .nsc-guest-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-guest-btn.is-primary {
-        background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
-        color: #fff !important; border-color: transparent;
-        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.24);
-      }
-      body.nsc-theme-dusk .nsc-guest-btn.is-primary {
-        background: linear-gradient(180deg, #c97329 0%, #b8621c 100%);
-        box-shadow: 0 2px 6px rgba(184, 98, 28, 0.24);
-      }
-      .nsc-guest-btn.is-primary:hover { filter: brightness(1.06); color: #fff !important; }
-      .nsc-right-user .user-card {
-        border: none !important; box-shadow: none !important; background: transparent !important;
-        padding: 0 !important; margin: 0 !important; width: 100% !important;
-      }
-      .nsc-right-user .user-card .user-head {
-        display: flex !important; align-items: center !important; gap: 10px !important;
-        background: transparent !important; padding: 0 0 8px !important; margin: 0 !important;
-      }
-      .nsc-right-user .user-card .user-head .avatar-normal {
-        width: 44px !important; height: 44px !important; border-radius: 12px !important;
-        border: 2px solid var(--nsc-bg-card) !important;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10) !important; object-fit: cover;
-      }
-      .nsc-right-user .user-card .user-head .menu {
-        flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px;
-        margin: 0 !important; padding: 0 !important;
-      }
-      .nsc-right-user .user-card .user-head .Username {
-        font-size: 14.5px !important; font-weight: 700 !important; color: var(--nsc-text) !important;
-        text-decoration: none !important; line-height: 1.2;
-      }
-      .nsc-right-user .user-card .user-head .menu > div {
-        display: flex !important; align-items: center !important; gap: 5px !important;
-        margin: 0 !important; padding: 0 !important;
-      }
-      .nsc-right-user .user-card .user-head .menu > div > a[title="切换主题模式"] {
-        display: none !important;
-      }
-      .nsc-right-user .user-card .user-head .menu > div > a,
-      .nsc-right-user .user-card .user-head .menu > div > span {
-        width: 24px !important; height: 24px !important; border-radius: 7px !important;
-        border: 1px solid var(--nsc-border) !important; background: var(--nsc-bg-card) !important;
-        display: inline-flex !important; align-items: center !important; justify-content: center !important;
-        padding: 0 !important; margin: 0 !important; box-sizing: border-box !important;
-        line-height: 1 !important; font-size: 0 !important; flex: 0 0 24px !important;
-        vertical-align: middle !important;
-        color: var(--nsc-muted) !important; cursor: pointer; transition: all 0.13s ease !important;
-      }
-      .nsc-right-user .user-card .user-head .menu > div > a:hover,
-      .nsc-right-user .user-card .user-head .menu > div > span:hover {
-        border-color: var(--nsc-accent) !important; color: var(--nsc-accent) !important;
-        background: var(--nsc-accent-soft) !important; transform: translateY(-1px);
-      }
-      .nsc-right-user .user-card .user-head .menu > div svg { width: 13px !important; height: 13px !important; }
-      .nsc-right-user .user-card .user-head .menu > div svg,
-      .nsc-right-user .user-card .user-head .menu > div > a > *,
-      .nsc-right-user .user-card .user-head .menu > div > span > * {
-        display: block !important; margin: 0 !important; padding: 0 !important;
-        position: static !important; top: auto !important; left: auto !important;
-        transform: none !important; flex: 0 0 auto !important;
-      }
-      .nsc-right-user .user-card .user-stat {
-        background: var(--nsc-hover) !important; border: 1px solid var(--nsc-border) !important;
-        border-radius: 11px !important; padding: 7px 10px !important; margin: 0 !important;
-        display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 6px 10px !important;
-      }
-      .nsc-right-user .user-card .stat-block { display: flex !important; flex-direction: column !important; gap: 4px !important; }
-      .nsc-right-user .user-card .stat-block a {
-        font-size: 11.5px !important; color: var(--nsc-text) !important; text-decoration: none !important;
-        display: inline-flex !important; align-items: center !important; gap: 5px !important;
-        padding: 1px 0 !important;
-      }
-      .nsc-right-user .user-card .stat-block a:hover { color: var(--nsc-accent) !important; }
-      .nsc-right-user .user-card .stat-block svg { width: 13px !important; height: 13px !important; color: var(--nsc-muted) !important; flex: 0 0 13px; }
-      .nsc-right-user .user-card .notify-count {
-        background: linear-gradient(135deg, #ff5e7e, #ff2d55) !important; color: #fff !important;
-        border-radius: 5px !important; padding: 0 5px !important; font-size: 10px !important;
-        font-weight: 700 !important; line-height: 16px !important; height: 16px !important;
-      }
-
-      .nsc-right-quickbar {
-        display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
-        padding: 7px 10px; border-bottom: 1px solid var(--nsc-border);
-      }
-      .nsc-quick-btn {
-        height: 27px; border-radius: 8px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        font-size: 11.5px; font-weight: 600; cursor: pointer;
-        display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-        text-decoration: none !important; box-shadow: 0 1px 2px rgba(0,0,0,0.03);
-        transition: all 0.13s ease;
-      }
-      .nsc-quick-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-quick-btn.is-primary {
-        background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
-        color: #fff; border-color: transparent; box-shadow: 0 2px 6px rgba(0, 122, 255, 0.26);
-      }
-      body.nsc-theme-dusk .nsc-quick-btn.is-primary {
-        background: linear-gradient(180deg, #c97329 0%, #b8621c 100%);
-        box-shadow: 0 2px 6px rgba(184, 98, 28, 0.24);
-      }
-      .nsc-quick-btn.is-primary:hover { filter: brightness(1.06); color: #fff; }
-      .nsc-pm-preview { font-size: 11px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-      .nsc-right-modebar {
-        padding: 6px 10px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        flex: 0 0 auto;
-      }
-      .nsc-ext-card {
-        padding: 10px 11px; border-radius: 10px;
-        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
-        display: flex; flex-direction: column; gap: 7px;
-        font-size: 12px; color: var(--nsc-text);
-      }
-      .nsc-right-tabs {
-        display: flex; gap: 3px; margin: 7px 10px 3px; padding: 3px;
-        background: var(--nsc-hover); border-radius: 9px; border: 1px solid var(--nsc-border);
-      }
-      .nsc-right-tab {
-        flex: 1; padding: 4px 2px; text-align: center; font-size: 11.5px; font-weight: 600;
-        color: var(--nsc-muted); border: none; background: transparent; border-radius: 6px; cursor: pointer;
-        transition: all 0.13s ease;
-      }
-      .nsc-right-tab.is-active {
-        color: var(--nsc-text); background: var(--nsc-bg-card);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
-      }
-      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 9px 14px; }
-      .nsc-right-scroll:has(> .nsc-rs-wrap),
-      .nsc-right-scroll:has(> .nsc-sm-wrap) {
-        overflow: hidden; display: flex; flex-direction: column; padding: 8px 9px 0;
-      }
-
-      .nsc-qq-item {
-        display: flex; flex-direction: column; gap: 4px; padding: 7px; border-radius: 10px;
-        transition: background 0.12s ease; border: 1px solid transparent; margin-bottom: 3px;
-      }
-      .nsc-qq-item:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
-      .nsc-qq-main { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-      .nsc-qq-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: 0 0 32px; }
-      .nsc-qq-info { flex: 1; min-width: 0; }
-      .nsc-qq-name { font-size: 12.5px; font-weight: 600; color: var(--nsc-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .nsc-qq-sub { font-size: 10.5px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .nsc-bm-item {
-        position: relative;
-        display: flex; flex-direction: column; gap: 4px; padding: 7px 8px;
-        border-radius: 9px; border: 1px solid transparent; margin-bottom: 3px;
-        transition: background 0.12s ease, border-color 0.12s ease;
-      }
-      .nsc-bm-item:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
-      .nsc-bm-item.is-pinned {
-        border-left: 2.5px solid var(--nsc-accent);
-        background: var(--nsc-accent-soft);
-      }
-      .nsc-bm-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
-      .nsc-bm-ico-wrap {
-        width: 24px; height: 24px; border-radius: 6px; flex: 0 0 24px;
-        background: var(--nsc-accent-soft); color: var(--nsc-accent);
-        display: inline-flex; align-items: center; justify-content: center;
-      }
-      .nsc-bm-ico-wrap svg { width: 12.5px; height: 12.5px; }
-      .nsc-bm-pin-mark {
-        color: var(--nsc-accent); display: inline-flex; align-items: center; flex: 0 0 auto;
-        opacity: 0.85;
-      }
-      .nsc-bm-pin-mark svg { width: 11px; height: 11px; }
-      .nsc-bm-item:hover .nsc-bm-pin-mark,
-      .nsc-bm-item:focus-within .nsc-bm-pin-mark { opacity: 0; }
-      .nsc-bm-acts {
-        position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
-        display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px;
-        border-radius: 6px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
-        opacity: 0; pointer-events: none; transition: opacity 0.14s ease;
-      }
-      .nsc-bm-item:hover .nsc-bm-acts,
-      .nsc-bm-item:focus-within .nsc-bm-acts {
-        opacity: 1; pointer-events: auto;
-      }
-      .nsc-bm-act-btn {
-        width: 20px; height: 20px; padding: 0; border: none; border-radius: 4px;
-        background: transparent; color: var(--nsc-muted); cursor: pointer;
-        display: inline-flex; align-items: center; justify-content: center;
-        text-decoration: none !important; transition: background 0.12s ease, color 0.12s ease;
-      }
-      .nsc-bm-act-btn svg { width: 11.5px; height: 11.5px; }
-      .nsc-bm-act-btn:hover { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
-      .nsc-bm-act-btn.is-pinned { color: var(--nsc-accent); }
-      .nsc-bm-act-btn.danger:hover { background: rgba(255, 59, 48, 0.14); color: #ff3b30; }
-      .nsc-eye-btn,
-      .nsc-icon-btn {
-        width: 24px; height: 24px; padding: 0; border-radius: var(--nsc-control-radius); border: 1px solid var(--nsc-border);
-        background: var(--nsc-bg-card); color: var(--nsc-muted); cursor: pointer;
-        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px;
-        transition: all 0.12s ease;
-      }
-      .nsc-eye-btn svg,
-      .nsc-icon-btn svg { width: 13px; height: 13px; }
-      .nsc-eye-btn:hover,
-      .nsc-icon-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-icon-btn.danger:hover { color: #ff3b30; border-color: rgba(255, 59, 48, 0.45); background: rgba(255, 59, 48, 0.10); }
-      .nsc-eye-btn.is-loading { opacity: 0.5; cursor: wait; }
-
-      .nsc-last-speak-box {
-        margin-left: 39px; padding: 4px 8px; border-radius: 7px;
-        background: var(--nsc-accent-soft); font-size: 11px; color: var(--nsc-text);
-        cursor: pointer; line-height: 1.4;
-      }
-      .nsc-last-speak-title { color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
-
-      .nsc-hot-row { display: flex; align-items: flex-start; gap: 7px; padding: 7px 6px; border-radius: 9px; cursor: pointer; transition: background 0.12s ease; margin-bottom: 2px; }
-      .nsc-hot-row:hover { background: var(--nsc-hover); }
-      .nsc-hot-row.is-selected { background: var(--nsc-active-item); }
-      .nsc-hot-rank {
-        min-width: 22px; width: auto; height: 18px; padding: 0 5px; box-sizing: border-box;
-        border-radius: 5px; font-size: 10.5px; font-weight: 700;
-        background: var(--nsc-hover); color: var(--nsc-muted);
-        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 2px;
-      }
-      .nsc-hot-rank.rank1 { background: #ff3b30; color: #fff; }
-      .nsc-hot-rank.rank2 { background: #d97706; color: #fff; }
-      .nsc-hot-rank.rank3 { background: #ffcc00; color: #1d1d1f; }
-      .nsc-hot-title {
-        font-size: 12.5px; font-weight: 500; line-height: 1.38; color: var(--nsc-text);
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-      }
 
       #nsc-lightbox {
         position: fixed; inset: 0; z-index: 10000; box-sizing: border-box;
@@ -8544,205 +9011,6 @@
       }
       .nsc-lb-top-badge:empty { display: none; }
 
-      #nsc-profile-backdrop {
-        position: fixed; inset: 0; z-index: 9460;
-        background: rgba(15, 23, 42, 0.35); backdrop-filter: blur(4px);
-        display: none; align-items: center; justify-content: center;
-      }
-      #nsc-profile-backdrop.is-open { display: flex; }
-      .nsc-profile-modal {
-        position: relative;
-        width: min(460px, 94vw); height: min(560px, 92vh); height: min(560px, 92dvh);
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border); border-radius: 14px;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); overflow: hidden;
-        display: flex; flex-direction: column;
-      }
-      .nsc-profile-scroll {
-        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px;
-      }
-      .nsc-profile-banner { height: 54px; flex-shrink: 0; background: linear-gradient(135deg, #007aff, #5ac8fa); position: relative; }
-      .nsc-profile-close {
-        position: absolute; right: 10px; top: 10px; z-index: 2; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
-        border: none; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(4px); color: #fff; cursor: pointer; font-size: 13px;
-        display: inline-flex; align-items: center; justify-content: center; padding: 0;
-      }
-      .nsc-profile-close svg { width: 13px; height: 13px; }
-      .nsc-profile-body {
-        padding: 0 clamp(8px, 3vw, 18px) 20px; margin-top: -24px; position: relative;
-      }
-      .nsc-profile-head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 10px; }
-      .nsc-profile-head > div { flex: 1; min-width: 0; }
-      .nsc-profile-actions {
-        display: flex; flex-wrap: wrap; gap: 2px;
-        padding: 3px; border-radius: 10px; background: var(--nsc-hover); border: 1px solid var(--nsc-border);
-      }
-      .nsc-profile-actions > button {
-        position: relative; flex: 1 0 36px; min-width: 36px; height: 40px; padding: 0 2px; border: 0; box-shadow: none;
-        border-radius: var(--nsc-control-radius); background: transparent; color: var(--nsc-text); cursor: pointer;
-        transition: background 0.12s ease, color 0.12s ease;
-      }
-      .nsc-profile-actions > button > span { display: flex; flex-direction: column; align-items: center; gap: 3px; }
-      .nsc-profile-actions button svg { display: block; width: 14.5px; height: 14.5px; stroke-width: 1.75; pointer-events: none; }
-      .nsc-profile-action-label { font-size: 10.5px; font-weight: 500; line-height: 1; white-space: nowrap; }
-      .nsc-profile-follow-check { display: none; }
-      .nsc-profile-actions button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--nsc-bg-card); color: var(--nsc-accent); }
-      .nsc-profile-actions button[aria-pressed="true"] {
-        background: var(--nsc-accent-soft); color: var(--nsc-accent); font-weight: 600;
-      }
-      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.65; cursor: default; }
-      .nsc-profile-actions button[aria-busy="true"] { cursor: progress; }
-      .nsc-profile-actions button[aria-busy="true"] > span::before {
-        content: ""; width: 14.5px; height: 14.5px; box-sizing: border-box;
-        border: 1.75px solid currentColor; border-right-color: transparent; border-radius: 50%;
-      }
-      .nsc-profile-actions button[aria-busy="true"] svg { display: none; }
-      .nsc-profile-sr-status {
-        position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
-        clip-path: inset(50%); white-space: nowrap;
-      }
-      .nsc-profile-actions button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
-      .nsc-profile-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-      .nsc-profile-identity { font-size: 12px; color: var(--nsc-muted); }
-      .nsc-profile-action-status { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
-      .nsc-profile-action-status:not(:empty) { margin-top: 6px; }
-      .nsc-profile-btns:empty { display: none; }
-      .nsc-profile-transfer-form:not([hidden]) { display: grid; gap: 6px; margin: 8px 0; }
-      .nsc-profile-transfer-form input { min-width: 0; padding: 6px 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius); background: var(--nsc-bg-card); color: var(--nsc-text); }
-      .nsc-profile-transfer-actions { display: flex; justify-content: flex-end; gap: 6px; }
-      .nsc-profile-transfer-actions [hidden] { display: none; }
-      .nsc-profile-transfer-actions [data-transfer-confirm]:not(:disabled) {
-        color: var(--nsc-accent); background: var(--nsc-accent-soft);
-      }
-      .nsc-profile-recent-speech {
-        margin: 10px 0; padding: 8px 0; border-block: 1px solid var(--nsc-border);
-        font-size: 13px; line-height: 1.5; color: var(--nsc-text);
-      }
-      .nsc-profile-recent-heading { display: flex; align-items: baseline; gap: 8px; }
-      .nsc-profile-recent-heading h3 { flex: none; margin: 0; font-size: 13px; font-weight: 700; }
-      .nsc-profile-recent-heading [role="status"] {
-        color: var(--nsc-muted); font-size: 12px; min-width: 0;
-        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-      }
-      .nsc-profile-recent-speech button:not([hidden]) {
-        display: block; max-width: 100%; padding: 2px 0; border: 0; background: none;
-        color: inherit; font: inherit; text-align: start; cursor: pointer;
-        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-      }
-      .nsc-profile-recent-speech button:hover { text-decoration: underline; }
-      .nsc-profile-recent-speech button:focus-visible { outline: 2px solid var(--nsc-accent); }
-      .nsc-profile-head img {
-        flex: 0 0 auto;
-        width: 58px; height: 58px; border-radius: 50%; object-fit: cover;
-        border: 3px solid var(--nsc-bg-card); background: var(--nsc-bg-card);
-      }
-      .nsc-profile-stats {
-        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
-        margin: 10px 0; padding: 5px; border-radius: 10px; background: var(--nsc-hover); text-align: center;
-      }
-      .nsc-profile-stats > * {
-        display: grid; align-content: center; gap: 2px; padding: 5px 2px; border-radius: 7px;
-        color: var(--nsc-text); font-size: 12px; overflow-wrap: anywhere;
-      }
-      .nsc-profile-stats strong { font-size: 15px; font-variant-numeric: tabular-nums; }
-      .nsc-profile-stats button { border: 0; background: transparent; }
-      .nsc-profile-stats button:not(:disabled) { cursor: pointer; }
-      .nsc-profile-stats button:hover:not(:disabled) > span { text-decoration: underline; }
-      .nsc-profile-stats button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
-      #nsc-space-backdrop {
-        position: fixed; inset: 0; z-index: 9420;
-        background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px);
-        display: none; align-items: center; justify-content: center; padding: 18px;
-      }
-      #nsc-space-backdrop.is-open { display: flex; }
-      .nsc-space-modal {
-        width: min(840px, 94vw); height: min(80vh, 720px);
-        background: var(--nsc-bg-list); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border); border-radius: 16px;
-        box-shadow: var(--nsc-shadow); font-family: var(--mac-font);
-        display: flex; flex-direction: column; overflow: hidden;
-      }
-      .nsc-space-overview-card {
-        padding: 13px 15px; border-radius: 12px; margin-bottom: 10px;
-        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
-      }
-      .nsc-space-overview-card img { max-width: 100%; max-height: 220px; border-radius: 8px; object-fit: contain; }
-      .nsc-stat-val { font-size: 13.5px; font-weight: 700; color: var(--nsc-text); }
-      .nsc-stat-lbl { font-size: 10.5px; color: var(--nsc-muted); margin-top: 2px; }
-      .nsc-profile-bio { font-size: 12px; color: var(--nsc-muted); line-height: 1.5; margin-bottom: 10px; }
-      .nsc-profile-sig {
-        margin-bottom: 12px; padding: 9px 11px; border-radius: 10px;
-        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
-        font-size: 12px; color: var(--nsc-text); line-height: 1.55;
-        overflow-wrap: anywhere;
-      }
-      .nsc-profile-sig-label { font-size: 10.5px; font-weight: 600; color: var(--nsc-muted); margin-bottom: 4px; }
-      .nsc-profile-sig p { margin: 3px 0; }
-      .nsc-profile-sig p:first-child { margin-top: 0; }
-      .nsc-profile-sig p:last-child { margin-bottom: 0; }
-      .nsc-profile-sig img { max-width: 100%; max-height: 120px; border-radius: 6px; object-fit: contain; vertical-align: middle; }
-      .nsc-profile-sig a { color: var(--nsc-accent); text-decoration: none; }
-      .nsc-profile-sig a:hover { text-decoration: underline; }
-      .nsc-profile-btns { display: flex; flex-wrap: wrap; gap: 7px; }
-      .nsc-profile-btns button, .nsc-profile-btns a {
-        flex: 1 1 44%; padding: 7px 10px; border-radius: var(--nsc-control-radius); font-size: 12px; font-weight: 600;
-        text-align: center; text-decoration: none; cursor: pointer;
-        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
-      }
-      .nsc-profile-btns button.primary { background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent); }
-      .nsc-profile-btns button.danger { color: #ff3b30; border-color: rgba(255,59,48,0.35); }
-
-      .nsc-rule-icon-label, #nsc-rules-toggle-btn, #nsc-rule-add-btn { display: inline-flex; align-items: center; gap: 5px; }
-      .nsc-rule-icon-label > svg, #nsc-rules-toggle-btn > svg, #nsc-rule-add-btn > svg {
-        display: block; width: 13px; height: 13px; flex: 0 0 13px;
-      }
-      #nsc-rules-toggle-btn, #nsc-rule-add-btn {
-        justify-content: center; white-space: nowrap; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius);
-        background: var(--nsc-bg-card); color: var(--nsc-text); font-size: 11.5px; font-weight: 600;
-        padding: 0 9px; min-height: 24px; box-shadow: none; cursor: pointer;
-      }
-      #nsc-rule-add-btn { min-height: 28px; }
-      #nsc-rules-toggle-btn:hover, #nsc-rules-toggle-btn.is-active, #nsc-rule-add-btn:hover:not(:disabled) {
-        border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
-      }
-      #nsc-rule-add-btn:disabled { color: var(--nsc-muted); cursor: progress; }
-      #nsc-rules-toggle-btn:focus-visible, #nsc-rule-add-btn:focus-visible {
-        outline: 2px solid var(--nsc-accent); outline-offset: -2px;
-      }
-      @keyframes nscRulesReveal {
-        from { opacity: 0; transform: translateY(-6px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
-      .nsc-topic-rules-panel {
-        margin: 2px 2px 8px; padding: 8px 9px; border-radius: 9px;
-        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
-        animation: nscRulesReveal 0.16s ease;
-      }
-      .nsc-topic-rules-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px dashed var(--nsc-border);
-        font-size: 11.5px; font-weight: 700; color: var(--nsc-text);
-      }
-      .nsc-topic-rules-list {
-        display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow-y: auto;
-      }
-      .nsc-topic-rule-row {
-        display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 6px;
-        cursor: pointer; transition: background 0.12s ease; text-align: left; border: none; background: transparent; width: 100%;
-      }
-      .nsc-topic-rule-row:hover { background: var(--nsc-hover); }
-      .nsc-topic-rule-tag {
-        font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
-        background: var(--nsc-accent-soft); color: var(--nsc-accent); flex: 0 0 auto;
-      }
-      .nsc-topic-rule-title {
-        flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--nsc-text);
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      }
-      .nsc-topic-rule-meta {
-        font-size: 10.5px; color: var(--nsc-muted); flex: 0 0 auto;
-      }
 
       #nsc-newpost-backdrop {
         position: fixed; inset: 0; z-index: 9500;
@@ -9014,6 +9282,804 @@
         padding: 6px 0 2px;
       }
 
+
+      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升 */
+      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
+      body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]) {
+        overflow: visible !important;
+        backdrop-filter: none !important;
+      }
+      body.nsc-app-active .msc-overlay,
+      body.nsc-app-active .msc-confirm,
+      body.nsc-app-active .msc-dialog,
+      body.nsc-app-active .el-overlay,
+      body.nsc-app-active .el-dialog__wrapper,
+      body.nsc-app-active [class*="stardust"][style*="fixed"],
+      body.nsc-app-active [class*="vote"][style*="fixed"],
+      body.nsc-app-active [class*="modal"][style*="fixed"],
+      body.nsc-app-active [class*="dialog"][style*="fixed"] {
+        z-index: 9800 !important;
+      }
+      .nsc-app-modal-backdrop {
+        position: fixed; inset: 0; z-index: 9850;
+        background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(5px);
+        display: none; align-items: center; justify-content: center; padding: 16px;
+      }
+      .nsc-app-modal-backdrop.is-open { display: flex; }
+      .nsc-app-modal {
+        width: min(440px, 92vw);
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        border: 1px solid var(--nsc-border); border-radius: 14px;
+        box-shadow: 0 22px 56px rgba(0, 0, 0, 0.28); overflow: hidden;
+        font-family: var(--mac-font);
+      }
+      .nsc-app-modal-body {
+        padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+        font-size: 12.5px; color: var(--nsc-text);
+      }
+      .nsc-app-field {
+        display: flex; flex-direction: column; gap: 4px;
+      }
+      .nsc-app-field label {
+        font-size: 11.5px; font-weight: 600; color: var(--nsc-muted);
+      }
+      .nsc-app-field input[type="text"],
+      .nsc-app-field input[type="number"] {
+        width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px;
+        border-radius: 8px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
+      }
+      .nsc-app-field input:focus {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+      }
+      .nsc-vote-create-list {
+        display: flex; flex-direction: column; gap: 6px;
+        max-height: 210px; overflow-y: auto; padding-right: 2px;
+      }
+      .nsc-vote-create-row {
+        display: flex; align-items: stretch; gap: 0;
+      }
+      .nsc-vote-create-row input[type="text"] {
+        flex: 1; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 9px;
+        border-radius: 7px 0 0 7px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
+      }
+      .nsc-vote-create-row input[type="text"]:focus {
+        border-color: var(--nsc-accent); background: var(--nsc-bg-card); position: relative; z-index: 1;
+      }
+      .nsc-vote-row-ops {
+        display: inline-flex; align-items: stretch; flex: 0 0 auto;
+        border: 1px solid var(--nsc-border); border-left: none;
+        border-radius: 0 7px 7px 0; overflow: hidden;
+        background: var(--nsc-bg-card);
+      }
+      .nsc-vote-op-btn {
+        width: 26px; height: 28px; padding: 0; border: none; margin: 0;
+        background: transparent; color: var(--nsc-muted);
+        font-size: 13px; font-weight: 700; line-height: 1;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-vote-op-btn + .nsc-vote-op-btn {
+        border-left: 1px solid var(--nsc-border);
+      }
+      .nsc-vote-op-btn.is-add { color: #16a34a; }
+      .nsc-vote-op-btn.is-del { color: #ef4444; }
+      body.dark-layout .nsc-vote-op-btn.is-add { color: #4ade80; }
+      body.dark-layout .nsc-vote-op-btn.is-del { color: #f87171; }
+      .nsc-vote-op-btn:hover:not(:disabled) {
+        background: var(--nsc-hover);
+      }
+      .nsc-vote-op-btn.is-del:hover:not(:disabled) {
+        background: rgba(255, 59, 48, 0.12);
+      }
+      .nsc-vote-op-btn.is-add:hover:not(:disabled) {
+        background: rgba(52, 199, 89, 0.13);
+      }
+      .nsc-vote-op-btn:disabled { opacity: 0.28; cursor: default; }
+      .nsc-app-ref-wrap {
+        display: flex; align-items: stretch; gap: 6px;
+      }
+      .nsc-app-ref-wrap input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+      .nsc-app-modal-title-ico {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 18px; height: 18px; flex: 0 0 18px;
+      }
+      .nsc-app-modal-title-ico img,
+      .nsc-app-modal-title-ico svg { width: 18px; height: 18px; object-fit: contain; display: block; }
+      .nsc-vote-create-opts {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        padding-top: 2px;
+      }
+      body.nsc-app-active .msc-dialog {
+        font-family: var(--mac-font) !important;
+        border-radius: 14px !important;
+        background: var(--nsc-bg-card) !important;
+        color: var(--nsc-text) !important;
+        border: 1px solid var(--nsc-border) !important;
+        box-shadow: var(--nsc-shadow) !important;
+      }
+      body.nsc-app-active .msc-dialog input,
+      body.nsc-app-active .msc-dialog textarea,
+      body.nsc-app-active .msc-dialog select {
+        background: var(--nsc-hover) !important;
+        color: var(--nsc-text) !important;
+        border: 1px solid var(--nsc-border) !important;
+        border-radius: 7px !important;
+      }
+      body.nsc-app-active .msc-dialog .msc-action button {
+        border-radius: 7px !important;
+        font-family: var(--mac-font) !important;
+      }
+
+      /* macOS 风格 nsapp:// 星辰收款卡与投票卡片 */
+      .nsc-sd-card,
+      .nsc-vote-card {
+        position: relative; overflow: hidden;
+        margin: 8px 0; padding: 13px 15px; border-radius: 15px; box-sizing: border-box;
+        background: var(--nsc-bg-card); color: var(--nsc-text); text-align: left;
+        border: 1px solid var(--nsc-border);
+        box-shadow: 0 3px 14px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+        font-family: var(--mac-font);
+      }
+      .nsc-sd-card::before {
+        content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
+        background: linear-gradient(90deg, rgba(0, 122, 255, 0.55), rgba(88, 86, 214, 0.55), rgba(52, 199, 89, 0.45));
+        opacity: 0.72; pointer-events: none;
+      }
+      body.nsc-theme-dusk .nsc-sd-card::before {
+        background: linear-gradient(90deg, rgba(184, 98, 28, 0.65), rgba(68, 104, 158, 0.55));
+      }
+      .nsc-sd-card.is-empty::before { opacity: 0.42; }
+      body.nsc-app-active.dark-layout .nsc-sd-card,
+      body.nsc-app-active.dark-layout .nsc-vote-card {
+        box-shadow: 0 5px 18px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      }
+      .nsc-sd-card { width: min(100%, 364px); }
+      .nsc-vote-card { width: min(100%, 400px); padding: 13px 15px; }
+      .nsc-sd-card a,
+      .nsc-vote-card a { color: var(--nsc-accent) !important; text-decoration: none; }
+      .nsc-sd-card a:hover,
+      .nsc-vote-card a:hover { text-decoration: underline; }
+
+      .nsc-sd-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .nsc-sd-peer { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+      .nsc-bubble img.nsc-sd-avatar,
+      .nsc-thread-content img.nsc-sd-avatar {
+        width: 40px !important; height: 40px !important;
+        max-width: 40px !important; max-height: 40px !important;
+        margin: 0 !important; border-radius: 11px !important;
+        object-fit: cover !important; cursor: pointer !important;
+        flex: 0 0 40px; border: 1px solid var(--nsc-border);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+      }
+      .nsc-sd-peer-info { min-width: 0; }
+      .nsc-sd-name-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+      .nsc-sd-name {
+        font-size: 13.5px; font-weight: 700; color: var(--nsc-text);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 148px;
+      }
+      .nsc-sd-tag {
+        font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+        background: rgba(245, 158, 11, 0.14); color: #d97706;
+      }
+      body.dark-layout .nsc-sd-tag { background: rgba(255, 159, 10, 0.20); color: #ffb340; }
+      .nsc-sd-ref { font-size: 11px; color: var(--nsc-muted); margin-top: 2px; }
+      .nsc-sd-amount-pill {
+        display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+        border-radius: 9px; font-size: 12px; font-weight: 700; flex: 0 0 auto;
+        background: linear-gradient(135deg, rgba(0, 122, 255, 0.10), rgba(88, 86, 214, 0.12));
+        color: var(--nsc-accent); border: 1px solid rgba(0, 122, 255, 0.22);
+      }
+      .nsc-sd-amount-pill svg { width: 14px; height: 14px; }
+      body.dark-layout .nsc-sd-amount-pill {
+        background: linear-gradient(135deg, rgba(10, 132, 255, 0.20), rgba(94, 92, 230, 0.22));
+        color: #7cc0ff; border-color: rgba(10, 132, 255, 0.34);
+      }
+      body.nsc-theme-dusk .nsc-sd-amount-pill {
+        background: linear-gradient(135deg, rgba(184, 98, 28, 0.13), rgba(68, 104, 158, 0.13));
+        border-color: rgba(184, 98, 28, 0.26);
+      }
+      .nsc-sd-amount-pill.is-invalid {
+        background: var(--nsc-hover); color: var(--nsc-muted); border-color: var(--nsc-border);
+        font-weight: 600; font-size: 11px;
+      }
+      .nsc-sd-desc {
+        margin-top: 9px; padding: 8px 11px; border-radius: 9px;
+        background: var(--nsc-hover); border-left: 2.5px solid var(--nsc-accent);
+        font-size: 12.5px; line-height: 1.5; color: var(--nsc-text);
+      }
+      .nsc-sd-foot {
+        margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--nsc-border);
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      }
+      .nsc-sd-status {
+        display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        font-size: 11px; color: var(--nsc-muted); min-width: 0;
+      }
+      .nsc-sd-dot {
+        width: 6px; height: 6px; border-radius: 50%; background: var(--nsc-muted);
+        display: inline-block; margin-right: 4px; vertical-align: 1px; opacity: 0.7;
+      }
+      .nsc-sd-dot.is-paid { background: var(--nsc-green); opacity: 1; }
+      .nsc-sd-dot.is-pending { background: #f59e0b; opacity: 1; }
+      .nsc-sd-state { font-weight: 600; color: var(--nsc-muted); }
+      .nsc-sd-state.is-paid { color: #15803d; }
+      body.dark-layout .nsc-sd-state.is-paid { color: #30d158; }
+      .nsc-sd-link { font-size: 11px; font-weight: 600; }
+      .nsc-sd-refresh {
+        width: 22px; height: 22px; padding: 0; border-radius: 6px;
+        border: 1px solid transparent; background: transparent; color: var(--nsc-muted);
+        display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+        flex: 0 0 22px; transition: all 0.12s ease;
+      }
+      .nsc-sd-refresh svg { width: 12px; height: 12px; }
+      .nsc-sd-refresh:hover { background: var(--nsc-hover); color: var(--nsc-accent); border-color: var(--nsc-border); }
+      @keyframes nscSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+      .nsc-sd-refresh.is-spinning svg { animation: nscSpin 0.8s linear infinite; }
+      .nsc-sd-pay-btn {
+        height: 27px; padding: 0 11px; border-radius: 8px; border: none;
+        background: var(--nsc-accent); color: #fff; font-size: 11.5px; font-weight: 600;
+        cursor: pointer; transition: filter 0.12s ease, opacity 0.12s ease;
+        font-family: var(--mac-font);
+      }
+      .nsc-sd-pay-btn:hover:not(:disabled) { filter: brightness(1.08); }
+      .nsc-sd-pay-btn.is-paid {
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        border: 1px solid rgba(0, 122, 255, 0.26);
+      }
+      .nsc-sd-pay-btn.is-done,
+      .nsc-sd-pay-btn:disabled {
+        background: var(--nsc-hover); color: var(--nsc-muted);
+        border: 1px solid var(--nsc-border); cursor: default;
+      }
+
+      .nsc-vote-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+      .nsc-vote-title-wrap { min-width: 0; flex: 1; }
+      .nsc-vote-title { font-size: 13.5px; font-weight: 700; line-height: 1.42; color: var(--nsc-text); }
+      .nsc-vote-badges { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+      .nsc-vote-badge {
+        font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+        background: var(--nsc-hover); color: var(--nsc-muted); border: 1px solid var(--nsc-border);
+      }
+      .nsc-vote-id { font-size: 10.5px; color: var(--nsc-muted); font-weight: 500; }
+      .nsc-vote-body { display: flex; flex-direction: column; gap: 6px; }
+      .nsc-vote-opt {
+        width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+        border-radius: 10px; border: 1px solid var(--nsc-border); background: var(--nsc-hover);
+        color: var(--nsc-text); font-size: 12.5px; font-weight: 500; text-align: left;
+        cursor: pointer; transition: all 0.13s ease; font-family: var(--mac-font);
+      }
+      .nsc-vote-opt:hover:not(:disabled) { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-vote-opt.is-selected { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); font-weight: 600; }
+      .nsc-vote-opt:disabled { opacity: 0.68; cursor: default; }
+      .nsc-vote-indicator {
+        width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+        border: 1.5px solid var(--nsc-muted); background: var(--nsc-bg-card);
+        display: inline-flex; align-items: center; justify-content: center;
+        transition: all 0.13s ease;
+      }
+      .nsc-vote-opt.is-multi .nsc-vote-indicator { border-radius: 5px; }
+      .nsc-vote-opt.is-selected .nsc-vote-indicator {
+        border-color: var(--nsc-accent); background: var(--nsc-accent); color: #fff;
+      }
+      .nsc-vote-indicator svg { width: 11px; height: 11px; }
+      .nsc-vote-dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; display: block; }
+      .nsc-vote-opt-text { flex: 1; min-width: 0; line-height: 1.4; word-break: break-word; }
+
+      .nsc-vote-res-row {
+        padding: 7px 10px; border-radius: 10px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
+      }
+      .nsc-vote-res-row.is-mine { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-vote-res-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 500; }
+      .nsc-vote-res-row.is-mine .nsc-vote-opt-text { font-weight: 600; }
+      .nsc-vote-res-meta {
+        display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
+        font-size: 11px; color: var(--nsc-muted); font-weight: 600;
+      }
+      .nsc-vote-mine-tag {
+        font-size: 10px; padding: 0 5px; border-radius: 5px;
+        background: var(--nsc-accent); color: #fff; font-weight: 600;
+      }
+      .nsc-vote-bar-track {
+        height: 6px; border-radius: 999px; background: rgba(128, 128, 128, 0.16);
+        overflow: hidden; margin-top: 6px;
+      }
+      .nsc-vote-bar-fill {
+        height: 100%; border-radius: 999px; background: rgba(128, 128, 128, 0.44);
+        transition: width 0.25s ease;
+      }
+      .nsc-vote-bar-fill.is-mine { background: var(--nsc-accent); }
+
+      .nsc-vote-foot {
+        margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--nsc-border);
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      }
+      .nsc-vote-note { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
+      .nsc-vote-note.is-error { color: #ff3b30; font-weight: 600; }
+      .nsc-vote-confirm-bar {
+        width: 100%; display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; flex-wrap: wrap;
+      }
+      .nsc-vote-confirm-btns { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+  `);
+
+  // ==========================================================================
+  // Module: 03-styles/04-right-hub-mobile.js
+  // ==========================================================================
+  _STYLE_CHUNKS.push(`
+      .nsc-pane-right {
+        width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px);
+        border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
+      }
+      .nsc-right-user { padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
+      .nsc-guest-card {
+        display: flex; flex-direction: column; gap: 10px;
+        padding: 10px; border-radius: 11px;
+        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+      }
+      .nsc-guest-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .nsc-guest-avatar {
+        width: 40px; height: 40px; border-radius: 11px; flex: 0 0 40px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        border: 1px solid var(--nsc-border);
+        display: flex; align-items: center; justify-content: center;
+      }
+      .nsc-guest-avatar svg { width: 20px; height: 20px; }
+      .nsc-guest-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .nsc-guest-title { font-size: 13px; font-weight: 700; color: var(--nsc-text); }
+      .nsc-guest-desc { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
+      .nsc-guest-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .nsc-guest-btn {
+        height: 28px; padding: 0 10px; border-radius: 8px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
+        font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none !important;
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        transition: all 0.13s ease;
+      }
+      .nsc-guest-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-guest-btn.is-primary {
+        background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
+        color: #fff !important; border-color: transparent;
+        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.24);
+      }
+      body.nsc-theme-dusk .nsc-guest-btn.is-primary {
+        background: linear-gradient(180deg, #c97329 0%, #b8621c 100%);
+        box-shadow: 0 2px 6px rgba(184, 98, 28, 0.24);
+      }
+      .nsc-guest-btn.is-primary:hover { filter: brightness(1.06); color: #fff !important; }
+      .nsc-right-user .user-card {
+        border: none !important; box-shadow: none !important; background: transparent !important;
+        padding: 0 !important; margin: 0 !important; width: 100% !important;
+      }
+      .nsc-right-user .user-card .user-head {
+        display: flex !important; align-items: center !important; gap: 10px !important;
+        background: transparent !important; padding: 0 0 8px !important; margin: 0 !important;
+      }
+      .nsc-right-user .user-card .user-head .avatar-normal {
+        width: 44px !important; height: 44px !important; border-radius: 12px !important;
+        border: 2px solid var(--nsc-bg-card) !important;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10) !important; object-fit: cover;
+      }
+      .nsc-right-user .user-card .user-head .menu {
+        flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px;
+        margin: 0 !important; padding: 0 !important;
+      }
+      .nsc-right-user .user-card .user-head .Username {
+        font-size: 14.5px !important; font-weight: 700 !important; color: var(--nsc-text) !important;
+        text-decoration: none !important; line-height: 1.2;
+      }
+      .nsc-right-user .user-card .user-head .menu > div {
+        display: flex !important; align-items: center !important; gap: 5px !important;
+        margin: 0 !important; padding: 0 !important;
+      }
+      .nsc-right-user .user-card .user-head .menu > div > a[title="切换主题模式"] {
+        display: none !important;
+      }
+      .nsc-right-user .user-card .user-head .menu > div > a,
+      .nsc-right-user .user-card .user-head .menu > div > span {
+        width: 24px !important; height: 24px !important; border-radius: 7px !important;
+        border: 1px solid var(--nsc-border) !important; background: var(--nsc-bg-card) !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        padding: 0 !important; margin: 0 !important; box-sizing: border-box !important;
+        line-height: 1 !important; font-size: 0 !important; flex: 0 0 24px !important;
+        vertical-align: middle !important;
+        color: var(--nsc-muted) !important; cursor: pointer; transition: all 0.13s ease !important;
+      }
+      .nsc-right-user .user-card .user-head .menu > div > a:hover,
+      .nsc-right-user .user-card .user-head .menu > div > span:hover {
+        border-color: var(--nsc-accent) !important; color: var(--nsc-accent) !important;
+        background: var(--nsc-accent-soft) !important; transform: translateY(-1px);
+      }
+      .nsc-right-user .user-card .user-head .menu > div svg { width: 13px !important; height: 13px !important; }
+      .nsc-right-user .user-card .user-head .menu > div svg,
+      .nsc-right-user .user-card .user-head .menu > div > a > *,
+      .nsc-right-user .user-card .user-head .menu > div > span > * {
+        display: block !important; margin: 0 !important; padding: 0 !important;
+        position: static !important; top: auto !important; left: auto !important;
+        transform: none !important; flex: 0 0 auto !important;
+      }
+      .nsc-right-user .user-card .user-stat {
+        background: var(--nsc-hover) !important; border: 1px solid var(--nsc-border) !important;
+        border-radius: 11px !important; padding: 7px 10px !important; margin: 0 !important;
+        display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 6px 10px !important;
+      }
+      .nsc-right-user .user-card .stat-block { display: flex !important; flex-direction: column !important; gap: 4px !important; }
+      .nsc-right-user .user-card .stat-block a {
+        font-size: 11.5px !important; color: var(--nsc-text) !important; text-decoration: none !important;
+        display: inline-flex !important; align-items: center !important; gap: 5px !important;
+        padding: 1px 0 !important;
+      }
+      .nsc-right-user .user-card .stat-block a:hover { color: var(--nsc-accent) !important; }
+      .nsc-right-user .user-card .stat-block svg { width: 13px !important; height: 13px !important; color: var(--nsc-muted) !important; flex: 0 0 13px; }
+      .nsc-right-user .user-card .notify-count {
+        background: linear-gradient(135deg, #ff5e7e, #ff2d55) !important; color: #fff !important;
+        border-radius: 5px !important; padding: 0 5px !important; font-size: 10px !important;
+        font-weight: 700 !important; line-height: 16px !important; height: 16px !important;
+      }
+
+      .nsc-right-quickbar {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
+        padding: 7px 10px; border-bottom: 1px solid var(--nsc-border);
+      }
+      .nsc-quick-btn {
+        height: 27px; border-radius: 8px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        font-size: 11.5px; font-weight: 600; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+        text-decoration: none !important; box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+        transition: all 0.13s ease;
+      }
+      .nsc-quick-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-quick-btn.is-primary {
+        background: linear-gradient(180deg, #1a8cff 0%, #007aff 100%);
+        color: #fff; border-color: transparent; box-shadow: 0 2px 6px rgba(0, 122, 255, 0.26);
+      }
+      body.nsc-theme-dusk .nsc-quick-btn.is-primary {
+        background: linear-gradient(180deg, #c97329 0%, #b8621c 100%);
+        box-shadow: 0 2px 6px rgba(184, 98, 28, 0.24);
+      }
+      .nsc-quick-btn.is-primary:hover { filter: brightness(1.06); color: #fff; }
+      .nsc-pm-preview { font-size: 11px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+      .nsc-right-modebar {
+        padding: 6px 10px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        flex: 0 0 auto;
+      }
+      .nsc-ext-card {
+        padding: 10px 11px; border-radius: 10px;
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        display: flex; flex-direction: column; gap: 7px;
+        font-size: 12px; color: var(--nsc-text);
+      }
+      .nsc-right-tabs {
+        display: flex; gap: 2px; margin: 7px 10px 3px; padding: 2px;
+        background: var(--nsc-seg-bg); border-radius: 7px; border: 1px solid var(--nsc-seg-border);
+      }
+      .nsc-right-tab {
+        flex: 1; padding: 3.5px 2px; text-align: center; font-size: 11.5px; font-weight: 600;
+        color: var(--nsc-seg-fg); border: none; background: transparent; border-radius: 5px; cursor: pointer;
+        transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+      }
+      .nsc-right-tab:not(.is-active):hover {
+        background: rgba(128, 128, 128, 0.10);
+        color: var(--nsc-text);
+      }
+      .nsc-right-tab.is-active {
+        color: var(--nsc-seg-thumb-fg); background: var(--nsc-seg-thumb-bg);
+        box-shadow: var(--nsc-seg-thumb-shadow);
+      }
+      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 9px 14px; }
+      .nsc-right-scroll:has(> .nsc-rs-wrap),
+      .nsc-right-scroll:has(> .nsc-sm-wrap) {
+        overflow: hidden; display: flex; flex-direction: column; padding: 8px 9px 0;
+      }
+
+      .nsc-qq-item {
+        display: flex; flex-direction: column; gap: 4px; padding: 7px; border-radius: 10px;
+        transition: background 0.12s ease; border: 1px solid transparent; margin-bottom: 3px;
+      }
+      .nsc-qq-item:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
+      .nsc-qq-main { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+      .nsc-qq-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: 0 0 32px; }
+      .nsc-qq-info { flex: 1; min-width: 0; }
+      .nsc-qq-name { font-size: 12.5px; font-weight: 600; color: var(--nsc-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .nsc-qq-sub { font-size: 10.5px; color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .nsc-bm-item {
+        position: relative;
+        display: flex; flex-direction: column; gap: 4px; padding: 7px 8px;
+        border-radius: 9px; border: 1px solid transparent; margin-bottom: 3px;
+        transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      .nsc-bm-item:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
+      .nsc-bm-item.is-pinned {
+        border-left: 2.5px solid var(--nsc-accent);
+        background: var(--nsc-accent-soft);
+      }
+      .nsc-bm-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .nsc-bm-ico-wrap {
+        width: 24px; height: 24px; border-radius: 6px; flex: 0 0 24px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .nsc-bm-ico-wrap svg { width: 12.5px; height: 12.5px; }
+      .nsc-bm-pin-mark {
+        color: var(--nsc-accent); display: inline-flex; align-items: center; flex: 0 0 auto;
+        opacity: 0.85;
+      }
+      .nsc-bm-pin-mark svg { width: 11px; height: 11px; }
+      .nsc-bm-item:hover .nsc-bm-pin-mark,
+      .nsc-bm-item:focus-within .nsc-bm-pin-mark { opacity: 0; }
+      .nsc-bm-acts {
+        position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+        display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px;
+        border-radius: 6px; border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+        opacity: 0; pointer-events: none; transition: opacity 0.14s ease;
+      }
+      .nsc-bm-item:hover .nsc-bm-acts,
+      .nsc-bm-item:focus-within .nsc-bm-acts {
+        opacity: 1; pointer-events: auto;
+      }
+      .nsc-bm-act-btn {
+        width: 20px; height: 20px; padding: 0; border: none; border-radius: 4px;
+        background: transparent; color: var(--nsc-muted); cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+        text-decoration: none !important; transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-bm-act-btn svg { width: 11.5px; height: 11.5px; }
+      .nsc-bm-act-btn:hover { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
+      .nsc-bm-act-btn.is-pinned { color: var(--nsc-accent); }
+      .nsc-bm-act-btn.danger:hover { background: rgba(255, 59, 48, 0.14); color: #ff3b30; }
+      .nsc-eye-btn,
+      .nsc-icon-btn {
+        width: 24px; height: 24px; padding: 0; border-radius: var(--nsc-control-radius); border: 1px solid var(--nsc-border);
+        background: var(--nsc-bg-card); color: var(--nsc-muted); cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px;
+        transition: all 0.12s ease;
+      }
+      .nsc-eye-btn svg,
+      .nsc-icon-btn svg { width: 13px; height: 13px; }
+      .nsc-eye-btn:hover,
+      .nsc-icon-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
+      .nsc-icon-btn.danger:hover { color: #ff3b30; border-color: rgba(255, 59, 48, 0.45); background: rgba(255, 59, 48, 0.10); }
+      .nsc-eye-btn.is-loading { opacity: 0.5; cursor: wait; }
+
+      .nsc-last-speak-box {
+        margin-left: 39px; padding: 4px 8px; border-radius: 7px;
+        background: var(--nsc-accent-soft); font-size: 11px; color: var(--nsc-text);
+        cursor: pointer; line-height: 1.4;
+      }
+      .nsc-last-speak-title { color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
+
+      .nsc-hot-row { display: flex; align-items: flex-start; gap: 7px; padding: 7px 6px; border-radius: 9px; cursor: pointer; transition: background 0.12s ease; margin-bottom: 2px; }
+      .nsc-hot-row:hover { background: var(--nsc-hover); }
+      .nsc-hot-row.is-selected { background: var(--nsc-active-item); }
+      .nsc-hot-rank {
+        min-width: 22px; width: auto; height: 18px; padding: 0 5px; box-sizing: border-box;
+        border-radius: 5px; font-size: 10.5px; font-weight: 700;
+        background: var(--nsc-hover); color: var(--nsc-muted);
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 2px;
+      }
+      .nsc-hot-rank.rank1 { background: #ff3b30; color: #fff; }
+      .nsc-hot-rank.rank2 { background: #d97706; color: #fff; }
+      .nsc-hot-rank.rank3 { background: #ffcc00; color: #1d1d1f; }
+      .nsc-hot-title {
+        font-size: 12.5px; font-weight: 500; line-height: 1.38; color: var(--nsc-text);
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+
+      #nsc-profile-backdrop {
+        position: fixed; inset: 0; z-index: 9460;
+        background: rgba(15, 23, 42, 0.35); backdrop-filter: blur(4px);
+        display: none; align-items: center; justify-content: center;
+      }
+      #nsc-profile-backdrop.is-open { display: flex; }
+      .nsc-profile-modal {
+        position: relative;
+        width: min(460px, 94vw); height: min(560px, 92vh); height: min(560px, 92dvh);
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        border: 1px solid var(--nsc-border); border-radius: 14px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); overflow: hidden;
+        display: flex; flex-direction: column;
+      }
+      .nsc-profile-scroll {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 10px;
+      }
+      .nsc-profile-banner { height: 54px; flex-shrink: 0; background: linear-gradient(135deg, #007aff, #5ac8fa); position: relative; }
+      .nsc-profile-close {
+        position: absolute; right: 10px; top: 10px; z-index: 2; width: 24px; height: 24px; border-radius: var(--nsc-control-radius);
+        border: none; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(4px); color: #fff; cursor: pointer; font-size: 13px;
+        display: inline-flex; align-items: center; justify-content: center; padding: 0;
+      }
+      .nsc-profile-close svg { width: 13px; height: 13px; }
+      .nsc-profile-body {
+        padding: 0 clamp(8px, 3vw, 18px) 20px; margin-top: -24px; position: relative;
+      }
+      .nsc-profile-head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 10px; }
+      .nsc-profile-head > div { flex: 1; min-width: 0; }
+      .nsc-profile-actions {
+        display: flex; flex-wrap: wrap; gap: 2px;
+        padding: 3px; border-radius: 10px; background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+      }
+      .nsc-profile-actions > button {
+        position: relative; flex: 1 0 36px; min-width: 36px; height: 40px; padding: 0 2px; border: 0; box-shadow: none;
+        border-radius: var(--nsc-control-radius); background: transparent; color: var(--nsc-text); cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nsc-profile-actions > button > span { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+      .nsc-profile-actions button svg { display: block; width: 14.5px; height: 14.5px; stroke-width: 1.75; pointer-events: none; }
+      .nsc-profile-action-label { font-size: 10.5px; font-weight: 500; line-height: 1; white-space: nowrap; }
+      .nsc-profile-actions button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--nsc-bg-card); color: var(--nsc-accent); }
+      .nsc-profile-actions button[aria-pressed="true"] {
+        background: var(--nsc-accent-soft); color: var(--nsc-accent); font-weight: 600;
+      }
+      .nsc-profile-actions > #nsc-p-follow:not([aria-pressed="true"]):not(:disabled) {
+        background: var(--nsc-accent-soft); color: var(--nsc-accent);
+      }
+      .nsc-profile-actions > #nsc-p-follow:not([aria-pressed="true"]):not(:disabled) .nsc-profile-action-label {
+        font-weight: 600;
+      }
+      .nsc-profile-actions > #nsc-p-follow:not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):hover {
+        background: var(--nsc-accent); color: #ffffff;
+      }
+      .nsc-profile-actions > #nsc-p-black[aria-pressed="true"] {
+        background: rgba(255, 59, 48, 0.12); color: var(--nsc-danger);
+      }
+      .nsc-profile-actions button:disabled { color: var(--nsc-muted); opacity: 0.65; cursor: default; }
+      .nsc-profile-actions button[aria-busy="true"] { cursor: progress; }
+      .nsc-profile-actions button[aria-busy="true"] > span::before {
+        content: ""; width: 14.5px; height: 14.5px; box-sizing: border-box;
+        border: 1.75px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      }
+      .nsc-profile-actions button[aria-busy="true"] svg { display: none; }
+      .nsc-profile-sr-status {
+        position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+        clip-path: inset(50%); white-space: nowrap;
+      }
+      .nsc-profile-actions button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      .nsc-profile-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+      .nsc-profile-identity { font-size: 12px; color: var(--nsc-muted); }
+      .nsc-profile-action-status { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
+      .nsc-profile-action-status:not(:empty) { margin-top: 6px; }
+      .nsc-profile-btns:empty { display: none; }
+      .nsc-profile-transfer-form:not([hidden]) { display: grid; gap: 6px; margin: 8px 0; }
+      .nsc-profile-transfer-form input { min-width: 0; padding: 6px 8px; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius); background: var(--nsc-bg-card); color: var(--nsc-text); }
+      .nsc-profile-transfer-actions { display: flex; justify-content: flex-end; gap: 6px; }
+      .nsc-profile-transfer-actions [hidden] { display: none; }
+      .nsc-profile-transfer-actions [data-transfer-confirm]:not(:disabled) {
+        color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      .nsc-profile-recent-speech {
+        margin: 10px 0; padding: 8px 0; border-block: 1px solid var(--nsc-border);
+        font-size: 13px; line-height: 1.5; color: var(--nsc-text);
+      }
+      .nsc-profile-recent-heading { display: flex; align-items: baseline; gap: 8px; }
+      .nsc-profile-recent-heading h3 { flex: none; margin: 0; font-size: 13px; font-weight: 700; }
+      .nsc-profile-recent-heading [role="status"] {
+        color: var(--nsc-muted); font-size: 12px; min-width: 0;
+        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      }
+      .nsc-profile-recent-speech button:not([hidden]) {
+        display: block; max-width: 100%; padding: 2px 0; border: 0; background: none;
+        color: inherit; font: inherit; text-align: start; cursor: pointer;
+        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      }
+      .nsc-profile-recent-speech button:hover { text-decoration: underline; }
+      .nsc-profile-recent-speech button:focus-visible { outline: 2px solid var(--nsc-accent); }
+      .nsc-profile-head img {
+        flex: 0 0 auto;
+        width: 58px; height: 58px; border-radius: 50%; object-fit: cover;
+        border: 3px solid var(--nsc-bg-card); background: var(--nsc-bg-card);
+      }
+      .nsc-profile-stats {
+        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+        margin: 10px 0; padding: 5px; border-radius: 10px; background: var(--nsc-hover); text-align: center;
+      }
+      .nsc-profile-stats > * {
+        display: grid; align-content: center; gap: 2px; padding: 5px 2px; border-radius: 7px;
+        color: var(--nsc-text); font-size: 12px; overflow-wrap: anywhere;
+      }
+      .nsc-profile-stats strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+      .nsc-profile-stats button { border: 0; background: transparent; }
+      .nsc-profile-stats button:not(:disabled) { cursor: pointer; }
+      .nsc-profile-stats button:hover:not(:disabled) > span { text-decoration: underline; }
+      .nsc-profile-stats button:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
+      #nsc-space-backdrop {
+        position: fixed; inset: 0; z-index: 9420;
+        background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px);
+        display: none; align-items: center; justify-content: center; padding: 18px;
+      }
+      #nsc-space-backdrop.is-open { display: flex; }
+      .nsc-space-modal {
+        width: min(840px, 94vw); height: min(80vh, 720px);
+        background: var(--nsc-bg-list); color: var(--nsc-text);
+        border: 1px solid var(--nsc-border); border-radius: 16px;
+        box-shadow: var(--nsc-shadow); font-family: var(--mac-font);
+        display: flex; flex-direction: column; overflow: hidden;
+      }
+      .nsc-space-overview-card {
+        padding: 13px 15px; border-radius: 12px; margin-bottom: 10px;
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+      }
+      .nsc-space-overview-card img { max-width: 100%; max-height: 220px; border-radius: 8px; object-fit: contain; }
+      .nsc-profile-bio { font-size: 12px; color: var(--nsc-muted); line-height: 1.5; margin-bottom: 10px; }
+      .nsc-profile-sig {
+        margin-bottom: 12px; padding: 9px 11px; border-radius: 10px;
+        background: var(--nsc-hover); border: 1px solid var(--nsc-border);
+        font-size: 12px; color: var(--nsc-text); line-height: 1.55;
+        overflow-wrap: anywhere;
+      }
+      .nsc-profile-sig-label { font-size: 10.5px; font-weight: 600; color: var(--nsc-muted); margin-bottom: 4px; }
+      .nsc-profile-sig p { margin: 3px 0; }
+      .nsc-profile-sig p:first-child { margin-top: 0; }
+      .nsc-profile-sig p:last-child { margin-bottom: 0; }
+      .nsc-profile-sig img { max-width: 100%; max-height: 120px; border-radius: 6px; object-fit: contain; vertical-align: middle; }
+      .nsc-profile-sig a { color: var(--nsc-accent); text-decoration: none; }
+      .nsc-profile-sig a:hover { text-decoration: underline; }
+      .nsc-profile-btns { display: flex; flex-wrap: wrap; gap: 7px; }
+      .nsc-profile-btns button, .nsc-profile-btns a {
+        flex: 1 1 44%; padding: 7px 10px; border-radius: var(--nsc-control-radius); font-size: 12px; font-weight: 600;
+        text-align: center; text-decoration: none; cursor: pointer;
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
+      }
+      .nsc-profile-btns button.primary { background: var(--nsc-accent); color: #fff; border-color: var(--nsc-accent); }
+      .nsc-profile-btns button.danger { color: #ff3b30; border-color: rgba(255,59,48,0.35); }
+
+      .nsc-rule-icon-label, #nsc-rules-toggle-btn, #nsc-rule-add-btn { display: inline-flex; align-items: center; gap: 5px; }
+      .nsc-rule-icon-label > svg, #nsc-rules-toggle-btn > svg, #nsc-rule-add-btn > svg {
+        display: block; width: 13px; height: 13px; flex: 0 0 13px;
+      }
+      #nsc-rules-toggle-btn, #nsc-rule-add-btn {
+        justify-content: center; white-space: nowrap; border: 1px solid var(--nsc-border); border-radius: var(--nsc-control-radius);
+        background: var(--nsc-bg-card); color: var(--nsc-text); font-size: 11.5px; font-weight: 600;
+        padding: 0 9px; min-height: 24px; box-shadow: none; cursor: pointer;
+      }
+      #nsc-rule-add-btn { min-height: 28px; }
+      #nsc-rules-toggle-btn:hover, #nsc-rules-toggle-btn.is-active, #nsc-rule-add-btn:hover:not(:disabled) {
+        border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      #nsc-rule-add-btn:disabled { color: var(--nsc-muted); cursor: progress; }
+      #nsc-rules-toggle-btn:focus-visible, #nsc-rule-add-btn:focus-visible {
+        outline: 2px solid var(--nsc-accent); outline-offset: -2px;
+      }
+      @keyframes nscRulesReveal {
+        from { opacity: 0; transform: translateY(-6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .nsc-topic-rules-panel {
+        margin: 2px 2px 8px; padding: 8px 9px; border-radius: 9px;
+        background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+        animation: nscRulesReveal 0.16s ease;
+      }
+      .nsc-topic-rules-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px dashed var(--nsc-border);
+        font-size: 11.5px; font-weight: 700; color: var(--nsc-text);
+      }
+      .nsc-topic-rules-list {
+        display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow-y: auto;
+      }
+      .nsc-topic-rule-row {
+        display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 6px;
+        cursor: pointer; transition: background 0.12s ease; text-align: left; border: none; background: transparent; width: 100%;
+      }
+      .nsc-topic-rule-row:hover { background: var(--nsc-hover); }
+      .nsc-topic-rule-tag {
+        font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+        background: var(--nsc-accent-soft); color: var(--nsc-accent); flex: 0 0 auto;
+      }
+      .nsc-topic-rule-title {
+        flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--nsc-text);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .nsc-topic-rule-meta {
+        font-size: 10.5px; color: var(--nsc-muted); flex: 0 0 auto;
+      }
       #nsc-hub-backdrop {
         position: fixed; inset: 0; z-index: 9400;
         background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(8px);
@@ -9174,16 +10240,6 @@
       .nsc-progress-head {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
       }
-      .nsc-corner-icon-btn {
-        width: 28px; height: 28px; border-radius: 8px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-bg);
-        color: var(--nsc-muted); display: inline-flex; align-items: center; justify-content: center;
-        cursor: pointer; transition: all 0.13s ease; flex: 0 0 auto;
-      }
-      .nsc-corner-icon-btn svg { width: 14px; height: 14px; }
-      .nsc-corner-icon-btn:hover {
-        color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-accent-soft);
-      }
       @keyframes nsc-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       .nsc-icon-refresh-btn {
         width: 26px; height: 26px; padding: 0; border: none !important; background: transparent !important;
@@ -9198,6 +10254,14 @@
       .nsc-icon-refresh-btn:disabled { opacity: 0.7; cursor: wait; }
       .nsc-icon-refresh-btn.is-spinning svg,
       .nsc-icon-refresh-btn:disabled svg { animation: nsc-spin 0.8s linear infinite; color: var(--nsc-accent); }
+      .nsc-index-stop-btn {
+        color: #dc2626; border-color: rgba(220, 38, 38, 0.35); background: rgba(220, 38, 38, 0.10);
+      }
+      .nsc-index-stop-btn:hover { background: #dc2626 !important; color: #ffffff !important; border-color: #dc2626 !important; }
+      body.dark-layout .nsc-index-stop-btn,
+      body[data-nsc-theme="dark"] .nsc-index-stop-btn {
+        color: #fca5a5; border-color: rgba(248, 113, 113, 0.42); background: rgba(239, 68, 68, 0.18);
+      }
       .nsc-hub-kpi-strip {
         display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px;
       }
@@ -9211,6 +10275,52 @@
         .nsc-pane-list { width: 224px; flex: 0 0 224px; }
         .nsc-pane-right { display: none; }
         .nsc-pane-divider.for-right { display: none; }
+        .nsc-mobile-edge-handles { display: block; pointer-events: none; position: absolute; inset: 0; z-index: 58; }
+        .nsc-edge-handle {
+          display: none; pointer-events: auto; position: absolute;
+          width: 24px; height: 48px; min-height: 44px; padding: 0;
+          border: 1px solid var(--nsc-border);
+          background: rgba(255, 255, 255, 0.78); color: var(--nsc-text);
+          backdrop-filter: blur(12px) saturate(160%);
+          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+          align-items: center; justify-content: center; cursor: pointer;
+          opacity: 0.86; transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+        }
+        body.nsc-app-active.dark-layout .nsc-edge-handle,
+        body.nsc-app-active[data-nsc-theme="dark"] .nsc-edge-handle {
+          background: rgba(38, 41, 49, 0.84);
+        }
+        body.nsc-app-active.nsc-theme-dusk .nsc-edge-handle {
+          background: rgba(250, 244, 232, 0.86);
+        }
+        .nsc-edge-handle:hover,
+        .nsc-edge-handle.is-active,
+        .nsc-edge-handle[aria-expanded="true"] {
+          opacity: 1; color: var(--nsc-accent); border-color: var(--nsc-accent); background: var(--nsc-bg-card);
+        }
+        .nsc-edge-handle svg { width: 13px; height: 13px; }
+        .nsc-edge-handle.is-left {
+          left: 0; transform: translateY(-50%);
+          border-left: none; border-radius: 0 12px 12px 0;
+        }
+        .nsc-edge-handle.is-right {
+          right: 0; transform: translateY(-50%);
+          border-right: none; border-radius: 12px 0 0 12px;
+        }
+        #nsc-edge-nav-btn { top: 44%; }
+        #nsc-edge-list-btn { top: 64%; }
+        #nsc-edge-right-btn { display: inline-flex; top: 52%; }
+        #nsc-app-shell[data-mobile-drawer] .nsc-mobile-scrim {
+          display: block; position: absolute; inset: 0; z-index: 55;
+          background: rgba(15, 23, 42, 0.28); backdrop-filter: blur(2px);
+        }
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
+          display: flex; position: absolute; top: 0; right: 0; bottom: 0; z-index: 60;
+          width: min(320px, 78%) !important; box-sizing: border-box;
+          background: var(--nsc-bg-card); opacity: 1; pointer-events: auto;
+          border-left: 1px solid var(--nsc-border) !important;
+          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+        }
       }
       @media (max-width: 768px) {
         body.nsc-app-active {
@@ -9268,6 +10378,23 @@
         }
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           right: 0; border-left: 1px solid var(--nsc-border) !important;
+        }
+        #nsc-edge-nav-btn,
+        #nsc-edge-list-btn,
+        #nsc-edge-right-btn { display: inline-flex; }
+        #nsc-mobile-list-pin-btn { display: inline-flex; }
+        #nsc-mobile-list-pin-btn.is-active {
+          background: var(--nsc-accent-soft); color: var(--nsc-accent); border-color: var(--nsc-accent);
+        }
+        #nsc-app-shell.is-mobile-list-pinned #nsc-shell-list {
+          display: flex; position: relative; width: 100% !important;
+          height: 34dvh; min-height: 150px; max-height: 42dvh;
+          flex: 0 0 auto !important; z-index: 20;
+          border-right: none !important; border-bottom: 1px solid var(--nsc-border) !important;
+          opacity: 1; pointer-events: auto;
+        }
+        #nsc-app-shell.is-mobile-list-pinned #nsc-shell-chat {
+          height: auto !important; flex: 1 1 0% !important; min-height: 0 !important;
         }
         #nsc-mobile-compose-btn:not([hidden]) { display: inline-flex; min-height: 28px; }
         .nsc-chat-header { padding: 6px 8px; }
@@ -9617,330 +10744,6 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22); transition: transform 0.16s ease;
       }
       .nsc-switch.is-on .nsc-switch-knob { transform: translateX(15px); }
-
-      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升 */
-      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]) {
-        overflow: visible !important;
-        backdrop-filter: none !important;
-      }
-      body.nsc-app-active .msc-overlay,
-      body.nsc-app-active .msc-confirm,
-      body.nsc-app-active .msc-dialog,
-      body.nsc-app-active .el-overlay,
-      body.nsc-app-active .el-dialog__wrapper,
-      body.nsc-app-active [class*="stardust"][style*="fixed"],
-      body.nsc-app-active [class*="vote"][style*="fixed"],
-      body.nsc-app-active [class*="modal"][style*="fixed"],
-      body.nsc-app-active [class*="dialog"][style*="fixed"] {
-        z-index: 9800 !important;
-      }
-      .nsc-app-modal-backdrop {
-        position: fixed; inset: 0; z-index: 9850;
-        background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(5px);
-        display: none; align-items: center; justify-content: center; padding: 16px;
-      }
-      .nsc-app-modal-backdrop.is-open { display: flex; }
-      .nsc-app-modal {
-        width: min(440px, 92vw);
-        background: var(--nsc-bg-card); color: var(--nsc-text);
-        border: 1px solid var(--nsc-border); border-radius: 14px;
-        box-shadow: 0 22px 56px rgba(0, 0, 0, 0.28); overflow: hidden;
-        font-family: var(--mac-font);
-      }
-      .nsc-app-modal-body {
-        padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
-        font-size: 12.5px; color: var(--nsc-text);
-      }
-      .nsc-app-field {
-        display: flex; flex-direction: column; gap: 4px;
-      }
-      .nsc-app-field label {
-        font-size: 11.5px; font-weight: 600; color: var(--nsc-muted);
-      }
-      .nsc-app-field input[type="text"],
-      .nsc-app-field input[type="number"] {
-        width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px;
-        border-radius: 8px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
-      }
-      .nsc-app-field input:focus {
-        border-color: var(--nsc-accent); background: var(--nsc-bg-card);
-      }
-      .nsc-vote-create-list {
-        display: flex; flex-direction: column; gap: 6px;
-        max-height: 210px; overflow-y: auto; padding-right: 2px;
-      }
-      .nsc-vote-create-row {
-        display: flex; align-items: stretch; gap: 0;
-      }
-      .nsc-vote-create-row input[type="text"] {
-        flex: 1; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 9px;
-        border-radius: 7px 0 0 7px; border: 1px solid var(--nsc-border);
-        background: var(--nsc-hover); color: var(--nsc-text); font-size: 12.5px; outline: none;
-      }
-      .nsc-vote-create-row input[type="text"]:focus {
-        border-color: var(--nsc-accent); background: var(--nsc-bg-card); position: relative; z-index: 1;
-      }
-      .nsc-vote-row-ops {
-        display: inline-flex; align-items: stretch; flex: 0 0 auto;
-        border: 1px solid var(--nsc-border); border-left: none;
-        border-radius: 0 7px 7px 0; overflow: hidden;
-        background: var(--nsc-bg-card);
-      }
-      .nsc-vote-op-btn {
-        width: 26px; height: 28px; padding: 0; border: none; margin: 0;
-        background: transparent; color: var(--nsc-muted);
-        font-size: 13px; font-weight: 700; line-height: 1;
-        display: inline-flex; align-items: center; justify-content: center;
-        cursor: pointer; transition: background 0.12s ease, color 0.12s ease;
-      }
-      .nsc-vote-op-btn + .nsc-vote-op-btn {
-        border-left: 1px solid var(--nsc-border);
-      }
-      .nsc-vote-op-btn.is-add { color: #16a34a; }
-      .nsc-vote-op-btn.is-del { color: #ef4444; }
-      body.dark-layout .nsc-vote-op-btn.is-add { color: #4ade80; }
-      body.dark-layout .nsc-vote-op-btn.is-del { color: #f87171; }
-      .nsc-vote-op-btn:hover:not(:disabled) {
-        background: var(--nsc-hover);
-      }
-      .nsc-vote-op-btn.is-del:hover:not(:disabled) {
-        background: rgba(255, 59, 48, 0.12);
-      }
-      .nsc-vote-op-btn.is-add:hover:not(:disabled) {
-        background: rgba(52, 199, 89, 0.13);
-      }
-      .nsc-vote-op-btn:disabled { opacity: 0.28; cursor: default; }
-      .nsc-app-ref-wrap {
-        display: flex; align-items: stretch; gap: 6px;
-      }
-      .nsc-app-ref-wrap input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
-      .nsc-app-modal-title-ico {
-        display: inline-flex; align-items: center; justify-content: center;
-        width: 18px; height: 18px; flex: 0 0 18px;
-      }
-      .nsc-app-modal-title-ico img,
-      .nsc-app-modal-title-ico svg { width: 18px; height: 18px; object-fit: contain; display: block; }
-      .nsc-vote-create-opts {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-        padding-top: 2px;
-      }
-      body.nsc-app-active .msc-dialog {
-        font-family: var(--mac-font) !important;
-        border-radius: 14px !important;
-        background: var(--nsc-bg-card) !important;
-        color: var(--nsc-text) !important;
-        border: 1px solid var(--nsc-border) !important;
-        box-shadow: var(--nsc-shadow) !important;
-      }
-      body.nsc-app-active .msc-dialog input,
-      body.nsc-app-active .msc-dialog textarea,
-      body.nsc-app-active .msc-dialog select {
-        background: var(--nsc-hover) !important;
-        color: var(--nsc-text) !important;
-        border: 1px solid var(--nsc-border) !important;
-        border-radius: 7px !important;
-      }
-      body.nsc-app-active .msc-dialog .msc-action button {
-        border-radius: 7px !important;
-        font-family: var(--mac-font) !important;
-      }
-
-      /* macOS 风格 nsapp:// 星辰收款卡与投票卡片 */
-      .nsc-sd-card,
-      .nsc-vote-card {
-        position: relative; overflow: hidden;
-        margin: 8px 0; padding: 13px 15px; border-radius: 15px; box-sizing: border-box;
-        background: var(--nsc-bg-card); color: var(--nsc-text); text-align: left;
-        border: 1px solid var(--nsc-border);
-        box-shadow: 0 3px 14px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-        font-family: var(--mac-font);
-      }
-      .nsc-sd-card::before {
-        content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
-        background: linear-gradient(90deg, rgba(0, 122, 255, 0.55), rgba(88, 86, 214, 0.55), rgba(52, 199, 89, 0.45));
-        opacity: 0.72; pointer-events: none;
-      }
-      body.nsc-theme-dusk .nsc-sd-card::before {
-        background: linear-gradient(90deg, rgba(184, 98, 28, 0.65), rgba(68, 104, 158, 0.55));
-      }
-      .nsc-sd-card.is-empty::before { opacity: 0.42; }
-      body.nsc-app-active.dark-layout .nsc-sd-card,
-      body.nsc-app-active.dark-layout .nsc-vote-card {
-        box-shadow: 0 5px 18px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-      }
-      .nsc-sd-card { width: min(100%, 364px); }
-      .nsc-vote-card { width: min(100%, 400px); padding: 13px 15px; }
-      .nsc-sd-card a,
-      .nsc-vote-card a { color: var(--nsc-accent) !important; text-decoration: none; }
-      .nsc-sd-card a:hover,
-      .nsc-vote-card a:hover { text-decoration: underline; }
-
-      .nsc-sd-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-      .nsc-sd-peer { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
-      .nsc-bubble img.nsc-sd-avatar,
-      .nsc-thread-content img.nsc-sd-avatar {
-        width: 40px !important; height: 40px !important;
-        max-width: 40px !important; max-height: 40px !important;
-        margin: 0 !important; border-radius: 11px !important;
-        object-fit: cover !important; cursor: pointer !important;
-        flex: 0 0 40px; border: 1px solid var(--nsc-border);
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-      }
-      .nsc-sd-peer-info { min-width: 0; }
-      .nsc-sd-name-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-      .nsc-sd-name {
-        font-size: 13.5px; font-weight: 700; color: var(--nsc-text);
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 148px;
-      }
-      .nsc-sd-tag {
-        font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
-        background: rgba(245, 158, 11, 0.14); color: #d97706;
-      }
-      body.dark-layout .nsc-sd-tag { background: rgba(255, 159, 10, 0.20); color: #ffb340; }
-      .nsc-sd-ref { font-size: 11px; color: var(--nsc-muted); margin-top: 2px; }
-      .nsc-sd-amount-pill {
-        display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
-        border-radius: 9px; font-size: 12px; font-weight: 700; flex: 0 0 auto;
-        background: linear-gradient(135deg, rgba(0, 122, 255, 0.10), rgba(88, 86, 214, 0.12));
-        color: var(--nsc-accent); border: 1px solid rgba(0, 122, 255, 0.22);
-      }
-      .nsc-sd-amount-pill svg { width: 14px; height: 14px; }
-      body.dark-layout .nsc-sd-amount-pill {
-        background: linear-gradient(135deg, rgba(10, 132, 255, 0.20), rgba(94, 92, 230, 0.22));
-        color: #7cc0ff; border-color: rgba(10, 132, 255, 0.34);
-      }
-      body.nsc-theme-dusk .nsc-sd-amount-pill {
-        background: linear-gradient(135deg, rgba(184, 98, 28, 0.13), rgba(68, 104, 158, 0.13));
-        border-color: rgba(184, 98, 28, 0.26);
-      }
-      .nsc-sd-amount-pill.is-invalid {
-        background: var(--nsc-hover); color: var(--nsc-muted); border-color: var(--nsc-border);
-        font-weight: 600; font-size: 11px;
-      }
-      .nsc-sd-desc {
-        margin-top: 9px; padding: 8px 11px; border-radius: 9px;
-        background: var(--nsc-hover); border-left: 2.5px solid var(--nsc-accent);
-        font-size: 12.5px; line-height: 1.5; color: var(--nsc-text);
-      }
-      .nsc-sd-foot {
-        margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--nsc-border);
-        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-      }
-      .nsc-sd-status {
-        display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
-        font-size: 11px; color: var(--nsc-muted); min-width: 0;
-      }
-      .nsc-sd-dot {
-        width: 6px; height: 6px; border-radius: 50%; background: var(--nsc-muted);
-        display: inline-block; margin-right: 4px; vertical-align: 1px; opacity: 0.7;
-      }
-      .nsc-sd-dot.is-paid { background: var(--nsc-green); opacity: 1; }
-      .nsc-sd-dot.is-pending { background: #f59e0b; opacity: 1; }
-      .nsc-sd-state { font-weight: 600; color: var(--nsc-muted); }
-      .nsc-sd-state.is-paid { color: #15803d; }
-      body.dark-layout .nsc-sd-state.is-paid { color: #30d158; }
-      .nsc-sd-link { font-size: 11px; font-weight: 600; }
-      .nsc-sd-refresh {
-        width: 22px; height: 22px; padding: 0; border-radius: 6px;
-        border: 1px solid transparent; background: transparent; color: var(--nsc-muted);
-        display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-        flex: 0 0 22px; transition: all 0.12s ease;
-      }
-      .nsc-sd-refresh svg { width: 12px; height: 12px; }
-      .nsc-sd-refresh:hover { background: var(--nsc-hover); color: var(--nsc-accent); border-color: var(--nsc-border); }
-      @keyframes nscSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-      .nsc-sd-refresh.is-spinning svg { animation: nscSpin 0.8s linear infinite; }
-      .nsc-sd-pay-btn {
-        height: 27px; padding: 0 11px; border-radius: 8px; border: none;
-        background: var(--nsc-accent); color: #fff; font-size: 11.5px; font-weight: 600;
-        cursor: pointer; transition: filter 0.12s ease, opacity 0.12s ease;
-        font-family: var(--mac-font);
-      }
-      .nsc-sd-pay-btn:hover:not(:disabled) { filter: brightness(1.08); }
-      .nsc-sd-pay-btn.is-paid {
-        background: var(--nsc-accent-soft); color: var(--nsc-accent);
-        border: 1px solid rgba(0, 122, 255, 0.26);
-      }
-      .nsc-sd-pay-btn.is-done,
-      .nsc-sd-pay-btn:disabled {
-        background: var(--nsc-hover); color: var(--nsc-muted);
-        border: 1px solid var(--nsc-border); cursor: default;
-      }
-
-      .nsc-vote-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-      .nsc-vote-title-wrap { min-width: 0; flex: 1; }
-      .nsc-vote-title { font-size: 13.5px; font-weight: 700; line-height: 1.42; color: var(--nsc-text); }
-      .nsc-vote-badges { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
-      .nsc-vote-badge {
-        font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
-        background: var(--nsc-hover); color: var(--nsc-muted); border: 1px solid var(--nsc-border);
-      }
-      .nsc-vote-id { font-size: 10.5px; color: var(--nsc-muted); font-weight: 500; }
-      .nsc-vote-body { display: flex; flex-direction: column; gap: 6px; }
-      .nsc-vote-opt {
-        width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 10px;
-        border-radius: 10px; border: 1px solid var(--nsc-border); background: var(--nsc-hover);
-        color: var(--nsc-text); font-size: 12.5px; font-weight: 500; text-align: left;
-        cursor: pointer; transition: all 0.13s ease; font-family: var(--mac-font);
-      }
-      .nsc-vote-opt:hover:not(:disabled) { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-vote-opt.is-selected { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); font-weight: 600; }
-      .nsc-vote-opt:disabled { opacity: 0.68; cursor: default; }
-      .nsc-vote-indicator {
-        width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
-        border: 1.5px solid var(--nsc-muted); background: var(--nsc-bg-card);
-        display: inline-flex; align-items: center; justify-content: center;
-        transition: all 0.13s ease;
-      }
-      .nsc-vote-opt.is-multi .nsc-vote-indicator { border-radius: 5px; }
-      .nsc-vote-opt.is-selected .nsc-vote-indicator {
-        border-color: var(--nsc-accent); background: var(--nsc-accent); color: #fff;
-      }
-      .nsc-vote-indicator svg { width: 11px; height: 11px; }
-      .nsc-vote-dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; display: block; }
-      .nsc-vote-opt-text { flex: 1; min-width: 0; line-height: 1.4; word-break: break-word; }
-
-      .nsc-vote-res-row {
-        padding: 7px 10px; border-radius: 10px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
-      }
-      .nsc-vote-res-row.is-mine { border-color: var(--nsc-accent); background: var(--nsc-accent-soft); }
-      .nsc-vote-res-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 500; }
-      .nsc-vote-res-row.is-mine .nsc-vote-opt-text { font-weight: 600; }
-      .nsc-vote-res-meta {
-        display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
-        font-size: 11px; color: var(--nsc-muted); font-weight: 600;
-      }
-      .nsc-vote-mine-tag {
-        font-size: 10px; padding: 0 5px; border-radius: 5px;
-        background: var(--nsc-accent); color: #fff; font-weight: 600;
-      }
-      .nsc-vote-bar-track {
-        height: 6px; border-radius: 999px; background: rgba(128, 128, 128, 0.16);
-        overflow: hidden; margin-top: 6px;
-      }
-      .nsc-vote-bar-fill {
-        height: 100%; border-radius: 999px; background: rgba(128, 128, 128, 0.44);
-        transition: width 0.25s ease;
-      }
-      .nsc-vote-bar-fill.is-mine { background: var(--nsc-accent); }
-
-      .nsc-vote-foot {
-        margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--nsc-border);
-        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-      }
-      .nsc-vote-note { font-size: 11px; color: var(--nsc-muted); line-height: 1.4; }
-      .nsc-vote-note.is-error { color: #ff3b30; font-weight: 600; }
-      .nsc-vote-confirm-bar {
-        width: 100%; display: flex; align-items: center; justify-content: space-between;
-        gap: 8px; flex-wrap: wrap;
-      }
-      .nsc-vote-confirm-btns { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-
       /* 工作台独立 macOS 双栏面板与可拖动悬浮球 */
       #nsc-base-orb {
         position: fixed; z-index: 9380; width: 40px; height: 40px; border-radius: 50%;
@@ -10029,20 +10832,6 @@
         flex: 0 0 auto; font-size: 11.5px; font-weight: 600; color: #15803d; white-space: nowrap;
       }
       body.nsc-app-active.dark-layout .nsc-compat-status { color: #30d158; }
-      .nsc-credits-avatar {
-        width: 34px; height: 34px; border-radius: 9px; object-fit: cover; flex: 0 0 34px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
-      }
-      .nsc-credits-avatar-fb {
-        width: 34px; height: 34px; border-radius: 9px; flex: 0 0 34px;
-        border: 1px solid var(--nsc-border);
-        background: linear-gradient(135deg, #007aff, #5ac8fa); color: #fff;
-        font-size: 13px; font-weight: 700;
-        display: inline-flex; align-items: center; justify-content: center;
-      }
-      body.nsc-theme-dusk .nsc-credits-avatar-fb {
-        background: linear-gradient(135deg, #c97329, #44689e);
-      }
 
       .nsc-base-section {
         margin-bottom: 12px; padding: 12px 14px; border-radius: 12px;
@@ -10353,7 +11142,13 @@
         color: var(--nsc-accent); font-size: 11px; font-weight: 600; cursor: pointer;
       }
       .nsc-ruling-post-btn:hover { background: var(--nsc-accent-soft); }
-    `;
+  `);
+
+  function injectStyles() {
+    if (document.getElementById("nsc-v7-styles")) return;
+    const style = document.createElement("style");
+    style.id = "nsc-v7-styles";
+    style.textContent = _STYLE_CHUNKS.join("\n");
     document.head.appendChild(style);
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
   }
@@ -10387,42 +11182,58 @@
   // Module: 04-nodeimage.js
   // ==========================================================================
   let _niMemKey = "";
-  const NI_KEY_STORAGE = "nsc_nodeimage_api_key";
+  const getNiStorageKey = () => (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
 
-  function migrateLegacyNiKey() {
+  if (typeof hydrateSecureStorage === "function") {
+    hydrateSecureStorage();
+  } else {
     try {
-      const legacy = localStorage.getItem(NI_KEY_STORAGE);
+      const niKeyName = getNiStorageKey();
+      const legacy = localStorage.getItem(niKeyName);
       if (legacy !== null) {
         const clean = String(legacy || "").trim();
         if (clean) {
           _niMemKey = clean;
           try {
-            if (typeof GM_setValue === "function") GM_setValue(NI_KEY_STORAGE, clean);
+            if (typeof GM_setValue === "function") GM_setValue(niKeyName, clean);
           } catch (_) {}
         }
-        try { localStorage.removeItem(NI_KEY_STORAGE); } catch (_) {}
+        try { localStorage.removeItem(niKeyName); } catch (_) {}
       }
     } catch (_) {}
   }
-  migrateLegacyNiKey();
 
   const NodeImage = {
     getKey() {
-      try {
-        if (typeof GM_getValue === "function") {
-          const v = GM_getValue(NI_KEY_STORAGE, "");
-          if (v) return String(v);
-        }
-      } catch (_) {}
+      const keyName = getNiStorageKey();
+      if (typeof secureGet === "function") {
+        const v = secureGet(keyName, "");
+        if (v) return String(v);
+      } else {
+        try {
+          if (typeof GM_getValue === "function") {
+            const v = GM_getValue(keyName, "");
+            if (v) return String(v);
+          }
+        } catch (_) {}
+      }
       return _niMemKey;
     },
     setKey(key) {
+      const keyName = getNiStorageKey();
       const k = String(key || "").trim();
       _niMemKey = k;
-      try {
-        if (typeof GM_setValue === "function") GM_setValue(NI_KEY_STORAGE, k);
-      } catch (_) {}
-      try { localStorage.removeItem(NI_KEY_STORAGE); } catch (_) {}
+      if (typeof secureSet === "function") {
+        secureSet(keyName, k);
+      } else {
+        try {
+          if (typeof GM_setValue === "function") GM_setValue(keyName, k);
+        } catch (_) {}
+      }
+      if (typeof safeRemoveLs === "function") safeRemoveLs(keyName);
+      else {
+        try { localStorage.removeItem(keyName); } catch (_) {}
+      }
       NodeImage.syncDots();
     },
     syncDots() {
@@ -10430,15 +11241,31 @@
       document.querySelectorAll(".nsc-ni-dot").forEach((d) => d.classList.toggle("is-ok", ok));
     },
     gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous, timeout = 20000 }) {
+      const key = NodeImage.getKey();
+      const useApiKey = Boolean(withAuth && key);
+      const isAnon = anonymous !== undefined ? Boolean(anonymous) : useApiKey;
+      const hdrs = {
+        Accept: "application/json",
+        ...(useApiKey ? { "X-API-Key": key } : {}),
+        ...headers,
+      };
+      if (typeof gmRequestJson === "function") {
+        return gmRequestJson(url, {
+          method,
+          headers: hdrs,
+          body: data,
+          anonymous: isAnon,
+          withCredentials: !isAnon,
+          timeout,
+        }).then((res) => {
+          const out = res && typeof res === "object" && "data" in res ? res.data : res;
+          if (!out || typeof out !== "object") {
+            throw new Error("响应数据无效");
+          }
+          return out;
+        });
+      }
       return new Promise((resolve, reject) => {
-        const key = NodeImage.getKey();
-        const useApiKey = Boolean(withAuth && key);
-        const isAnon = anonymous !== undefined ? Boolean(anonymous) : useApiKey;
-        const hdrs = {
-          Accept: "application/json",
-          ...(useApiKey ? { "X-API-Key": key } : {}),
-          ...headers,
-        };
         if (typeof GM_xmlhttpRequest === "function") {
           GM_xmlhttpRequest({
             method,
@@ -10555,13 +11382,22 @@
             return;
           }
         }
+        const npComp = document.getElementById("nsc-np-unified-composer");
+        if (npComp && typeof npComp._ensureWriteMode === "function") npComp._ensureWriteMode();
         const ta = document.getElementById("nsc-np-unified-ta") || document.getElementById("nsc-np-content");
         if (ta) smartWrapTa(ta);
         return;
       }
       if (targetMode === "edit") {
+        const edComp = document.getElementById("nsc-edit-unified-composer");
+        if (edComp && typeof edComp._ensureWriteMode === "function") edComp._ensureWriteMode();
         const ta = document.getElementById("nsc-edit-unified-ta") || document.getElementById("nsc-edit-content");
         if (ta) smartWrapTa(ta);
+        return;
+      }
+      const edBd = document.getElementById("nsc-edit-backdrop");
+      if (edBd && edBd.classList.contains("is-open")) {
+        NodeImage.insertToTarget("edit", markdown);
         return;
       }
       const npBd = document.getElementById("nsc-newpost-backdrop");
@@ -10594,6 +11430,8 @@
           return;
         }
       }
+      const uComp = document.getElementById("nsc-unified-composer");
+      if (uComp && typeof uComp._ensureWriteMode === "function") uComp._ensureWriteMode();
       const uTa = document.getElementById("nsc-unified-ta") || document.getElementById("nsc-pm-ta") || document.getElementById("nsc-fallback-ta");
       if (uTa) smartWrapTa(uTa);
     },
@@ -10639,6 +11477,8 @@
       };
       containerEl.addEventListener("paste", (e) => {
         if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
+        const activeNiBd = document.getElementById("nsc-ni-backdrop");
+        if (activeNiBd && activeNiBd.classList.contains("is-open")) return;
         const cd = e.clipboardData;
         if (!cd) return;
         const files = [];
@@ -10694,8 +11534,9 @@
 
   function formatNiDate(raw) {
     if (!raw) return "";
-    const d = new Date(typeof parseFlexibleDate === "function" ? parseFlexibleDate(raw) : raw);
-    if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(raw) : NaN;
+    if (!Number.isFinite(ms) || ms <= 0) return String(raw).slice(0, 10);
+    const d = new Date(ms);
     const pad = (x) => String(x).padStart(2, "0");
     return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
   }
@@ -10748,7 +11589,7 @@
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-sel-all">全选已加载</button>
                 <button type="button" class="nsc-mac-btn primary" id="nsc-ni-batch-ins" style="height:24px;padding:0 10px;font-size:11.5px;">批量插入</button>
-                <button type="button" class="nsc-mini-btn" id="nsc-ni-batch-del" style="color:#ff3b30;border-color:rgba(255,59,48,0.35);">批量删除</button>
+                <button type="button" class="nsc-mini-btn" id="nsc-ni-batch-del" style="color:var(--nsc-danger, #ff3b30);border-color:rgba(255,59,48,0.35);">批量删除</button>
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-sel-clear">取消</button>
               </div>
             </div>
@@ -10804,11 +11645,11 @@
         const inp = niBackdrop.querySelector("#nsc-ni-key-input");
         if (stEl) {
           stEl.textContent = k ? "已关联授权（支持 Ctrl+V 粘贴上传）" : "未授权（请先登录 NodeImage 后点自动检测）";
-          stEl.style.color = k ? "var(--nsc-green)" : "#ff3b30";
+          stEl.style.color = k ? "var(--nsc-green)" : "var(--nsc-danger, #ff3b30)";
         }
         if (pillEl) {
           pillEl.textContent = k ? "已授权" : "未授权";
-          pillEl.style.color = k ? "var(--nsc-green)" : "#ff3b30";
+          pillEl.style.color = k ? "var(--nsc-green)" : "var(--nsc-danger, #ff3b30)";
           pillEl.style.borderColor = k ? "rgba(52,199,89,0.45)" : "rgba(255,59,48,0.4)";
         }
         if (settingsPanel) {
@@ -11037,7 +11878,7 @@
           }
         } catch (err) {
           if (guardTok && niListGuard && !niListGuard.isCurrent(guardTok.seq)) return;
-          grid.innerHTML = `<div style="padding:18px;font-size:12px;color:#ff3b30;">加载失败: ${escHtml(err.message)}</div>`;
+          grid.innerHTML = `<div style="padding:18px;font-size:12px;color:var(--nsc-danger, #ff3b30);">加载失败: ${escHtml(err.message)}</div>`;
         }
       };
 
@@ -11209,6 +12050,8 @@
     const k = NodeImage.getKey();
     if (niBackdrop._refreshAuthUi) niBackdrop._refreshAuthUi(!k);
     niBackdrop.classList.add("is-open");
+    niBackdrop.tabIndex = -1;
+    if (typeof niBackdrop.focus === "function") niBackdrop.focus({ preventScroll: true });
     const gridEl = niBackdrop.querySelector("#nsc-ni-grid");
     if (k && gridEl && !gridEl.hasChildNodes() && niBackdrop._loadNiImages) {
       niBackdrop._loadNiImages();
@@ -11238,7 +12081,7 @@
   }
 
   // ==========================================================================
-  // Module: 05-shell-composer.js
+  // Module: 05-shell-composer/01-chrome-nav.js
   // ==========================================================================
   const EDITOR_EXTRA_SNIPPETS = [
     {
@@ -11280,10 +12123,11 @@
   ];
 
   function screenSegButtonsHtml() {
+    const icons = typeof ICONS !== "undefined" && ICONS ? ICONS : {};
     return [
-      `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸" aria-label="默认尺寸">${ICONS.screenDefault}</button>`,
-      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="增高编辑器（中屏）" aria-label="切换中屏">${ICONS.screenMedium}</button>`,
-      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="展开宽屏（可对照）" aria-label="切换宽屏">${ICONS.screenWide}</button>`,
+      `<button type="button" class="nsc-ns-switch-item is-active" data-screen="default" title="默认尺寸" aria-label="默认尺寸">${icons.screenDefault || ""}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="medium" title="增高编辑器（中屏）" aria-label="切换中屏">${icons.screenMedium || ""}</button>`,
+      `<button type="button" class="nsc-ns-switch-item" data-screen="wide" title="展开宽屏（可对照）" aria-label="切换宽屏">${icons.screenWide || ""}</button>`,
     ].join("");
   }
 
@@ -11462,8 +12306,11 @@
     else if (typeof cm.focus === "function") cm.focus();
   }
 
-  function bindMarkdownToolbar(toolbarEl, textareaEl) {
+  function bindMarkdownToolbar(toolbarEl, textareaEl, opts = {}) {
     if (!toolbarEl || !textareaEl) return;
+    let beforeMutate = typeof opts.onBeforeMutate === "function"
+      ? opts.onBeforeMutate
+      : () => { if (typeof textareaEl._nscPushSnap === "function") textareaEl._nscPushSnap(textareaEl.value); };
     toolbarEl.querySelectorAll(".nsc-mde-btn[data-wrap], .nsc-mde-btn[data-prefix], .nsc-mde-btn[data-tpl], .nsc-mde-btn[data-action]").forEach((b) => {
       b.addEventListener("click", () => {
         const s = textareaEl.selectionStart || 0;
@@ -11473,6 +12320,7 @@
         const isUrl = /^https?:\/\/\S+$/i.test(trimmedSel);
 
         if (b.dataset.action === "link") {
+          beforeMutate();
           const tpl = isUrl
             ? `[@@SEL@@链接文字@@/SEL@@](${trimmedSel})`
             : sel
@@ -11482,6 +12330,7 @@
           return;
         }
         if (b.dataset.action === "image") {
+          beforeMutate();
           const tpl = isUrl
             ? `![](${trimmedSel})`
             : sel
@@ -11491,6 +12340,7 @@
           return;
         }
         if (b.dataset.action === "img-link") {
+          beforeMutate();
           let tpl;
           if (isUrl) {
             if (/\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?|#|$)/i.test(trimmedSel)) {
@@ -11505,10 +12355,12 @@
           return;
         }
         if (b.dataset.tpl) {
+          beforeMutate();
           insertSnippetIntoTextarea(textareaEl, b.dataset.tpl);
           return;
         }
         if (b.dataset.wrap) {
+          beforeMutate();
           const marker = b.dataset.wrap;
           const isOuterWrapped =
             sel &&
@@ -11544,6 +12396,7 @@
           return;
         }
         if (b.dataset.prefix) {
+          beforeMutate();
           const prefix = b.dataset.prefix;
           if (sel.includes("\n")) {
             let num = 1;
@@ -11581,6 +12434,10 @@
           redoStack.length = 0;
           lastSnap = v;
         };
+        if (typeof opts.onBeforeMutate !== "function") {
+          beforeMutate = () => pushSnap(textareaEl.value);
+          textareaEl._nscPushSnap = pushSnap;
+        }
         textareaEl.addEventListener("input", () => {
           clearTimeout(snapTimer);
           snapTimer = setTimeout(() => pushSnap(textareaEl.value), 260);
@@ -11955,16 +12812,32 @@
     const navBtn = shell.querySelector("#nsc-mobile-nav-btn");
     const listBtn = shell.querySelector("#nsc-mobile-list-btn");
     const rightBtn = shell.querySelector("#nsc-mobile-right-btn");
+    const edgeNavBtn = shell.querySelector("#nsc-edge-nav-btn");
+    const edgeListBtn = shell.querySelector("#nsc-edge-list-btn");
+    const edgeRightBtn = shell.querySelector("#nsc-edge-right-btn");
+    const listPinBtn = shell.querySelector("#nsc-mobile-list-pin-btn");
+    const scrim = shell.querySelector("#nsc-mobile-scrim");
     const drawers = {
-      nav: { pane: nav, button: navBtn },
-      list: { pane: list, button: listBtn },
-      right: { pane: shell.querySelector("#nsc-shell-right"), button: rightBtn },
+      nav: { pane: nav, button: navBtn, edgeButton: edgeNavBtn },
+      list: { pane: list, button: listBtn, edgeButton: edgeListBtn },
+      right: { pane: shell.querySelector("#nsc-shell-right"), button: rightBtn, edgeButton: edgeRightBtn },
     };
     const title = shell.querySelector("#nsc-chat-title");
     const copyTip = shell.querySelector("#nsc-chat-copy-tip");
     const messages = shell.querySelector("#nsc-chat-messages");
     const composeBtn = shell.querySelector("#nsc-mobile-compose-btn");
     const isActive = () => document.body.classList.contains("nsc-app-active");
+    const isRightDrawerViewport = () => mobile.matches || (typeof window.innerWidth === "number" && window.innerWidth <= 860);
+    const mobileListPinLsKey = typeof LS !== "undefined" && LS.MOBILE_LIST_PINNED ? LS.MOBILE_LIST_PINNED : "";
+    if (typeof state.mobileListPinned !== "boolean") {
+      let savedPin = "";
+      if (mobileListPinLsKey) {
+        if (typeof safeGetLs === "function") savedPin = safeGetLs(mobileListPinLsKey, "");
+        else try { savedPin = localStorage.getItem(mobileListPinLsKey) || ""; } catch (_) {}
+      }
+      state.mobileListPinned = savedPin === "1";
+    }
+    const isPinnedMobileList = () => Boolean(state.mobileListPinned && mobile.matches && isActive());
     const readingKey = () => state.activePmPeer ? `pm:${state.activePmPeer.uid}` : state.currentPostId ? `post:${state.currentPostId}` : "";
     let lastReading = "";
     let drawer = "";
@@ -11974,7 +12847,10 @@
         drawers[drawer].pane.contains(e.target) ||
         navBtn.contains(e.target) ||
         listBtn.contains(e.target) ||
-        rightBtn.contains(e.target)
+        rightBtn.contains(e.target) ||
+        edgeNavBtn?.contains(e.target) ||
+        edgeListBtn?.contains(e.target) ||
+        edgeRightBtn?.contains(e.target)
       ) {
         return;
       }
@@ -11991,6 +12867,18 @@
       navBtn.setAttribute("aria-expanded", String(activeSide === "nav"));
       listBtn.setAttribute("aria-expanded", String(activeSide === "list"));
       rightBtn.setAttribute("aria-expanded", String(activeSide === "right"));
+      if (edgeNavBtn) {
+        edgeNavBtn.setAttribute("aria-expanded", String(activeSide === "nav"));
+        edgeNavBtn.classList.toggle("is-active", activeSide === "nav");
+      }
+      if (edgeListBtn) {
+        edgeListBtn.setAttribute("aria-expanded", String(activeSide === "list"));
+        edgeListBtn.classList.toggle("is-active", activeSide === "list");
+      }
+      if (edgeRightBtn) {
+        edgeRightBtn.setAttribute("aria-expanded", String(activeSide === "right"));
+        edgeRightBtn.classList.toggle("is-active", activeSide === "right");
+      }
       listBtn.title = activeSide === "list" ? "收起帖子列表" : "展开帖子列表";
     };
     const setDrawer = (next, restoreFocus = false) => {
@@ -12010,22 +12898,71 @@
       }
       if (returnFocus) previous.button.focus({ preventScroll: true });
     };
-    for (const [side, { pane, button }] of Object.entries(drawers)) {
-      button.addEventListener("click", () => {
+    const syncMobileListPinned = () => {
+      const pinned = isPinnedMobileList();
+      shell.classList.toggle("is-mobile-list-pinned", pinned);
+      if (pinned && drawer === "list") setDrawer("");
+      if (listPinBtn) {
+        listPinBtn.classList.toggle("is-active", Boolean(state.mobileListPinned));
+        listPinBtn.setAttribute("aria-pressed", String(Boolean(state.mobileListPinned)));
+        listPinBtn.title = state.mobileListPinned ? "取消固定（恢复抽屉）" : "固定在顶部";
+        listPinBtn.setAttribute("aria-label", listPinBtn.title);
+      }
+    };
+    const setPinnedMobileList = (nextPinned) => {
+      const next = Boolean(nextPinned);
+      state.mobileListPinned = next;
+      if (mobileListPinLsKey) {
+        if (typeof safeSetLs === "function") safeSetLs(mobileListPinLsKey, next ? "1" : "0");
+        else try { localStorage.setItem(mobileListPinLsKey, next ? "1" : "0"); } catch (_) {}
+      }
+      syncMobileListPinned();
+    };
+    const toggleDrawerSide = (side, triggerBtn) => {
+      if (!isActive()) return;
+      if (side === "right") {
+        if (!isRightDrawerViewport()) return;
+      } else if (!mobile.matches) {
+        return;
+      }
+      if (side === "list" && isPinnedMobileList()) {
+        setPinnedMobileList(false);
+        return;
+      }
+      const next = drawer === side ? "" : side;
+      setDrawer(next);
+      if (drawer === side) drawers[side].pane.focus({ preventScroll: true });
+      else triggerBtn?.focus({ preventScroll: true });
+    };
+    for (const [side, { button, edgeButton }] of Object.entries(drawers)) {
+      button.addEventListener("click", () => toggleDrawerSide(side, button));
+      if (edgeButton) edgeButton.addEventListener("click", () => toggleDrawerSide(side, edgeButton));
+    }
+    if (scrim) {
+      scrim.addEventListener("click", () => setDrawer("", true));
+    }
+    if (listPinBtn) {
+      listPinBtn.addEventListener("click", () => {
         if (!mobile.matches || !isActive()) return;
-        setDrawer(drawer === side ? "" : side);
-        if (drawer === side) pane.focus({ preventScroll: true });
-        else button.focus({ preventScroll: true });
+        setPinnedMobileList(!state.mobileListPinned);
       });
     }
     const showList = () => {
       if (!mobile.matches || !isActive()) return;
+      if (isPinnedMobileList()) {
+        list.focus({ preventScroll: true });
+        return;
+      }
       setDrawer("list");
       list.focus({ preventScroll: true });
     };
     shell._nscShowMobileList = showList;
     shell._nscToggleMobileList = () => {
       if (!mobile.matches || !isActive()) return;
+      if (isPinnedMobileList()) {
+        setPinnedMobileList(false);
+        return;
+      }
       setDrawer(drawer === "list" ? "" : "list");
       if (drawer === "list") list.focus({ preventScroll: true });
     };
@@ -12039,13 +12976,20 @@
       if (key) setDrawer("", true);
     };
     shell._nscSyncMobileLayout = (active) => {
-      if (!active || !mobile.matches) setDrawer("");
+      if (!active || (!mobile.matches && !(drawer === "right" && isRightDrawerViewport()))) setDrawer("");
+      syncMobileListPinned();
     };
 
     mobile.addEventListener("change", () => {
       setDrawer("");
+      syncMobileListPinned();
       shell._nscSyncPaneToggles?.();
     });
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("resize", () => {
+        if (drawer === "right" && !isRightDrawerViewport()) setDrawer("");
+      }, { passive: true });
+    }
     nav.addEventListener("click", (e) => {
       if (drawer !== "nav" || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
       setDrawer("list");
@@ -12090,6 +13034,7 @@
       });
     }, true);
     syncDrawerButtons("");
+    syncMobileListPinned();
     shell._nscSyncMobileReading();
   }
 
@@ -12156,6 +13101,9 @@
     }
   }
 
+  // ==========================================================================
+  // Module: 05-shell-composer/02-shell-build.js
+  // ==========================================================================
   function buildShellIfNeeded() {
     if (state.shellBuilt) return;
     state.shellBuilt = true;
@@ -12176,6 +13124,12 @@
         </div>
       </div>
       <div class="nsc-shell-panes">
+      <div class="nsc-mobile-scrim" id="nsc-mobile-scrim" aria-hidden="true"></div>
+      <div class="nsc-mobile-edge-handles" id="nsc-mobile-edge-handles">
+        <button type="button" class="nsc-edge-handle is-left is-nav" id="nsc-edge-nav-btn" aria-controls="nsc-shell-nav" aria-expanded="false" aria-label="板块与导航" title="板块与导航">${ICONS.chevronRight || "›"}</button>
+        <button type="button" class="nsc-edge-handle is-left is-list" id="nsc-edge-list-btn" aria-controls="nsc-shell-list" aria-expanded="false" aria-label="帖子列表" title="帖子列表">${ICONS.sidebarList || "☰"}</button>
+        <button type="button" class="nsc-edge-handle is-right" id="nsc-edge-right-btn" aria-controls="nsc-shell-right" aria-expanded="false" aria-label="右侧信息区" title="右侧信息区">${ICONS.chevronLeft || "‹"}</button>
+      </div>
       <nav class="nsc-pane-nav" id="nsc-shell-nav" aria-label="板块与导航" tabindex="-1">
         <div class="nsc-mac-traffic">
           <div class="nsc-mac-dots" aria-hidden="true">
@@ -12214,16 +13168,17 @@
             <span id="nsc-channel-title">首页</span>
             <div class="nsc-list-title-right">
               <span id="nsc-channel-sub" style="font-size:11px;color:var(--nsc-muted);font-weight:500;"></span>
-              <div class="nsc-ns-switch nsc-list-mode-switch" id="nsc-list-mode-switch" role="group" aria-label="搜索模式">
-                <button type="button" class="nsc-ns-switch-item is-active" data-lmode="post" title="搜索帖子">${ICONS.search}<span>搜索</span></button>
-                <button type="button" class="nsc-ns-switch-item" data-lmode="user" title="搜索用户">${ICONS.opOnly}<span>用户</span></button>
-              </div>
               <button type="button" class="nsc-rules-toggle-btn" id="nsc-rules-toggle-btn" title="显示版规">${ICONS.ruling}<span>版规</span></button>
+              <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-mobile-list-pin-btn" aria-pressed="false" aria-label="固定帖子列表" title="固定在顶部">${ICONS.pin}</button>
             </div>
           </div>
-          <div class="nsc-search-wrap">
+          <div class="nsc-search-wrap has-mode-switch">
             <input type="text" class="nsc-search-input" id="nsc-feed-search" name="nsc_feed_search" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="过滤列表，回车搜全站帖子..." />
             <button type="button" class="nsc-search-clear" id="nsc-feed-search-clear" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>
+            <div class="nsc-ns-switch nsc-list-mode-switch" id="nsc-list-mode-switch" role="group" aria-label="搜索模式">
+              <button type="button" class="nsc-ns-switch-item is-active" data-lmode="post" title="搜索帖子">${ICONS.search}<span>搜索</span></button>
+              <button type="button" class="nsc-ns-switch-item" data-lmode="user" title="搜索用户">${ICONS.opOnly}<span>用户</span></button>
+            </div>
           </div>
           <div class="nsc-search-history-bar" id="nsc-search-history-bar"></div>
           <div class="nsc-list-toolbar" id="nsc-list-toolbar"></div>
@@ -12609,56 +13564,106 @@
     }
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        closeLightbox();
-        closeProfileBackdrop();
-        if (npBackdrop.classList.contains("is-open")) closeNp();
+        if (e.defaultPrevented) return;
+        if (lightbox.classList.contains("is-open")) {
+          e.preventDefault();
+          closeLightbox();
+          return;
+        }
+        const jumpBd = document.getElementById("nsc-jump-backdrop");
+        if (jumpBd && jumpBd.classList.contains("is-open")) {
+          e.preventDefault();
+          closeJumpModal();
+          return;
+        }
+        const appSdBd = document.getElementById("nsc-app-sd-backdrop");
+        if (appSdBd && appSdBd.classList.contains("is-open")) {
+          e.preventDefault();
+          appSdBd.classList.remove("is-open");
+          return;
+        }
+        const appVoteBd = document.getElementById("nsc-app-vote-backdrop");
+        if (appVoteBd && appVoteBd.classList.contains("is-open")) {
+          e.preventDefault();
+          appVoteBd.classList.remove("is-open");
+          return;
+        }
+        const niBd = (typeof niBackdrop !== "undefined" && niBackdrop) || document.getElementById("nsc-ni-backdrop");
+        if (niBd && niBd.classList.contains("is-open")) {
+          e.preventDefault();
+          niBd.classList.remove("is-open");
+          return;
+        }
+        const baseBd = document.getElementById("nsc-base-backdrop");
+        if (baseBd && baseBd.classList.contains("is-open")) {
+          e.preventDefault();
+          baseBd.classList.remove("is-open");
+          return;
+        }
+        const spaceBd = document.getElementById("nsc-space-backdrop");
+        if (spaceBd && spaceBd.classList.contains("is-open")) {
+          e.preventDefault();
+          spaceBd.classList.remove("is-open");
+          return;
+        }
         const editBd = document.getElementById("nsc-edit-backdrop");
-        if (editBd) {
+        if (editBd && (editBd.classList.contains("is-open") || (editBd.style && editBd.style.display && editBd.style.display !== "none"))) {
+          e.preventDefault();
           if (typeof editBd._nscCloseEdit === "function") editBd._nscCloseEdit();
           else {
             editBd.style.display = "none";
             editBd.classList.remove("is-open");
           }
+          return;
+        }
+        if (npBackdrop.classList.contains("is-open")) {
+          e.preventDefault();
+          closeNp();
+          return;
+        }
+        if (backdrop.classList.contains("is-open")) {
+          e.preventDefault();
+          closeProfileBackdrop();
+          return;
         }
         const hubBd = document.getElementById("nsc-hub-backdrop");
-        if (hubBd) hubBd.classList.remove("is-open");
-        const baseBd = document.getElementById("nsc-base-backdrop");
-        if (baseBd) baseBd.classList.remove("is-open");
-        document.querySelectorAll(".nsc-composer-box.is-fullscreen, .nsc-composer-box[data-nsc-screen]").forEach((el) => {
-          if (typeof el._applyScreenMode === "function") {
-            el._applyScreenMode("default");
-          } else {
-            el.classList.remove("is-fullscreen", "is-wide");
-            delete el.dataset.nscScreen;
-            positionDockWideEditor(el, false);
-            el.querySelectorAll(".nsc-screen-seg").forEach((s) => {
+        if (hubBd && hubBd.classList.contains("is-open")) {
+          e.preventDefault();
+          if (typeof closeUserHubModal === "function") closeUserHubModal();
+          else hubBd.classList.remove("is-open");
+          return;
+        }
+        const openUniBoxes = document.querySelectorAll(".nsc-composer-box.is-fullscreen, .nsc-composer-box[data-nsc-screen]");
+        const openNativeEds = document.querySelectorAll(".nsc-composer-dock .md-editor.fullscreen, .nsc-composer-dock .md-editor.is-wide, .nsc-composer-dock .md-editor[data-nsc-screen]");
+        if (openUniBoxes.length > 0 || openNativeEds.length > 0) {
+          e.preventDefault();
+          openUniBoxes.forEach((el) => {
+            if (typeof el._applyScreenMode === "function") {
+              el._applyScreenMode("default");
+            } else {
+              el.classList.remove("is-fullscreen", "is-wide");
+              delete el.dataset.nscScreen;
+              positionDockWideEditor(el, false);
+              el.querySelectorAll(".nsc-screen-seg").forEach((s) => {
+                if (typeof s.syncMode === "function") s.syncMode("default");
+              });
+            }
+          });
+          openNativeEds.forEach((ed) => {
+            ed.classList.remove("fullscreen", "is-wide");
+            delete ed.dataset.nscScreen;
+            positionDockWideEditor(ed, false);
+            ed.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
               if (typeof s.syncMode === "function") s.syncMode("default");
             });
-          }
-        });
-        document.querySelectorAll(".nsc-composer-dock .md-editor").forEach((ed) => {
-          ed.classList.remove("fullscreen", "is-wide");
-          delete ed.dataset.nscScreen;
-          positionDockWideEditor(ed, false);
-          ed.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
-            if (typeof s.syncMode === "function") s.syncMode("default");
+            const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
+            if (btn) {
+              delete btn.dataset.nscScreen;
+              btn.title = "切换中屏（当前默认）";
+              btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
+            }
           });
-          const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
-          if (btn) {
-            delete btn.dataset.nscScreen;
-            btn.title = "切换中屏（当前默认）";
-            btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
-          }
-        });
-        const spaceBd = document.getElementById("nsc-space-backdrop");
-        if (spaceBd) spaceBd.classList.remove("is-open");
-        const jumpBd = document.getElementById("nsc-jump-backdrop");
-        if (jumpBd) jumpBd.classList.remove("is-open");
-        const appSdBd = document.getElementById("nsc-app-sd-backdrop");
-        if (appSdBd) appSdBd.classList.remove("is-open");
-        const appVoteBd = document.getElementById("nsc-app-vote-backdrop");
-        if (appVoteBd) appVoteBd.classList.remove("is-open");
-        if (niBackdrop) niBackdrop.classList.remove("is-open");
+        }
       } else if (lightbox.classList.contains("is-open")) {
         if (e.key === "ArrowLeft") stepLightbox(-1);
         else if (e.key === "ArrowRight") stepLightbox(1);
@@ -12894,7 +13899,7 @@
         nat.style.display = "block";
         if (npUni) npUni.style.display = "none";
         ensureNativeEditorWriteTab(nat);
-        setNativeEditorValue(nat, _composerDrafts.get("newpost") || "");
+        setNativeEditorValue(nat, _composerDrafts.get("newpost") || "", { resetHistory: true });
         syncNativeEditorContextUi(nat);
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
           if (typeof s.syncMode === "function") s.syncMode("default");
@@ -12915,10 +13920,15 @@
       }
       npUni.style.display = "block";
       if (typeof npUni._setMode === "function") npUni._setMode("write");
-      const uTa = npUni.querySelector("#nsc-np-unified-ta");
-      if (uTa) {
-        uTa.value = _composerDrafts.get("newpost") || "";
-        uTa.dispatchEvent(new Event("input", { bubbles: true }));
+      const npDraft = _composerDrafts.get("newpost") || "";
+      if (typeof npUni._setValue === "function") {
+        npUni._setValue(npDraft, true);
+      } else {
+        const uTa = npUni.querySelector("#nsc-np-unified-ta");
+        if (uTa) {
+          uTa.value = npDraft;
+          uTa.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
     };
     const npScreenSeg = npBackdrop.querySelector("#nsc-np-screen-seg");
@@ -13014,6 +14024,7 @@
     });
 
     const submitNewPost = async () => {
+      if (npSubmit.disabled) return;
       const category = npCat.value || "daily";
       const title = npTitle.value.trim();
       const rawContent = getNpEditorVal();
@@ -13193,7 +14204,21 @@
       });
       feedSearchInput._nscCancelDebounce = () => clearTimeout(searchTimer);
       feedSearchInput.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter" || e.isComposing) return;
+        if (e.isComposing) return;
+        if (e.key === "Escape") {
+          const histBar = document.getElementById("nsc-search-history-bar");
+          const histOpen = Boolean(histBar && histBar.classList.contains("is-open"));
+          if (!histOpen && (feedSearchInput.value || state.searchSession?.active)) {
+            e.preventDefault();
+            e.stopPropagation();
+            feedSearchInput.value = "";
+            if (feedSearchClearBtn) feedSearchClearBtn.classList.remove("is-visible");
+            clearTimeout(searchTimer);
+            if (typeof applyListSearchInput === "function") applyListSearchInput("");
+          }
+          return;
+        }
+        if (e.key !== "Enter") return;
         e.preventDefault();
         clearTimeout(searchTimer);
         const q = feedSearchInput.value.trim();
@@ -13211,6 +14236,8 @@
         feedSearchClearBtn.classList.remove("is-visible");
         clearTimeout(searchTimer);
         if (typeof applyListSearchInput === "function") applyListSearchInput("");
+        const histBar = document.getElementById("nsc-search-history-bar");
+        if (histBar) histBar.dataset.suppressFocusOpen = "1";
         feedSearchInput.focus({ preventScroll: true });
       });
     }
@@ -13355,6 +14382,9 @@
     if (typeof syncListSearchHeaderUi === "function") syncListSearchHeaderUi();
   }
 
+  // ==========================================================================
+  // Module: 05-shell-composer/03-composer-unified.js
+  // ==========================================================================
   let _activeComposerCtxKey = "";
   const _composerDrafts = new Map();
 
@@ -13534,11 +14564,11 @@
     }
   }
 
-  function setNativeEditorValue(editor, val) {
+  function setNativeEditorValue(editor, val, { resetHistory = false } = {}) {
     const cm = getNativeCodeMirror(editor);
     if (cm && typeof cm.setValue === "function") {
       cm.setValue(String(val || ""));
-      if (typeof cm.clearHistory === "function" && !val) {
+      if (typeof cm.clearHistory === "function" && (!val || resetHistory)) {
         try { cm.clearHistory(); } catch (_) {}
       }
       if (editor && editor.closest && editor.closest("#nsc-composer-dock")) {
@@ -13624,6 +14654,7 @@
     const uTa = document.getElementById("nsc-unified-ta");
     if (uBox && uTa && uBox.style.display !== "none") {
       if (typeof uBox._ensureWriteMode === "function") uBox._ensureWriteMode();
+      if (typeof uTa._nscPushSnap === "function") uTa._nscPushSnap(uTa.value || "");
       const curVal = uTa.value || "";
       const prefix = asLine && curVal && !curVal.endsWith("\n") ? "\n" : "";
       const ins = prefix + text;
@@ -13655,6 +14686,10 @@
     if (state.activePmPeer) {
       const peer = state.activePmPeer;
       const seq = state.chatViewSeq;
+      const authSeq = _composerAuthSeq;
+      const uid = state.currentUserId;
+      const sameAccount = () => authSeq === _composerAuthSeq && state.currentUserId === uid;
+      const canUpdatePmComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
       if (setBusyFn) setBusyFn(true, "发送中...");
       if (setStatusFn) setStatusFn("正在发送私信...");
       try {
@@ -13663,19 +14698,19 @@
           content,
           markdown: true,
         });
-        _composerDrafts.delete(`pm:${peer.uid}`);
-        if (isSameCtx()) {
+        if (sameAccount()) _composerDrafts.delete(`pm:${peer.uid}`);
+        if (canUpdatePmComposer()) {
           if (clearFn) clearFn();
           _composerEngaged = false;
           syncComposerCompactState(false);
           if (setStatusFn) setStatusFn("私信发送成功");
         }
-        if (seq === state.chatViewSeq && state.activePmPeer && state.activePmPeer.uid === peer.uid) {
+        if (sameAccount() && seq === state.chatViewSeq && state.activePmPeer && state.activePmPeer.uid === peer.uid) {
           if (typeof openPmConversation === "function") await openPmConversation(peer, { silent: true });
         }
-        if (typeof fetchPmList === "function") fetchPmList();
+        if (sameAccount() && typeof fetchPmList === "function") fetchPmList();
       } catch (err) {
-        if (isSameCtx() && setStatusFn) setStatusFn("发送失败: " + err.message);
+        if (canUpdatePmComposer() && setStatusFn) setStatusFn("发送失败: " + err.message);
       } finally {
         if (isLatestSubmit() && setBusyFn) setBusyFn(false, state.activePmPeer ? "发送私信" : "发布评论");
       }
@@ -13803,7 +14838,7 @@
               <label for="nsc-app-sd-ref">Ref ID</label>
               <div class="nsc-app-ref-wrap">
                 <input type="text" id="nsc-app-sd-ref" placeholder="8 位交易追踪编号" />
-                <button type="button" class="nsc-mini-btn" id="nsc-app-sd-reroll" title="重新生成随机 Ref ID">↻</button>
+                <button type="button" class="nsc-mini-btn" id="nsc-app-sd-reroll" title="重新生成随机 Ref ID" aria-label="重新生成随机 Ref ID"><span class="nsc-btn-ico">${ICONS.refresh}</span></button>
               </div>
             </div>
             <div class="nsc-app-field">
@@ -13814,7 +14849,7 @@
               <input type="checkbox" id="nsc-app-sd-once" />
               <span>一次性付款</span>
             </label>
-            <div id="nsc-app-sd-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
+            <div id="nsc-app-sd-err" class="nsc-inline-err"></div>
           </div>
           <div class="nsc-jump-foot" style="justify-content:flex-end;">
             <button type="button" class="nsc-mac-btn" id="nsc-app-sd-cancel">取消</button>
@@ -13938,7 +14973,7 @@
                 <input type="text" id="nsc-app-vote-input" placeholder="例如 3682 或 nsapp://vote?id=3682" />
               </div>
             </div>
-            <div id="nsc-app-vote-err" style="font-size:11.5px;color:#ff3b30;display:none;"></div>
+            <div id="nsc-app-vote-err" class="nsc-inline-err"></div>
           </div>
           <div class="nsc-jump-foot" style="justify-content:space-between;">
             <span style="font-size:11px;color:var(--nsc-muted);" id="nsc-app-vote-tip">官方接口直建 · 每人每天限 5 次</span>
@@ -14264,6 +15299,7 @@
     };
 
     let snapTimer = 0;
+    ta._nscPushSnap = pushSnap;
     ta.addEventListener("input", () => {
       syncPreview();
       if (box.closest("#nsc-composer-dock")) syncComposerCompactState(Boolean(ta.value.trim()));
@@ -14371,6 +15407,7 @@
       const nextVal = String(val || "");
       ta.value = nextVal;
       if (resetHistory) {
+        clearTimeout(snapTimer);
         undoStack.length = 0;
         undoStack.push(nextVal);
         redoStack.length = 0;
@@ -14384,7 +15421,7 @@
     box._applyScreenMode = applyUnifiedScreenMode;
 
     toolbarEl.dataset.nscCustomHistory = "1";
-    bindMarkdownToolbar(toolbarEl, ta);
+    bindMarkdownToolbar(toolbarEl, ta, { onBeforeMutate: () => pushSnap(ta.value) });
 
     let activeStickerGroup = "";
     const closePopovers = () => {
@@ -14539,13 +15576,11 @@
         return;
       }
       if (sendBtn.disabled) return;
-      applyUnifiedScreenMode("default");
-      setMode("write");
       submitUnifiedComposerContent(ta.value, {
         clearFn: () => {
-          ta.value = "";
-          pushSnap("");
-          syncPreview();
+          applyUnifiedScreenMode("default");
+          setMode("write");
+          box._setValue("", true);
         },
         setStatusFn: (msg) => {
           if (statusEl) statusEl.textContent = msg;
@@ -14639,7 +15674,7 @@
       if (unified) unified.style.display = "none";
       syncNativeEditorContextUi(nativeEditor);
       if (ctxChanged) {
-        setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "");
+        setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
       }
       requestAnimationFrame(() => {
         const cm = getNativeCodeMirror(nativeEditor);
@@ -14664,9 +15699,14 @@
       if (uSend && !uSend.disabled) uSend.textContent = "发布评论";
       if (uStatus) uStatus.textContent = "Ctrl+V 贴图 · Ctrl+Enter 发送";
     }
-    if (ctxChanged && uTa) {
-      uTa.value = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
-      uTa.dispatchEvent(new Event("input", { bubbles: true }));
+    if (ctxChanged && unified) {
+      const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+      if (typeof unified._setValue === "function") {
+        unified._setValue(nextDraft, true);
+      } else if (uTa) {
+        uTa.value = nextDraft;
+        uTa.dispatchEvent(new Event("input", { bubbles: true }));
+      }
     }
     syncComposerCompactState(false);
   }
@@ -14742,8 +15782,10 @@
     const expr = editor.querySelector("#editor-body > .expression, .expression");
     if (header && expr && !header.contains(expr)) {
       const firstTopBtn = header.querySelector(".editor-top-button");
-      if (firstTopBtn) header.insertBefore(expr, firstTopBtn);
-      else header.appendChild(expr);
+      try {
+        if (firstTopBtn && firstTopBtn.parentNode === header) header.insertBefore(expr, firstTopBtn);
+        else header.appendChild(expr);
+      } catch (_) {}
     }
     if (header && editor.closest("#nsc-composer-dock")) {
       let ctrlWrap = header.querySelector(".nsc-composer-ctrl-wrap");
@@ -14751,8 +15793,10 @@
       const firstTopBtn = header.querySelector(".editor-top-button");
       const needMove = !header.contains(ctrlWrap) || (expr && ctrlWrap.compareDocumentPosition(expr) & Node.DOCUMENT_POSITION_FOLLOWING);
       if (needMove) {
-        if (firstTopBtn) header.insertBefore(ctrlWrap, firstTopBtn);
-        else header.appendChild(ctrlWrap);
+        try {
+          if (firstTopBtn && firstTopBtn.parentNode === header) header.insertBefore(ctrlWrap, firstTopBtn);
+          else header.appendChild(ctrlWrap);
+        } catch (_) {}
       }
       applyComposerPrefsToDom();
     }
@@ -15046,6 +16090,12 @@
     }
     delete ed.dataset.nscTbObs;
     delete ed.dataset.nscEnhanced;
+    delete ed.dataset.nscExpBound;
+    delete ed.dataset.nscCmBound;
+    delete ed.dataset.nscPreviewBound;
+    delete ed.dataset.nscKeysBound;
+    delete ed.dataset.nscSubmitBound;
+    delete ed.dataset.nscPasteBound;
     ed.classList.remove("fullscreen", "is-wide");
     delete ed.dataset.nscScreen;
     if (typeof positionDockWideEditor === "function") positionDockWideEditor(ed, false);
@@ -15064,8 +16114,10 @@
     const expr = ed.querySelector(".expression");
     if (editorBody && expr && !editorBody.contains(expr)) {
       const cmWrap = editorBody.querySelector("#cm-editor-wrapper, .content-area, .split-view-container");
-      if (cmWrap) editorBody.insertBefore(expr, cmWrap);
-      else editorBody.insertBefore(expr, editorBody.firstChild);
+      try {
+        if (cmWrap && cmWrap.parentNode === editorBody) editorBody.insertBefore(expr, cmWrap);
+        else editorBody.insertBefore(expr, editorBody.firstChild || null);
+      } catch (_) {}
     }
   }
 
@@ -15073,7 +16125,6 @@
     if (!editor) return;
     ensureNativeToolbarEnhanced(editor);
     if (editor.dataset.nscEnhanced === "1") return;
-    editor.dataset.nscEnhanced = "1";
 
     if (editor.dataset.nscTbObs !== "1") {
       editor.dataset.nscTbObs = "1";
@@ -15093,32 +16144,26 @@
           tbRaf = 0;
           if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
           if (!document.body.classList.contains("nsc-app-active")) return;
-          ensureNativeToolbarEnhanced(editor);
+          enhanceNativeEditor(editor);
         });
       });
       const headerNode = editor.querySelector(".tab-select.window_header");
       const mdeTbNode = editor.querySelector(".mde-toolbar");
+      const bodyNode = editor.querySelector("#editor-body");
       if (headerNode) tbObs.observe(headerNode, { childList: true });
       if (mdeTbNode) tbObs.observe(mdeTbNode, { childList: true });
+      if (bodyNode) tbObs.observe(bodyNode, { childList: true });
       if (!headerNode && !mdeTbNode) {
         tbObs.observe(editor, { childList: true });
       }
       editor._nscTbObs = tbObs;
     }
 
-    const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : [];
-    if (cleanups.length) {
-      for (const fn of cleanups) {
-        if (typeof fn === "function") {
-          try { fn(); } catch (_) {}
-        }
-      }
-      cleanups.length = 0;
-    }
-    editor._nscCleanups = cleanups;
+    const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : (editor._nscCleanups = []);
 
     const expContainer = editor.querySelector(".exp-container");
-    if (expContainer) {
+    if (expContainer && editor.dataset.nscExpBound !== "1") {
+      editor.dataset.nscExpBound = "1";
       if (editor._nscAppObs && typeof editor._nscAppObs.disconnect === "function") {
         try { editor._nscAppObs.disconnect(); } catch (_) {}
       }
@@ -15233,41 +16278,45 @@
       expContainer.addEventListener("click", onNativeAppItemClick, true);
       cleanups.push(() => expContainer.removeEventListener("click", onNativeAppItemClick, true));
 
-    }
-    const appTabBtn = editor.querySelector(".expression .sticker-group-app");
-    if (appTabBtn) {
-      const onAppTabClick = () => positionAppPopover(editor);
-      appTabBtn.addEventListener("click", onAppTabClick);
-      cleanups.push(() => appTabBtn.removeEventListener("click", onAppTabClick));
+      const appTabBtn = editor.querySelector(".expression .sticker-group-app");
+      if (appTabBtn) {
+        const onAppTabClick = () => positionAppPopover(editor);
+        appTabBtn.addEventListener("click", onAppTabClick);
+        cleanups.push(() => appTabBtn.removeEventListener("click", onAppTabClick));
+      }
     }
 
-    const onEditorKeydown = (e) => {
-      if (!document.body.classList.contains("nsc-app-active")) return;
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        if (editor.closest("#nsc-newpost-backdrop")) {
-          const npBtn = document.getElementById("nsc-np-submit");
-          if (npBtn) {
+    if (editor.dataset.nscKeysBound !== "1") {
+      editor.dataset.nscKeysBound = "1";
+      const onEditorKeydown = (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          if (editor.closest("#nsc-newpost-backdrop")) {
+            const npBtn = document.getElementById("nsc-np-submit");
+            if (npBtn) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.stopImmediatePropagation();
+              npBtn.click();
+            }
+            return;
+          }
+          const btn = editor.querySelector("button.submit.btn");
+          if (btn) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();
-            npBtn.click();
+            btn.click();
           }
-          return;
         }
-        const btn = editor.querySelector("button.submit.btn");
-        if (btn) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-          btn.click();
-        }
-      }
-    };
-    editor.addEventListener("keydown", onEditorKeydown, true);
-    cleanups.push(() => editor.removeEventListener("keydown", onEditorKeydown, true));
+      };
+      editor.addEventListener("keydown", onEditorKeydown, true);
+      cleanups.push(() => editor.removeEventListener("keydown", onEditorKeydown, true));
+    }
 
     const submitBtn = editor.querySelector("button.submit.btn");
-    if (submitBtn) {
+    if (submitBtn && editor.dataset.nscSubmitBound !== "1") {
+      editor.dataset.nscSubmitBound = "1";
       const onSubmitClick = (e) => {
         if (!document.body.classList.contains("nsc-app-active")) return;
         e.preventDefault();
@@ -15277,7 +16326,7 @@
         const val = getNativeEditorValue(editor);
         const statusEl = editor.querySelector(".topic-select .nsc-ni-status");
         submitUnifiedComposerContent(val, {
-          clearFn: () => setNativeEditorValue(editor, ""),
+          clearFn: () => setNativeEditorValue(editor, "", { resetHistory: true }),
           setStatusFn: (msg) => {
             if (statusEl) statusEl.textContent = msg;
           },
@@ -15297,17 +16346,20 @@
       topicLeft.textContent = "Ctrl + Enter 快捷发布";
     }
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
-    if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
+    if (dock && editor.dataset.nscPasteBound !== "1") {
+      editor.dataset.nscPasteBound = "1";
+      NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
+    }
     const cmInst = getNativeCodeMirror(editor);
     const nativePreview = editor.querySelector(".markHtml-wrapper");
-    let refreshPreview;
-    if (nativePreview && cmInst) {
+    if (nativePreview && cmInst && editor.dataset.nscPreviewBound !== "1") {
+      editor.dataset.nscPreviewBound = "1";
       const preview = document.createElement("div");
       preview.className = "nsc-u-preview nsc-native-preview";
       let rendered;
       let frame = 0;
       let delayedTimer = 0;
-      refreshPreview = () => {
+      const refreshPreview = () => {
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -15321,6 +16373,7 @@
           if (preview.parentNode !== nativePreview) nativePreview.appendChild(preview);
         });
       };
+      editor._nscRefreshPreview = refreshPreview;
       // 只监听原生预览容器及 split 容器自身属性，严禁对 .CodeMirror 子树使用 subtree 观测。
       const observer = new MutationObserver(refreshPreview);
       observer.observe(nativePreview, { childList: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
@@ -15344,9 +16397,11 @@
         if (delayedTimer) clearTimeout(delayedTimer);
         if (frame) cancelAnimationFrame(frame);
         preview.remove();
+        delete editor._nscRefreshPreview;
       });
     }
-    if (cmInst && typeof cmInst.on === "function") {
+    if (cmInst && typeof cmInst.on === "function" && editor.dataset.nscCmBound !== "1") {
+      editor.dataset.nscCmBound = "1";
       const onCmFocus = () => {
         if (editor.closest("#nsc-composer-dock")) {
           _composerEngaged = true;
@@ -15354,7 +16409,7 @@
         }
       };
       const onCmChange = () => {
-        refreshPreview?.();
+        if (typeof editor._nscRefreshPreview === "function") editor._nscRefreshPreview();
         if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
@@ -15368,10 +16423,22 @@
       }
     }
     editor._nscCleanups = cleanups;
+    if (
+      editor.dataset.nscExpBound === "1" &&
+      editor.dataset.nscCmBound === "1" &&
+      editor.dataset.nscPreviewBound === "1" &&
+      editor.dataset.nscKeysBound === "1" &&
+      editor.dataset.nscSubmitBound === "1"
+    ) {
+      editor.dataset.nscEnhanced = "1";
+    }
     syncNativeEditorContextUi(editor);
     if (editor.closest("#nsc-composer-dock")) syncComposerCompactState(false);
   }
 
+  // ==========================================================================
+  // Module: 05-shell-composer/04-rich-content-enhancers.js
+  // ==========================================================================
   let _lbGallery = [];
   let _lbIndex = 0;
   let _lbZoomMode = "fit";
@@ -17268,7 +18335,13 @@
       renderSearchHistoryBar();
     };
     input.setAttribute("aria-controls", bar.id);
-    input.addEventListener("focus", open);
+    input.addEventListener("focus", () => {
+      if (bar.dataset.suppressFocusOpen === "1") {
+        delete bar.dataset.suppressFocusOpen;
+        return;
+      }
+      open();
+    });
     input.addEventListener("click", open);
     for (const el of [wrap, bar]) {
       el.addEventListener("focusout", (e) => {
@@ -17355,11 +18428,30 @@
         removeSearchHistoryEntry(entry.q, entry.kind);
         renderSearchHistoryBar();
       });
-      del.textContent = "✕";
+      del.innerHTML = typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕";
+      del.setAttribute("aria-label", `删除历史：${entry.q}`);
       wrap.append(chip, del);
       chips.appendChild(wrap);
     }
     bar.appendChild(chips);
+    const foot = document.createElement("div");
+    foot.className = "nsc-search-hist-foot";
+    const clearAllBtn = makeButton("nsc-search-hist-clear", "clear-all", "清空搜索历史", () => {
+      clearSearchHistory();
+      delete bar.dataset.engaged;
+      bar._nscHistorySignature = "[]";
+      bar.replaceChildren();
+      bar.classList.toggle("is-open", false);
+      if (input) {
+        bar.dataset.suppressFocusOpen = "1";
+        input.focus({ preventScroll: true });
+        delete bar.dataset.suppressFocusOpen;
+      }
+    });
+    clearAllBtn.id = "nsc-search-hist-clear-all";
+    clearAllBtn.textContent = "清空";
+    foot.appendChild(clearAllBtn);
+    bar.appendChild(foot);
     chips.scrollLeft = oldScroll;
     if (focusIndex !== -1) {
       const buttons = Array.from(bar.querySelectorAll("button"));
@@ -17410,6 +18502,9 @@
     if (page === 1) {
       const input = document.getElementById("nsc-feed-search");
       input?._nscCancelDebounce?.();
+      const histBar = document.getElementById("nsc-search-history-bar");
+      if (histBar) delete histBar.dataset.engaged;
+      renderSearchHistoryBar();
       state.searchKeyword = cleanQ.toLowerCase();
       document.getElementById("nsc-feed-search-clear")?.classList.add("is-visible");
       resetScroll = !previous || previous.query.toLowerCase() !== state.searchKeyword ||
@@ -18258,8 +19353,8 @@
       }
       const rows = Array.isArray(json.msgArray) ? json.msgArray : [];
       rows.sort((a, b) => {
-        const ta = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(a.created_at) : new Date(a.created_at).getTime()) || 0;
-        const tb = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(b.created_at) : new Date(b.created_at).getTime()) || 0;
+        const ta = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(a.created_at) : 0) || 0;
+        const tb = (typeof parseFlexibleDate === "function" ? parseFlexibleDate(b.created_at) : 0) || 0;
         return ta - tb || (Number(a.id) || 0) - (Number(b.id) || 0);
       });
       state.pmMessages = rows;
@@ -18347,8 +19442,15 @@
   function resolveKnownPostTitle(postId) {
     if (!postId) return "";
     const pid = String(postId);
-    if (state.postTitleCache[pid]) return state.postTitleCache[pid];
-    if (state.readMap[pid] && state.readMap[pid].title) return state.readMap[pid].title;
+    const safePid = typeof isSafeDictKey === "function"
+      ? isSafeDictKey(pid)
+      : (pid !== "__proto__" && pid !== "constructor" && pid !== "prototype");
+    if (safePid && Object.prototype.hasOwnProperty.call(state.postTitleCache, pid) && state.postTitleCache[pid]) {
+      return state.postTitleCache[pid];
+    }
+    if (safePid && Object.prototype.hasOwnProperty.call(state.readMap, pid) && state.readMap[pid] && state.readMap[pid].title) {
+      return state.readMap[pid].title;
+    }
     for (const ch of Object.values(state.channelData)) {
       const hit = ch && ch.items && ch.items.find((x) => x.postId === pid && x.title);
       if (hit) return hit.title;
@@ -18447,8 +19549,18 @@
     const isStarLike = /星辰点赞/.test(src);
     if (isChicken || isStarLike) {
       const tag = isChicken
-        ? { label: "🍗", title: "投喂鸡腿", cls: "nsc-sn-kw-reward" }
-        : { label: "⭐", title: "点赞", cls: "nsc-sn-kw-comment" };
+        ? {
+            label: "投喂鸡腿",
+            html: `<span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.leg ? ICONS.leg : "🍗"}</span>`,
+            title: "投喂鸡腿",
+            cls: "nsc-sn-kw-reward",
+          }
+        : {
+            label: "点赞",
+            html: `<span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.like ? ICONS.like : "⭐"}</span>`,
+            title: "点赞",
+            cls: "nsc-sn-kw-comment",
+          };
       let uname = userInfo ? userInfo.name : "";
       if (!uname) {
         const um = plain.match(/被用户\s*([^\s，。]+)\s*(?:投喂鸡腿|星辰点赞)/);
@@ -18611,12 +19723,20 @@
         if (seenPids.has(pid)) continue;
         seenPids.add(pid);
         try {
-          const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
-          if (resp.ok) {
-            const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+          let doc = null;
+          if (typeof fetchPostPageDoc === "function") {
+            doc = await fetchPostPageDoc(pid);
+          } else {
+            const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+            const resp = await req(`/post-${pid}-1`, { credentials: "include" });
+            if (resp && resp.ok) {
+              doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+            }
+          }
+          if (doc) {
             const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
             const title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
-            if (title) {
+            if (title && (typeof isSafeDictKey !== "function" || isSafeDictKey(pid))) {
               state.postTitleCache[pid] = title;
               for (const item of state.sysNoticeList.items) {
                 if (item.firstPost && item.firstPost.postId === pid) {
@@ -18856,7 +19976,7 @@
       const exitBtn = document.createElement("button");
       exitBtn.type = "button";
       exitBtn.className = "nsc-mini-btn";
-      exitBtn.textContent = "← 返回列表";
+      exitBtn.innerHTML = `<span class="nsc-btn-ico">${typeof ICONS !== "undefined" && ICONS.arrowLeft ? ICONS.arrowLeft : "←"}</span><span>返回列表</span>`;
       exitBtn.dataset.searchAction = "exit";
       exitBtn.addEventListener("click", () => {
         const input = document.getElementById("nsc-feed-search");
@@ -18867,7 +19987,12 @@
         document.getElementById("nsc-feed-search-clear")?.classList.remove("is-visible");
         applyListSearchInput("", { resetScroll: true });
         // The return button is removed; keep keyboard focus in the list header.
-        input?.focus({ preventScroll: true });
+        if (input) {
+          const histBar = document.getElementById("nsc-search-history-bar");
+          if (histBar) histBar.dataset.suppressFocusOpen = "1";
+          input.focus({ preventScroll: true });
+          if (histBar) delete histBar.dataset.suppressFocusOpen;
+        }
       });
       bar.appendChild(exitBtn);
 
@@ -18925,7 +20050,7 @@
       backBtn.type = "button";
       backBtn.className = "nsc-mini-btn";
       backBtn.title = `返回 ${backCh.name}`;
-      backBtn.textContent = "← 返回";
+      backBtn.innerHTML = `<span class="nsc-btn-ico">${typeof ICONS !== "undefined" && ICONS.arrowLeft ? ICONS.arrowLeft : "←"}</span><span>返回</span>`;
       backBtn.addEventListener("click", () => switchChannel(backCh.id, false));
 
       const tip = document.createElement("span");
@@ -18957,19 +20082,17 @@
       btnAll.classList.add("nsc-chrome-btn");
       btnAll.dataset.toolbarAction = "mark-all";
 
-      const sw = document.createElement("div");
-      sw.className = "nsc-ns-switch";
-      sw.setAttribute("role", "group");
-      sw.setAttribute("aria-label", "通知排序与筛选");
+      const actionBtns = document.createElement("div");
+      actionBtns.className = "nsc-list-action-btns";
 
       const btnLatest = document.createElement("button");
       btnLatest.type = "button";
       const isLatestRefreshing = Boolean(
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
-      btnLatest.className = "nsc-ns-switch-item" + (isLatestRefreshing ? " is-active" : "");
+      btnLatest.className = "nsc-mini-btn" + (isLatestRefreshing ? " is-active" : "");
       btnLatest.title = "刷新通知";
-      btnLatest.textContent = "最新";
+      btnLatest.innerHTML = `<span class="nsc-btn-ico">${ICONS.refresh}</span><span>最新</span>`;
       btnLatest.dataset.toolbarAction = "latest";
       btnLatest.addEventListener("click", () => {
         state.notifFilterReadOnly = false;
@@ -18983,7 +20106,8 @@
 
       const btnRead = document.createElement("button");
       btnRead.type = "button";
-      btnRead.className = "nsc-ns-switch-item" + (state.notifFilterReadOnly ? " is-active" : "");
+      btnRead.className = "nsc-mini-btn" + (state.notifFilterReadOnly ? " is-active" : "");
+      btnRead.setAttribute("aria-pressed", String(Boolean(state.notifFilterReadOnly)));
       btnRead.title = state.notifFilterReadOnly ? "显示全部通知" : "只看已读通知";
       btnRead.textContent = "已读";
       btnRead.dataset.toolbarAction = "read-filter";
@@ -18993,10 +20117,10 @@
         renderTopicList();
       });
 
-      sw.appendChild(btnLatest);
-      sw.appendChild(btnRead);
+      actionBtns.appendChild(btnLatest);
+      actionBtns.appendChild(btnRead);
       bar.appendChild(btnAll);
-      bar.appendChild(sw);
+      bar.appendChild(actionBtns);
       restoreToolbarFocus(bar, focusAction);
       return;
     }
@@ -19108,9 +20232,7 @@
     });
 
     const rightBtns = document.createElement("div");
-    rightBtns.className = "nsc-ns-switch";
-    rightBtns.setAttribute("role", "group");
-    rightBtns.setAttribute("aria-label", "阅读状态筛选");
+    rightBtns.className = "nsc-list-action-btns";
 
     const curChId = state.activeChannel;
     const isUnreadRefreshing = Boolean(
@@ -19118,9 +20240,9 @@
     );
     const btnUnread = document.createElement("button");
     btnUnread.type = "button";
-    btnUnread.className = "nsc-ns-switch-item" + (isUnreadRefreshing ? " is-active" : "");
+    btnUnread.className = "nsc-mini-btn" + (isUnreadRefreshing ? " is-active is-spinning" : "");
     btnUnread.title = "刷新，未读和新回复优先";
-    btnUnread.textContent = "未读";
+    btnUnread.innerHTML = `<span class="nsc-btn-ico">${ICONS.refresh}</span><span>未读</span>`;
     btnUnread.addEventListener("click", () => {
       const targetCh = state.activeChannel;
       state.readFilterMode = "all";
@@ -19135,7 +20257,8 @@
 
     const btnReadHistory = document.createElement("button");
     btnReadHistory.type = "button";
-    btnReadHistory.className = "nsc-ns-switch-item" + (state.readFilterMode === "read" ? " is-active" : "");
+    btnReadHistory.className = "nsc-mini-btn" + (state.readFilterMode === "read" ? " is-active" : "");
+    btnReadHistory.setAttribute("aria-pressed", String(state.readFilterMode === "read"));
     btnReadHistory.title = "切换本版已读足迹";
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
@@ -19609,7 +20732,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, kind);
         return;
       }
@@ -19677,7 +20800,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "pm");
         return;
       }
@@ -19728,7 +20851,7 @@
         return;
       }
       if (st.error && st.items.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(st.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
@@ -19759,8 +20882,8 @@
         const actorName = it.actorName || "系统通知";
         const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
         const badgesHtml = isMergedLikeLeg
-          ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
-          : `<span class="${escHtml(it.tag.cls)}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${escHtml(it.tag.label)}</span>`;
+          ? `<span class="nsc-sn-kw-comment" title="点赞"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.like ? ICONS.like : "⭐"}</span></span><span class="nsc-sn-kw-reward" title="投喂鸡腿"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.leg ? ICONS.leg : "🍗"}</span></span>`
+          : `<span class="${escHtml(it.tag.cls)}"${it.tag.title ? ` title="${escHtml(it.tag.title)}"` : ""}>${it.tag.html || escHtml(it.tag.label)}</span>`;
         const actorHtml = it.actorUid
           ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
           : `<span class="nsc-sn-user" style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`;
@@ -19979,7 +21102,7 @@
         return;
       }
       if (sess.error && list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">搜索失败: ${escHtml(sess.error)}</div>`;
+        scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">搜索失败: ${escHtml(sess.error)}</div>`;
         return;
       }
       if (list.length === 0) {
@@ -20093,7 +21216,7 @@
       return;
     }
     if (error && items.length === 0) {
-      scrollEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败: ${escHtml(error)}</div>`;
+      scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(error)}</div>`;
       return;
     }
 
@@ -20242,15 +21365,6 @@
   // ==========================================================================
   // Module: 07-post-chat.js
   // ==========================================================================
-  async function fetchPostPageDoc(url, opts = {}) {
-    const fetchOpts = { credentials: "include" };
-    if (opts.signal) fetchOpts.signal = opts.signal;
-    if (opts.cache) fetchOpts.cache = opts.cache;
-    const resp = await fetchWithTimeout(url, fetchOpts);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return new DOMParser().parseFromString(await resp.text(), "text/html");
-  }
-
   function preparePostedCommentRefresh(room, content, uid, current) {
     // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
     const ref = content.match(/^(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|$)/)?.[1];
@@ -21100,7 +22214,7 @@
     const avatar = avatarImg ? avatarImg.getAttribute("src") : uid ? `/avatar/${uid}.png` : "";
 
     let level = "";
-    if (uid && state.userCache[uid]) {
+    if (uid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) {
       const uc = state.userCache[uid];
       level = uc.days && uc.days !== "--" ? `${uc.level} · ${uc.days}` : uc.level;
     }
@@ -21121,13 +22235,19 @@
         if (!text || text === "楼主" || /^Lv\.?\s*\d+$/i.test(text) || text.length > 48) continue;
         if (seenBadges.has(text)) continue;
         seenBadges.add(text);
-        const tone = /管理|版主/.test(text)
-          ? "staff"
-          : /中介/.test(text)
-            ? "mediator"
-            : /认证|官方|商家/.test(text)
-              ? "verified"
-              : "role";
+        const tone = /骗子|欺诈|老赖|封禁|永封|scammer|banned/i.test(text)
+          ? "scammer"
+          : /禁言|临时禁言|小黑屋|受限|muted|suspended/i.test(text)
+            ? "muted"
+            : /管理|版主|站长|超版|巡查|\badmin\b|\bmod(?:erator)?\b|\bstaff\b/i.test(text)
+              ? "staff"
+              : /中介|担保|\bmediator\b|\bagent\b|\bescrow\b/i.test(text)
+                ? "mediator"
+                : /\bdev\b|开发/i.test(text)
+                  ? "dev"
+                  : /认证|官方|商家|\bverified\b|\bofficial\b/i.test(text)
+                    ? "verified"
+                    : "role";
         badges.push({ text, tone });
       }
     }
@@ -22136,7 +23256,7 @@
       const uid = _badgeQueue.shift();
       _badgeQueuedSet.delete(uid);
       if (!uid) continue;
-      if (state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
+      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
         syncUserBadgeToChatDom(uid, state.userCache[uid]);
         continue;
       }
@@ -22172,7 +23292,7 @@
     for (const node of nodes) {
       const uid = node.dataset.uid;
       if (!uid) continue;
-      const uc = state.userCache[uid];
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
       if (uc && Date.now() - uc.ts < 12 * 3600000) {
         if (!seenCached.has(uid)) {
           seenCached.add(uid);
@@ -22188,7 +23308,7 @@
 
     const enqueueUid = (uid) => {
       if (!uid || _badgeQueuedSet.has(uid)) return;
-      if (state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
+      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
         syncUserBadgeToChatDom(uid, state.userCache[uid]);
         return;
       }
@@ -22239,561 +23359,6 @@
       if (lvNum > 0) pill.dataset.lv = String(lvNum);
       else delete pill.dataset.lv;
     }
-  }
-
-  const _SAFE_HTML_BASE_TAGS = new Set([
-    "P", "BR", "DIV", "SPAN", "STRONG", "B", "EM", "I", "U", "S", "DEL",
-    "CODE", "PRE", "BLOCKQUOTE", "UL", "OL", "LI",
-    "H1", "H2", "H3", "H4", "H5", "H6", "HR",
-    "TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD",
-    "A", "IMG", "DETAILS", "SUMMARY", "KBD", "MARK", "SUB", "SUP", "INPUT",
-  ]);
-  const _DROP_HTML_TAGS = new Set([
-    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OBJECT", "EMBED", "APPLET",
-    "SVG", "MATH", "FORM", "TEXTAREA", "SELECT", "BUTTON", "OPTION",
-    "LINK", "META", "BASE", "FRAME", "FRAMESET", "AUDIO", "CANVAS",
-    "MAP", "AREA", "TITLE", "HEAD", "HTML", "BODY",
-    "XMP", "NOEMBED", "NOFRAMES", "PLAINTEXT", "LISTING",
-  ]);
-
-  const _CTRL_RANGE_POST = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
-  const _HTML_URL_COMPACT_RE = new RegExp(`[${_CTRL_RANGE_POST}\\s]+`, "g");
-  const _HTML_URL_CTRL_RE = new RegExp(`[${_CTRL_RANGE_POST}]+`, "g");
-
-  function _sanitizeHtmlUrl(raw, { allowMailto = false, allowNsapp = false, allowHash = false, allowProtocolRelative = false } = {}) {
-    const rawStr = String(raw || "").trim();
-    if (!rawStr) return "";
-    let compact = rawStr.replace(_HTML_URL_COMPACT_RE, "");
-    if (!compact) return "";
-    let cleanVal = rawStr.replace(_HTML_URL_CTRL_RE, "");
-    if (allowHash && compact.startsWith("#")) {
-      return cleanVal;
-    }
-    if (compact.startsWith("/") && !compact.startsWith("//")) {
-      try {
-        const u = new URL(cleanVal, location.origin);
-        if (u.origin === location.origin) return cleanVal;
-      } catch (_) {}
-      return "";
-    }
-    if (allowProtocolRelative && compact.startsWith("//")) {
-      compact = `https:${compact}`;
-      cleanVal = `https:${cleanVal}`;
-    }
-    if (allowMailto && /^mailto:/i.test(compact)) {
-      const addr = cleanVal.replace(/^mailto:/i, "").trim();
-      if (typeof isSafeMailtoAddress === "function" ? isSafeMailtoAddress(addr) : /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(addr) && !addr.includes("?")) {
-        return `mailto:${addr}`;
-      }
-      return "";
-    }
-    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|\/|$)/i.test(compact)) {
-      return cleanVal;
-    }
-    if (/^https?:/i.test(compact)) {
-      try {
-        const u = new URL(cleanVal);
-        if (u.protocol === "http:" || u.protocol === "https:") return cleanVal;
-      } catch (_) {}
-    }
-    return "";
-  }
-
-  function _sanitizeHtmlWithWhitelist(html, { allowVideoTags = false } = {}) {
-    if (!html) return "";
-    const tpl = document.createElement("template");
-    tpl.innerHTML = String(html);
-
-    const walkClean = (parentNode) => {
-      for (const node of Array.from(parentNode.childNodes)) {
-        if (node.nodeType === 8) {
-          node.remove();
-          continue;
-        }
-        if (node.nodeType !== 1) continue;
-        const tag = node.tagName.toUpperCase();
-        const isVideoTag = allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE");
-        if (_DROP_HTML_TAGS.has(tag) || (!allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE"))) {
-          node.remove();
-          continue;
-        }
-        if (!_SAFE_HTML_BASE_TAGS.has(tag) && !isVideoTag) {
-          walkClean(node);
-          while (node.firstChild) parentNode.insertBefore(node.firstChild, node);
-          node.remove();
-          continue;
-        }
-
-        if (tag === "INPUT") {
-          const inpType = (node.getAttribute("type") || "").toLowerCase();
-          if (inpType !== "checkbox") {
-            node.remove();
-            continue;
-          }
-          const isChecked = node.hasAttribute("checked");
-          for (const attr of Array.from(node.attributes)) {
-            node.removeAttribute(attr.name);
-          }
-          node.setAttribute("type", "checkbox");
-          node.setAttribute("disabled", "");
-          if (isChecked) node.setAttribute("checked", "");
-          continue;
-        }
-
-        if (tag === "IFRAME") {
-          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
-          if (!safeSrc) {
-            node.remove();
-            continue;
-          }
-          const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function" ? resolveSafeVideoIframeUrl(safeSrc) : "";
-          if (!resolvedIframeUrl) {
-            if (/^https?:\/\//i.test(safeSrc)) {
-              const link = document.createElement("a");
-              link.setAttribute("href", safeSrc);
-              link.setAttribute("target", "_blank");
-              link.setAttribute("rel", "noopener noreferrer");
-              link.textContent = safeSrc;
-              node.replaceWith(link);
-            } else {
-              node.remove();
-            }
-            continue;
-          }
-          const w = node.getAttribute("width") || "";
-          const h = node.getAttribute("height") || "";
-          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          node.setAttribute("src", resolvedIframeUrl);
-          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
-          node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
-          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
-          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
-          if (cls) node.setAttribute("class", cls);
-          while (node.firstChild) node.firstChild.remove();
-          continue;
-        }
-
-        if (tag === "VIDEO") {
-          const rawSrc = node.getAttribute("src");
-          const safeSrc = rawSrc ? _sanitizeHtmlUrl(rawSrc, { allowProtocolRelative: true }) : "";
-          const rawPoster = node.getAttribute("poster");
-          const safePoster = rawPoster ? _sanitizeHtmlUrl(rawPoster, { allowProtocolRelative: true }) : "";
-          const w = node.getAttribute("width") || "";
-          const h = node.getAttribute("height") || "";
-          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-          const hasControls = node.hasAttribute("controls");
-          const hasLoop = node.hasAttribute("loop");
-          const hasMuted = node.hasAttribute("muted");
-          const hasPlaysinline = node.hasAttribute("playsinline");
-          const preload = (node.getAttribute("preload") || "").toLowerCase();
-          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          if (safeSrc) node.setAttribute("src", safeSrc);
-          if (safePoster) node.setAttribute("poster", safePoster);
-          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
-          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
-          if (hasControls) node.setAttribute("controls", "");
-          if (hasLoop) node.setAttribute("loop", "");
-          if (hasMuted) node.setAttribute("muted", "");
-          if (hasPlaysinline) node.setAttribute("playsinline", "");
-          if (preload === "none" || preload === "metadata" || preload === "auto") node.setAttribute("preload", preload);
-          if (cls) node.setAttribute("class", cls);
-          walkClean(node);
-          continue;
-        }
-
-        if (tag === "SOURCE") {
-          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
-          const mime = (node.getAttribute("type") || "").trim();
-          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          if (safeSrc) node.setAttribute("src", safeSrc);
-          if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:\s*;\s*codecs=[^;]+)?$/i.test(mime)) node.setAttribute("type", mime);
-          if (cls) node.setAttribute("class", cls);
-          continue;
-        }
-
-        // 已识别的协议卡片目标仅作数据保留，不交给浏览器导航。
-        const nsApp = tag === "A" ? parseNsAppLink(node) : null;
-        for (const attr of Array.from(node.attributes)) {
-          const nm = attr.name.toLowerCase();
-          const val = attr.value || "";
-          if (nm === "class") {
-            const cleanCls = val.split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-            if (cleanCls) node.setAttribute("class", cleanCls);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "id") {
-            // 剥离不可信内容中的裸 id，防止 DOM Clobbering 劫持 #temp-script / #nsk-frame / #nsc-* 查询
-            node.removeAttribute(attr.name);
-          } else if (nm === "data-ansicode") {
-            if (/^\d+$/.test(val.trim())) node.setAttribute("data-ansicode", val.trim());
-            else node.removeAttribute(attr.name);
-          } else if (nm === "data-cfemail") {
-            if (/^[0-9a-fA-F]+$/.test(val.trim())) node.setAttribute("data-cfemail", val.trim());
-            else node.removeAttribute(attr.name);
-          } else if (nm === "alt" || nm === "title") {
-            // 保留文本提示属性
-          } else if ((nm === "colspan" || nm === "rowspan") && (tag === "TH" || tag === "TD")) {
-            if (/^\d+$/.test(val.trim())) node.setAttribute(nm, val.trim());
-            else node.removeAttribute(attr.name);
-          } else if (nm === "align" && (tag === "TH" || tag === "TD")) {
-            const al = val.trim().toLowerCase();
-            if (al === "left" || al === "center" || al === "right") node.setAttribute("align", al);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "style" && (tag === "TH" || tag === "TD")) {
-            const am = val.match(/\btext-align\s*:\s*(left|center|right)\b/i);
-            if (am) node.setAttribute("style", `text-align:${am[1].toLowerCase()}`);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "loading" && tag === "IMG") {
-            const lv = val.trim().toLowerCase();
-            if (lv === "lazy" || lv === "eager") node.setAttribute("loading", lv);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "decoding" && tag === "IMG") {
-            const dv = val.trim().toLowerCase();
-            if (dv === "async" || dv === "sync" || dv === "auto") node.setAttribute("decoding", dv);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "open" && tag === "DETAILS") {
-            node.setAttribute("open", "");
-          } else if (nm === "href" && tag === "A") {
-            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowHash: true });
-            if (safeHref) node.setAttribute("href", safeHref);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "src" && tag === "IMG") {
-            const safeImgSrc = _sanitizeHtmlUrl(val, {});
-            if (safeImgSrc) node.setAttribute("src", safeImgSrc);
-            else node.removeAttribute(attr.name);
-          } else {
-            node.removeAttribute(attr.name);
-          }
-        }
-
-        if (tag === "A") {
-          if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
-          const finalHref = node.getAttribute("href") || "";
-          if (finalHref && !finalHref.startsWith("#")) {
-            const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(finalHref) : null;
-            if (!parsed || !parsed.isInternalSpa) {
-              node.setAttribute("target", "_blank");
-              node.setAttribute("rel", "noopener noreferrer");
-            }
-          }
-        }
-        if (tag === "PRE") {
-          node.querySelectorAll("button, .copy-code, .copy-btn").forEach((n) => n.remove());
-        }
-        walkClean(node);
-      }
-    };
-
-    walkClean(tpl.content);
-    return tpl.innerHTML.trim();
-  }
-
-  function sanitizeSignatureHtml(html) {
-    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: false });
-  }
-
-  function sanitizePostHtml(html) {
-    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: true });
-  }
-
-  let _nscMdParser = null;
-  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
-  const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
-
-  function _renderPreviewInline(raw, depth = 0, allowLink = true) {
-    if (depth >= 8) return escHtml(raw);
-    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
-    const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
-    let out = "";
-    let end = 0;
-    for (const match of raw.matchAll(tokens)) {
-      out += escHtml(raw.slice(end, match.index));
-      end = match.index + match[0].length;
-      const { code, img, label, url, strong, em, del } = match.groups;
-      if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
-      else if (img) {
-        const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
-        out += src ? `<img src="${escHtml(src)}" alt="${escHtml(label)}" loading="lazy">` : escHtml(match[0]);
-      } else if (url) {
-        const href = allowLink && _sanitizeHtmlUrl(url, { allowMailto: true, allowNsapp: true, allowHash: true });
-        out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
-      } else if (strong) out += `<strong>${inline(strong)}</strong>`;
-      else if (em) out += `<em>${inline(em)}</em>`;
-      else out += `<del>${inline(del)}</del>`;
-    }
-    return out + escHtml(raw.slice(end));
-  }
-
-  function _previewFenceInfo(lines) {
-    const fences = [];
-    scanMarkdownFences(lines, (_, info) => { fences.push(info); });
-    return fences;
-  }
-
-  function _renderFallbackMarkdown(lines, depth = 0) {
-    if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
-    const fences = _previewFenceInfo(lines);
-    const heading = /^(#{1,6})\s+(.+)$/;
-    const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-    const quote = /^\s*>[ \t]?/;
-    const list = /^\s*(?:(\d+)\.|[-*+])\s+/;
-    const hasPipe = (line) => /(?<!\\)\|/.test(line);
-    const splitRow = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "")
-      .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
-    const tableAt = (i) => {
-      if (!lines[i + 1] || !hasPipe(lines[i])) return null;
-      const cols = splitRow(lines[i + 1]);
-      if (!cols.every((col) => /^:?-{2,}:?$/.test(col))) return null;
-      const headers = splitRow(lines[i]);
-      return headers.length === cols.length ? { cols, headers } : null;
-    };
-    const startsBlock = (i) => fences[i].isOpening || heading.test(lines[i]) || rule.test(lines[i])
-      || quote.test(lines[i]) || list.test(lines[i]) || tableAt(i);
-    const blocks = [];
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i++]; // 每个分支至少消费当前行，段落也不例外。
-      if (!line.trim()) continue;
-      const fence = fences[i - 1];
-      const h = line.match(heading);
-      const item = line.match(list);
-      if (fence.isOpening) {
-        const lang = line.trimStart().slice(fence.fenceLen).trim().split(/\s/, 1)[0].replace(/[^a-zA-Z0-9_+-]/g, "");
-        const start = i;
-        while (i < lines.length && !fences[i].isClosing) i++;
-        blocks.push(`<pre><code${lang ? ` class="language-${lang}"` : ""}>${escHtml(lines.slice(start, i).join("\n"))}</code></pre>`);
-        if (i < lines.length) i++;
-      } else if (h) {
-        const level = h[1].length;
-        blocks.push(`<h${level}>${_renderPreviewInline(h[2].trim())}</h${level}>`);
-      } else if (rule.test(line)) {
-        blocks.push("<hr>");
-      } else if (quote.test(line)) {
-        const body = [line.replace(quote, "")];
-        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
-        const marker = body[0].match(_PREVIEW_ALERT);
-        if (marker) {
-          const type = marker[1].toUpperCase();
-          body[0] = body[0].slice(marker[0].length);
-          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
-        } else {
-          blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
-        }
-      } else if (item) {
-        const tag = item[1] ? "ol" : "ul";
-        const listItem = (text) => {
-          const task = text.match(_PREVIEW_TASK);
-          const check = task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>` : "";
-          return `<li>${check}${_renderPreviewInline(task ? text.slice(task[0].length) : text)}</li>`;
-        };
-        const items = [listItem(line.slice(item[0].length))];
-        while (i < lines.length && !rule.test(lines[i])) {
-          const next = lines[i].match(list);
-          if (!next || Boolean(next[1]) !== Boolean(item[1])) break;
-          items.push(listItem(lines[i++].slice(next[0].length)));
-        }
-        blocks.push(`<${tag}>${items.join("")}</${tag}>`);
-      } else {
-        const table = tableAt(i - 1);
-        if (table) {
-          const { cols, headers } = table;
-          const cells = (row, tag) => `<tr>${cols.map((col, k) => {
-            const align = col.endsWith(":") ? (col.startsWith(":") ? "center" : "right") : (col.startsWith(":") ? "left" : "");
-            return `<${tag}${align ? ` align="${align}"` : ""}>${_renderPreviewInline(row[k] || "")}</${tag}>`;
-          }).join("")}</tr>`;
-          const rows = [];
-          i++;
-          while (i < lines.length && !fences[i].isOpening && !heading.test(lines[i]) && !quote.test(lines[i])
-            && !list.test(lines[i]) && hasPipe(lines[i])) rows.push(cells(splitRow(lines[i++]), "td"));
-          blocks.push(`<table><thead>${cells(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`);
-        } else {
-          const paragraph = [line];
-          while (i < lines.length && lines[i].trim() && !startsBlock(i)) paragraph.push(lines[i++]);
-          blocks.push(`<p>${paragraph.map((text) => _renderPreviewInline(text)).join("<br>")}</p>`);
-        }
-      }
-    }
-    return blocks.join("\n");
-  }
-
-  function _postProcessRenderedPreviewHtml(rawHtml) {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = rawHtml;
-    const firstText = (el) => {
-      const first = el.firstChild;
-      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
-      const text = node?.nodeName === "P" ? node.firstChild : node;
-      return text?.nodeType === 3 ? text : null;
-    };
-    for (const bq of tpl.content.querySelectorAll("blockquote")) {
-      const text = firstText(bq);
-      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
-      if (!marker) continue;
-      const next = text.nextSibling;
-      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
-      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
-      const type = marker[1].toUpperCase();
-      const div = document.createElement("div");
-      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
-      const title = document.createElement("p");
-      title.className = "markdown-alert-title";
-      title.textContent = type;
-      div.appendChild(title);
-      while (bq.firstChild) div.appendChild(bq.firstChild);
-      bq.replaceWith(div);
-    }
-    for (const li of tpl.content.querySelectorAll("li")) {
-      const text = firstText(li);
-      const task = text?.nodeValue.match(_PREVIEW_TASK);
-      if (!task) continue;
-      text.nodeValue = text.nodeValue.slice(task[0].length);
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.disabled = true;
-      if (task[1] !== " ") check.setAttribute("checked", "");
-      text.parentNode.insertBefore(check, text);
-    }
-    return tpl.innerHTML;
-  }
-
-  function _renderPreviewBlocks(lines, renderCore, depth = 0) {
-    if (depth >= 24) return renderCore(lines);
-    const fences = _previewFenceInfo(lines);
-    const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
-    const details = new Map();
-    const stack = [];
-    const colonDetails = new Map();
-    const colonStack = [];
-    // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
-    const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
-    const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
-    const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
-    const colonDetailsOpen = /^\s*:::\s*details(?:\s+(.*))?$/i;
-    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
-    const colonClose = /^\s*(:{3,4})\s*$/;
-    for (let i = 0; i < lines.length; i++) {
-      if (protectedLine(i)) continue;
-      const line = lines[i];
-      const opening = line.match(detailsOpen);
-      if (opening) {
-        const [, attributes, rest] = opening;
-        const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
-        const attrNames = attributes.matchAll(/\s+([^\s=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s]+))?/g);
-        const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
-        if (inline) details.set(i, { end: i, open, rest: inline[1] });
-        else stack.push({ start: i, open, rest });
-      } else if (/^\s*<\/details\s*>\s*$/i.test(line) && stack.length) {
-        const { start, open, rest } = stack.pop();
-        details.set(start, { end: i, open, rest });
-      } else {
-        const tabsHit = line.match(tabsOpen);
-        if (tabsHit) {
-          colonStack.push({ kind: "tabs", cols: tabsHit[1].length });
-          continue;
-        }
-        const colonDetailHit = line.match(colonDetailsOpen);
-        if (colonDetailHit) {
-          colonStack.push({ kind: "details", start: i, title: (colonDetailHit[1] || "").trim() });
-          continue;
-        }
-        const closeHit = colonStack.length ? line.match(colonClose) : null;
-        if (closeHit) {
-          const top = colonStack[colonStack.length - 1];
-          if (top.kind === "tabs" && closeHit[1].length >= top.cols) {
-            colonStack.pop();
-          } else if (top.kind === "details" && closeHit[1].length === 3) {
-            colonStack.pop();
-            colonDetails.set(top.start, { end: i, title: top.title });
-          }
-        }
-      }
-    }
-
-    const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
-    const chunks = [];
-    let start = 0;
-    const flush = (end) => { if (start < end) chunks.push(renderCore(lines.slice(start, end))); };
-    for (let i = 0; i < lines.length; i++) {
-      if (protectedLine(i)) continue;
-      const fold = details.get(i);
-      if (fold) {
-        const body = [fold.rest, ...(fold.end === i ? [] : lines.slice(i + 1, fold.end))].join("\n");
-        const title = body.match(summary);
-        const label = title ? _renderPreviewInline(title[2].trim()) : "点击展开";
-        const content = (title ? body.slice(title[0].length) : body).split("\n");
-        flush(i);
-        chunks.push(`<details${fold.open ? " open" : ""}><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
-        i = fold.end;
-        start = i + 1;
-        continue;
-      }
-      const colonFold = colonDetails.get(i);
-      if (colonFold) {
-        const label = colonFold.title ? _renderPreviewInline(colonFold.title) : "点击展开";
-        const content = lines.slice(i + 1, colonFold.end);
-        flush(i);
-        chunks.push(`<details><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
-        i = colonFold.end;
-        start = i + 1;
-        continue;
-      }
-      const tabs = lines[i].match(tabsOpen);
-      if (!tabs) continue;
-      const cols = tabs[1].length;
-      const items = [];
-      let item = null;
-      let closed = false;
-      let j = i + 1;
-      for (; j < lines.length; j++) {
-        if (protectedLine(j)) continue;
-        if (details.has(j)) { j = details.get(j).end; continue; }
-        if (colonDetails.has(j)) { j = colonDetails.get(j).end; continue; }
-        const line = lines[j];
-        if (tabsOpen.test(line)) break;
-        const next = line.match(tabsItem);
-        const close = /^\s*:{3,4}\s*$/.test(line) ? line.trim().length : 0;
-        if (next || close) {
-          if (item) items.push({ ...item, end: j });
-          item = next ? { title: next[1], start: j + 1 } : null;
-          if (close >= cols) { closed = true; break; }
-        }
-      }
-      if (!closed || !items.length) continue;
-      flush(i);
-      const rendered = items.map((tab) => `<div class="nsk-magic-tab-title">${escHtml(tab.title)}</div><div class="nsk-magic-tab-body">${_renderPreviewBlocks(lines.slice(tab.start, tab.end), renderCore, depth + 1)}</div>`);
-      chunks.push(`<div class="nsk-magic-tabs">${rendered.join("")}</div>`);
-      i = j;
-      start = i + 1;
-    }
-    flush(lines.length);
-    return chunks.join("\n");
-  }
-
-  function renderSimpleMarkdown(md, opts = {}) {
-    if (!md) return "";
-    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
-    const renderCore = (chunk) => {
-      try {
-        const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-        const mdCtor = pageWin.markdownit || window.markdownit;
-        if (typeof mdCtor === "function") {
-          if (!_nscMdParser) {
-            _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
-            if (typeof _nscMdParser.enable === "function") {
-              try { _nscMdParser.enable(["table", "strikethrough"]); } catch (_) {}
-            }
-          }
-          return _postProcessRenderedPreviewHtml(_nscMdParser.render(chunk.join("\n")));
-        }
-      } catch (_) {}
-      return _renderFallbackMarkdown(chunk);
-    };
-    const rendered = _renderPreviewBlocks(lines, renderCore);
-    if (opts && opts.allowVideo === true) {
-      return typeof sanitizePostHtml === "function" ? sanitizePostHtml(rendered) : escHtml(rendered);
-    }
-    return typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(rendered) : escHtml(rendered);
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -23160,6 +23725,7 @@
   }
 
   let _editModalCtx = null;
+  let _editModalSeq = 0;
   function openEditModal(obj, isTopic = false) {
     if (!obj || !state.currentPostId) return;
     const pid = state.currentPostId;
@@ -23267,6 +23833,8 @@
       bd._nscApplyEditScreenMode = applyEditScreenMode;
 
       const closeEdit = () => {
+        _editModalSeq += 1;
+        _editModalCtx = null;
         applyEditScreenMode("default");
         bd.style.display = "none";
         bd.classList.remove("is-open");
@@ -23304,12 +23872,14 @@
       bd.querySelector("#nsc-edit-close").addEventListener("click", closeEdit);
       bd.querySelector("#nsc-edit-cancel").addEventListener("click", closeEdit);
 
-      initNodeImageUi(bd);
-      const editPasteHost = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content") || editHost;
-      if (editPasteHost) NodeImage.bindPasteAndDrop(editPasteHost, "edit", "#nsc-edit-status");
+      if (typeof initNodeImageUi === "function") initNodeImageUi(bd);
+      if (editHost && typeof NodeImage !== "undefined" && typeof NodeImage.bindPasteAndDrop === "function") {
+        NodeImage.bindPasteAndDrop(editHost, "edit", "#nsc-edit-status");
+      }
 
       doSaveEdit = async () => {
-        if (!_editModalCtx) return;
+        if (edSubmit.disabled || !_editModalCtx) return;
+        const sessionSeq = _editModalSeq;
         const { obj: curObj, isTopic: curIsTopic, pid: curPid } = _editModalCtx;
         const newContent = typeof sanitizeMarkdownBeforeSubmit === "function"
           ? sanitizeMarkdownBeforeSubmit(getEditContentVal())
@@ -23338,7 +23908,7 @@
           const payload = curIsTopic
             ? { content: newContent, mode: "edit-discussion", title: newTitle, postId: Number(curPid), rank: nextRank }
             : { content: newContent, mode: "edit-comment", commentId: Number(curObj.commentId) };
-          const resp = await fetch(endpoint, {
+          const resp = await fetchWithTimeout(endpoint, {
             method: "POST",
             credentials: "include",
             headers: getNodeSeekPostHeaders(),
@@ -23351,9 +23921,11 @@
           if (curIsTopic && state.currentRoom && state.currentRoom.pid === curPid) {
             state.currentRoom.rank = nextRank;
           }
+          if (sessionSeq !== _editModalSeq) return;
           edStatus.textContent = "修改成功，正在刷新内容...";
           const targetPage = curIsTopic ? 1 : curObj.pageNum || 1;
           const pDoc = await fetchPostPageDoc(`/post-${curPid}-${targetPage}`);
+          if (sessionSeq !== _editModalSeq) return;
           if (!state.activePmPeer && state.currentRoom && state.currentRoom.pid === curPid && state.currentPostId === curPid) {
             const tempMetaMap = extractPostMetaFromTempScript(pDoc);
             if (curIsTopic) {
@@ -23383,12 +23955,16 @@
             renderChatRoom(state.currentRoom, true);
             if (msgsEl) msgsEl.scrollTop = prevTop;
           }
-          closeEdit();
+          if (sessionSeq === _editModalSeq) closeEdit();
         } catch (err) {
-          edStatus.textContent = "保存失败: " + err.message;
+          if (sessionSeq === _editModalSeq) {
+            edStatus.textContent = "保存失败: " + err.message;
+          }
         } finally {
-          edSubmit.disabled = false;
-          edSubmit.textContent = "保存修改";
+          if (sessionSeq === _editModalSeq) {
+            edSubmit.disabled = false;
+            edSubmit.textContent = "保存修改";
+          }
         }
       };
 
@@ -23404,7 +23980,13 @@
       }
     }
 
+    _editModalSeq += 1;
     _editModalCtx = { obj, isTopic, pid };
+    const edSubmitBtn = bd.querySelector("#nsc-edit-submit");
+    if (edSubmitBtn) {
+      edSubmitBtn.disabled = false;
+      edSubmitBtn.textContent = "保存修改";
+    }
     if (typeof bd._nscApplyEditScreenMode === "function") bd._nscApplyEditScreenMode("default");
     if (typeof bd._nscResetEditComposer === "function") bd._nscResetEditComposer();
     bd.querySelector("#nsc-edit-head-title").textContent = isTopic ? `编辑主题 #${pid}` : `编辑 #${obj.floorId} 评论`;
@@ -23445,7 +24027,7 @@
     bd.querySelector("#nsc-edit-status").textContent = hasRawMd
       ? "已读取原贴 Markdown，保存前请核对格式"
       : "由原贴 HTML 还原为 Markdown，保存前请核对格式";
-    NodeImage.syncDots();
+    if (typeof NodeImage !== "undefined" && typeof NodeImage.syncDots === "function") NodeImage.syncDots();
     bd.style.display = "flex";
     bd.classList.add("is-open");
     setTimeout(() => {
@@ -23932,6 +24514,17 @@
         pushNewline();
         return;
       }
+      if (tag === "img") {
+        const src = (node.getAttribute("src") || "").trim();
+        const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
+        const isSticker = /\/static\/image\/sticker\//i.test(src) || Boolean(node.classList?.contains("sticker"));
+        if (isSticker) {
+          appendText(alt || "[图片]", false, false);
+        } else {
+          appendText(alt && alt.toLowerCase() !== "image" ? `[图片: ${alt}]` : "[图片]", false, false);
+        }
+        return;
+      }
       if (tag === "hr") {
         ensureLineStart();
         appendText("---", false, false);
@@ -24065,24 +24658,44 @@
           (m) => (m.getAttribute("title") || "") === actionTitle || (m.textContent || "").includes(actionTitle)
         );
         if (target) {
-          target.click();
-          if (actionTitle === "点赞" || actionTitle === "加鸡腿" || actionTitle === "反对") {
-            setTimeout(() => {
-              const likeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="点赞"]');
-              const legMenu = nativeLi.querySelector('.comment-menu .menu-item[title="加鸡腿"]');
-              const dislikeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="反对"]');
-              const likeSpan = likeMenu && likeMenu.querySelector("span");
-              const legSpan = legMenu && legMenu.querySelector("span");
-              const dislikeSpan = dislikeMenu && dislikeMenu.querySelector("span");
-              if (likeSpan) obj.likes = Number(likeSpan.textContent.trim()) || obj.likes;
-              if (legSpan) obj.legs = Number(legSpan.textContent.trim()) || obj.legs;
-              if (dislikeSpan) obj.dislikes = Number(dislikeSpan.textContent.trim()) || obj.dislikes;
-              if (likeMenu && likeMenu.classList.contains("clicked")) obj.upvoted = true;
-              if (legMenu && legMenu.classList.contains("clicked")) obj.liked = true;
-              if (dislikeMenu && dislikeMenu.classList.contains("clicked")) obj.disliked = true;
-              syncBarCnt();
-            }, 350);
+          const isVote = actionTitle === "点赞" || actionTitle === "加鸡腿" || actionTitle === "反对";
+          if (!isVote) {
+            target.click();
+            return;
           }
+          const askConfirm = (msg) => {
+            if (typeof window !== "undefined" && typeof window.confirm === "function") return window.confirm(msg);
+            if (typeof confirm === "function") return confirm(msg);
+            return false;
+          };
+          if (actionTitle === "反对" && !askConfirm("反对评论会消耗 2 个鸡腿，确认继续吗？")) {
+            return;
+          }
+          const nativeLockKey = `native:${obj.commentId || obj.floorId || ""}:${actionTitle}`;
+          const runNativeVote = () => new Promise((resolve) => {
+            target.click();
+            setTimeout(() => {
+              try {
+                const likeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="点赞"]');
+                const legMenu = nativeLi.querySelector('.comment-menu .menu-item[title="加鸡腿"]');
+                const dislikeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="反对"]');
+                const likeSpan = likeMenu && likeMenu.querySelector("span");
+                const legSpan = legMenu && legMenu.querySelector("span");
+                const dislikeSpan = dislikeMenu && dislikeMenu.querySelector("span");
+                if (likeSpan) obj.likes = Number(likeSpan.textContent.trim()) || obj.likes;
+                if (legSpan) obj.legs = Number(legSpan.textContent.trim()) || obj.legs;
+                if (dislikeSpan) obj.dislikes = Number(dislikeSpan.textContent.trim()) || obj.dislikes;
+                if (likeMenu && likeMenu.classList.contains("clicked")) obj.upvoted = true;
+                if (legMenu && legMenu.classList.contains("clicked")) obj.liked = true;
+                if (dislikeMenu && dislikeMenu.classList.contains("clicked")) obj.disliked = true;
+                syncBarCnt();
+              } finally {
+                resolve();
+              }
+            }, 350);
+          });
+          if (_voteActionLock) await _voteActionLock.run(nativeLockKey, runNativeVote);
+          else await runNativeVote();
           return;
         }
       }
@@ -24157,7 +24770,7 @@
   registerBubbleEnhancer({ id: "floor-ref", priority: 20, preview: true, run: linkifyFloorReferences });
 
   // ==========================================================================
-  // Module: 08-profile-right.js
+  // Module: 08-profile-right/01-profile-fans-spacetime.js
   // ==========================================================================
   const _profileInFlight = new Map();
   let _profileAuthGen = 0;
@@ -24208,7 +24821,7 @@
             info.signature = d.signature || d.sign || "";
             info.readme = d.readme || "";
             if (d.created_at) {
-              const cMs = typeof parseFlexibleDate === "function" ? parseFlexibleDate(d.created_at) : new Date(d.created_at).getTime();
+              const cMs = typeof parseFlexibleDate === "function" ? parseFlexibleDate(d.created_at) : 0;
               if (cMs > 0) {
                 const days = Math.max(1, Math.floor((Date.now() - cMs) / 86400000));
                 info.days = `${days}天`;
@@ -24563,30 +25176,76 @@
     return value?.timestampMs > 0 ? new Date(value.timestampMs).toLocaleString() : "";
   }
 
-  function fillSpaceTime(row, value) {
-    const el = row.querySelector(".nsc-space-content-time");
-    el.textContent = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
-    el.title = spaceTimeTitle(value);
+  const _spaceTimeIdbTimers = new Map();
+
+  function scheduleSaveSpaceTimesToIdb(uid, kind, st) {
+    if (!uid || !kind || !st || typeof saveContentIndexToIdb !== "function") return;
+    const key = `${uid}:${kind}`;
+    const prev = _spaceTimeIdbTimers.get(key);
+    if (prev) clearTimeout(prev);
+    _spaceTimeIdbTimers.set(key, setTimeout(() => {
+      _spaceTimeIdbTimers.delete(key);
+      saveContentIndexToIdb(uid, kind, st);
+    }, 600));
   }
 
-  function clearSpaceTimeScope(body) {
+  function fillSpaceTime(row, value, meta = null) {
+    if (!row || !value) return;
+    const el = row.querySelector(".nsc-space-content-time");
+    if (el) {
+      el.textContent = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
+      el.title = spaceTimeTitle(value);
+    }
+    const it = row._spaceItem;
+    if (it && (value.timestampMs > 0 || value.text)) {
+      let changed = false;
+      if (value.timestampMs > 0 && !it.timestampMs) {
+        it.timestampMs = value.timestampMs;
+        changed = true;
+      }
+      if (value.text && !it.timeText) {
+        it.timeText = value.text;
+        changed = true;
+      }
+      if (changed && meta && meta.st && meta.uid && meta.kind) {
+        meta.st._timesDirty = true;
+        scheduleSaveSpaceTimesToIdb(meta.uid, meta.kind, meta.st);
+      }
+    }
+  }
+
+  function clearSpaceTimeScope(body, { prune = true } = {}) {
     const scope = _spaceTimeScopes.get(body);
     if (!scope) return;
+    if (scope._graceTimer) {
+      clearTimeout(scope._graceTimer);
+      scope._graceTimer = 0;
+    }
+    scope._grace = false;
     scope.observer.disconnect();
     scope.closeObserver?.disconnect();
     scope.visible.clear();
     _spaceTimeScopes.delete(body);
-    pruneSpaceTimeJobs();
-    pumpSpaceTimes();
+    if (prune) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+    }
   }
 
-  function observeSpaceTimes(body) {
+  function observeSpaceTimes(body, meta = null) {
     if (typeof IntersectionObserver !== "function") return;
     const backdrop = body.closest(".nsc-modal-backdrop, #nsc-space-backdrop, #nsc-hub-backdrop");
     const visible = new Set();
-    const scope = { visible };
+    const scope = { visible, meta, _grace: true, _graceTimer: 0 };
     const live = row => _spaceTimeScopes.get(body) === scope && visible.has(row) && body.contains(row) && (!backdrop || backdrop.classList.contains("is-open"));
     scope.observer = new IntersectionObserver(entries => {
+      if (scope._grace) {
+        scope._grace = false;
+        if (scope._graceTimer) {
+          clearTimeout(scope._graceTimer);
+          scope._graceTimer = 0;
+        }
+      }
       for (const entry of entries) {
         const row = entry.target;
         if (!entry.isIntersecting) { visible.delete(row); continue; }
@@ -24594,11 +25253,11 @@
         const target = row._spaceTimeTarget;
         if (!live(row)) continue;
         const cached = loadedSpaceTime(target);
-        if (cached) { fillSpaceTime(row, cached); scope.observer.unobserve(row); visible.delete(row); continue; }
+        if (cached) { fillSpaceTime(row, cached, meta); scope.observer.unobserve(row); visible.delete(row); continue; }
         fetchSpacePageTimes(target.url, () => live(row)).then(times => {
           const value = times?.get(target.floor);
           if (value && live(row)) {
-            fillSpaceTime(row, value);
+            fillSpaceTime(row, value, meta);
             scope.observer.unobserve(row);
             visible.delete(row);
           }
@@ -24614,7 +25273,29 @@
       scope.closeObserver.observe(backdrop, { attributes: true, attributeFilter: ["class"] });
     }
     _spaceTimeScopes.set(body, scope);
-    for (const row of body.querySelectorAll(".nsc-hub-row")) if (row._spaceTimeTarget) scope.observer.observe(row);
+    let keptPending = false;
+    for (const row of body.querySelectorAll(".nsc-hub-row")) {
+      const target = row._spaceTimeTarget;
+      if (!target) continue;
+      const pending = _spaceTimePending.get(target.url);
+      if (pending) {
+        keptPending = true;
+        pending.wants.push(() => scope._grace && _spaceTimeScopes.get(body) === scope && body.contains(row) && (!backdrop || backdrop.classList.contains("is-open")));
+      }
+      scope.observer.observe(row);
+    }
+    if (keptPending) {
+      scope._graceTimer = setTimeout(() => {
+        scope._graceTimer = 0;
+        if (_spaceTimeScopes.get(body) === scope && scope._grace) {
+          scope._grace = false;
+          pruneSpaceTimeJobs();
+          pumpSpaceTimes();
+        }
+      }, 150);
+    } else {
+      scope._grace = false;
+    }
   }
 
   function validContentId(value) {
@@ -24694,6 +25375,9 @@
     }
   }
 
+  // ==========================================================================
+  // Module: 08-profile-right/02-space-index-modal.js
+  // ==========================================================================
   function getContentItemKey(it, kind) {
     if (!it) return "";
     if (kind === "comments") {
@@ -24778,13 +25462,16 @@
   let _firstCommentController;
 
   function readContentPage(uid, kind, page, refresh = false, pageSignal = undefined) {
+    if (pageSignal?.aborted) {
+      return Promise.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+    }
     const url = buildContentListUrl(uid, kind, page);
     if (kind !== "comments" || page !== 1) return apiGetJson(url, pageSignal ? { signal: pageSignal } : undefined).then(json => extractContentRows(json, kind));
     const cached = _firstCommentPages.get(url);
     if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
     const generation = _spaceTimeGeneration;
     const signal = (_firstCommentController ||= typeof AbortController === "function" ? new AbortController() : null)?.signal;
-    return _firstCommentReads.run(url, async () => {
+    const sharedPromise = _firstCommentReads.run(url, async () => {
       const json = await apiGetJson(url, { signal });
       const rows = extractContentRows(json, kind);
       if (generation !== _spaceTimeGeneration || json?.success === false ||
@@ -24796,6 +25483,15 @@
       while (_firstCommentPages.size > 100) _firstCommentPages.delete(_firstCommentPages.keys().next().value);
       return rows;
     });
+    if (!pageSignal || typeof pageSignal.addEventListener !== "function") return sharedPromise;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      pageSignal.addEventListener("abort", onAbort, { once: true });
+      sharedPromise.then(
+        (res) => { pageSignal.removeEventListener?.("abort", onAbort); resolve(res); },
+        (err) => { pageSignal.removeEventListener?.("abort", onAbort); reject(err); }
+      );
+    });
   }
 
   function syncCollectionsCacheIfNeeded(kind, items) {
@@ -24806,6 +25502,31 @@
     }
     state.collectionsLoaded = true;
     saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+  }
+
+  function abortControlledIndex(st) {
+    if (!st) return;
+    st._stopRequested = true;
+    if (st._indexAbortCtrl) {
+      try { st._indexAbortCtrl.abort(); } catch (_) {}
+      st._indexAbortCtrl = null;
+    }
+  }
+
+  function sleepWithIndexSignal(ms, signal) {
+    if (!signal) return new Promise((r) => setTimeout(r, ms));
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener?.("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      signal.addEventListener?.("abort", onAbort, { once: true });
+    });
   }
 
   async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
@@ -24821,6 +25542,10 @@
     }
     if (st.searchQuery === undefined) st.searchQuery = "";
     const runMode = mode === "sync" ? "sync" : mode === "full" ? "full" : (st.fullIndexed || st.noMore ? "sync" : "full");
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._indexAbortCtrl = ctrl;
+    st._stopRequested = false;
+    const shouldStop = () => Boolean(st._stopRequested || ctrl?.signal?.aborted || isStale());
     st._indexMode = runMode;
     st.fullLoading = true;
     st.error = null;
@@ -24835,10 +25560,11 @@
         let insertOffset = 0;
         let newlyTotal = 0;
         let page = 1;
-        while (!isStale()) {
-          const rows = await readContentPage(uid, kind, page, true);
+        while (!shouldStop()) {
+          const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
+          if (shouldStop()) break;
           if (!Array.isArray(rows) || rows.length === 0) {
-            if (existingKeys.size === 0 && !isStale()) {
+            if (existingKeys.size === 0 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -24870,9 +25596,9 @@
             await saveContentIndexToIdb(uid, kind, st);
           }
           st.fullProgress = `增量同步第 ${page} 页 (+${newlyTotal})`;
-          if (!isStale() && typeof onUpdate === "function") onUpdate();
-          if (hitExisting || rows.length < 15 || isStale()) {
-            if (existingKeys.size === 0 && rows.length < 15 && !isStale()) {
+          if (!shouldStop() && typeof onUpdate === "function") onUpdate();
+          if (hitExisting || rows.length < 15 || shouldStop()) {
+            if (existingKeys.size === 0 && rows.length < 15 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -24880,7 +25606,7 @@
             break;
           }
           page++;
-          await new Promise((r) => setTimeout(r, 150));
+          await sleepWithIndexSignal(150, ctrl?.signal);
         }
       } else {
         if (mode === "full" && (st.fullIndexed || st.noMore)) {
@@ -24904,10 +25630,11 @@
         };
 
         const worker = async () => {
-          while (!done && !isStale()) {
+          while (!done && !shouldStop()) {
             const curPage = nextPage++;
             try {
-              const rows = await readContentPage(uid, kind, curPage, mode === "full");
+              const rows = await readContentPage(uid, kind, curPage, mode === "full", ctrl?.signal);
+              if (shouldStop()) break;
               if (!Array.isArray(rows) || rows.length === 0) {
                 done = true;
                 break;
@@ -24938,14 +25665,18 @@
                 await saveContentIndexToIdb(uid, kind, st);
               }
               st.fullProgress = `全量索引第 ${curPage} 页 · 已获取 ${st.items.length} 条`;
-              if (!isStale() && typeof onUpdate === "function") onUpdate();
+              if (!shouldStop() && typeof onUpdate === "function") onUpdate();
               if (rows.length < 15) {
                 done = true;
                 break;
               }
-              if (isStale()) break;
-              await new Promise((r) => setTimeout(r, 150));
+              if (shouldStop()) break;
+              await sleepWithIndexSignal(150, ctrl?.signal);
             } catch (err) {
+              if (err?.name === "AbortError" || shouldStop()) {
+                done = true;
+                break;
+              }
               hasError = true;
               done = true;
               throw err;
@@ -24960,21 +25691,23 @@
           contiguousPage = Math.max(contiguousPage, maxCompleted);
           flushOrderedPages();
         }
-        if (!hasError && done && !isStale()) {
+        if (!hasError && done && !shouldStop()) {
           st.noMore = true;
           st.fullIndexed = true;
           idbDirty = true;
         }
       }
     } catch (err) {
-      if (!isStale()) st.error = err.message || "索引失败";
+      if (err?.name !== "AbortError" && !shouldStop()) st.error = err.message || "索引失败";
     } finally {
+      if (st._indexAbortCtrl === ctrl) st._indexAbortCtrl = null;
       if (idbDirty) {
         await saveContentIndexToIdb(uid, kind, st);
       }
       st.fullLoading = false;
       st.fullProgress = "";
       st._indexMode = "";
+      st._stopRequested = false;
       if (!isStale() && typeof onUpdate === "function") onUpdate();
     }
   }
@@ -24984,7 +25717,7 @@
     const st = kind === "comments" ? store.comments : store.posts;
     const isStale = () => {
       const bd = document.getElementById("nsc-space-backdrop");
-      return !bd || !bd.classList.contains("is-open") || String(_spaceModalState.uid) !== String(store.uid);
+      return !bd || !bd.classList.contains("is-open") || String(_spaceModalState.uid) !== String(store.uid) || _spaceModalState.tab !== kind;
     };
     return runControlledContentIndex({
       st,
@@ -25151,6 +25884,7 @@
       : (it.category ? `<span>版块: ${highlightSearchMatch(it.category, terms)}</span>` : "");
     const row = document.createElement("div");
     row.className = "nsc-hub-row nsc-space-content-row";
+    row._spaceItem = it;
     row._spaceTimeTarget = timeTarget;
     row.innerHTML = `
       <div class="nsc-hub-row-main">
@@ -25193,21 +25927,29 @@
       }
     }
 
-    clearSpaceTimeScope(bodyEl);
+    clearSpaceTimeScope(bodyEl, { prune: false });
     bodyEl.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
       bodyEl.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载 TA 的历史评论..." : "正在加载 TA 的主题帖..."}</div>`;
       return;
     }
     if (st.error && st.items.length === 0) {
-      bodyEl.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败：${escHtml(st.error)}</div>`;
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+      bodyEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败：${escHtml(st.error)}</div>`;
       return;
     }
     if (st.items.length === 0) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
       bodyEl.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "TA 暂无公开评论记录" : "TA 暂未发布主题帖"}</div>`;
       return;
     }
     if (filtered.length === 0) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
       bodyEl.innerHTML = `
         <div class="nsc-empty-state">
           <div>未找到匹配「${escHtml(st.searchQuery.trim())}」的${kind === "comments" ? "评论" : "主题帖"}</div>
@@ -25225,7 +25967,11 @@
       bodyEl.appendChild(renderSpaceContentRow(it, kind, info, terms, closeAllModals));
     }
 
-    observeSpaceTimes(bodyEl);
+    observeSpaceTimes(bodyEl, { uid: store.uid, kind, st });
+    queueMicrotask(() => {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+    });
 
     if (truncated) {
       const capTip = document.createElement("div");
@@ -25269,7 +26015,7 @@
       modal.innerHTML = `
         <div class="nsc-hub-head">
           <div class="nsc-hub-user" style="gap:9px;">
-            <button type="button" class="nsc-mini-btn" id="nsc-space-back" title="返回用户名片">← 返回名片</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-space-back" title="返回用户名片"><span class="nsc-btn-ico">${(typeof ICONS !== "undefined" && ICONS.arrowLeft) || "←"}</span><span>返回名片</span></button>
             <img id="nsc-space-avatar" src="" loading="lazy" decoding="async" alt="" />
             <div style="min-width:0;">
               <div style="font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:6px;">
@@ -25288,9 +26034,17 @@
         <div class="nsc-hub-subbar" id="nsc-space-subbar"></div>
         <div class="nsc-hub-body" id="nsc-space-body"></div>
       `;
-      modal.querySelector("#nsc-space-close").addEventListener("click", () => bd.classList.remove("is-open"));
-      modal.querySelector("#nsc-space-back").addEventListener("click", () => {
+      const closeSpaceModal = () => {
         bd.classList.remove("is-open");
+        const curStore = _userSpaceCache.get(String(_spaceModalState.uid));
+        if (curStore) {
+          abortControlledIndex(curStore.posts);
+          abortControlledIndex(curStore.comments);
+        }
+      };
+      modal.querySelector("#nsc-space-close").addEventListener("click", closeSpaceModal);
+      modal.querySelector("#nsc-space-back").addEventListener("click", () => {
+        closeSpaceModal();
         const pBd = document.getElementById("nsc-profile-backdrop");
         if (pBd) pBd.classList.add("is-open");
         _openProfileSpeech?.resume();
@@ -25321,7 +26075,9 @@
     modal.dataset.nscSpaceLastUid = uid;
 
     const avImg = modal.querySelector("#nsc-space-avatar");
-    if (avImg) avImg.src = info.avatar || `/avatar/${uid}.png`;
+    if (avImg) {
+      avImg.src = typeof safeUrl === "function" ? (safeUrl(info.avatar, true) || `/avatar/${uid}.png`) : (info.avatar || `/avatar/${uid}.png`);
+    }
     const unameEl = modal.querySelector("#nsc-space-uname");
     if (unameEl) unameEl.textContent = info.name || `用户 #${uid}`;
     const ulvEl = modal.querySelector("#nsc-space-ulv");
@@ -25362,8 +26118,13 @@
       .join("");
     tabsHost.querySelectorAll("[data-stab]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        _spaceModalState.tab = btn.dataset.stab;
+        const prevTab = _spaceModalState.tab;
+        const nextTab = btn.dataset.stab;
         const curStore = getOrCreateUserSpaceStore(uid, (_spaceModalState.info && _spaceModalState.info.name) || info.name);
+        if (curStore && prevTab !== nextTab && (prevTab === "posts" || prevTab === "comments")) {
+          abortControlledIndex(curStore[prevTab]);
+        }
+        _spaceModalState.tab = nextTab;
         if (curStore && (_spaceModalState.tab === "posts" || _spaceModalState.tab === "comments")) {
           ensureSpaceContentLoaded(curStore, _spaceModalState.tab);
         }
@@ -25422,7 +26183,7 @@
       const bkBtn = document.createElement("button");
       bkBtn.type = "button";
       bkBtn.className = "nsc-mini-btn";
-      bkBtn.style.color = "#ff3b30";
+      bkBtn.style.color = "var(--nsc-danger, #ff3b30)";
       bkBtn.textContent = blackActive ? "移出黑名单" : "加入黑名单";
       bkBtn.addEventListener("click", async () => {
         const run = async () => {
@@ -25481,6 +26242,7 @@
               <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-space-full-btn" ${chromeIconLabel("全量索引")}>${ICONS.layers}</button>
               <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-space-sync-btn" ${chromeIconLabel("增量同步")}>${ICONS.update}</button>
             </div>
+            <button type="button" class="nsc-mini-btn nsc-index-stop-btn" id="nsc-space-stop-btn" title="停止索引" style="display:none;">停止</button>
             <button type="button" class="nsc-icon-refresh-btn" id="nsc-space-ref-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
           </div>
         `;
@@ -25488,6 +26250,7 @@
         const clearBtn = subbar.querySelector(".nsc-search-clear");
         const fullBtn = subbar.querySelector("#nsc-space-full-btn");
         const syncBtn = subbar.querySelector("#nsc-space-sync-btn");
+        const stopBtn = subbar.querySelector("#nsc-space-stop-btn");
         const refBtn = subbar.querySelector("#nsc-space-ref-btn");
         inputEl.value = st.searchQuery || "";
         clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
@@ -25543,6 +26306,15 @@
           const { curStore } = resolveCurrent();
           if (curStore) runSpaceFullIndex(curStore, tab, "sync");
         });
+        if (stopBtn) {
+          stopBtn.addEventListener("click", () => {
+            const { curStore, curSt } = resolveCurrent();
+            if (curSt) {
+              abortControlledIndex(curSt);
+              if (curStore) renderUserSpaceIfOpen(curStore.uid);
+            }
+          });
+        }
         refBtn.addEventListener("click", () => {
           const { curStore } = resolveCurrent();
           if (curStore) loadSpaceTabPage(curStore, tab, true);
@@ -25567,6 +26339,10 @@
       if (syncBtn) {
         syncBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode === "sync" : isIndexed);
         setToolbarActionBusy(syncBtn, st.fullLoading && st._indexMode === "sync", st.fullLoading || st.loading);
+      }
+      const stopBtn = subbar.querySelector("#nsc-space-stop-btn");
+      if (stopBtn) {
+        stopBtn.style.display = st.fullLoading ? "inline-flex" : "none";
       }
       const refBtn = subbar.querySelector("#nsc-space-ref-btn");
       if (refBtn) {
@@ -26064,6 +26840,11 @@
       }
 
       const summary = summarizeRulingRows(rows);
+      const nowMs = Date.now();
+      const activeMuteRow = rows.find((r) => r && r.muteDays > 0 && r.utcMs > 0 && nowMs >= r.utcMs && nowMs - r.utcMs < r.muteDays * 86400000);
+      const activeMuteHtml = activeMuteRow
+        ? `<span class="nsc-role-pill" data-role-tone="muted" title="近期存在生效中的禁言记录">禁言中</span>`
+        : "";
       const tagsHtml = summary.tags
         .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
@@ -26073,7 +26854,7 @@
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
             <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
-            ${tagsHtml}
+            ${activeMuteHtml}${tagsHtml}
           </div>
           <div class="nsc-ruling-ops">
             ${rulingState.source === "rulings-web" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">备用源</span>` : ""}
@@ -26251,6 +27032,10 @@
           .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
           .join("");
 
+      const safeAvatar = typeof safeUrl === "function"
+        ? (safeUrl(info.avatar, true) || "/static/image/favicon/android-chrome-192x192.png")
+        : (info.avatar || "/static/image/favicon/android-chrome-192x192.png");
+
       const next = document.createElement("template");
       next.innerHTML = `
         <button type="button" class="nsc-profile-close" id="nsc-p-close" aria-label="关闭名片" title="关闭 (Esc)">${ICONS.close}</button>
@@ -26258,7 +27043,7 @@
           <div class="nsc-profile-banner"></div>
           <div class="nsc-profile-body">
           <div class="nsc-profile-head">
-            <img src="${escHtml(info.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" />
+            <img src="${escHtml(safeAvatar)}" loading="lazy" decoding="async" />
             <div>
               <div class="nsc-profile-name">${escHtml(info.name)}${roleBadgesHtml}</div>
               <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
@@ -26287,10 +27072,10 @@
           </form>
           <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           <div class="nsc-profile-stats" role="group" aria-label="用户指标">
-            <div><strong>${escHtml(info.legs)}</strong><span><span aria-hidden="true">🍗 </span>鸡腿</span></div>
-            <div><strong>${escHtml(info.stars)}</strong><span><span aria-hidden="true">⭐ </span>星辰</span></div>
-            <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span><span aria-hidden="true">📚 </span>主题</span></button>
-            <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span><span aria-hidden="true">💬 </span>评论</span></button>
+            <div><strong>${escHtml(info.legs)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.leg}</span>鸡腿</span></div>
+            <div><strong>${escHtml(info.stars)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.award}</span>星辰</span></div>
+            <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.edit}</span>主题</span></button>
+            <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.replyMe}</span>评论</span></button>
           </div>
           <section class="nsc-profile-recent-speech" id="nsc-p-recent-speech" aria-labelledby="nsc-p-recent-title">
             <div class="nsc-profile-recent-heading">
@@ -26531,6 +27316,9 @@
     }
   }
 
+  // ==========================================================================
+  // Module: 08-profile-right/03-right-panel-bookmarks.js
+  // ==========================================================================
   const BATCH_DELAY_PRESETS = [
     { ms: 350, label: "温和 350ms" },
     { ms: 650, label: "稳妥 650ms" },
@@ -27017,7 +27805,7 @@
           <input type="text" class="nsc-search-input" id="nsc-card-url" autocomplete="off" data-lpignore="true" placeholder="网址或 Markdown 链接（可选）" title="可粘贴一条 Markdown 链接；已填写的名称优先" style="flex:1;height:25px;font-size:11.5px;" />
           <button type="button" class="nsc-mac-btn primary" id="nsc-card-add" style="height:25px;padding:0 10px;font-size:11.5px;">添加</button>
         </div>
-        <div id="nsc-card-err" style="display:none;font-size:11px;color:#ff3b30;"></div>
+        <div id="nsc-card-err" class="nsc-inline-err" style="display:none;font-size:11px;"></div>
       `;
       formBox.querySelectorAll("[data-bm-grp]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -27071,7 +27859,7 @@
                 </select>
               </div>
               <input type="text" class="nsc-search-input nsc-bm-edit-url" autocomplete="off" data-lpignore="true" placeholder="网址或 Markdown 链接（可选）" title="可粘贴一条 Markdown 链接；已填写的名称优先" style="height:25px;font-size:11.5px;" />
-              <div class="nsc-bm-edit-err" style="display:none;font-size:10.5px;color:#ff3b30;"></div>
+              <div class="nsc-bm-edit-err nsc-inline-err" style="display:none;font-size:10.5px;"></div>
               <div style="display:flex;justify-content:flex-end;gap:5px;">
                 <button type="button" class="nsc-mini-btn nsc-bm-edit-cancel">取消</button>
                 <button type="button" class="nsc-mac-btn primary nsc-bm-edit-save" style="height:24px;padding:0 10px;font-size:11px;">保存</button>
@@ -27304,7 +28092,7 @@
       blkAddBtn.textContent = "屏蔽";
       if (res && !res.ok) {
         blkStatus.textContent = res.message || "屏蔽失败";
-        blkStatus.style.color = "#ff3b30";
+        blkStatus.style.color = "var(--nsc-danger, #ff3b30)";
       } else {
         blkInput.value = "";
       }
@@ -27328,7 +28116,7 @@
 
     if (state.blockListState.error && state.blacklist.length === 0) {
       const errTip = document.createElement("div");
-      errTip.style.cssText = "padding:14px 8px;text-align:center;font-size:12px;color:#ff3b30;";
+      errTip.style.cssText = "padding:14px 8px;text-align:center;font-size:12px;color:var(--nsc-danger, #ff3b30);";
       errTip.textContent = `加载黑名单失败: ${state.blockListState.error}`;
       container.appendChild(errTip);
       return;
@@ -27366,7 +28154,7 @@
           unblkBtn.disabled = false;
           unblkBtn.textContent = "解除";
           blkStatus.textContent = res.message || "移出失败";
-          blkStatus.style.color = "#ff3b30";
+          blkStatus.style.color = "var(--nsc-danger, #ff3b30)";
         }
       });
       row.querySelector(".nsc-qq-main").addEventListener("click", (e) => {
@@ -27376,6 +28164,9 @@
     }
   }
 
+  // ==========================================================================
+  // Module: 08-profile-right/04-hub-analytics-bridge.js
+  // ==========================================================================
   function renderUserHubIfOpen() {
     const bd = document.getElementById("nsc-hub-backdrop");
     if (bd && bd.classList.contains("is-open")) renderUserHub();
@@ -28060,7 +28851,7 @@
   function getBeijingDateStr(dateInput = new Date()) {
     const ms = dateInput instanceof Date
       ? dateInput.getTime()
-      : (typeof parseFlexibleDate === "function" ? parseFlexibleDate(dateInput) : new Date(dateInput).getTime());
+      : (typeof parseFlexibleDate === "function" ? parseFlexibleDate(dateInput) : 0);
     if (!ms || Number.isNaN(ms)) return "";
     const base = new Date(ms);
     const d = new Date(base.getTime() + (base.getTimezoneOffset() + 480) * 60000);
@@ -28383,21 +29174,29 @@
       }
     }
 
-    clearSpaceTimeScope(body);
+    clearSpaceTimeScope(body, { prune: false });
     body.innerHTML = "";
     if ((st.loading || st.fullLoading) && st.items.length === 0) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
       body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "正在加载我的评论..." : kind === "collections" ? "正在读取收藏夹..." : "正在加载我的主题帖..."}</div>`;
       return;
     }
     if (st.error && st.items.length === 0) {
-      body.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">加载失败：${escHtml(st.error)}</div>`;
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+      body.innerHTML = `<div class="nsc-empty-state is-danger">加载失败：${escHtml(st.error)}</div>`;
       return;
     }
     if (st.items.length === 0) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
       body.innerHTML = `<div class="nsc-empty-state">${kind === "comments" ? "暂无评论记录" : kind === "collections" ? "暂无收藏帖子" : "暂无主题帖记录"}</div>`;
       return;
     }
     if (filtered.length === 0) {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
       body.innerHTML = `
         <div class="nsc-empty-state">
           <div>未找到匹配「${escHtml(st.searchQuery.trim())}」的${kindName}</div>
@@ -28456,7 +29255,13 @@
       }
     });
 
-    if (kind !== "collections") observeSpaceTimes(body);
+    if (kind !== "collections") {
+      observeSpaceTimes(body, { uid: state.currentUserId, kind, st });
+    }
+    queueMicrotask(() => {
+      pruneSpaceTimeJobs();
+      pumpSpaceTimes();
+    });
 
     if (truncated) {
       const capTip = document.createElement("div");
@@ -28939,7 +29744,7 @@
           const actorName = it.actorName || "系统通知";
           const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
           const badgesHtml = isMergedLikeLeg
-            ? `<span class="nsc-sn-kw-comment" title="点赞">⭐</span><span class="nsc-sn-kw-reward" title="投喂鸡腿">🍗</span>`
+            ? `<span class="nsc-sn-kw-comment" title="点赞"><span class="nsc-sn-kw-icon" aria-hidden="true">${ICONS.like}</span></span><span class="nsc-sn-kw-reward" title="投喂鸡腿"><span class="nsc-sn-kw-icon" aria-hidden="true">${ICONS.leg}</span></span>`
             : `<span class="${escHtml(it.tag.cls)}">${escHtml(it.tag.label)}</span>`;
           const actorHtml = it.actorUid
             ? `<span class="nsc-sn-user" data-uid="${escHtml(it.actorUid)}" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(actorName)}</span>`
@@ -29047,6 +29852,7 @@
               <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-hub-full-btn" ${chromeIconLabel("全量索引")}>${ICONS.layers}</button>
               <button type="button" class="nsc-ns-switch-item nsc-chrome-icon" id="nsc-hub-sync-btn" ${chromeIconLabel("增量同步")}>${ICONS.update}</button>
             </div>
+            <button type="button" class="nsc-mini-btn nsc-index-stop-btn" id="nsc-hub-stop-btn" title="停止索引" style="display:none;">停止</button>
             <button type="button" class="nsc-icon-refresh-btn" id="nsc-hub-ref-btn" title="刷新" aria-label="刷新">${ICONS.refresh}</button>
           </div>
         `;
@@ -29054,6 +29860,7 @@
         const clearBtn = subbar.querySelector(".nsc-search-clear");
         const fullBtn = subbar.querySelector("#nsc-hub-full-btn");
         const syncBtn = subbar.querySelector("#nsc-hub-sync-btn");
+        const stopBtn = subbar.querySelector("#nsc-hub-stop-btn");
         const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
         inputEl.value = st.searchQuery || "";
         clearBtn.classList.toggle("is-visible", Boolean(inputEl.value));
@@ -29104,6 +29911,15 @@
         syncBtn.addEventListener("click", () => {
           if (syncBtn.getAttribute("aria-disabled") !== "true") runHubFullIndex(kind, "sync");
         });
+        if (stopBtn) {
+          stopBtn.addEventListener("click", () => {
+            const curSt = getHubKindSt();
+            if (curSt) {
+              abortControlledIndex(curSt);
+              renderUserHubIfOpen();
+            }
+          });
+        }
         refBtn.addEventListener("click", () => {
           if (kind === "comments") loadHubComments(true);
           else if (kind === "collections") loadHubCollections(true);
@@ -29129,6 +29945,10 @@
       if (syncBtn) {
         syncBtn.classList.toggle("is-active", st.fullLoading ? st._indexMode === "sync" : isIndexed);
         setToolbarActionBusy(syncBtn, st.fullLoading && st._indexMode === "sync", st.fullLoading || st.loading);
+      }
+      const stopBtn = subbar.querySelector("#nsc-hub-stop-btn");
+      if (stopBtn) {
+        stopBtn.style.display = st.fullLoading ? "inline-flex" : "none";
       }
       const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
       if (refBtn) {
@@ -29275,8 +30095,8 @@
       kpi.style.cssText = "grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px;";
       kpi.innerHTML = `
         <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.leg}<span class="nsc-hub-kpi-chip-lbl">当前余额</span></div><div class="nsc-hub-kpi-chip-val">${escHtml(latestBal)}</div></div>
-        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.plus}<span class="nsc-hub-kpi-chip-lbl">已载收入</span></div><div class="nsc-hub-kpi-chip-val" style="color:#16a34a;">+${gain}</div></div>
-        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.minus}<span class="nsc-hub-kpi-chip-lbl">已载支出</span></div><div class="nsc-hub-kpi-chip-val" style="color:#ff3b30;">-${spend}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.plus}<span class="nsc-hub-kpi-chip-lbl">已载收入</span></div><div class="nsc-hub-kpi-chip-val" style="color:var(--nsc-success, #16a34a);">+${gain}</div></div>
+        <div class="nsc-hub-kpi-chip"><div class="nsc-hub-kpi-chip-top">${ICONS.minus}<span class="nsc-hub-kpi-chip-lbl">已载支出</span></div><div class="nsc-hub-kpi-chip-val" style="color:var(--nsc-danger, #ff3b30);">-${spend}</div></div>
       `;
       body.appendChild(kpi);
 
@@ -29897,7 +30717,7 @@
         return;
       }
       if (!st.data && st.error) {
-        body.innerHTML = `<div class="nsc-empty-state" style="color:#ff3b30;">读取账号进度失败：${escHtml(st.error)}</div>`;
+        body.innerHTML = `<div class="nsc-empty-state is-danger">读取账号进度失败：${escHtml(st.error)}</div>`;
         return;
       }
       const info = (st.data && st.data.info) || {};
@@ -30015,6 +30835,9 @@
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
     bd.classList.remove("is-open");
+    for (const k of ["posts", "comments", "collections"]) {
+      abortControlledIndex(state.hubData?.[k]);
+    }
     cleanupHubIframes(bd);
   }
 
@@ -30092,6 +30915,8 @@
       _firstCommentReads.clear();
       _firstCommentPages.clear();
       for (const job of _spaceTimePending.values()) { job.controller?.abort(); finishSpaceTime(job, null); }
+      for (const t of _spaceTimeIdbTimers.values()) clearTimeout(t);
+      _spaceTimeIdbTimers.clear();
       for (const body of _spaceTimeScopes.keys()) clearSpaceTimeScope(body);
       if (_spaceTimeTimer !== null) clearTimeout(_spaceTimeTimer);
       _spaceTimeTimer = null;
@@ -30306,7 +31131,8 @@
       delayMs: 150,
       keyOf: creditRowKey,
       async fetchPage({ page, signal }) {
-        const resp = await fetch(`/api/account/credit/page-${page}`, {
+        const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+        const resp = await req(`/api/account/credit/page-${page}`, {
           credentials: "include",
           signal,
         });
@@ -30343,7 +31169,7 @@
           : "点击右侧按钮拉取最多 100 页鸡腿账簿明细并生成统计报告";
       leftInfo.innerHTML = `
         <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusTitle)}</div>
-        ${snap.error ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:4px;">${escHtml(snap.error)}</div>` : ""}
+        ${snap.error ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:4px;">${escHtml(snap.error)}</div>` : ""}
         ${snap.running ? `
           <div class="nsc-ana-progress-track">
             <div class="nsc-ana-progress-fill" style="width:${pct}%;"></div>
@@ -30357,7 +31183,7 @@
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "nsc-mac-btn";
-        stopBtn.style.color = "#ff3b30";
+        stopBtn.style.color = "var(--nsc-danger, #ff3b30)";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => creditEngine.abort());
         actions.appendChild(stopBtn);
@@ -30387,7 +31213,7 @@
       }
 
       const stats = aggregateCreditStats(items);
-      const netColor = stats.net >= 0 ? "#16a34a" : "#ff3b30";
+      const netColor = stats.net >= 0 ? "var(--nsc-success, #16a34a)" : "var(--nsc-danger, #ff3b30)";
       const netText = stats.net >= 0 ? `+${stats.net}` : String(stats.net);
 
       const kpi = document.createElement("div");
@@ -30395,11 +31221,11 @@
       kpi.innerHTML = `
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">总计获得鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">+${stats.totalGain}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${stats.totalGain}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">总计消耗鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${stats.totalSpend}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${stats.totalSpend}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">净增鸡腿</div>
@@ -30419,11 +31245,11 @@
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">被投喂总计</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">+${stats.feedReceived}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${stats.feedReceived}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">投喂支出总计</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${stats.feedSent}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${stats.feedSent}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">其他收入</div>
@@ -30512,7 +31338,7 @@
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(user)}</div>
             </div>
-            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "#16a34a"};" data-feeder-amt>+${count}</span>
+            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "var(--nsc-success, #16a34a)"};" data-feeder-amt>+${count}</span>
           `;
           row.addEventListener("click", async () => {
             if (cachedUid && typeof openUserProfileModal === "function") {
@@ -30853,7 +31679,8 @@
       }
       if (stardustUi.myUid) return stardustUi.myUid;
 
-      const resp = await fetch("/api/account/getInfo", { credentials: "include", signal });
+      const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await req("/api/account/getInfo", { credentials: "include", signal });
       if (resp.ok) {
         const data = await resp.json().catch(() => null);
         if (data && data.success && data.detail) {
@@ -31040,7 +31867,8 @@
           let url = `/api/stardust/list?count=1000&${paramKey}=${encodeURIComponent(String(uid))}`;
           if (beforeId) url += `&before_id=${encodeURIComponent(beforeId)}`;
 
-          const resp = await fetch(url, { credentials: "include", signal });
+          const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+          const resp = await req(url, { credentials: "include", signal });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const data = await resp.json().catch(() => null);
           const rawRows = (data && data.success !== false && Array.isArray(data.records))
@@ -31404,10 +32232,10 @@
         return `<span style="color:var(--nsc-muted);font-weight:600;">赞</span>`;
       }
       if (item.amount > 0) {
-        return `<span style="color:#16a34a;font-weight:700;font-variant-numeric:tabular-nums;">+${escHtml(String(item.amount))}</span>`;
+        return `<span style="color:var(--nsc-success, #16a34a);font-weight:700;font-variant-numeric:tabular-nums;">+${escHtml(String(item.amount))}</span>`;
       }
       if (item.amount < 0) {
-        return `<span style="color:#ff3b30;font-weight:700;font-variant-numeric:tabular-nums;">${escHtml(String(item.amount))}</span>`;
+        return `<span style="color:var(--nsc-danger, #ff3b30);font-weight:700;font-variant-numeric:tabular-nums;">${escHtml(String(item.amount))}</span>`;
       }
       return `<span>0</span>`;
     }
@@ -31453,7 +32281,8 @@
       closeBtn.type = "button";
       closeBtn.className = "nsc-mini-btn";
       closeBtn.style.padding = "3px 8px";
-      closeBtn.textContent = "✕";
+      closeBtn.innerHTML = typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕";
+      closeBtn.setAttribute("aria-label", "关闭");
       closeBtn.addEventListener("click", () => closeStardustDrawer());
       actionsEl.appendChild(closeBtn);
 
@@ -31550,7 +32379,7 @@
             })
             .catch((err) => {
               if (seq !== stardustUi.drawerSeq) return;
-              contentSlot.innerHTML = `<div style="font-size:12px;color:#ff3b30;">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
+              contentSlot.innerHTML = `<div style="font-size:12px;color:var(--nsc-danger, #ff3b30);">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
             });
         } else {
           contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接」查看。";
@@ -31930,8 +32759,8 @@
           : "点击「开始全量拉取」获取完整星辰收支与双向点赞统计";
       statusBox.innerHTML = `
         <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusText)}</div>
-        ${stardustUi.targetError ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(stardustUi.targetError)}</div>` : ""}
-        ${snap.error ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(snap.error)}</div>` : ""}
+        ${stardustUi.targetError ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:3px;">${escHtml(stardustUi.targetError)}</div>` : ""}
+        ${snap.error ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:3px;">${escHtml(snap.error)}</div>` : ""}
       `;
 
       const btnGroup = document.createElement("div");
@@ -31941,7 +32770,7 @@
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "nsc-mac-btn";
-        stopBtn.style.color = "#ff3b30";
+        stopBtn.style.color = "var(--nsc-danger, #ff3b30)";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
         btnGroup.appendChild(stopBtn);
@@ -32065,15 +32894,15 @@
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">累计收入</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">+${summary.totalIncome}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${summary.totalIncome}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">累计支出</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${summary.totalExpense}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${summary.totalExpense}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">收到点赞</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">${summary.upvoteInCount} 次 (+${summary.upvoteInStardust})</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">${summary.upvoteInCount} 次 (+${summary.upvoteInStardust})</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">送出点赞</div>
@@ -32081,7 +32910,7 @@
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">送出转账</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">${summary.transferOutCount} 笔 (-${summary.transferOutStardust})</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">${summary.transferOutCount} 笔 (-${summary.transferOutStardust})</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">收到转账</div>
@@ -32206,7 +33035,7 @@
             const valText = activeRankDef.id === "upvote_out"
               ? `${u.count} 次`
               : `${activeRankDef.sign}${u.totalAmount} · ${u.count}次`;
-            const valColor = rank <= 3 ? "" : (activeRankDef.sign === "-" ? "#ff3b30" : "#16a34a");
+            const valColor = rank <= 3 ? "" : (activeRankDef.sign === "-" ? "var(--nsc-danger, #ff3b30)" : "var(--nsc-success, #16a34a)");
 
             const row = document.createElement("div");
             row.className = "nsc-hub-row";
@@ -32338,15 +33167,17 @@
 
   function formatTs(input) {
     if (!input) return "";
-    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : new Date(input).getTime();
-    if (!Number.isNaN(ms) && ms > 0) return formatRelativeFromMs(ms);
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : 0;
+    if (Number.isFinite(ms) && ms > 0 && typeof formatRelativeFromMs === "function") {
+      return formatRelativeFromMs(ms);
+    }
     return String(input);
   }
 
   function formatFullDate(input) {
     if (!input) return "";
-    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : new Date(input).getTime();
-    if (!ms || Number.isNaN(ms)) return String(input);
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(input) : 0;
+    if (!Number.isFinite(ms) || ms <= 0) return String(input);
     try {
       return new Date(ms).toLocaleString("zh-CN", { hour12: false });
     } catch (_) {
@@ -32371,24 +33202,7 @@
       });
       return out && typeof out === "object" && "data" in out ? out.data : out;
     }
-    const ctrl = !opts.signal && typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || 15000) : null;
-    try {
-      const resp = await fetch(url, {
-        method: opts.method || "GET",
-        headers: opts.headers || {},
-        ...(opts.body != null ? { body: opts.body } : {}),
-        ...(opts.signal ? { signal: opts.signal } : (ctrl ? { signal: ctrl.signal } : {})),
-        credentials,
-      });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const out = await resp.json();
-      return out && typeof out === "object" && "data" in out ? out.data : out;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    throw new Error("网络请求依赖未就绪");
   }
 
   function ensureServicesStyles() {
@@ -32467,7 +33281,7 @@
       }
       body.dark-layout .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-buy-btn:hover {
-        background: #16a34a; color: #fff; border-color: #16a34a;
+        background: var(--nsc-success, #16a34a); color: #fff; border-color: var(--nsc-success, #16a34a);
       }
       .nsc-rs-buy-btn .nsc-ext-ico {
         width: 10px; height: 10px; margin-left: 1px; vertical-align: 0;
@@ -33315,7 +34129,7 @@
         return;
       }
       if (restockState.merchantsError) {
-        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.merchantsError)}</div>`;
+        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(restockState.merchantsError)}</div>`;
         return;
       }
       let filtered = restockState.merchants.filter((m) => {
@@ -33441,7 +34255,7 @@
         return;
       }
       if (restockState.eventsError) {
-        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.eventsError)}</div>`;
+        listHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(restockState.eventsError)}</div>`;
         return;
       }
       const isEvRestock = (ev) => {
@@ -33551,7 +34365,7 @@
       return;
     }
     if (restockState.productsError) {
-      listHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(restockState.productsError)}</div>`;
+      listHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(restockState.productsError)}</div>`;
       return;
     }
 
@@ -33691,6 +34505,13 @@
     }
   }
 
+  function renderOtpBadgeInnerHtml(otp, copied = false) {
+    const ico = copied
+      ? (typeof ICONS !== "undefined" && ICONS.check ? ICONS.check : "✓")
+      : (typeof ICONS !== "undefined" && ICONS.copy ? ICONS.copy : "📋");
+    return `<span class="nsc-btn-ico">${ico}</span><span>${escHtml(otp)}</span>`;
+  }
+
   function ensureMailDetailModal() {
     let bd = document.getElementById("nsc-mail-detail-backdrop");
     if (bd) return bd;
@@ -33710,7 +34531,7 @@
               <button type="button" class="nsc-ns-switch-item" data-smmode="text">纯文本</button>
             </div>
             <a class="nsc-mini-btn" id="nsc-sm-modal-ext" href="https://seek.li/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">在 Seek.li 打开<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-sm-modal-close" style="padding:3px 9px;">✕</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-sm-modal-close" aria-label="关闭" style="padding:3px 9px;">${typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕"}</button>
           </div>
         </div>
         <div class="nsc-sm-modal-body" id="nsc-sm-modal-body"></div>
@@ -33755,7 +34576,7 @@
       subjEl.textContent = "加载失败";
       metaEl.textContent = "";
       otpHost.innerHTML = "";
-      bodyEl.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(seekMailState.detailError)}</div>`;
+      bodyEl.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(seekMailState.detailError)}</div>`;
       return;
     }
 
@@ -33778,15 +34599,15 @@
       pill.type = "button";
       pill.className = "nsc-sm-otp-badge";
       pill.title = "点击复制验证码";
-      pill.textContent = `📋 ${otp}`;
+      pill.innerHTML = renderOtpBadgeInnerHtml(otp, false);
       pill.addEventListener("click", async () => {
         const ok = await copyTextToClipboard(otp);
         if (ok) {
-          pill.textContent = `✓ ${otp}`;
+          pill.innerHTML = renderOtpBadgeInnerHtml(otp, true);
           pill.classList.add("is-copied");
           setTimeout(() => {
             if (pill.isConnected) {
-              pill.textContent = `📋 ${otp}`;
+              pill.innerHTML = renderOtpBadgeInnerHtml(otp, false);
               pill.classList.remove("is-copied");
             }
           }, 1400);
@@ -33876,7 +34697,7 @@
           <button type="button" class="nsc-icon-btn" id="nsc-sm-help-btn" title="${escHtml(scopeHint)}" aria-label="权限说明" style="width:20px;height:20px;color:var(--nsc-muted);">${ICONS.note}</button>
         </span>
         <div style="display:inline-flex;align-items:center;gap:2px;">
-          ${curKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:#ff3b30;">${ICONS.trash}</button>` : ""}
+          ${curKey ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-clear-key" title="清除 Key" style="width:24px;height:24px;color:var(--nsc-danger, #ff3b30);">${ICONS.trash}</button>` : ""}
           ${isSettingsEdit ? `<button type="button" class="nsc-icon-btn" id="nsc-sm-cancel-cfg" title="返回" style="width:24px;height:24px;">${ICONS.close}</button>` : ""}
         </div>
       </div>
@@ -33999,7 +34820,7 @@
         const ok = await copyTextToClipboard(addr);
         if (ok) {
           copyBtn.innerHTML = ICONS.check;
-          copyBtn.style.color = "#16a34a";
+          copyBtn.style.color = "var(--nsc-success, #16a34a)";
           setTimeout(() => {
             if (copyBtn.isConnected) {
               copyBtn.innerHTML = ICONS.copy;
@@ -34063,7 +34884,7 @@
     pop.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <span style="font-size:11.5px;font-weight:700;">新建临时/别名邮箱</span>
-        <button type="button" class="nsc-mini-btn" id="nsc-sm-pop-close" style="padding:1px 6px;">✕</button>
+        <button type="button" class="nsc-mini-btn" id="nsc-sm-pop-close" aria-label="关闭" style="padding:1px 6px;">${typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕"}</button>
       </div>
       <div style="display:flex;align-items:center;gap:5px;">
         <input type="text" class="nsc-search-input" id="nsc-sm-new-addr" autocomplete="off" data-lpignore="true" placeholder="前缀或完整地址 (如 test@seek.li)" style="flex:1;height:27px;font-size:11.5px;" />
@@ -34095,7 +34916,7 @@
     checkBtn.addEventListener("click", async () => {
       const addr = normalizeAddr();
       if (!addr) {
-        msgEl.style.color = "#ff3b30";
+        msgEl.style.color = "var(--nsc-danger, #ff3b30)";
         msgEl.textContent = "请输入邮箱地址或前缀";
         return;
       }
@@ -34110,11 +34931,11 @@
           });
           if (!msgEl.isConnected) return;
           const available = res?.available ?? res?.ok ?? res?.valid ?? true;
-          msgEl.style.color = available ? "#16a34a" : "#ff3b30";
+          msgEl.style.color = available ? "var(--nsc-success, #16a34a)" : "var(--nsc-danger, #ff3b30)";
           msgEl.textContent = res?.message || (available ? `✓ ${addr} 可用` : `✕ ${addr} 已被占用或不可用`);
         } catch (err) {
           if (msgEl.isConnected) {
-            msgEl.style.color = "#ff3b30";
+            msgEl.style.color = "var(--nsc-danger, #ff3b30)";
             msgEl.textContent = err.message || "检查失败";
           }
         } finally {
@@ -34130,7 +34951,7 @@
       const addr = normalizeAddr();
       if (!addr || seekMailState.createBusy) {
         if (!addr) {
-          msgEl.style.color = "#ff3b30";
+          msgEl.style.color = "var(--nsc-danger, #ff3b30)";
           msgEl.textContent = "请输入邮箱地址或前缀";
         }
         return;
@@ -34157,7 +34978,7 @@
         }
       } catch (err) {
         if (msgEl.isConnected) {
-          msgEl.style.color = "#ff3b30";
+          msgEl.style.color = "var(--nsc-danger, #ff3b30)";
           msgEl.textContent = err.message || "创建失败";
         }
       } finally {
@@ -34204,7 +35025,7 @@
     if (seekMailState.error) {
       const errBox = document.createElement("div");
       errBox.className = "nsc-rs-empty";
-      errBox.innerHTML = `<div style="color:#ff3b30;">${escHtml(seekMailState.error)}</div><button type="button" class="nsc-mini-btn" id="nsc-sm-err-cfg">检查 API Key</button>`;
+      errBox.innerHTML = `<div style="color:var(--nsc-danger, #ff3b30);">${escHtml(seekMailState.error)}</div><button type="button" class="nsc-mini-btn" id="nsc-sm-err-cfg">检查 API Key</button>`;
       errBox.querySelector("#nsc-sm-err-cfg").addEventListener("click", () => {
         seekMailState.showSettings = true;
         renderSeekMailPanel(host);
@@ -34241,7 +35062,7 @@
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
           <div style="font-size:12.5px;font-weight:${isRead ? "500" : "700"};color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;">${escHtml(m.subject || "(无主题)")}</div>
-          ${otp ? `<button type="button" class="nsc-sm-otp-badge" title="一键复制验证码">📋 ${escHtml(otp)}</button>` : ""}
+          ${otp ? `<button type="button" class="nsc-sm-otp-badge" title="一键复制验证码">${renderOtpBadgeInnerHtml(otp, false)}</button>` : ""}
         </div>
         ${snippet || to ? `<div style="font-size:11px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(to ? `[${to}] ` : "")}${escHtml(String(snippet).replace(/\s+/g, " ").slice(0, 80))}</div>` : ""}
       `;
@@ -34252,11 +35073,11 @@
           e.stopPropagation();
           const ok = await copyTextToClipboard(otp);
           if (ok) {
-            otpBtn.textContent = `✓ ${otp}`;
+            otpBtn.innerHTML = renderOtpBadgeInnerHtml(otp, true);
             otpBtn.classList.add("is-copied");
             setTimeout(() => {
               if (otpBtn.isConnected) {
-                otpBtn.textContent = `📋 ${otp}`;
+                otpBtn.innerHTML = renderOtpBadgeInnerHtml(otp, false);
                 otpBtn.classList.remove("is-copied");
               }
             }, 1400);
@@ -34695,7 +35516,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <a class="nsc-mini-btn" href="${AGENT_WEB_BASE}/" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">完整网页版<span class="nsc-ext-ico">${ICONS.external}</span></a>
-            <button type="button" class="nsc-mini-btn" id="nsc-ag-close" style="padding:3px 9px;">✕</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-ag-close" aria-label="关闭" style="padding:3px 9px;">${typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕"}</button>
           </div>
         </div>
         <div class="nsc-ag-subbar" id="nsc-ag-auth-strip"></div>
@@ -34758,7 +35579,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" class="nsc-mini-btn" id="nsc-ag-recheck-auth">刷新登录态</button>
-          <button type="button" class="nsc-mini-btn" id="nsc-ag-logout-btn" style="color:#ff3b30;">退出</button>
+          <button type="button" class="nsc-mini-btn" id="nsc-ag-logout-btn" style="color:var(--nsc-danger, #ff3b30);">退出</button>
         </div>
       `;
       strip.querySelector("#nsc-ag-recheck-auth").addEventListener("click", async () => {
@@ -34786,7 +35607,7 @@
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
         <span class="nsc-rs-pill is-out">未登录中介系统</span>
         <span style="color:var(--nsc-muted);">浏览在线中介无需登录；私聊、拉交易群与查看消息需先授权</span>
-        ${agentState.authError ? `<span style="color:#ff3b30;">${escHtml(agentState.authError)}</span>` : ""}
+        ${agentState.authError ? `<span style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.authError)}</span>` : ""}
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
         <button type="button" class="nsc-mac-btn primary" id="nsc-ag-cauth-btn" style="height:28px;font-size:12px;" ${agentState.authBusy ? "disabled" : ""}>${agentState.authBusy ? "等待授权中..." : "使用 NodeSeek 一键授权登录"}</button>
@@ -34876,7 +35697,7 @@
       return;
     }
     if (agentState.agentsError) {
-      gridHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(agentState.agentsError)}</div>`;
+      gridHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.agentsError)}</div>`;
       return;
     }
 
@@ -35027,7 +35848,7 @@
     if (agentState.conversationsLoading && agentState.conversations.length === 0) {
       convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:var(--nsc-muted);">加载会话中...</div>`;
     } else if (agentState.conversationsError) {
-      convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:#ff3b30;">${escHtml(agentState.conversationsError)}</div>`;
+      convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.conversationsError)}</div>`;
     } else if (agentState.conversations.length === 0) {
       convItemsHost.innerHTML = `<div style="padding:14px;text-align:center;font-size:11.5px;color:var(--nsc-muted);">暂无会话</div>`;
     } else {
@@ -35083,7 +35904,7 @@
     if (agentState.messagesLoading && agentState.messages.length === 0) {
       msgsHost.innerHTML = `<div class="nsc-rs-empty">加载消息中...</div>`;
     } else if (agentState.messagesError) {
-      msgsHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(agentState.messagesError)}</div>`;
+      msgsHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.messagesError)}</div>`;
     } else if (agentState.messages.length === 0) {
       msgsHost.innerHTML = `<div class="nsc-rs-empty">暂无聊天记录</div>`;
     } else {
@@ -35252,7 +36073,7 @@
       return;
     }
     if (agentState.creditError) {
-      resHost.innerHTML = `<div class="nsc-rs-empty" style="color:#ff3b30;">${escHtml(agentState.creditError)}</div>`;
+      resHost.innerHTML = `<div class="nsc-rs-empty" style="color:var(--nsc-danger, #ff3b30);">${escHtml(agentState.creditError)}</div>`;
       return;
     }
 
@@ -35283,9 +36104,9 @@
       box.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div style="font-size:14px;font-weight:700;">${escHtml(u.nickname || u.username || u.name || `用户 #${u.id || ""}`)}</div>
-          <button type="button" class="nsc-mini-btn" id="nsc-ag-credit-back">← 返回列表</button>
+          <button type="button" class="nsc-mini-btn" id="nsc-ag-credit-back"><span class="nsc-btn-ico">${typeof ICONS !== "undefined" && ICONS.arrowLeft ? ICONS.arrowLeft : "←"}</span><span>返回列表</span></button>
         </div>
-        ${risk.flagged ? `<div style="font-size:12px;color:#ff3b30;font-weight:600;">⚠ 风险用户：${escHtml(risk.reason || "交易前请咨询中介")}</div>` : ""}
+        ${risk.flagged ? `<div style="font-size:12px;color:var(--nsc-danger, #ff3b30);font-weight:600;">⚠ 风险用户：${escHtml(risk.reason || "交易前请咨询中介")}</div>` : ""}
         <div class="nsc-ag-stats">
           <div>完成交易: <strong>${escHtml(String(st.trades ?? st.completed_count ?? 0))} 场</strong></div>
           <div>累计金额: <strong>${escHtml(String(st.amount ?? "--"))}</strong></div>
@@ -36505,7 +37326,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <input type="text" id="nsc-rule-filter-input" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="筛选已收纳版规标题、作者或版块..." value="${escHtml(_rulesFilterQuery)}" style="flex:1;height:26px;font-size:11.5px;" />
           ${_rulesScanStatus ? `<span id="nsc-rule-scan-msg" style="font-size:11px;color:var(--nsc-accent);flex:0 0 auto;">${escHtml(_rulesScanStatus)}</span>` : ""}
         </div>
-        <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:8px;"></div>
+        <div id="nsc-rule-err" style="display:none;font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-bottom:8px;"></div>
         <div class="nsc-base-order-list" id="nsc-rule-list"></div>
       `;
 
@@ -36619,7 +37440,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
             </div>
             <div class="nsc-base-order-ops">
               <button type="button" class="nsc-mini-btn nsc-rule-open-btn">阅读</button>
-              <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:#ff3b30;">移除</button>
+              <button type="button" class="nsc-mini-btn nsc-rule-del-btn" style="color:var(--nsc-danger, #ff3b30);">移除</button>
             </div>
           `;
           const openRule = () => {
@@ -36894,7 +37715,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           gRow.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;">
               <strong style="font-size:12px;">${escHtml(grp.label)} (${grp.items.length})</strong>
-              <button type="button" class="nsc-mini-btn nsc-stk-del-grp" style="color:#ff3b30;">删除分组</button>
+              <button type="button" class="nsc-mini-btn nsc-stk-del-grp" style="color:var(--nsc-danger, #ff3b30);">删除分组</button>
             </div>
             <div class="nsc-base-sticker-preview"></div>
           `;
@@ -37059,7 +37880,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           <input type="text" id="nsc-ext-title" class="nsc-search-input" value="${escHtml(cur.title || "")}" placeholder="扩展名称..." style="flex:1;max-width:360px;height:28px;font-weight:600;" />
           <div style="display:inline-flex;gap:6px;">
             <button type="button" class="nsc-mini-btn" id="nsc-ext-save">保存备忘</button>
-            <button type="button" class="nsc-mini-btn" id="nsc-ext-del" style="color:#ff3b30;">删除</button>
+            <button type="button" class="nsc-mini-btn" id="nsc-ext-del" style="color:var(--nsc-danger, #ff3b30);">删除</button>
             <button type="button" class="nsc-send-btn" id="nsc-ext-apply" style="height:26px;">复制并前往配置</button>
           </div>
         </div>
@@ -37137,7 +37958,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           msgEl.style.color = "var(--nsc-accent)";
         } else {
           msgEl.textContent = "自动复制失败，请手动全选文本框内容复制";
-          msgEl.style.color = "#ff3b30";
+          msgEl.style.color = "var(--nsc-danger, #ff3b30)";
         }
       });
 
@@ -37402,7 +38223,7 @@ sdk.registerUserAction({
           <input type="text" id="nsc-up-desc" class="nsc-search-input" autocomplete="off" data-lpignore="true" placeholder="插件说明（可选）" value="${escHtml(editingItem ? editingItem.desc : "")}" style="flex:1.5;min-width:200px;height:27px;" />
         </div>
         <textarea id="nsc-up-code" class="nsc-ext-code" spellcheck="false" style="min-height:150px;margin-bottom:8px;" placeholder="编写或粘贴插件脚本（可用 sdk.registerNavItem / registerHubTab / registerBubbleEnhancer / registerUserAction / registerTheme / injectCss）..."></textarea>
-        <div id="nsc-up-err" style="display:none;font-size:11.5px;color:#ff3b30;margin-bottom:6px;"></div>
+        <div id="nsc-up-err" style="display:none;font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-bottom:6px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
             <input type="checkbox" id="nsc-up-trust-chk" style="accent-color:var(--nsc-accent);cursor:pointer;" />
@@ -37489,7 +38310,7 @@ sdk.registerUserAction({
             </div>
             <div style="display:inline-flex;align-items:center;gap:6px;">
               <button type="button" class="nsc-mini-btn nsc-up-edit">编辑</button>
-              <button type="button" class="nsc-mini-btn nsc-up-del" style="color:#ff3b30;">删除</button>
+              <button type="button" class="nsc-mini-btn nsc-up-del" style="color:var(--nsc-danger, #ff3b30);">删除</button>
               <button type="button" class="nsc-switch ${enabled ? "is-on" : ""}" aria-pressed="${enabled ? "true" : "false"}"><span class="nsc-switch-knob"></span></button>
             </div>
           `;
@@ -37608,41 +38429,6 @@ sdk.registerUserAction({
       body.appendChild(compatBox);
     }
 
-    async function resolveUidByPostUrl(postUrl, expectedAuthor = "") {
-      const m = String(postUrl || "").match(/\/post-(\d+)/);
-      if (!m) return "";
-      const pid = m[1];
-      try {
-        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
-        if (!resp.ok) return "";
-        const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-        const opItem = doc.querySelector(".nsk-post .content-item");
-        if (!opItem) return "";
-        const authorLink = opItem.querySelector('.author-name[href*="/space/"]');
-        const avImg = opItem.querySelector('.avatar-wrapper img[src*="/avatar/"]');
-        const spaceMatch = (authorLink ? authorLink.getAttribute("href") || "" : "").match(/\/space\/(\d+)/);
-        const avMatch = (avImg ? avImg.getAttribute("src") || "" : "").match(/\/avatar\/(\d+)\.png/);
-        const uid = (spaceMatch && spaceMatch[1]) || (avMatch && avMatch[1]) || "";
-        if (!uid) return "";
-        const name = (authorLink ? authorLink.textContent.trim() : "") || expectedAuthor;
-        if (name && state.userCache && typeof state.userCache === "object") {
-          state.userCache[uid] = {
-            ...(state.userCache[uid] || {}),
-            v: (state.userCache[uid] && state.userCache[uid].v) || 1,
-            uid,
-            name,
-            avatar: `/avatar/${uid}.png`,
-            ts: Date.now(),
-          };
-          if (typeof pruneTimedCache === "function") pruneTimedCache(state.userCache, 400, 300);
-          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.USER_CACHE, state.userCache);
-        }
-        return uid;
-      } catch (_) {
-        return "";
-      }
-    }
-
     const CREDIT_UID_TTL_MS = 30 * 24 * 3600 * 1000;
     const _creditUidCache = new Map();
     const _creditUidInFlight = new Map();
@@ -37700,7 +38486,7 @@ sdk.registerUserAction({
       const work = (async () => {
         let uid = "";
         const nsPostLink = (item.links || []).find((lk) => lk && /nodeseek\.com\/post-\d+/i.test(lk.url || ""));
-        if (nsPostLink) {
+        if (nsPostLink && typeof resolveUidByPostUrl === "function") {
           uid = await resolveUidByPostUrl(nsPostLink.url, author);
         }
         if (!uid && typeof resolveUidByUsername === "function") {
@@ -38213,7 +38999,8 @@ sdk.registerUserAction({
   // ==========================================================================
   // Build Manifest
   // ==========================================================================
-  const NSC_DISCOVERED_MODULES = {"mode":"release","themes":["themes/mac-default.js"],"plugins":["plugins/core-hub-analytics.js","plugins/core-right-services.js","plugins/core-workbench-base.js"]};
+  const NSC_BUILD_PROFILE = "full";
+  const NSC_DISCOVERED_MODULES = {"mode":"release","profile":"full","themes":["themes/mac-default.js"],"plugins":["plugins/core-hub-analytics.js","plugins/core-right-services.js","plugins/core-workbench-base.js"]};
 
   // ==========================================================================
   // Module: 09-main.js

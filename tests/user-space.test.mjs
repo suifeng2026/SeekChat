@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const files = ["02-utils-api.js", "08-profile-right.js"];
-const source = files.map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"));
+const files = ["02-utils-api", "08-profile-right"];
+const source = files.map((file) => readCoreModule(file));
 const scripts = source.map((text, index) => new vm.Script(text, { filename: files[index] }));
 const now = Date.parse("2026-04-08T12:00:00Z");
 const hourAgo = "2026-04-08T11:00:00Z";
 const profileModal = source[1].slice(source[1].indexOf("  async function openUserProfileModal"), source[1].indexOf("  const BATCH_DELAY_PRESETS"));
-const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
+const styles = readCoreModule("03-styles");
 
 test("profile mounts one flat action group only on open, with recent speech outside the signature", () => {
   assert.equal((profileModal.match(/class="nsc-profile-actions"/g) || []).length, 1);
@@ -17,7 +17,7 @@ test("profile mounts one flat action group only on open, with recent speech outs
   assert.deepEqual(Array.from(profileModal.matchAll(/\$\{actionButton\("(\w+)"/g), ([, id]) => id),
     ["follow", "friend", "black", "only", "pm", "space", "transfer"]);
   assert.match(profileModal, /else \{\s*modal\.replaceChildren\(next\.content\);\s*syncRecentSpeech = _openProfileSpeech = bindProfileRecentSpeech/);
-  assert.match(profileModal, /id="nsc-p-ruling-strip"[\s\S]*class="nsc-profile-stats"[\s\S]*🍗[\s\S]*📚[\s\S]*💬/);
+  assert.match(profileModal, /id="nsc-p-ruling-strip"[\s\S]*class="nsc-profile-stats"[\s\S]*鸡腿[\s\S]*星辰[\s\S]*主题[\s\S]*评论/);
   assert.match(profileModal, /class="nsc-profile-recent-heading">\s*<h3[^>]*>最近发言<\/h3>\s*<span role="status"><\/span>/);
   assert.match(styles, /\.nsc-profile-recent-speech button:not\(\[hidden\]\) \{[^}]*white-space: nowrap; text-overflow: ellipsis;/);
   assert.match(styles, /\.nsc-profile-stats button \{ border: 0; background: transparent; \}/);
@@ -26,7 +26,7 @@ test("profile mounts one flat action group only on open, with recent speech outs
   assert.doesNotMatch(source[1], /条历史回复（点击|篇主题帖（点击/);
   assert.match(profileModal, /<section class="nsc-profile-recent-speech"[^>]+>[\s\S]*?<button type="button" hidden><\/button>\s*<\/section>[\s\S]*?<div class="nsc-profile-sig">/);
   assert.doesNotMatch(profileModal + styles, /nsc-last-speak-inline/);
-  assert.match(profileModal, /class="nsc-profile-stats"[\s\S]*🍗[\s\S]*⭐[\s\S]*class="nsc-profile-recent-speech"/);
+  assert.match(profileModal, /class="nsc-profile-stats"[\s\S]*鸡腿[\s\S]*星辰[\s\S]*class="nsc-profile-recent-speech"/);
   assert.doesNotMatch(profileModal, /nsc-p-last|查询最近发言/);
   assert.match(styles, /\.nsc-profile-actions \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
   assert.match(styles, /\.nsc-profile-actions button svg \{[^}]*width: 14\.5px; height: 14\.5px; stroke-width: 1\.75;/);
@@ -106,7 +106,7 @@ test("profile ruling details open only from a click in a fixed native modal", ()
 });
 
 test("rules shield and label share one inline-flex container", () => {
-  const channels = readFileSync(new URL("../src/06-channels-messages.js", import.meta.url), "utf8");
+  const channels = readCoreModule("06-channels-messages");
   assert.match(channels, /<span class="nsc-rule-icon-label">\$\{ICONS\.ruling\}<span>精选版规/);
   assert.match(styles, /\.nsc-rule-icon-label, #nsc-rules-toggle-btn, #nsc-rule-add-btn \{ display: inline-flex; align-items: center;/);
   assert.doesNotMatch(styles, /\.nsc-rules-toggle-btn(?:\s|\.)/);
@@ -1046,7 +1046,7 @@ test("STATE-5: eye button removes .is-loading in finally even when fetchUserLast
 });
 
 test("LEAK-1: enhanceNativeEditor cleans up pointerdown and MutationObservers when editor becomes disconnected", () => {
-  const composerSrc = readFileSync(new URL("../src/05-shell-composer.js", import.meta.url), "utf8");
+  const composerSrc = readCoreModule("05-shell-composer");
   const docListeners = new Map();
   const observers = [];
   class FakeMutationObserver {
@@ -1201,4 +1201,163 @@ test("profile modal scrolls banner and body together so actions/stats never floa
   assert.match(scrollCss, /overflow-y\s*:\s*auto/);
   const modalCss = styles.match(/\.nsc-profile-modal\s*\{[^}]*\}/)?.[0] || "";
   assert.match(modalCss, /position\s*:\s*relative/);
+});
+
+test("profile modal sanitizes unsafe avatar URLs, shows active mute pill, and 03-styles defines all badge tones", async () => {
+  assert.match(styles, /\.nsc-role-pill\[data-role-tone="scammer"\]/);
+  assert.match(styles, /\.nsc-role-pill\[data-role-tone="muted"\]/);
+  assert.match(styles, /\.nsc-role-pill\[data-role-tone="dev"\]/);
+  assert.match(styles, /\[data-nsc-theme="dark"\][\s\S]*\.nsc-role-pill\[data-role-tone="scammer"\][^{]*\{[^}]*#ef4444/);
+  assert.match(styles, /\.nsc-role-pill\[data-role-tone="muted"\][^{]*\{[^}]*#c2410c/);
+
+  const templates = [];
+  const rulingStrip = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const makeSimpleNode = () => ({
+    setAttribute() {},
+    removeAttribute() {},
+    remove() {},
+    replaceWith() {},
+    before() {},
+    isEqualNode: () => true,
+    textContent: "",
+    dataset: {},
+    querySelector: () => makeSimpleNode(),
+  });
+  const modal = {
+    querySelector: (sel) => {
+      if (sel === "#nsc-profile-ruling-dialog[open]") return null;
+      if (sel === "#nsc-p-ruling-strip") return rulingStrip;
+      if (sel === "#nsc-p-follow") return { dataset: {}, setAttribute() {}, removeAttribute() {}, querySelector: () => ({ textContent: "", dataset: {} }) };
+      if (sel === "#nsc-p-recent-speech") return { querySelector: () => ({ textContent: "", hidden: true }) };
+      if (sel === "#nsc-p-transfer") return { setAttribute() {}, hidden: false, querySelector: () => ({ textContent: "" }) };
+      if (sel === ".nsc-profile-transfer-form") return { setAttribute() {}, hidden: true, reset() {}, querySelector: () => ({ setAttribute() {}, addEventListener() {} }) };
+      if (sel === ".nsc-profile-btns") return { children: [], insertBefore() {} };
+      if (sel === "#nsc-profile-ruling-dialog") return { open: false, showModal() {}, close() {}, querySelector: () => ({ innerHTML: "", textContent: "", scrollTop: 0, querySelectorAll: () => [] }) };
+      return makeSimpleNode();
+    },
+    replaceChildren() {},
+  };
+  const backdrop = { classList: { add() {}, remove() {}, contains: () => true } };
+  const ctx = load({
+    AbortController,
+    document: {
+      getElementById: (id) => (id === "nsc-profile-backdrop" ? backdrop : id === "nsc-profile-modal" ? modal : null),
+      createElement: (tag) => {
+        if (tag === "template") {
+          let html = "";
+          return {
+            set innerHTML(v) { html = v; templates.push(v); },
+            get innerHTML() { return html; },
+            content: { querySelector: () => null },
+          };
+        }
+        return {};
+      },
+    },
+    ICONS: { close: "x", refresh: "r", external: "e" },
+    state: {
+      currentUserId: 1,
+      rulingAutoQuery: true,
+      lastSpeakCache: {},
+      followData: { items: [], loaded: true, loading: false },
+      blacklist: [],
+      blockListState: { items: [], loaded: true },
+      friends: [],
+      signatureCache: {},
+      userCache: {},
+      registry: { userActions: [] },
+    },
+  });
+  ctx.escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  ctx.renderRightBody = ctx.renderUserHubIfOpen = ctx.syncUserBadgeToChatDom = () => {};
+  ctx.fetchUserProfile = async () => ({ uid: "17", name: "MutedUser", avatar: "javascript:alert(1)", level: "Lv2", days: "10天" });
+  ctx.fetchUserRulingRecords = async () => ({
+    ok: true,
+    source: "xxboxx",
+    rows: [{
+      recordId: "1",
+      kind: "punish",
+      kindLabel: "处罚",
+      reasonText: "违规",
+      cleanActions: "禁言3天",
+      muteDays: 3,
+      utcMs: now - 3600_000,
+      beijingTime: "2026-04-08 19:00",
+    }],
+  });
+
+  await ctx.openUserProfileModal({ uid: "17", name: "MutedUser", avatar: "javascript:alert(1)" });
+  assert.doesNotMatch(templates[0], /javascript:alert/);
+  assert.match(templates[0], /\/static\/image\/favicon\/android-chrome-192x192\.png/);
+  assert.match(rulingStrip.innerHTML, /<span class="nsc-role-pill" data-role-tone="muted"[^>]*>禁言中<\/span>/);
+});
+
+test("abortControlledIndex aborts in-flight readContentPage, handles Space tab switch, and fillSpaceTime persists times to IDB", async () => {
+  const signals = [];
+  const savedIdb = [];
+  const timers = new Map();
+  let timerId = 0;
+  let tab = "posts";
+  let backdropOpen = true;
+  const ctx = load({
+    AbortController,
+    setTimeout(fn, ms) {
+      const id = ++timerId;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    document: {
+      getElementById: (id) => (id === "nsc-space-backdrop" ? { classList: { contains: () => backdropOpen }, querySelector: () => null } : null),
+      createElement: () => ({ addEventListener() {}, querySelector: () => ({ textContent: "", title: "" }) }),
+    },
+    state: { currentUserId: 5, lastSpeakCache: {}, collectedSet: new Set() },
+  });
+  ctx.nscIdbSet = async (key, data) => { savedIdb.push({ key, data }); };
+  ctx.renderUserSpaceIfOpen = () => {};
+  ctx.apiGetJson = (_url, opts) => new Promise((resolve, reject) => {
+    signals.push(opts?.signal);
+    if (opts?.signal) {
+      opts.signal.addEventListener("abort", () => {
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      });
+    }
+  });
+
+  // 1. Explicit stop aborts signal and leaves st.error empty and fullIndexed false
+  const st = { items: [], page: 0, loading: false, noMore: false, error: null, fullIndexed: false, fullLoading: false, fullProgress: "" };
+  const idxP = ctx.runControlledContentIndex({ st, uid: "17", kind: "posts", mode: "full", isStale: () => false, onUpdate() {} });
+  await Promise.resolve();
+  assert.equal(st.fullLoading, true);
+  assert.equal(signals.length, 2);
+  ctx.abortControlledIndex(st);
+  assert.equal(signals[0].aborted, true);
+  assert.equal(signals[1].aborted, true);
+  await idxP;
+  assert.equal(st.fullLoading, false);
+  assert.equal(st.error, null);
+  assert.equal(st.fullIndexed, false);
+
+  // 2. Space tab switch marks runSpaceFullIndex stale
+  assert.match(source[1], /_spaceModalState\.tab !== kind/);
+  assert.match(source[1], /id="nsc-space-stop-btn"/);
+  assert.match(source[1], /id="nsc-hub-stop-btn"/);
+
+  // 3. fillSpaceTime writes resolved timestamp back onto item and schedules IDB save
+  const item = { post_id: 99, title: "no-time" };
+  const timeEl = { textContent: "", title: "" };
+  const row = {
+    _spaceItem: item,
+    querySelector: (sel) => (sel === ".nsc-space-content-time" ? timeEl : null),
+  };
+  const spaceSt = { items: [item], page: 1, noMore: false, fullIndexed: false };
+  ctx.fillSpaceTime(row, { timestampMs: now - 3600_000, text: "1小时前" }, { uid: "17", kind: "posts", st: spaceSt });
+  assert.equal(item.timestampMs, now - 3600_000);
+  assert.equal(item.timeText, "1小时前");
+  assert.equal(spaceSt._timesDirty, true);
+  assert.equal(timers.size, 1);
+  for (const t of timers.values()) await t.fn();
+  assert.equal(savedIdb.length, 1);
+  assert.equal(savedIdb[0].key, "idx_17_posts");
+  assert.equal(savedIdb[0].data.items[0].timestampMs, now - 3600_000);
 });

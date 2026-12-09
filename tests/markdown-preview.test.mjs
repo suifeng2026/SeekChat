@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const sources = ["02-utils-api.js", "07-post-chat.js"].map((file) => new vm.Script(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), { filename: file },
+const sources = ["02-utils-api", "07-post-chat"].map((file) => new vm.Script(
+  readCoreModule(file), { filename: file },
 ));
 
 function preview(md, window = {}) {
@@ -98,8 +98,8 @@ test("optional markdown-it is configured without raw HTML and failure falls back
   assert.equal(html, "<details><summary>说明</summary><p><strong>正文</strong></p></details>");
 });
 
-const fullPreviewSources = ["02-utils-api.js", "05-shell-composer.js", "07-post-chat.js"].map((file) => new vm.Script(
-  readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), { filename: file },
+const fullPreviewSources = ["02-utils-api", "05-shell-composer", "07-post-chat"].map((file) => new vm.Script(
+  readCoreModule(file), { filename: file },
 ));
 
 function loadFullPreviewEnv(overrides = {}) {
@@ -257,7 +257,7 @@ test("renderUnifiedPreview passes allowVideo: true, safely uses getEffectiveStic
 });
 
 test("03-styles.js aligns .nsc-u-preview rules with bubbles and isolates ANSI dark blocks", () => {
-  const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
+  const styles = readCoreModule("03-styles");
   assert.ok(/\.nsc-u-preview pre:not\(\.nsc-ansi-pre\)/.test(styles), "expected .nsc-u-preview pre:not(.nsc-ansi-pre)");
   assert.ok(/\.nsc-u-preview pre\.nsc-ansi-pre\b/.test(styles), "expected .nsc-u-preview pre.nsc-ansi-pre");
   assert.ok(/\.nsc-u-preview pre\.nsc-ansi-pre code\b/.test(styles), "expected .nsc-u-preview pre.nsc-ansi-pre code");
@@ -280,4 +280,296 @@ test("03-styles.js aligns .nsc-u-preview rules with bubbles and isolates ANSI da
   assert.ok(/\.nsc-composer-dock \.md-editor:not\(\.fullscreen\) \.split-view-container\s*\{[^}]*display:\s*flex\s*!important;[^}]*flex-direction:\s*row\s*!important;/.test(styles), "default split-view-container must enforce flex-direction: row");
   assert.ok(/\.nsc-composer-dock \.md-editor:not\(\.fullscreen\) #cm-editor-wrapper:not\(\[style\*="display: none"\]\)\s*\{[^}]*overflow:\s*hidden\s*!important;/.test(styles), "default split cm-editor-wrapper must clip long lines to 50% column width");
   assert.doesNotMatch(styles, /#nsc-composer-dock\[data-nsc-csize="(?:xs|sm|lg|xl)"\][^}]*\.nsc-u-preview(?!:not\(\.nsc-native-preview\))/, "csize rules must not clamp .nsc-native-preview height directly");
+});
+
+test("setNativeEditorValue clears CodeMirror history on resetHistory and syncComposerMode resets unified undo stack", () => {
+  const { ctx } = loadFullPreviewEnv();
+  let clearCalls = 0;
+  const cm = {
+    val: "old draft",
+    setValue(v) { this.val = v; },
+    getValue() { return this.val; },
+    clearHistory() { clearCalls++; },
+    refresh() {},
+  };
+  const editor = {
+    closest: () => null,
+    querySelector: (sel) => (sel === ".CodeMirror" ? { CodeMirror: cm } : null),
+  };
+  ctx.setNativeEditorValue(editor, "non-empty draft A");
+  assert.equal(clearCalls, 0);
+  ctx.setNativeEditorValue(editor, "non-empty draft B", { resetHistory: true });
+  assert.equal(cm.val, "non-empty draft B");
+  assert.equal(clearCalls, 1);
+
+  // Unified composer _setValue(_, true) resets undo/redo and toolbar mutation calls pushSnap before mutating
+  const shellSrc = readCoreModule("05-shell-composer");
+  assert.match(shellSrc, /if \(npSubmit\.disabled\) return;/);
+  assert.match(shellSrc, /unified\._setValue\(nextDraft,\s*true\)/);
+  assert.match(shellSrc, /npUni\._setValue\(npDraft,\s*true\)/);
+  assert.match(shellSrc, /bindMarkdownToolbar\(toolbarEl,\s*ta,\s*\{\s*onBeforeMutate:\s*\(\)\s*=>\s*pushSnap\(ta\.value\)\s*\}\)/);
+});
+
+test("buildShellIfNeeded stacked Escape closes only one topmost layer per press and search bar Escape/clear behave cleanly", async () => {
+  const created = [];
+  const docListeners = new Map();
+  const byId = new Map();
+  function makeNode(tag = "div", id = "") {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      value: "",
+      textContent: "",
+      disabled: false,
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        toggle: (c, on) => (on === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (on ? classes.add(c) : classes.delete(c))),
+        contains: (c) => classes.has(c),
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      focus() { el.focused = true; },
+      appendChild(c) { el.children.push(c); return c; },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      fire(ev, event = {}) {
+        for (const fn of listeners.get(ev) || []) fn(event);
+      },
+      closest: () => null,
+      getBoundingClientRect: () => ({ width: 0, height: 0, left: 0, top: 0, bottom: 0 }),
+      querySelector(sel) {
+        if (sel === "#nsc-np-unified-ta") return npHost.children[0] || null;
+        if (sel.startsWith("#")) return byId.get(sel.slice(1)) || null;
+        if (sel === "span" || sel === ".nsc-newpost-modal" || sel === ".nsc-chat-title") return makeNode("span");
+        return null;
+      },
+      querySelectorAll: () => [],
+    };
+    if (id) byId.set(id, el);
+    created.push(el);
+    return el;
+  }
+
+  const searchInput = makeNode("input", "nsc-feed-search");
+  const searchClear = makeNode("button", "nsc-feed-search-clear");
+  const searchHistBar = makeNode("div", "nsc-search-history-bar");
+  const npSubmit = makeNode("button", "nsc-np-submit");
+  const npTitle = makeNode("input", "nsc-np-title");
+  const npCat = makeNode("select", "nsc-np-cat");
+  npCat.value = "daily";
+  const npHost = makeNode("div", "nsc-np-editor-host");
+  npHost.appendChild(Object.assign(makeNode("textarea", "nsc-np-unified-ta"), { value: "hello" }));
+  const npStatus = makeNode("span", "nsc-np-status");
+
+  const doc = {
+    cookie: "",
+    body: Object.assign(makeNode("body"), { insertBefore() {}, appendChild(n) { if (n.id) byId.set(n.id, n); } }),
+    documentElement: { dataset: {} },
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => makeNode(tag),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (ev, fn) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    },
+  };
+  doc.body.classList.add("nsc-app-active");
+
+  const fetchCalls = [];
+  const appliedQueries = [];
+  const { ctx } = loadFullPreviewEnv({
+    PANE_SKIN_SPECS: [],
+    document: doc,
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
+    fetch: (url, opts) => {
+      fetchCalls.push({ url, opts });
+      return new Promise(() => {});
+    },
+    getNodeSeekPostHeaders: () => ({}),
+    initNodeImageUi() {},
+    bindMobileShell() {},
+    renderRightTabs() {},
+    renderLeftNav() {},
+    applyComposerPrefsToDom() {},
+    applyPaneSkinsToDom() {},
+    applyChatPrefsToDom() {},
+    renderUpdateButton() {},
+    syncPluginAvailabilityToUi() {},
+    applyListSearchInput: (q) => appliedQueries.push(q),
+    getActiveComposerContextKey: () => "",
+    saveJson() {},
+    setTimeout,
+    clearTimeout,
+    NodeImage: { syncDots() {} },
+  });
+  ctx.applyPaneSkinsToDom = () => {};
+  ctx.applyChatPrefsToDom = () => {};
+  ctx.syncUiPresetsToDom = () => {};
+  ctx.renderUpdateButton = () => {};
+  ctx.syncPluginAvailabilityToUi = () => {};
+  ctx.renderRightTabs = () => {};
+  ctx.renderLeftNav = () => {};
+  ctx.bindMobileShell = () => {};
+  ctx.initNodeImageUi = () => {};
+  ctx.applyListSearchInput = (q) => appliedQueries.push(q);
+  ctx.getActiveComposerContextKey = () => "";
+  ctx.saveJson = () => {};
+
+  // Override shell querySelector for wired controls before calling buildShellIfNeeded
+  const origCreateElement = doc.createElement;
+  doc.createElement = (tag) => {
+    const n = origCreateElement(tag);
+    n.querySelector = (sel) => {
+      if (sel === "#nsc-feed-search") return searchInput;
+      if (sel === "#nsc-feed-search-clear") return searchClear;
+      if (sel === "#nsc-np-submit") return npSubmit;
+      if (sel === "#nsc-np-title") return npTitle;
+      if (sel === "#nsc-np-cat") return npCat;
+      if (sel === "#nsc-np-editor-host") return npHost;
+      if (sel === "#nsc-np-status") return npStatus;
+      if (sel.startsWith("#")) return byId.get(sel.slice(1)) || makeNode("div", sel.slice(1));
+      return makeNode("div");
+    };
+    return n;
+  };
+
+  ctx.buildShellIfNeeded();
+
+  // 1. submitNewPost double-submit guard
+  npTitle.value = "Valid Title";
+  npHost.querySelector("#nsc-np-unified-ta").value = "Valid Content";
+  npSubmit.fire("click");
+  npSubmit.fire("click");
+  assert.equal(fetchCalls.length, 1, "fast double submitNewPost must fire only one POST");
+  assert.equal(npSubmit.disabled, true);
+
+  // 2. Stacked Escape closes only one topmost layer per press
+  const lb = byId.get("nsc-lightbox");
+  const jump = byId.get("nsc-jump-backdrop");
+  const npBd = byId.get("nsc-newpost-backdrop");
+  const profBd = byId.get("nsc-profile-backdrop");
+  lb.classList.add("is-open");
+  jump.classList.add("is-open");
+  npBd.classList.add("is-open");
+  profBd.classList.add("is-open");
+
+  const fireEsc = () => {
+    const ev = { key: "Escape", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    for (const fn of docListeners.get("keydown") || []) fn(ev);
+  };
+  fireEsc();
+  assert.equal(lb.classList.contains("is-open"), false);
+  assert.equal(jump.classList.contains("is-open"), true);
+  assert.equal(npBd.classList.contains("is-open"), true);
+  assert.equal(profBd.classList.contains("is-open"), true);
+
+  fireEsc();
+  assert.equal(jump.classList.contains("is-open"), false);
+  assert.equal(npBd.classList.contains("is-open"), true);
+
+  fireEsc();
+  assert.equal(npBd.classList.contains("is-open"), false);
+  assert.equal(profBd.classList.contains("is-open"), true);
+
+  fireEsc();
+  assert.equal(profBd.classList.contains("is-open"), false);
+
+  // 3. Search bar Escape clears and exits when history is closed, and clear sets suppressFocusOpen
+  searchInput.value = "vps";
+  searchClear.classList.add("is-visible");
+  searchInput.fire("keydown", { key: "Escape", isComposing: false, preventDefault() {}, stopPropagation() {} });
+  assert.equal(searchInput.value, "");
+  assert.equal(searchClear.classList.contains("is-visible"), false);
+  assert.deepEqual(appliedQueries, [""]);
+
+  searchInput.value = "test";
+  searchClear.fire("click");
+  assert.equal(searchHistBar.dataset.suppressFocusOpen, "1");
+  assert.equal(searchInput.focused, true);
+});
+
+test("enhanceNativeEditor tracks independent bind flags for deferred Vue mount and preserves screen mode on failed submit", async () => {
+  const observers = [];
+  const docListeners = new Map();
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; observers.push(this); }
+    observe() {}
+    disconnect() {}
+  }
+  const { ctx } = loadFullPreviewEnv({
+    MutationObserver: FakeMutationObserver,
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    NodeImage: { bindPasteAndDrop() {}, syncDots() {} },
+    document: {
+      body: { classList: { contains: () => true } },
+      getElementById: () => null,
+      addEventListener: (ev, fn) => docListeners.set(ev, fn),
+      removeEventListener: () => {},
+      createElement: () => ({
+        className: "", title: "", innerHTML: "", style: {}, dataset: {},
+        addEventListener() {}, appendChild() {}, querySelectorAll: () => [], remove() {},
+      }),
+    },
+  });
+  ctx.renderUnifiedPreview = () => {};
+
+  // Deferred mount: first call has no .CodeMirror or .markHtml-wrapper -> nscEnhanced must NOT be set
+  let hasCm = false;
+  let hasPreview = false;
+  const cm = {
+    getValue: () => "hi",
+    on() {},
+    off() {},
+  };
+  const editor = {
+    isConnected: true,
+    dataset: {},
+    style: {},
+    classList: { remove() {} },
+    closest: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: (sel) => {
+      if (sel === ".CodeMirror") return hasCm ? { CodeMirror: cm } : null;
+      if (sel === ".markHtml-wrapper") return hasPreview ? { style: {}, appendChild() {} } : null;
+      if (sel === ".exp-container") return { className: "", classList: { contains: () => false }, addEventListener() {}, removeEventListener() {} };
+      if (sel === "button.submit.btn") return { addEventListener() {}, removeEventListener() {} };
+      return null;
+    },
+  };
+
+  ctx.enhanceNativeEditor(editor);
+  assert.equal(editor.dataset.nscExpBound, "1");
+  assert.equal(editor.dataset.nscCmBound, undefined);
+  assert.equal(editor.dataset.nscPreviewBound, undefined);
+  assert.equal(editor.dataset.nscEnhanced, undefined);
+
+  // Late Vue mount of CodeMirror & preview attaches cleanly on re-entry
+  hasCm = true;
+  hasPreview = true;
+  ctx.enhanceNativeEditor(editor);
+  assert.equal(editor.dataset.nscCmBound, "1");
+  assert.equal(editor.dataset.nscPreviewBound, "1");
+  assert.equal(editor.dataset.nscEnhanced, "1");
+
+  // Unified composer keeps screen mode and preview/split mode if submission fails or is empty
+  const shellSrc = readCoreModule("05-shell-composer");
+  const doSubmitMatch = shellSrc.match(/const doSubmit = \(\) => \{[\s\S]*?\n    \};/)?.[0] || "";
+  assert.ok(doSubmitMatch, "expected doSubmit in buildUnifiedComposer");
+  assert.ok(
+    doSubmitMatch.indexOf("clearFn:") < doSubmitMatch.indexOf('applyUnifiedScreenMode("default")'),
+    "applyUnifiedScreenMode('default') must run inside clearFn after validation and POST success"
+  );
+  assert.match(shellSrc, /if \(state\.activePmPeer\) \{[\s\S]*const authSeq = _composerAuthSeq;[\s\S]*sameAccount\(\)/);
 });

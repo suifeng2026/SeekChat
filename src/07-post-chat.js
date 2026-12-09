@@ -1,12 +1,3 @@
-  async function fetchPostPageDoc(url, opts = {}) {
-    const fetchOpts = { credentials: "include" };
-    if (opts.signal) fetchOpts.signal = opts.signal;
-    if (opts.cache) fetchOpts.cache = opts.cache;
-    const resp = await fetchWithTimeout(url, fetchOpts);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return new DOMParser().parseFromString(await resp.text(), "text/html");
-  }
-
   function preparePostedCommentRefresh(room, content, uid, current) {
     // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
     const ref = content.match(/^(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|$)/)?.[1];
@@ -856,7 +847,7 @@
     const avatar = avatarImg ? avatarImg.getAttribute("src") : uid ? `/avatar/${uid}.png` : "";
 
     let level = "";
-    if (uid && state.userCache[uid]) {
+    if (uid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) {
       const uc = state.userCache[uid];
       level = uc.days && uc.days !== "--" ? `${uc.level} · ${uc.days}` : uc.level;
     }
@@ -877,13 +868,19 @@
         if (!text || text === "楼主" || /^Lv\.?\s*\d+$/i.test(text) || text.length > 48) continue;
         if (seenBadges.has(text)) continue;
         seenBadges.add(text);
-        const tone = /管理|版主/.test(text)
-          ? "staff"
-          : /中介/.test(text)
-            ? "mediator"
-            : /认证|官方|商家/.test(text)
-              ? "verified"
-              : "role";
+        const tone = /骗子|欺诈|老赖|封禁|永封|scammer|banned/i.test(text)
+          ? "scammer"
+          : /禁言|临时禁言|小黑屋|受限|muted|suspended/i.test(text)
+            ? "muted"
+            : /管理|版主|站长|超版|巡查|\badmin\b|\bmod(?:erator)?\b|\bstaff\b/i.test(text)
+              ? "staff"
+              : /中介|担保|\bmediator\b|\bagent\b|\bescrow\b/i.test(text)
+                ? "mediator"
+                : /\bdev\b|开发/i.test(text)
+                  ? "dev"
+                  : /认证|官方|商家|\bverified\b|\bofficial\b/i.test(text)
+                    ? "verified"
+                    : "role";
         badges.push({ text, tone });
       }
     }
@@ -1892,7 +1889,7 @@
       const uid = _badgeQueue.shift();
       _badgeQueuedSet.delete(uid);
       if (!uid) continue;
-      if (state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
+      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
         syncUserBadgeToChatDom(uid, state.userCache[uid]);
         continue;
       }
@@ -1928,7 +1925,7 @@
     for (const node of nodes) {
       const uid = node.dataset.uid;
       if (!uid) continue;
-      const uc = state.userCache[uid];
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
       if (uc && Date.now() - uc.ts < 12 * 3600000) {
         if (!seenCached.has(uid)) {
           seenCached.add(uid);
@@ -1944,7 +1941,7 @@
 
     const enqueueUid = (uid) => {
       if (!uid || _badgeQueuedSet.has(uid)) return;
-      if (state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
+      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
         syncUserBadgeToChatDom(uid, state.userCache[uid]);
         return;
       }
@@ -1995,561 +1992,6 @@
       if (lvNum > 0) pill.dataset.lv = String(lvNum);
       else delete pill.dataset.lv;
     }
-  }
-
-  const _SAFE_HTML_BASE_TAGS = new Set([
-    "P", "BR", "DIV", "SPAN", "STRONG", "B", "EM", "I", "U", "S", "DEL",
-    "CODE", "PRE", "BLOCKQUOTE", "UL", "OL", "LI",
-    "H1", "H2", "H3", "H4", "H5", "H6", "HR",
-    "TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD",
-    "A", "IMG", "DETAILS", "SUMMARY", "KBD", "MARK", "SUB", "SUP", "INPUT",
-  ]);
-  const _DROP_HTML_TAGS = new Set([
-    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OBJECT", "EMBED", "APPLET",
-    "SVG", "MATH", "FORM", "TEXTAREA", "SELECT", "BUTTON", "OPTION",
-    "LINK", "META", "BASE", "FRAME", "FRAMESET", "AUDIO", "CANVAS",
-    "MAP", "AREA", "TITLE", "HEAD", "HTML", "BODY",
-    "XMP", "NOEMBED", "NOFRAMES", "PLAINTEXT", "LISTING",
-  ]);
-
-  const _CTRL_RANGE_POST = `${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
-  const _HTML_URL_COMPACT_RE = new RegExp(`[${_CTRL_RANGE_POST}\\s]+`, "g");
-  const _HTML_URL_CTRL_RE = new RegExp(`[${_CTRL_RANGE_POST}]+`, "g");
-
-  function _sanitizeHtmlUrl(raw, { allowMailto = false, allowNsapp = false, allowHash = false, allowProtocolRelative = false } = {}) {
-    const rawStr = String(raw || "").trim();
-    if (!rawStr) return "";
-    let compact = rawStr.replace(_HTML_URL_COMPACT_RE, "");
-    if (!compact) return "";
-    let cleanVal = rawStr.replace(_HTML_URL_CTRL_RE, "");
-    if (allowHash && compact.startsWith("#")) {
-      return cleanVal;
-    }
-    if (compact.startsWith("/") && !compact.startsWith("//")) {
-      try {
-        const u = new URL(cleanVal, location.origin);
-        if (u.origin === location.origin) return cleanVal;
-      } catch (_) {}
-      return "";
-    }
-    if (allowProtocolRelative && compact.startsWith("//")) {
-      compact = `https:${compact}`;
-      cleanVal = `https:${cleanVal}`;
-    }
-    if (allowMailto && /^mailto:/i.test(compact)) {
-      const addr = cleanVal.replace(/^mailto:/i, "").trim();
-      if (typeof isSafeMailtoAddress === "function" ? isSafeMailtoAddress(addr) : /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(addr) && !addr.includes("?")) {
-        return `mailto:${addr}`;
-      }
-      return "";
-    }
-    if (allowNsapp && /^nsapp:\/\/(?:stardust-receive|vote)(?:\?|\/|$)/i.test(compact)) {
-      return cleanVal;
-    }
-    if (/^https?:/i.test(compact)) {
-      try {
-        const u = new URL(cleanVal);
-        if (u.protocol === "http:" || u.protocol === "https:") return cleanVal;
-      } catch (_) {}
-    }
-    return "";
-  }
-
-  function _sanitizeHtmlWithWhitelist(html, { allowVideoTags = false } = {}) {
-    if (!html) return "";
-    const tpl = document.createElement("template");
-    tpl.innerHTML = String(html);
-
-    const walkClean = (parentNode) => {
-      for (const node of Array.from(parentNode.childNodes)) {
-        if (node.nodeType === 8) {
-          node.remove();
-          continue;
-        }
-        if (node.nodeType !== 1) continue;
-        const tag = node.tagName.toUpperCase();
-        const isVideoTag = allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE");
-        if (_DROP_HTML_TAGS.has(tag) || (!allowVideoTags && (tag === "IFRAME" || tag === "VIDEO" || tag === "SOURCE"))) {
-          node.remove();
-          continue;
-        }
-        if (!_SAFE_HTML_BASE_TAGS.has(tag) && !isVideoTag) {
-          walkClean(node);
-          while (node.firstChild) parentNode.insertBefore(node.firstChild, node);
-          node.remove();
-          continue;
-        }
-
-        if (tag === "INPUT") {
-          const inpType = (node.getAttribute("type") || "").toLowerCase();
-          if (inpType !== "checkbox") {
-            node.remove();
-            continue;
-          }
-          const isChecked = node.hasAttribute("checked");
-          for (const attr of Array.from(node.attributes)) {
-            node.removeAttribute(attr.name);
-          }
-          node.setAttribute("type", "checkbox");
-          node.setAttribute("disabled", "");
-          if (isChecked) node.setAttribute("checked", "");
-          continue;
-        }
-
-        if (tag === "IFRAME") {
-          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
-          if (!safeSrc) {
-            node.remove();
-            continue;
-          }
-          const resolvedIframeUrl = typeof resolveSafeVideoIframeUrl === "function" ? resolveSafeVideoIframeUrl(safeSrc) : "";
-          if (!resolvedIframeUrl) {
-            if (/^https?:\/\//i.test(safeSrc)) {
-              const link = document.createElement("a");
-              link.setAttribute("href", safeSrc);
-              link.setAttribute("target", "_blank");
-              link.setAttribute("rel", "noopener noreferrer");
-              link.textContent = safeSrc;
-              node.replaceWith(link);
-            } else {
-              node.remove();
-            }
-            continue;
-          }
-          const w = node.getAttribute("width") || "";
-          const h = node.getAttribute("height") || "";
-          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          node.setAttribute("src", resolvedIframeUrl);
-          node.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
-          node.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
-          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
-          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
-          if (cls) node.setAttribute("class", cls);
-          while (node.firstChild) node.firstChild.remove();
-          continue;
-        }
-
-        if (tag === "VIDEO") {
-          const rawSrc = node.getAttribute("src");
-          const safeSrc = rawSrc ? _sanitizeHtmlUrl(rawSrc, { allowProtocolRelative: true }) : "";
-          const rawPoster = node.getAttribute("poster");
-          const safePoster = rawPoster ? _sanitizeHtmlUrl(rawPoster, { allowProtocolRelative: true }) : "";
-          const w = node.getAttribute("width") || "";
-          const h = node.getAttribute("height") || "";
-          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-          const hasControls = node.hasAttribute("controls");
-          const hasLoop = node.hasAttribute("loop");
-          const hasMuted = node.hasAttribute("muted");
-          const hasPlaysinline = node.hasAttribute("playsinline");
-          const preload = (node.getAttribute("preload") || "").toLowerCase();
-          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          if (safeSrc) node.setAttribute("src", safeSrc);
-          if (safePoster) node.setAttribute("poster", safePoster);
-          if (/^\d+(?:%|px)?$/i.test(w.trim())) node.setAttribute("width", w.trim());
-          if (/^\d+(?:%|px)?$/i.test(h.trim())) node.setAttribute("height", h.trim());
-          if (hasControls) node.setAttribute("controls", "");
-          if (hasLoop) node.setAttribute("loop", "");
-          if (hasMuted) node.setAttribute("muted", "");
-          if (hasPlaysinline) node.setAttribute("playsinline", "");
-          if (preload === "none" || preload === "metadata" || preload === "auto") node.setAttribute("preload", preload);
-          if (cls) node.setAttribute("class", cls);
-          walkClean(node);
-          continue;
-        }
-
-        if (tag === "SOURCE") {
-          const safeSrc = _sanitizeHtmlUrl(node.getAttribute("src"), { allowProtocolRelative: true });
-          const mime = (node.getAttribute("type") || "").trim();
-          const cls = (node.getAttribute("class") || "").split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-          for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
-          if (safeSrc) node.setAttribute("src", safeSrc);
-          if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:\s*;\s*codecs=[^;]+)?$/i.test(mime)) node.setAttribute("type", mime);
-          if (cls) node.setAttribute("class", cls);
-          continue;
-        }
-
-        // 已识别的协议卡片目标仅作数据保留，不交给浏览器导航。
-        const nsApp = tag === "A" ? parseNsAppLink(node) : null;
-        for (const attr of Array.from(node.attributes)) {
-          const nm = attr.name.toLowerCase();
-          const val = attr.value || "";
-          if (nm === "class") {
-            const cleanCls = val.split(/\s+/).filter((c) => /^[a-zA-Z0-9_-]+$/.test(c)).join(" ");
-            if (cleanCls) node.setAttribute("class", cleanCls);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "id") {
-            // 剥离不可信内容中的裸 id，防止 DOM Clobbering 劫持 #temp-script / #nsk-frame / #nsc-* 查询
-            node.removeAttribute(attr.name);
-          } else if (nm === "data-ansicode") {
-            if (/^\d+$/.test(val.trim())) node.setAttribute("data-ansicode", val.trim());
-            else node.removeAttribute(attr.name);
-          } else if (nm === "data-cfemail") {
-            if (/^[0-9a-fA-F]+$/.test(val.trim())) node.setAttribute("data-cfemail", val.trim());
-            else node.removeAttribute(attr.name);
-          } else if (nm === "alt" || nm === "title") {
-            // 保留文本提示属性
-          } else if ((nm === "colspan" || nm === "rowspan") && (tag === "TH" || tag === "TD")) {
-            if (/^\d+$/.test(val.trim())) node.setAttribute(nm, val.trim());
-            else node.removeAttribute(attr.name);
-          } else if (nm === "align" && (tag === "TH" || tag === "TD")) {
-            const al = val.trim().toLowerCase();
-            if (al === "left" || al === "center" || al === "right") node.setAttribute("align", al);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "style" && (tag === "TH" || tag === "TD")) {
-            const am = val.match(/\btext-align\s*:\s*(left|center|right)\b/i);
-            if (am) node.setAttribute("style", `text-align:${am[1].toLowerCase()}`);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "loading" && tag === "IMG") {
-            const lv = val.trim().toLowerCase();
-            if (lv === "lazy" || lv === "eager") node.setAttribute("loading", lv);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "decoding" && tag === "IMG") {
-            const dv = val.trim().toLowerCase();
-            if (dv === "async" || dv === "sync" || dv === "auto") node.setAttribute("decoding", dv);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "open" && tag === "DETAILS") {
-            node.setAttribute("open", "");
-          } else if (nm === "href" && tag === "A") {
-            const safeHref = _sanitizeHtmlUrl(val, { allowMailto: true, allowHash: true });
-            if (safeHref) node.setAttribute("href", safeHref);
-            else node.removeAttribute(attr.name);
-          } else if (nm === "src" && tag === "IMG") {
-            const safeImgSrc = _sanitizeHtmlUrl(val, {});
-            if (safeImgSrc) node.setAttribute("src", safeImgSrc);
-            else node.removeAttribute(attr.name);
-          } else {
-            node.removeAttribute(attr.name);
-          }
-        }
-
-        if (tag === "A") {
-          if (nsApp) node.setAttribute("data-href", nsApp.rawUrl);
-          const finalHref = node.getAttribute("href") || "";
-          if (finalHref && !finalHref.startsWith("#")) {
-            const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(finalHref) : null;
-            if (!parsed || !parsed.isInternalSpa) {
-              node.setAttribute("target", "_blank");
-              node.setAttribute("rel", "noopener noreferrer");
-            }
-          }
-        }
-        if (tag === "PRE") {
-          node.querySelectorAll("button, .copy-code, .copy-btn").forEach((n) => n.remove());
-        }
-        walkClean(node);
-      }
-    };
-
-    walkClean(tpl.content);
-    return tpl.innerHTML.trim();
-  }
-
-  function sanitizeSignatureHtml(html) {
-    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: false });
-  }
-
-  function sanitizePostHtml(html) {
-    return _sanitizeHtmlWithWhitelist(html, { allowVideoTags: true });
-  }
-
-  let _nscMdParser = null;
-  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
-  const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
-
-  function _renderPreviewInline(raw, depth = 0, allowLink = true) {
-    if (depth >= 8) return escHtml(raw);
-    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
-    const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
-    let out = "";
-    let end = 0;
-    for (const match of raw.matchAll(tokens)) {
-      out += escHtml(raw.slice(end, match.index));
-      end = match.index + match[0].length;
-      const { code, img, label, url, strong, em, del } = match.groups;
-      if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
-      else if (img) {
-        const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
-        out += src ? `<img src="${escHtml(src)}" alt="${escHtml(label)}" loading="lazy">` : escHtml(match[0]);
-      } else if (url) {
-        const href = allowLink && _sanitizeHtmlUrl(url, { allowMailto: true, allowNsapp: true, allowHash: true });
-        out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
-      } else if (strong) out += `<strong>${inline(strong)}</strong>`;
-      else if (em) out += `<em>${inline(em)}</em>`;
-      else out += `<del>${inline(del)}</del>`;
-    }
-    return out + escHtml(raw.slice(end));
-  }
-
-  function _previewFenceInfo(lines) {
-    const fences = [];
-    scanMarkdownFences(lines, (_, info) => { fences.push(info); });
-    return fences;
-  }
-
-  function _renderFallbackMarkdown(lines, depth = 0) {
-    if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
-    const fences = _previewFenceInfo(lines);
-    const heading = /^(#{1,6})\s+(.+)$/;
-    const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-    const quote = /^\s*>[ \t]?/;
-    const list = /^\s*(?:(\d+)\.|[-*+])\s+/;
-    const hasPipe = (line) => /(?<!\\)\|/.test(line);
-    const splitRow = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "")
-      .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
-    const tableAt = (i) => {
-      if (!lines[i + 1] || !hasPipe(lines[i])) return null;
-      const cols = splitRow(lines[i + 1]);
-      if (!cols.every((col) => /^:?-{2,}:?$/.test(col))) return null;
-      const headers = splitRow(lines[i]);
-      return headers.length === cols.length ? { cols, headers } : null;
-    };
-    const startsBlock = (i) => fences[i].isOpening || heading.test(lines[i]) || rule.test(lines[i])
-      || quote.test(lines[i]) || list.test(lines[i]) || tableAt(i);
-    const blocks = [];
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i++]; // 每个分支至少消费当前行，段落也不例外。
-      if (!line.trim()) continue;
-      const fence = fences[i - 1];
-      const h = line.match(heading);
-      const item = line.match(list);
-      if (fence.isOpening) {
-        const lang = line.trimStart().slice(fence.fenceLen).trim().split(/\s/, 1)[0].replace(/[^a-zA-Z0-9_+-]/g, "");
-        const start = i;
-        while (i < lines.length && !fences[i].isClosing) i++;
-        blocks.push(`<pre><code${lang ? ` class="language-${lang}"` : ""}>${escHtml(lines.slice(start, i).join("\n"))}</code></pre>`);
-        if (i < lines.length) i++;
-      } else if (h) {
-        const level = h[1].length;
-        blocks.push(`<h${level}>${_renderPreviewInline(h[2].trim())}</h${level}>`);
-      } else if (rule.test(line)) {
-        blocks.push("<hr>");
-      } else if (quote.test(line)) {
-        const body = [line.replace(quote, "")];
-        while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
-        const marker = body[0].match(_PREVIEW_ALERT);
-        if (marker) {
-          const type = marker[1].toUpperCase();
-          body[0] = body[0].slice(marker[0].length);
-          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
-        } else {
-          blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
-        }
-      } else if (item) {
-        const tag = item[1] ? "ol" : "ul";
-        const listItem = (text) => {
-          const task = text.match(_PREVIEW_TASK);
-          const check = task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>` : "";
-          return `<li>${check}${_renderPreviewInline(task ? text.slice(task[0].length) : text)}</li>`;
-        };
-        const items = [listItem(line.slice(item[0].length))];
-        while (i < lines.length && !rule.test(lines[i])) {
-          const next = lines[i].match(list);
-          if (!next || Boolean(next[1]) !== Boolean(item[1])) break;
-          items.push(listItem(lines[i++].slice(next[0].length)));
-        }
-        blocks.push(`<${tag}>${items.join("")}</${tag}>`);
-      } else {
-        const table = tableAt(i - 1);
-        if (table) {
-          const { cols, headers } = table;
-          const cells = (row, tag) => `<tr>${cols.map((col, k) => {
-            const align = col.endsWith(":") ? (col.startsWith(":") ? "center" : "right") : (col.startsWith(":") ? "left" : "");
-            return `<${tag}${align ? ` align="${align}"` : ""}>${_renderPreviewInline(row[k] || "")}</${tag}>`;
-          }).join("")}</tr>`;
-          const rows = [];
-          i++;
-          while (i < lines.length && !fences[i].isOpening && !heading.test(lines[i]) && !quote.test(lines[i])
-            && !list.test(lines[i]) && hasPipe(lines[i])) rows.push(cells(splitRow(lines[i++]), "td"));
-          blocks.push(`<table><thead>${cells(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`);
-        } else {
-          const paragraph = [line];
-          while (i < lines.length && lines[i].trim() && !startsBlock(i)) paragraph.push(lines[i++]);
-          blocks.push(`<p>${paragraph.map((text) => _renderPreviewInline(text)).join("<br>")}</p>`);
-        }
-      }
-    }
-    return blocks.join("\n");
-  }
-
-  function _postProcessRenderedPreviewHtml(rawHtml) {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = rawHtml;
-    const firstText = (el) => {
-      const first = el.firstChild;
-      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
-      const text = node?.nodeName === "P" ? node.firstChild : node;
-      return text?.nodeType === 3 ? text : null;
-    };
-    for (const bq of tpl.content.querySelectorAll("blockquote")) {
-      const text = firstText(bq);
-      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
-      if (!marker) continue;
-      const next = text.nextSibling;
-      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
-      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
-      const type = marker[1].toUpperCase();
-      const div = document.createElement("div");
-      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
-      const title = document.createElement("p");
-      title.className = "markdown-alert-title";
-      title.textContent = type;
-      div.appendChild(title);
-      while (bq.firstChild) div.appendChild(bq.firstChild);
-      bq.replaceWith(div);
-    }
-    for (const li of tpl.content.querySelectorAll("li")) {
-      const text = firstText(li);
-      const task = text?.nodeValue.match(_PREVIEW_TASK);
-      if (!task) continue;
-      text.nodeValue = text.nodeValue.slice(task[0].length);
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.disabled = true;
-      if (task[1] !== " ") check.setAttribute("checked", "");
-      text.parentNode.insertBefore(check, text);
-    }
-    return tpl.innerHTML;
-  }
-
-  function _renderPreviewBlocks(lines, renderCore, depth = 0) {
-    if (depth >= 24) return renderCore(lines);
-    const fences = _previewFenceInfo(lines);
-    const protectedLine = (i) => fences[i].inFence || fences[i].isFenceEdge;
-    const details = new Map();
-    const stack = [];
-    const colonDetails = new Map();
-    const colonStack = [];
-    // 只识别折叠结构；不将原始标签/属性交给 HTML 解析器。
-    const attrs = `((?:[^<>"']|"[^"]*"|'[^']*')*)`;
-    const detailsOpen = new RegExp(String.raw`^\s*<details(?=\s|>)${attrs}>(.*)$`, "i");
-    const summary = new RegExp(String.raw`^\s*<summary(?=\s|>)${attrs}>([\s\S]*?)</summary\s*>`, "i");
-    const colonDetailsOpen = /^\s*:::\s*details(?:\s+(.*))?$/i;
-    const tabsOpen = /^\s*(:{3,4})\s*tabs\s*$/i;
-    const colonClose = /^\s*(:{3,4})\s*$/;
-    for (let i = 0; i < lines.length; i++) {
-      if (protectedLine(i)) continue;
-      const line = lines[i];
-      const opening = line.match(detailsOpen);
-      if (opening) {
-        const [, attributes, rest] = opening;
-        const inline = rest.match(/^(.*?)<\/details\s*>\s*$/i);
-        const attrNames = attributes.matchAll(/\s+([^\s=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s]+))?/g);
-        const open = Array.from(attrNames).some((attr) => attr[1].toLowerCase() === "open");
-        if (inline) details.set(i, { end: i, open, rest: inline[1] });
-        else stack.push({ start: i, open, rest });
-      } else if (/^\s*<\/details\s*>\s*$/i.test(line) && stack.length) {
-        const { start, open, rest } = stack.pop();
-        details.set(start, { end: i, open, rest });
-      } else {
-        const tabsHit = line.match(tabsOpen);
-        if (tabsHit) {
-          colonStack.push({ kind: "tabs", cols: tabsHit[1].length });
-          continue;
-        }
-        const colonDetailHit = line.match(colonDetailsOpen);
-        if (colonDetailHit) {
-          colonStack.push({ kind: "details", start: i, title: (colonDetailHit[1] || "").trim() });
-          continue;
-        }
-        const closeHit = colonStack.length ? line.match(colonClose) : null;
-        if (closeHit) {
-          const top = colonStack[colonStack.length - 1];
-          if (top.kind === "tabs" && closeHit[1].length >= top.cols) {
-            colonStack.pop();
-          } else if (top.kind === "details" && closeHit[1].length === 3) {
-            colonStack.pop();
-            colonDetails.set(top.start, { end: i, title: top.title });
-          }
-        }
-      }
-    }
-
-    const tabsItem = /^\s*(?::{3}\s*tab-item|===)\s+(\S.*?)\s*$/i;
-    const chunks = [];
-    let start = 0;
-    const flush = (end) => { if (start < end) chunks.push(renderCore(lines.slice(start, end))); };
-    for (let i = 0; i < lines.length; i++) {
-      if (protectedLine(i)) continue;
-      const fold = details.get(i);
-      if (fold) {
-        const body = [fold.rest, ...(fold.end === i ? [] : lines.slice(i + 1, fold.end))].join("\n");
-        const title = body.match(summary);
-        const label = title ? _renderPreviewInline(title[2].trim()) : "点击展开";
-        const content = (title ? body.slice(title[0].length) : body).split("\n");
-        flush(i);
-        chunks.push(`<details${fold.open ? " open" : ""}><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
-        i = fold.end;
-        start = i + 1;
-        continue;
-      }
-      const colonFold = colonDetails.get(i);
-      if (colonFold) {
-        const label = colonFold.title ? _renderPreviewInline(colonFold.title) : "点击展开";
-        const content = lines.slice(i + 1, colonFold.end);
-        flush(i);
-        chunks.push(`<details><summary>${label}</summary>${_renderPreviewBlocks(content, renderCore, depth + 1)}</details>`);
-        i = colonFold.end;
-        start = i + 1;
-        continue;
-      }
-      const tabs = lines[i].match(tabsOpen);
-      if (!tabs) continue;
-      const cols = tabs[1].length;
-      const items = [];
-      let item = null;
-      let closed = false;
-      let j = i + 1;
-      for (; j < lines.length; j++) {
-        if (protectedLine(j)) continue;
-        if (details.has(j)) { j = details.get(j).end; continue; }
-        if (colonDetails.has(j)) { j = colonDetails.get(j).end; continue; }
-        const line = lines[j];
-        if (tabsOpen.test(line)) break;
-        const next = line.match(tabsItem);
-        const close = /^\s*:{3,4}\s*$/.test(line) ? line.trim().length : 0;
-        if (next || close) {
-          if (item) items.push({ ...item, end: j });
-          item = next ? { title: next[1], start: j + 1 } : null;
-          if (close >= cols) { closed = true; break; }
-        }
-      }
-      if (!closed || !items.length) continue;
-      flush(i);
-      const rendered = items.map((tab) => `<div class="nsk-magic-tab-title">${escHtml(tab.title)}</div><div class="nsk-magic-tab-body">${_renderPreviewBlocks(lines.slice(tab.start, tab.end), renderCore, depth + 1)}</div>`);
-      chunks.push(`<div class="nsk-magic-tabs">${rendered.join("")}</div>`);
-      i = j;
-      start = i + 1;
-    }
-    flush(lines.length);
-    return chunks.join("\n");
-  }
-
-  function renderSimpleMarkdown(md, opts = {}) {
-    if (!md) return "";
-    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
-    const renderCore = (chunk) => {
-      try {
-        const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-        const mdCtor = pageWin.markdownit || window.markdownit;
-        if (typeof mdCtor === "function") {
-          if (!_nscMdParser) {
-            _nscMdParser = mdCtor({ html: false, linkify: true, breaks: true });
-            if (typeof _nscMdParser.enable === "function") {
-              try { _nscMdParser.enable(["table", "strikethrough"]); } catch (_) {}
-            }
-          }
-          return _postProcessRenderedPreviewHtml(_nscMdParser.render(chunk.join("\n")));
-        }
-      } catch (_) {}
-      return _renderFallbackMarkdown(chunk);
-    };
-    const rendered = _renderPreviewBlocks(lines, renderCore);
-    if (opts && opts.allowVideo === true) {
-      return typeof sanitizePostHtml === "function" ? sanitizePostHtml(rendered) : escHtml(rendered);
-    }
-    return typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(rendered) : escHtml(rendered);
   }
 
   function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
@@ -2916,6 +2358,7 @@
   }
 
   let _editModalCtx = null;
+  let _editModalSeq = 0;
   function openEditModal(obj, isTopic = false) {
     if (!obj || !state.currentPostId) return;
     const pid = state.currentPostId;
@@ -3023,6 +2466,8 @@
       bd._nscApplyEditScreenMode = applyEditScreenMode;
 
       const closeEdit = () => {
+        _editModalSeq += 1;
+        _editModalCtx = null;
         applyEditScreenMode("default");
         bd.style.display = "none";
         bd.classList.remove("is-open");
@@ -3060,12 +2505,14 @@
       bd.querySelector("#nsc-edit-close").addEventListener("click", closeEdit);
       bd.querySelector("#nsc-edit-cancel").addEventListener("click", closeEdit);
 
-      initNodeImageUi(bd);
-      const editPasteHost = bd.querySelector("#nsc-edit-unified-ta") || bd.querySelector("#nsc-edit-content") || editHost;
-      if (editPasteHost) NodeImage.bindPasteAndDrop(editPasteHost, "edit", "#nsc-edit-status");
+      if (typeof initNodeImageUi === "function") initNodeImageUi(bd);
+      if (editHost && typeof NodeImage !== "undefined" && typeof NodeImage.bindPasteAndDrop === "function") {
+        NodeImage.bindPasteAndDrop(editHost, "edit", "#nsc-edit-status");
+      }
 
       doSaveEdit = async () => {
-        if (!_editModalCtx) return;
+        if (edSubmit.disabled || !_editModalCtx) return;
+        const sessionSeq = _editModalSeq;
         const { obj: curObj, isTopic: curIsTopic, pid: curPid } = _editModalCtx;
         const newContent = typeof sanitizeMarkdownBeforeSubmit === "function"
           ? sanitizeMarkdownBeforeSubmit(getEditContentVal())
@@ -3094,7 +2541,7 @@
           const payload = curIsTopic
             ? { content: newContent, mode: "edit-discussion", title: newTitle, postId: Number(curPid), rank: nextRank }
             : { content: newContent, mode: "edit-comment", commentId: Number(curObj.commentId) };
-          const resp = await fetch(endpoint, {
+          const resp = await fetchWithTimeout(endpoint, {
             method: "POST",
             credentials: "include",
             headers: getNodeSeekPostHeaders(),
@@ -3107,9 +2554,11 @@
           if (curIsTopic && state.currentRoom && state.currentRoom.pid === curPid) {
             state.currentRoom.rank = nextRank;
           }
+          if (sessionSeq !== _editModalSeq) return;
           edStatus.textContent = "修改成功，正在刷新内容...";
           const targetPage = curIsTopic ? 1 : curObj.pageNum || 1;
           const pDoc = await fetchPostPageDoc(`/post-${curPid}-${targetPage}`);
+          if (sessionSeq !== _editModalSeq) return;
           if (!state.activePmPeer && state.currentRoom && state.currentRoom.pid === curPid && state.currentPostId === curPid) {
             const tempMetaMap = extractPostMetaFromTempScript(pDoc);
             if (curIsTopic) {
@@ -3139,12 +2588,16 @@
             renderChatRoom(state.currentRoom, true);
             if (msgsEl) msgsEl.scrollTop = prevTop;
           }
-          closeEdit();
+          if (sessionSeq === _editModalSeq) closeEdit();
         } catch (err) {
-          edStatus.textContent = "保存失败: " + err.message;
+          if (sessionSeq === _editModalSeq) {
+            edStatus.textContent = "保存失败: " + err.message;
+          }
         } finally {
-          edSubmit.disabled = false;
-          edSubmit.textContent = "保存修改";
+          if (sessionSeq === _editModalSeq) {
+            edSubmit.disabled = false;
+            edSubmit.textContent = "保存修改";
+          }
         }
       };
 
@@ -3160,7 +2613,13 @@
       }
     }
 
+    _editModalSeq += 1;
     _editModalCtx = { obj, isTopic, pid };
+    const edSubmitBtn = bd.querySelector("#nsc-edit-submit");
+    if (edSubmitBtn) {
+      edSubmitBtn.disabled = false;
+      edSubmitBtn.textContent = "保存修改";
+    }
     if (typeof bd._nscApplyEditScreenMode === "function") bd._nscApplyEditScreenMode("default");
     if (typeof bd._nscResetEditComposer === "function") bd._nscResetEditComposer();
     bd.querySelector("#nsc-edit-head-title").textContent = isTopic ? `编辑主题 #${pid}` : `编辑 #${obj.floorId} 评论`;
@@ -3201,7 +2660,7 @@
     bd.querySelector("#nsc-edit-status").textContent = hasRawMd
       ? "已读取原贴 Markdown，保存前请核对格式"
       : "由原贴 HTML 还原为 Markdown，保存前请核对格式";
-    NodeImage.syncDots();
+    if (typeof NodeImage !== "undefined" && typeof NodeImage.syncDots === "function") NodeImage.syncDots();
     bd.style.display = "flex";
     bd.classList.add("is-open");
     setTimeout(() => {
@@ -3688,6 +3147,17 @@
         pushNewline();
         return;
       }
+      if (tag === "img") {
+        const src = (node.getAttribute("src") || "").trim();
+        const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
+        const isSticker = /\/static\/image\/sticker\//i.test(src) || Boolean(node.classList?.contains("sticker"));
+        if (isSticker) {
+          appendText(alt || "[图片]", false, false);
+        } else {
+          appendText(alt && alt.toLowerCase() !== "image" ? `[图片: ${alt}]` : "[图片]", false, false);
+        }
+        return;
+      }
       if (tag === "hr") {
         ensureLineStart();
         appendText("---", false, false);
@@ -3821,24 +3291,44 @@
           (m) => (m.getAttribute("title") || "") === actionTitle || (m.textContent || "").includes(actionTitle)
         );
         if (target) {
-          target.click();
-          if (actionTitle === "点赞" || actionTitle === "加鸡腿" || actionTitle === "反对") {
-            setTimeout(() => {
-              const likeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="点赞"]');
-              const legMenu = nativeLi.querySelector('.comment-menu .menu-item[title="加鸡腿"]');
-              const dislikeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="反对"]');
-              const likeSpan = likeMenu && likeMenu.querySelector("span");
-              const legSpan = legMenu && legMenu.querySelector("span");
-              const dislikeSpan = dislikeMenu && dislikeMenu.querySelector("span");
-              if (likeSpan) obj.likes = Number(likeSpan.textContent.trim()) || obj.likes;
-              if (legSpan) obj.legs = Number(legSpan.textContent.trim()) || obj.legs;
-              if (dislikeSpan) obj.dislikes = Number(dislikeSpan.textContent.trim()) || obj.dislikes;
-              if (likeMenu && likeMenu.classList.contains("clicked")) obj.upvoted = true;
-              if (legMenu && legMenu.classList.contains("clicked")) obj.liked = true;
-              if (dislikeMenu && dislikeMenu.classList.contains("clicked")) obj.disliked = true;
-              syncBarCnt();
-            }, 350);
+          const isVote = actionTitle === "点赞" || actionTitle === "加鸡腿" || actionTitle === "反对";
+          if (!isVote) {
+            target.click();
+            return;
           }
+          const askConfirm = (msg) => {
+            if (typeof window !== "undefined" && typeof window.confirm === "function") return window.confirm(msg);
+            if (typeof confirm === "function") return confirm(msg);
+            return false;
+          };
+          if (actionTitle === "反对" && !askConfirm("反对评论会消耗 2 个鸡腿，确认继续吗？")) {
+            return;
+          }
+          const nativeLockKey = `native:${obj.commentId || obj.floorId || ""}:${actionTitle}`;
+          const runNativeVote = () => new Promise((resolve) => {
+            target.click();
+            setTimeout(() => {
+              try {
+                const likeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="点赞"]');
+                const legMenu = nativeLi.querySelector('.comment-menu .menu-item[title="加鸡腿"]');
+                const dislikeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="反对"]');
+                const likeSpan = likeMenu && likeMenu.querySelector("span");
+                const legSpan = legMenu && legMenu.querySelector("span");
+                const dislikeSpan = dislikeMenu && dislikeMenu.querySelector("span");
+                if (likeSpan) obj.likes = Number(likeSpan.textContent.trim()) || obj.likes;
+                if (legSpan) obj.legs = Number(legSpan.textContent.trim()) || obj.legs;
+                if (dislikeSpan) obj.dislikes = Number(dislikeSpan.textContent.trim()) || obj.dislikes;
+                if (likeMenu && likeMenu.classList.contains("clicked")) obj.upvoted = true;
+                if (legMenu && legMenu.classList.contains("clicked")) obj.liked = true;
+                if (dislikeMenu && dislikeMenu.classList.contains("clicked")) obj.disliked = true;
+                syncBarCnt();
+              } finally {
+                resolve();
+              }
+            }, 350);
+          });
+          if (_voteActionLock) await _voteActionLock.run(nativeLockKey, runNativeVote);
+          else await runNativeVote();
           return;
         }
       }

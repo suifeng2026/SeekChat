@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
 function load(ctx = {}) {
   const sandbox = vm.createContext({ URL, URLSearchParams, registerBubbleEnhancer() {}, ...ctx });
   for (const name of ["05-shell-composer", "07-post-chat"]) {
-    const src = readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8");
+    const src = readCoreModule(name);
     new vm.Script(src, { filename: name }).runInContext(sandbox);
   }
   return sandbox;
@@ -143,7 +143,7 @@ function profileGift({
     },
   });
   for (const name of ["02-utils-api", "08-profile-right"]) {
-    const src = readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8");
+    const src = readCoreModule(name);
     new vm.Script(src, { filename: name }).runInContext(sandbox);
   }
   function bind(target = 39375) {
@@ -408,7 +408,7 @@ test("native pin toggle requires the exact path, unique floor and known menu sta
   assert.equal(ctx.locateNativePin(doc, target), null);
   label = "置顶";
   assert.equal(ctx.locateNativePin(doc, target).active, false);
-  const api = readFileSync(new URL("../src/02-utils-api.js", import.meta.url), "utf8");
+  const api = readCoreModule("02-utils-api");
   const adapter = api.slice(api.indexOf("  async function runNativeToggle("), api.indexOf("  function createKeyedInFlight("));
   const sandbox = load({ withHiddenIframe: async (_, { onPoll }) => {
     let result;
@@ -452,7 +452,7 @@ test("pin confirmation only accepts the verified paid prompt and unique visible 
 });
 
 test("background toggles do not expose the retired native action dialog", () => {
-  const sources = ["05-shell-composer", "07-post-chat", "08-profile-right"].map(name => readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8"));
+  const sources = ["05-shell-composer", "07-post-chat", "08-profile-right"].map(name => readCoreModule(name));
   assert.doesNotMatch(sources.join("\n"), /createNativeActionDialog|nsc-native-action-dialog/);
 });
 
@@ -589,11 +589,175 @@ test("createMessageNode renders escaped .nsc-role-pill in main bubbles and threa
   assert.doesNotMatch(msgMeta.innerHTML, /<img onerror/);
   assert.match(threadItem.innerHTML, /<span class="nsc-role-pill" data-role-tone="mediator">中介<\/span>/);
 
-  const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
+  const styles = readCoreModule("03-styles");
   assert.ok(/\.nsc-role-pill\b/.test(styles), "expected .nsc-role-pill base CSS");
   assert.ok(/\.nsc-role-pill\[data-role-tone="staff"\]/.test(styles), "expected staff tone CSS");
   assert.ok(/\.nsc-role-pill\[data-role-tone="mediator"\]/.test(styles), "expected mediator tone CSS");
   assert.ok(/\.nsc-role-pill\[data-role-tone="verified"\]/.test(styles), "expected verified tone CSS");
   assert.ok(/nsc-theme-dusk[\s\S]*\.nsc-role-pill/.test(styles), "expected Dusk .nsc-role-pill CSS");
   assert.ok(/dark-layout[\s\S]*\.nsc-role-pill/.test(styles), "expected Dark .nsc-role-pill CSS");
+});
+
+test("extractCommentObject classifies extended semantic badge tones (scammer, muted, staff, mediator, dev, verified, role)", () => {
+  const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const sandbox = load({
+    state: { userCache: {}, signatureCache: {}, currentRoom: null },
+    escHtml,
+    getTimeFromEl: () => ({ text: "", title: "" }),
+    formatChineseTime: () => "",
+    parseFlexibleDate: () => 0,
+    safeUrl: (u) => u,
+  });
+  const texts = [
+    ["骗子", "scammer"],
+    ["欺诈预警", "scammer"],
+    ["老赖", "scammer"],
+    ["永封", "scammer"],
+    ["Scammer", "scammer"],
+    ["BANNED", "scammer"],
+    ["禁言", "muted"],
+    ["临时禁言", "muted"],
+    ["小黑屋", "muted"],
+    ["受限用户", "muted"],
+    ["muted", "muted"],
+    ["suspended", "muted"],
+    ["站长", "staff"],
+    ["超版", "staff"],
+    ["巡查", "staff"],
+    ["Admin", "staff"],
+    ["Moderator", "staff"],
+    ["staff", "staff"],
+    ["担保", "mediator"],
+    ["Escrow", "mediator"],
+    ["Dev", "dev"],
+    ["开发者", "dev"],
+    ["Verified", "verified"],
+    ["Official", "verified"],
+    ["VIP", "role"],
+  ];
+  const badgeNodes = texts.map(([textContent]) => ({ textContent, className: "role-tag", closest: () => null }));
+  const meta = {
+    querySelector: (sel) => {
+      if (sel === ".author-name") return { textContent: "UserX", getAttribute: () => "/space/99" };
+      if (sel === ".avatar-wrapper img") return { getAttribute: () => "/avatar/99.png" };
+      return null;
+    },
+    querySelectorAll: () => badgeNodes,
+  };
+  const floorEl = {
+    id: "10",
+    getAttribute: () => null,
+    querySelector: (sel) => (sel === ".nsk-content-meta-info" ? meta : null),
+    querySelectorAll: () => [],
+  };
+  const obj = sandbox.extractCommentObject(floorEl, false, 1, null);
+  assert.deepEqual(
+    Array.from(obj.badges, (b) => [b.text, b.tone]),
+    texts
+  );
+});
+
+test("_sanitizeHtmlWithWhitelist strips nsc-* class tokens from user-authored HTML while keeping safe classes", () => {
+  function makeEl(tag, attrsObj = {}) {
+    const store = new Map(Object.entries(attrsObj).map(([k, v]) => [k.toLowerCase(), String(v)]));
+    return {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      textContent: "x",
+      childNodes: [],
+      firstChild: null,
+      get attributes() { return Array.from(store, ([name, value]) => ({ name, value })); },
+      getAttribute: (n) => (store.has(n.toLowerCase()) ? store.get(n.toLowerCase()) : null),
+      setAttribute: (n, v) => store.set(n.toLowerCase(), String(v)),
+      removeAttribute: (n) => store.delete(n.toLowerCase()),
+      hasAttribute: (n) => store.has(n.toLowerCase()),
+      querySelectorAll: () => [],
+      remove() {},
+    };
+  }
+  const tplNodes = [];
+  const sandbox = load({
+    URL,
+    location: { origin: "https://www.nodeseek.com", pathname: "/post-1-1" },
+    resolveSafeVideoIframeUrl: (u) => (u.startsWith("https://player.bilibili.com/") ? u : ""),
+    document: {
+      createElement: (tag) => {
+        if (tag === "template") {
+          return {
+            content: { childNodes: tplNodes },
+            set innerHTML(v) { void v; },
+            get innerHTML() {
+              return tplNodes.map((n) => {
+                const cls = n.getAttribute("class");
+                return `<${n.tagName.toLowerCase()}${cls ? ` class="${cls}"` : ""}>`;
+              }).join("");
+            },
+          };
+        }
+        return makeEl(tag);
+      },
+    },
+  });
+  tplNodes.push(
+    makeEl("div", { class: "nsc-sd-card nsc-role-pill NSC-admin safe-box" }),
+    makeEl("span", { class: "nsc-badge" }),
+    makeEl("code", { class: "language-js nsc-hack" }),
+    makeEl("iframe", { src: "https://player.bilibili.com/player.html?bvid=BV1", class: "nsc-frame video-embed" }),
+    makeEl("video", { src: "https://cdn.example.com/v.mp4", class: "nsc-video-hijack player-v" }),
+    makeEl("source", { src: "https://cdn.example.com/v.mp4", type: "video/mp4", class: "nsc-src-hijack track-1" }),
+  );
+  const api = readCoreModule("02-utils-api");
+  const whitelistBlock = api.slice(api.indexOf("  const _SAFE_HTML_BASE_TAGS ="), api.indexOf("  let _nscMdParser ="));
+  new vm.Script(whitelistBlock, { filename: "02-utils-api/02-security-sanitize" }).runInContext(sandbox);
+  const out = sandbox._sanitizeHtmlWithWhitelist("ignored", { allowVideoTags: true });
+  assert.equal(tplNodes[0].getAttribute("class"), "safe-box");
+  assert.equal(tplNodes[1].getAttribute("class"), null);
+  assert.equal(tplNodes[2].getAttribute("class"), "language-js");
+  assert.equal(tplNodes[3].getAttribute("class"), "video-embed");
+  assert.equal(tplNodes[4].getAttribute("class"), "player-v");
+  assert.equal(tplNodes[5].getAttribute("class"), "track-1");
+  assert.doesNotMatch(out, /nsc-/i);
+});
+
+test("buildQuoteSnippetForFloor represents image-only posts and stickers instead of an empty blockquote", () => {
+  function makeNode(tagName, attrs = {}, children = []) {
+    const classes = new Set(String(attrs.class || "").split(/\s+/).filter(Boolean));
+    return {
+      nodeType: 1,
+      tagName: tagName.toUpperCase(),
+      childNodes: children,
+      classList: { contains: (c) => classes.has(c) },
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+    };
+  }
+  let currentNodes = [];
+  const sandbox = load({
+    document: {
+      createElement: () => ({
+        content: {
+          get childNodes() { return currentNodes; },
+          querySelectorAll: () => [],
+        },
+        set innerHTML(v) { void v; },
+      }),
+    },
+  });
+
+  currentNodes = [makeNode("p", {}, [makeNode("img", { src: "https://cdn.nodeimage.com/i/a.png", alt: "image" })])];
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "3", bodyHtml: "<p><img src=...></p>" }, "引用"),
+    "> @Alice #3\n> [图片]\n\n"
+  );
+
+  currentNodes = [makeNode("p", {}, [makeNode("img", { src: "https://cdn.nodeimage.com/i/b.png", alt: "测速截图" })])];
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "4", bodyHtml: "<p><img ...></p>" }, "引用"),
+    "> @Alice #4\n> [图片: 测速截图]\n\n"
+  );
+
+  currentNodes = [makeNode("p", {}, [makeNode("img", { src: "/static/image/sticker/tieba/1.png", alt: ":tieba1:" })])];
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "5", bodyHtml: "<p><img ...></p>" }, "引用"),
+    "> @Alice #5\n> :tieba1:\n\n"
+  );
 });

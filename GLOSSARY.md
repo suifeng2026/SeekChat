@@ -4,7 +4,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 ## Core Modes & Navigation
 
-- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面四栏，窄屏（`<= 768px`）默认全屏展示阅读区，通过顶部「左导航 / 帖子列表 / 右信息」三互斥绝对定位浮层抽屉切换（点击外部、`Escape` 或选帖自动关闭）。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
+- **SeekChat 模式 (Chat Mode)**: `#nsc-app-shell` 上的工作台；桌面四栏，窄屏（`<= 768px`）默认全屏展示阅读区，通过顶部抽屉按钮与左/右侧边缘浮动拇指抓手在互斥浮层抽屉之间切换（支持 `LS.MOBILE_LIST_PINNED` 顶部分栏固定列表，`769–860px` 同步保留右栏抽屉）。点击遮罩、`Escape` 或选帖自动关闭。门图标的名称描述下一步动作：「切回原版」或「回到 SeekChat」。
 - **原版模式 (Native Mode)**: NodeSeek's native forum layout (`#nsk-frame`), entered either via the mode switch button or via double-collapse header linkage when reading a post.
 - **双收缩联动 (Double-Collapse Linkage)**: Automatically or manually switching the active post view to Native Mode when both the left navigation pane and topic list pane are collapsed.
 
@@ -21,6 +21,9 @@ Canonical terminology for SeekChat modules and UI surfaces.
 
 - **全量索引 (Full Index)**: Concurrent two-worker pagination across all pages of a user's topics, comments, or collections until completion (`fullIndexed = true`), persisted by `uid:kind`.
 - **增量同步 (Incremental Sync)**: Page-1-forward fetch that stops as soon as it reaches items already present in the cached full index.
+- **索引停止控制 (`abortControlledIndex`)**: `runControlledContentIndex` 为每轮空间/个人中心索引绑定独立 `AbortController` 与过期检测，可通过 `#nsc-space-stop-btn` / `#nsc-hub-stop-btn` 即时中止并保留已加载条目，切页或关窗同步中止；已补齐的时间回写缓存并在不重创列表的情况下刷新。
+- **角色与风险徽章 (`data-role-tone`)**: `.nsc-role-pill` 按角色语义分层着色——`scammer`（骗子/封禁/永封）与 `muted`（禁言/临时禁言/小黑屋/禁言中）采用高危暖红/橙色醒目提示，`staff`（管理）、`mediator`（中介）、`dev`（Dev）、`verified`（认证）采用柔和低饱和色彩区分。
+- **统一 macOS 分段控件 (`--nsc-seg-*`)**: `.nsc-theme-seg`、`.nsc-ns-switch` 与 `.nsc-right-tabs` 共用柔和半透明轨道与微阴影滑块令牌，瞬态触发操作（如「未读」/「最新」）独立为 `.nsc-mini-btn` 动作按钮。
 
 ## Stardust Ledger
 
@@ -35,7 +38,7 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **UI 样式预设系统 (UI Preset System)**: Configurable level KPI presets (`minimal` / `card` / `glass` / `neon`, segmented cell progress bars), credit/stardust feed presets (`feedStyle` / `feedLayout`, defaulting to `minimal` + `grid`), leaderboard layout presets (`center` / `compact` / `grid`), left-nav section tuning (`navTuning`), and 6-axis contrast-checked custom theme color combinations (`light` / `dusk` / `dark` bases).
 - **页码快速索引条 (Page Index Rail)**: Floating macOS frosted index bar (`#nsc-page-rail`) displayed on the right edge of the desktop reading stage when `totalPages > 5`, synced with the scroll viewport and `navigateToRoomPage`. A narrow viewport keeps top pagination, not the side rail.
 - **三态编辑屏宽 (Three-State Editor Screen)**: Cycling composer width/height preset (`default` → `medium` → `wide`) across both native `.md-editor` and fallback `buildUnifiedComposer` for comfortable side-by-side split preview.
-- **全局搜索调度器 (`SearchDispatcher`) & `[搜索 | 用户]` 二联开关**: Centralized search coordinator in `02-utils-api.js` bridging instant local filtering (`channelData` + `readMap` + user cache) with official `/search` (all-site or category-scoped) and `/member` queries inside an isolated transient `state.searchSession`, paired with `#nsc-list-mode-switch` and `#nsc-search-history-bar`.
+- **全局搜索调度器 (`SearchDispatcher`) & `[搜索 | 用户]` 内嵌切换**: Centralized search coordinator in `02-utils-api/` bridging instant local filtering (`channelData` + `readMap` + user cache) with official `/search` (all-site or category-scoped) and `/member` queries inside an isolated transient `state.searchSession`. `#nsc-list-mode-switch` 嵌入 `.nsc-search-wrap.has-mode-switch` 右侧；回车提交自动收起 `#nsc-search-history-bar`，列表支持换行展示、单条删除与「清空」，清空/退出或按 `Escape` 不回弹历史栏。
 - **顶栏全局折叠 (`nsc-head-collapsed`)**: Collapses the native `<header>` (`LS.HEAD_COLLAPSED`) to maximize vertical reading space while using a chevron in the native toolbar to collapse; the existing reading header (desktop) or navigation row (mobile) keeps a recovery control and mode exit accessible.
 - **沉浸式操作 (Immersive Action)**: SeekChat initiates explicit user actions without opening the native UI, using verified API contracts first or the shared background `runNativeToggle` adapter; actual target state determines success, not a click or dialog dismissal.
 - **官方关注 (Official Follow)**: Server-side relationship reflected in `state.followData`, distinct from local friend management and local hiding preferences.

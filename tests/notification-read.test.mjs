@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const config = readFileSync(new URL("../src/01-config-icons.js", import.meta.url), "utf8");
-const utils = readFileSync(new URL("../src/02-utils-api.js", import.meta.url), "utf8");
-const styles = readFileSync(new URL("../src/03-styles.js", import.meta.url), "utf8");
-const shell = readFileSync(new URL("../src/05-shell-composer.js", import.meta.url), "utf8");
-const channels = readFileSync(new URL("../src/06-channels-messages.js", import.meta.url), "utf8");
-const profile = readFileSync(new URL("../src/08-profile-right.js", import.meta.url), "utf8");
+const config = readCoreModule("01-config-icons");
+const utils = readCoreModule("02-utils-api");
+const styles = readCoreModule("03-styles");
+const shell = readCoreModule("05-shell-composer");
+const channels = readCoreModule("06-channels-messages");
+const profile = readCoreModule("08-profile-right");
 
 const path = "/api/notification";
 const atList = `${path}/at-me/list`;
@@ -143,7 +143,7 @@ function harness(savedReads = {}, cold = false) {
     paints.push([state.notifData["reply-me"].items.map((row) => row.viewed), state.unreadCounts.reply]);
     return origRenderLeftNav(...args);
   };
-  vm.runInContext(utils.slice(utils.indexOf("  function syncUserCardNotifyBadge"), utils.indexOf("  let _collectionsPromise")), ctx);
+  vm.runInContext(utils.match(/  function syncUserCardNotifyBadge\b[\s\S]*?\n  \}/)[0], ctx);
   ctx.renderTopicList = ctx.renderListToolbar = ctx.syncListSearchHeaderUi = ctx.renderSearchHistoryBar = () => {};
   ctx.formatSysNoticeHtml = () => ({});
   function renderList() {
@@ -283,9 +283,9 @@ function hubHarness(savedReads = {}) {
     fetchJsonWithTimeout: async () => ({}),
     fetchWithTimeout: async () => ({ ok: true, json: async () => ({ success: true }) }),
   });
-  const icons = config.slice(config.indexOf("  const ICONS ="), config.indexOf("  const STICKER_GROUPS"));
+  const icons = config.slice(config.indexOf("  const svgIcon ="), config.indexOf("  const STICKER_GROUPS"));
   const escape = utils.match(/  function escHtml\(str\) \{[\s\S]*?\n  \}/)[0];
-  const syncBadge = utils.slice(utils.indexOf("  function syncUserCardNotifyBadge"), utils.indexOf("  let _collectionsPromise"));
+  const syncBadge = utils.match(/  function syncUserCardNotifyBadge\b[\s\S]*?\n  \}/)[0];
   vm.runInContext(icons + escape + syncBadge + shell + channels + profile, ctx);
   ctx.getListSearchSession = () => null;
   ctx.clearSpaceTimeScope = () => {};

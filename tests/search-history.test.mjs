@@ -1,11 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
 
-const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
-const utils = source("02-utils-api.js");
-const channels = source("06-channels-messages.js");
+const utils = readCoreModule("02-utils-api");
+const channels = readCoreModule("06-channels-messages");
 
 function setup(history = []) {
   const requests = [];
@@ -156,6 +155,7 @@ test("history shows only terms and delete buttons, replays scope and kind, and h
   function node(tagName, id) {
     const handlers = new Map();
     const classes = new Set();
+    const attrs = new Map();
     return {
       id, tagName, dataset: {}, children: [],
       classList: {
@@ -163,7 +163,8 @@ test("history shows only terms and delete buttons, replays scope and kind, and h
         contains: (name) => classes.has(name),
       },
       addEventListener: (type, handler) => handlers.set(type, handler),
-      setAttribute() {},
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
       fire: (type, event) => handlers.get(type)?.(event),
       contains(n) { return n === this || this.children.some((child) => child.contains(n)); },
       append(...children) { this.children.push(...children); },
@@ -190,9 +191,14 @@ test("history shows only terms and delete buttons, replays scope and kind, and h
   ctx.bindListSearchHistory(input);
   input.focus();
   assert.equal(bar.classList.contains("is-open"), true);
-  assert.equal(bar.children.length, 1);
+  assert.equal(bar.children.length, 2);
+  assert.equal(bar.children[0].className, "nsc-search-hist-chips");
+  assert.equal(bar.children[1].className, "nsc-search-hist-foot");
   const [chip] = bar.querySelectorAll("button");
-  assert.deepEqual(bar.querySelectorAll("button").map((btn) => btn.textContent), ["<term>", "✕", "Alice", "✕"]);
+  const btnLabels = () => bar.querySelectorAll("button").map((btn) =>
+    btn.className === "nsc-search-hist-act" ? btn.getAttribute("aria-label") : btn.textContent
+  );
+  assert.deepEqual(btnLabels(), ["<term>", "删除历史：<term>", "Alice", "删除历史：Alice", "清空"]);
   wrap.fire("focusout", { relatedTarget: chip });
   assert.equal(bar.classList.contains("is-open"), true);
   let prevented = false;
@@ -219,10 +225,106 @@ test("history shows only terms and delete buttons, replays scope and kind, and h
   bar.children[0].scrollLeft = 32;
   bar.querySelectorAll("button")[1].fire("click");
   assert.equal(bar.children[0].scrollLeft, 32);
-  assert.deepEqual(bar.querySelectorAll("button").map((btn) => btn.textContent), ["Alice", "✕"]);
+  assert.deepEqual(btnLabels(), ["Alice", "删除历史：Alice", "清空"]);
   bar.querySelectorAll("button")[1].fire("click");
   assert.equal(bar.children.length, 0);
   assert.equal(bar.classList.contains("is-open"), false);
   input.focus();
+  assert.equal(bar.classList.contains("is-open"), false);
+});
+
+test("search submit closes history bar, clear-all empties history without reopening, and exit suppresses focus bounce", async () => {
+  const { ctx, state, stored } = setup([{ q: "alpha", scope: "daily" }, { q: "beta", scope: "daily" }]);
+  function node(tagName, id) {
+    const handlers = new Map();
+    const classes = new Set();
+    return {
+      id, tagName, dataset: {}, children: [], value: "", style: {},
+      classList: {
+        add: (name) => classes.add(name),
+        remove: (name) => classes.delete(name),
+        toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
+        contains: (name) => classes.has(name),
+      },
+      addEventListener: (type, handler) => handlers.set(type, handler),
+      setAttribute() {},
+      removeAttribute() {},
+      fire: (type, event = {}) => handlers.get(type)?.(event),
+      contains(n) { return n === this || this.children.some((child) => child.contains(n)); },
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.append(child); },
+      replaceChildren() { this.children = []; },
+      closest: () => null,
+      querySelector(sel) {
+        if (sel.startsWith(".")) return this.children.find((child) => `.${child.className}` === sel);
+        if (sel.startsWith("[data-search-action=")) {
+          const act = sel.match(/="([^"]+)"/)?.[1];
+          return this.children.find((c) => c.dataset?.searchAction === act) || null;
+        }
+        return null;
+      },
+      querySelectorAll(tag) {
+        return this.children.flatMap((child) => child.tagName === tag ? [child] : child.querySelectorAll(tag));
+      },
+    };
+  }
+  const input = node("input", "nsc-feed-search");
+  const wrap = node("div");
+  const bar = node("div", "nsc-search-history-bar");
+  const toolbar = node("div", "nsc-list-toolbar");
+  const clearIcon = node("button", "nsc-feed-search-clear");
+  input.parentElement = wrap;
+  wrap.append(input);
+  input.focus = () => input.fire("focus");
+  ctx.document.createElement = node;
+  ctx.document.getElementById = (id) => [input, bar, toolbar, clearIcon].find((n) => n.id === id) || null;
+  ctx.document.activeElement = null;
+  ctx.renderTopicList = () => {};
+  ctx.syncListSearchHeaderUi = () => {};
+  ctx.setChromeIcon = () => {};
+  ctx.ICONS = { doorOut: "<svg/>", arrowLeft: "<svg data-arrow/>" };
+  ctx.getSearchDispatcher = () => ({
+    resolveScope: () => "daily",
+    resetSession: () => { state.searchSession = { active: false }; },
+    buildPostSearchUrl: () => "/search?q=alpha",
+    searchPostsRemote: async ({ query, scope, sortBy, onUpdate }) => {
+      state.searchSession = { active: true, kind: "post", query, scope, sortBy, page: 1, loading: false, items: [] };
+      onUpdate(state.searchSession);
+    },
+  });
+
+  ctx.bindListSearchHistory(input);
+  input.focus();
+  assert.equal(bar.classList.contains("is-open"), true);
+  assert.equal(bar.dataset.engaged, "1");
+
+  // 1. Submitting search on page=1 closes the history bar immediately.
+  await ctx.triggerListRemoteSearch("alpha", "post", 1);
+  assert.equal(bar.dataset.engaged, undefined);
+  assert.equal(bar.classList.contains("is-open"), false);
+
+  // 2. Clicking "返回列表" focuses input without reopening history bar.
+  ctx.renderListToolbar();
+  const exitBtn = toolbar.querySelector('[data-search-action="exit"]');
+  assert.ok(exitBtn);
+  assert.match(exitBtn.innerHTML, /data-arrow[\s\S]*返回列表/);
+  exitBtn.fire("click");
+  assert.equal(input.value, "");
+  assert.equal(bar.dataset.suppressFocusOpen, undefined);
+  assert.equal(bar.classList.contains("is-open"), false);
+
+  // Explicit click still opens the bar afterwards.
+  input.fire("click");
+  assert.equal(bar.classList.contains("is-open"), true);
+
+  // 3. Clear-all button empties history, updates signature, and keeps bar closed.
+  const clearAllBtn = bar.querySelectorAll("button").find((b) => b.id === "nsc-search-hist-clear-all");
+  assert.ok(clearAllBtn);
+  clearAllBtn.fire("click");
+  assert.equal(state.searchHistory.length, 0);
+  assert.equal(stored.get("history"), "[]");
+  assert.equal(bar._nscHistorySignature, "[]");
+  assert.equal(bar.children.length, 0);
+  assert.equal(bar.dataset.engaged, undefined);
   assert.equal(bar.classList.contains("is-open"), false);
 });

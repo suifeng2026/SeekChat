@@ -101,7 +101,8 @@
       delayMs: 150,
       keyOf: creditRowKey,
       async fetchPage({ page, signal }) {
-        const resp = await fetch(`/api/account/credit/page-${page}`, {
+        const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+        const resp = await req(`/api/account/credit/page-${page}`, {
           credentials: "include",
           signal,
         });
@@ -138,7 +139,7 @@
           : "点击右侧按钮拉取最多 100 页鸡腿账簿明细并生成统计报告";
       leftInfo.innerHTML = `
         <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusTitle)}</div>
-        ${snap.error ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:4px;">${escHtml(snap.error)}</div>` : ""}
+        ${snap.error ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:4px;">${escHtml(snap.error)}</div>` : ""}
         ${snap.running ? `
           <div class="nsc-ana-progress-track">
             <div class="nsc-ana-progress-fill" style="width:${pct}%;"></div>
@@ -152,7 +153,7 @@
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "nsc-mac-btn";
-        stopBtn.style.color = "#ff3b30";
+        stopBtn.style.color = "var(--nsc-danger, #ff3b30)";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => creditEngine.abort());
         actions.appendChild(stopBtn);
@@ -182,7 +183,7 @@
       }
 
       const stats = aggregateCreditStats(items);
-      const netColor = stats.net >= 0 ? "#16a34a" : "#ff3b30";
+      const netColor = stats.net >= 0 ? "var(--nsc-success, #16a34a)" : "var(--nsc-danger, #ff3b30)";
       const netText = stats.net >= 0 ? `+${stats.net}` : String(stats.net);
 
       const kpi = document.createElement("div");
@@ -190,11 +191,11 @@
       kpi.innerHTML = `
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">总计获得鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">+${stats.totalGain}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${stats.totalGain}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">总计消耗鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${stats.totalSpend}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${stats.totalSpend}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">净增鸡腿</div>
@@ -214,11 +215,11 @@
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">被投喂总计</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">+${stats.feedReceived}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${stats.feedReceived}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">投喂支出总计</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${stats.feedSent}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${stats.feedSent}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">其他收入</div>
@@ -307,7 +308,7 @@
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(user)}</div>
             </div>
-            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "#16a34a"};" data-feeder-amt>+${count}</span>
+            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "var(--nsc-success, #16a34a)"};" data-feeder-amt>+${count}</span>
           `;
           row.addEventListener("click", async () => {
             if (cachedUid && typeof openUserProfileModal === "function") {
@@ -648,7 +649,8 @@
       }
       if (stardustUi.myUid) return stardustUi.myUid;
 
-      const resp = await fetch("/api/account/getInfo", { credentials: "include", signal });
+      const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await req("/api/account/getInfo", { credentials: "include", signal });
       if (resp.ok) {
         const data = await resp.json().catch(() => null);
         if (data && data.success && data.detail) {
@@ -835,7 +837,8 @@
           let url = `/api/stardust/list?count=1000&${paramKey}=${encodeURIComponent(String(uid))}`;
           if (beforeId) url += `&before_id=${encodeURIComponent(beforeId)}`;
 
-          const resp = await fetch(url, { credentials: "include", signal });
+          const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+          const resp = await req(url, { credentials: "include", signal });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const data = await resp.json().catch(() => null);
           const rawRows = (data && data.success !== false && Array.isArray(data.records))
@@ -1199,10 +1202,10 @@
         return `<span style="color:var(--nsc-muted);font-weight:600;">赞</span>`;
       }
       if (item.amount > 0) {
-        return `<span style="color:#16a34a;font-weight:700;font-variant-numeric:tabular-nums;">+${escHtml(String(item.amount))}</span>`;
+        return `<span style="color:var(--nsc-success, #16a34a);font-weight:700;font-variant-numeric:tabular-nums;">+${escHtml(String(item.amount))}</span>`;
       }
       if (item.amount < 0) {
-        return `<span style="color:#ff3b30;font-weight:700;font-variant-numeric:tabular-nums;">${escHtml(String(item.amount))}</span>`;
+        return `<span style="color:var(--nsc-danger, #ff3b30);font-weight:700;font-variant-numeric:tabular-nums;">${escHtml(String(item.amount))}</span>`;
       }
       return `<span>0</span>`;
     }
@@ -1248,7 +1251,8 @@
       closeBtn.type = "button";
       closeBtn.className = "nsc-mini-btn";
       closeBtn.style.padding = "3px 8px";
-      closeBtn.textContent = "✕";
+      closeBtn.innerHTML = typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕";
+      closeBtn.setAttribute("aria-label", "关闭");
       closeBtn.addEventListener("click", () => closeStardustDrawer());
       actionsEl.appendChild(closeBtn);
 
@@ -1345,7 +1349,7 @@
             })
             .catch((err) => {
               if (seq !== stardustUi.drawerSeq) return;
-              contentSlot.innerHTML = `<div style="font-size:12px;color:#ff3b30;">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
+              contentSlot.innerHTML = `<div style="font-size:12px;color:var(--nsc-danger, #ff3b30);">加载帖子失败：${escHtml((err && err.message) || "网络异常")}</div>`;
             });
         } else {
           contentSlot.textContent = "当前环境未加载帖子解析器，请使用上方「在群聊中打开」或「原版链接」查看。";
@@ -1725,8 +1729,8 @@
           : "点击「开始全量拉取」获取完整星辰收支与双向点赞统计";
       statusBox.innerHTML = `
         <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusText)}</div>
-        ${stardustUi.targetError ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(stardustUi.targetError)}</div>` : ""}
-        ${snap.error ? `<div style="font-size:11.5px;color:#ff3b30;margin-top:3px;">${escHtml(snap.error)}</div>` : ""}
+        ${stardustUi.targetError ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:3px;">${escHtml(stardustUi.targetError)}</div>` : ""}
+        ${snap.error ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:3px;">${escHtml(snap.error)}</div>` : ""}
       `;
 
       const btnGroup = document.createElement("div");
@@ -1736,7 +1740,7 @@
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "nsc-mac-btn";
-        stopBtn.style.color = "#ff3b30";
+        stopBtn.style.color = "var(--nsc-danger, #ff3b30)";
         stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => stardustEngine.abort());
         btnGroup.appendChild(stopBtn);
@@ -1860,15 +1864,15 @@
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">累计收入</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">+${summary.totalIncome}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${summary.totalIncome}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">累计支出</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">-${summary.totalExpense}</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${summary.totalExpense}</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">收到点赞</div>
-          <div class="nsc-hub-kpi-val" style="color:#16a34a;">${summary.upvoteInCount} 次 (+${summary.upvoteInStardust})</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">${summary.upvoteInCount} 次 (+${summary.upvoteInStardust})</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">送出点赞</div>
@@ -1876,7 +1880,7 @@
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">送出转账</div>
-          <div class="nsc-hub-kpi-val" style="color:#ff3b30;">${summary.transferOutCount} 笔 (-${summary.transferOutStardust})</div>
+          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">${summary.transferOutCount} 笔 (-${summary.transferOutStardust})</div>
         </div>
         <div class="nsc-hub-kpi">
           <div class="nsc-hub-kpi-lbl">收到转账</div>
@@ -2001,7 +2005,7 @@
             const valText = activeRankDef.id === "upvote_out"
               ? `${u.count} 次`
               : `${activeRankDef.sign}${u.totalAmount} · ${u.count}次`;
-            const valColor = rank <= 3 ? "" : (activeRankDef.sign === "-" ? "#ff3b30" : "#16a34a");
+            const valColor = rank <= 3 ? "" : (activeRankDef.sign === "-" ? "var(--nsc-danger, #ff3b30)" : "var(--nsc-success, #16a34a)");
 
             const row = document.createElement("div");
             row.className = "nsc-hub-row";

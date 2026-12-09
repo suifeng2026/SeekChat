@@ -1,40 +1,56 @@
   let _niMemKey = "";
-  const NI_KEY_STORAGE = "nsc_nodeimage_api_key";
+  const getNiStorageKey = () => (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
 
-  function migrateLegacyNiKey() {
+  if (typeof hydrateSecureStorage === "function") {
+    hydrateSecureStorage();
+  } else {
     try {
-      const legacy = localStorage.getItem(NI_KEY_STORAGE);
+      const niKeyName = getNiStorageKey();
+      const legacy = localStorage.getItem(niKeyName);
       if (legacy !== null) {
         const clean = String(legacy || "").trim();
         if (clean) {
           _niMemKey = clean;
           try {
-            if (typeof GM_setValue === "function") GM_setValue(NI_KEY_STORAGE, clean);
+            if (typeof GM_setValue === "function") GM_setValue(niKeyName, clean);
           } catch (_) {}
         }
-        try { localStorage.removeItem(NI_KEY_STORAGE); } catch (_) {}
+        try { localStorage.removeItem(niKeyName); } catch (_) {}
       }
     } catch (_) {}
   }
-  migrateLegacyNiKey();
 
   const NodeImage = {
     getKey() {
-      try {
-        if (typeof GM_getValue === "function") {
-          const v = GM_getValue(NI_KEY_STORAGE, "");
-          if (v) return String(v);
-        }
-      } catch (_) {}
+      const keyName = getNiStorageKey();
+      if (typeof secureGet === "function") {
+        const v = secureGet(keyName, "");
+        if (v) return String(v);
+      } else {
+        try {
+          if (typeof GM_getValue === "function") {
+            const v = GM_getValue(keyName, "");
+            if (v) return String(v);
+          }
+        } catch (_) {}
+      }
       return _niMemKey;
     },
     setKey(key) {
+      const keyName = getNiStorageKey();
       const k = String(key || "").trim();
       _niMemKey = k;
-      try {
-        if (typeof GM_setValue === "function") GM_setValue(NI_KEY_STORAGE, k);
-      } catch (_) {}
-      try { localStorage.removeItem(NI_KEY_STORAGE); } catch (_) {}
+      if (typeof secureSet === "function") {
+        secureSet(keyName, k);
+      } else {
+        try {
+          if (typeof GM_setValue === "function") GM_setValue(keyName, k);
+        } catch (_) {}
+      }
+      if (typeof safeRemoveLs === "function") safeRemoveLs(keyName);
+      else {
+        try { localStorage.removeItem(keyName); } catch (_) {}
+      }
       NodeImage.syncDots();
     },
     syncDots() {
@@ -42,15 +58,31 @@
       document.querySelectorAll(".nsc-ni-dot").forEach((d) => d.classList.toggle("is-ok", ok));
     },
     gmRequest({ url, method = "GET", data = null, headers = {}, withAuth = false, anonymous, timeout = 20000 }) {
+      const key = NodeImage.getKey();
+      const useApiKey = Boolean(withAuth && key);
+      const isAnon = anonymous !== undefined ? Boolean(anonymous) : useApiKey;
+      const hdrs = {
+        Accept: "application/json",
+        ...(useApiKey ? { "X-API-Key": key } : {}),
+        ...headers,
+      };
+      if (typeof gmRequestJson === "function") {
+        return gmRequestJson(url, {
+          method,
+          headers: hdrs,
+          body: data,
+          anonymous: isAnon,
+          withCredentials: !isAnon,
+          timeout,
+        }).then((res) => {
+          const out = res && typeof res === "object" && "data" in res ? res.data : res;
+          if (!out || typeof out !== "object") {
+            throw new Error("响应数据无效");
+          }
+          return out;
+        });
+      }
       return new Promise((resolve, reject) => {
-        const key = NodeImage.getKey();
-        const useApiKey = Boolean(withAuth && key);
-        const isAnon = anonymous !== undefined ? Boolean(anonymous) : useApiKey;
-        const hdrs = {
-          Accept: "application/json",
-          ...(useApiKey ? { "X-API-Key": key } : {}),
-          ...headers,
-        };
         if (typeof GM_xmlhttpRequest === "function") {
           GM_xmlhttpRequest({
             method,
@@ -167,13 +199,22 @@
             return;
           }
         }
+        const npComp = document.getElementById("nsc-np-unified-composer");
+        if (npComp && typeof npComp._ensureWriteMode === "function") npComp._ensureWriteMode();
         const ta = document.getElementById("nsc-np-unified-ta") || document.getElementById("nsc-np-content");
         if (ta) smartWrapTa(ta);
         return;
       }
       if (targetMode === "edit") {
+        const edComp = document.getElementById("nsc-edit-unified-composer");
+        if (edComp && typeof edComp._ensureWriteMode === "function") edComp._ensureWriteMode();
         const ta = document.getElementById("nsc-edit-unified-ta") || document.getElementById("nsc-edit-content");
         if (ta) smartWrapTa(ta);
+        return;
+      }
+      const edBd = document.getElementById("nsc-edit-backdrop");
+      if (edBd && edBd.classList.contains("is-open")) {
+        NodeImage.insertToTarget("edit", markdown);
         return;
       }
       const npBd = document.getElementById("nsc-newpost-backdrop");
@@ -206,6 +247,8 @@
           return;
         }
       }
+      const uComp = document.getElementById("nsc-unified-composer");
+      if (uComp && typeof uComp._ensureWriteMode === "function") uComp._ensureWriteMode();
       const uTa = document.getElementById("nsc-unified-ta") || document.getElementById("nsc-pm-ta") || document.getElementById("nsc-fallback-ta");
       if (uTa) smartWrapTa(uTa);
     },
@@ -251,6 +294,8 @@
       };
       containerEl.addEventListener("paste", (e) => {
         if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
+        const activeNiBd = document.getElementById("nsc-ni-backdrop");
+        if (activeNiBd && activeNiBd.classList.contains("is-open")) return;
         const cd = e.clipboardData;
         if (!cd) return;
         const files = [];
@@ -306,8 +351,9 @@
 
   function formatNiDate(raw) {
     if (!raw) return "";
-    const d = new Date(typeof parseFlexibleDate === "function" ? parseFlexibleDate(raw) : raw);
-    if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(raw) : NaN;
+    if (!Number.isFinite(ms) || ms <= 0) return String(raw).slice(0, 10);
+    const d = new Date(ms);
     const pad = (x) => String(x).padStart(2, "0");
     return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
   }
@@ -360,7 +406,7 @@
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-sel-all">全选已加载</button>
                 <button type="button" class="nsc-mac-btn primary" id="nsc-ni-batch-ins" style="height:24px;padding:0 10px;font-size:11.5px;">批量插入</button>
-                <button type="button" class="nsc-mini-btn" id="nsc-ni-batch-del" style="color:#ff3b30;border-color:rgba(255,59,48,0.35);">批量删除</button>
+                <button type="button" class="nsc-mini-btn" id="nsc-ni-batch-del" style="color:var(--nsc-danger, #ff3b30);border-color:rgba(255,59,48,0.35);">批量删除</button>
                 <button type="button" class="nsc-mini-btn" id="nsc-ni-sel-clear">取消</button>
               </div>
             </div>
@@ -416,11 +462,11 @@
         const inp = niBackdrop.querySelector("#nsc-ni-key-input");
         if (stEl) {
           stEl.textContent = k ? "已关联授权（支持 Ctrl+V 粘贴上传）" : "未授权（请先登录 NodeImage 后点自动检测）";
-          stEl.style.color = k ? "var(--nsc-green)" : "#ff3b30";
+          stEl.style.color = k ? "var(--nsc-green)" : "var(--nsc-danger, #ff3b30)";
         }
         if (pillEl) {
           pillEl.textContent = k ? "已授权" : "未授权";
-          pillEl.style.color = k ? "var(--nsc-green)" : "#ff3b30";
+          pillEl.style.color = k ? "var(--nsc-green)" : "var(--nsc-danger, #ff3b30)";
           pillEl.style.borderColor = k ? "rgba(52,199,89,0.45)" : "rgba(255,59,48,0.4)";
         }
         if (settingsPanel) {
@@ -649,7 +695,7 @@
           }
         } catch (err) {
           if (guardTok && niListGuard && !niListGuard.isCurrent(guardTok.seq)) return;
-          grid.innerHTML = `<div style="padding:18px;font-size:12px;color:#ff3b30;">加载失败: ${escHtml(err.message)}</div>`;
+          grid.innerHTML = `<div style="padding:18px;font-size:12px;color:var(--nsc-danger, #ff3b30);">加载失败: ${escHtml(err.message)}</div>`;
         }
       };
 
@@ -821,6 +867,8 @@
     const k = NodeImage.getKey();
     if (niBackdrop._refreshAuthUi) niBackdrop._refreshAuthUi(!k);
     niBackdrop.classList.add("is-open");
+    niBackdrop.tabIndex = -1;
+    if (typeof niBackdrop.focus === "function") niBackdrop.focus({ preventScroll: true });
     const gridEl = niBackdrop.querySelector("#nsc-ni-grid");
     if (k && gridEl && !gridEl.hasChildNodes() && niBackdrop._loadNiImages) {
       niBackdrop._loadNiImages();
