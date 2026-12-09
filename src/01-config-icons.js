@@ -456,18 +456,27 @@
     seekViewerCache: loadJson(LS.SEEK_VIEWER_CACHE, { username: "", uid: "" }),
     nodeImagePageSize: (function () {
       let raw = safeGetLs(LS.NODEIMAGE_PAGE_SIZE, "");
+      let fromLegacyUndef = false;
       if (!raw) {
         const legacyUndef = safeGetLs("undefined", "");
-        if (["6", "9", "12"].includes(legacyUndef)) {
+        if (["6", "9", "12", "7", "11", "17"].includes(legacyUndef)) {
           raw = legacyUndef;
+          fromLegacyUndef = true;
           try {
-            localStorage.setItem(LS.NODEIMAGE_PAGE_SIZE, legacyUndef);
             localStorage.removeItem("undefined");
           } catch (_) {}
         }
       }
-      const n = Number(raw || "6");
-      return [6, 9, 12].includes(n) ? n : 6;
+      const legacyMap = { 6: 7, 9: 11, 12: 17 };
+      const parsed = Number(raw);
+      const mapped = legacyMap[parsed] || ([7, 11, 17].includes(parsed) ? parsed : 7);
+      if (raw && (legacyMap[parsed] || fromLegacyUndef)) {
+        if (typeof safeSetLs === "function") safeSetLs(LS.NODEIMAGE_PAGE_SIZE, String(mapped));
+        else {
+          try { localStorage.setItem(LS.NODEIMAGE_PAGE_SIZE, String(mapped)); } catch (_) {}
+        }
+      }
+      return mapped;
     })(),
     registry: {
       themes: [],
@@ -483,7 +492,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.22",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.23",
       latest: "",
       installUrl: "",
       hasUpdate: false,

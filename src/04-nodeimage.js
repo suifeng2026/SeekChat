@@ -360,11 +360,13 @@
 
   function openNodeImageModal(targetMode = "chat") {
     niTargetMode = targetMode;
+    const getNiPageSize = () => ([7, 11, 17].includes(Number(state.nodeImagePageSize)) ? Number(state.nodeImagePageSize) : 7);
     if (!niBackdrop) {
+      const initPageSize = getNiPageSize();
       niBackdrop = document.createElement("div");
       niBackdrop.id = "nsc-ni-backdrop";
       niBackdrop.innerHTML = `
-        <div class="nsc-ni-modal" role="dialog" aria-label="NodeImage 图床管理">
+        <div class="nsc-ni-modal" data-ni-tier="${initPageSize}" role="dialog" aria-label="NodeImage 图床管理">
           <div class="nsc-newpost-head">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;">
               <span style="font-size:14px;font-weight:700;">NodeImage 图床</span>
@@ -391,14 +393,11 @@
               </div>
             </div>
             <div class="nsc-ni-toolbar">
-              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 粘贴传图，每页展示 ${state.nodeImagePageSize || 6} 张</span>
-              <div style="display:inline-flex;align-items:center;gap:6px;">
-                <div class="nsc-ns-switch" id="nsc-ni-size-seg" role="group" aria-label="每页加载张数" title="选择图床每次默认加载张数（自动记忆）">
-                  <button type="button" class="nsc-ns-switch-item${(state.nodeImagePageSize || 6) === 6 ? " is-active" : ""}" data-nisize="6">6</button>
-                  <button type="button" class="nsc-ns-switch-item${(state.nodeImagePageSize || 6) === 9 ? " is-active" : ""}" data-nisize="9">9</button>
-                  <button type="button" class="nsc-ns-switch-item${(state.nodeImagePageSize || 6) === 12 ? " is-active" : ""}" data-nisize="12">12</button>
-                </div>
-                <button type="button" class="nsc-mini-btn" id="nsc-ni-pick-btn">选择图片上传</button>
+              <span id="nsc-ni-tip" style="font-size:11.5px;color:var(--nsc-muted);">支持拖拽或 Ctrl+V 粘贴传图，每批展示 ${initPageSize} 张</span>
+              <div class="nsc-ns-switch" id="nsc-ni-size-seg" role="group" aria-label="每批加载张数" title="选择图床每次默认加载张数（自动记忆）">
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 7 ? " is-active" : ""}" data-nisize="7">7</button>
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 11 ? " is-active" : ""}" data-nisize="11">11</button>
+                <button type="button" class="nsc-ns-switch-item${initPageSize === 17 ? " is-active" : ""}" data-nisize="17">17</button>
               </div>
             </div>
             <div class="nsc-ni-batch-bar" id="nsc-ni-batch-bar">
@@ -422,7 +421,21 @@
       niFileInput.style.display = "none";
       document.body.appendChild(niFileInput);
 
+      const modalEl = niBackdrop.querySelector(".nsc-ni-modal");
+      if (modalEl) modalEl.dataset.niTier = String(initPageSize);
+
+      let _niSentinelObs = null;
+      let _niSentinelEl = null;
+      let _niLoadingBatch = false;
+      const disconnectNiObserver = () => {
+        if (_niSentinelObs) {
+          try { _niSentinelObs.disconnect(); } catch (_) {}
+          _niSentinelObs = null;
+        }
+      };
+
       const closeNi = () => {
+        disconnectNiObserver();
         niBackdrop.classList.remove("is-open");
         const inp = niBackdrop.querySelector("#nsc-ni-key-input");
         if (inp) inp.value = "";
@@ -440,10 +453,22 @@
       const tip = niBackdrop.querySelector("#nsc-ni-tip");
 
       let _niImages = [];
-      let _niDisplayCount = state.nodeImagePageSize || 6;
+      let _niDisplayCount = initPageSize;
       let _niActiveFmt = "md";
       const _niSelected = new Set();
       let _batchDelConfirm = false;
+
+      const syncNiTip = () => {
+        if (!tip) return;
+        if (_niImages.length === 0) {
+          tip.textContent = "暂无图片，点击首格卡片或 Ctrl+V 即可上传";
+          return;
+        }
+        const shown = Math.min(_niDisplayCount, _niImages.length);
+        tip.textContent = _niImages.length > shown
+          ? `已展示 ${shown} / ${_niImages.length} 张（下滑自动预加载）`
+          : `共 ${_niImages.length} 张 · 已全部加载（点击图片插入）`;
+      };
 
       const syncBatchBar = () => {
         const cnt = _niSelected.size;
@@ -497,36 +522,20 @@
         return { directUrl, apiThumb, md, htmlTag, bbTag };
       };
 
-      const renderNiGrid = () => {
-        grid.innerHTML = "";
+      const buildNiCard = (im) => {
+        const idKey = String(im.image_id || "");
+        const { directUrl, apiThumb, md, htmlTag, bbTag } = getImgUrls(im);
+        const fmtMap = { url: directUrl, html: htmlTag, md, bb: bbTag };
+        const isSel = _niSelected.has(idKey);
+        const fname = im.filename || im.name || `${idKey || "image"}`;
+        const sizeStr = formatNiBytes(im.size || im.file_size || 0);
+        const dateStr = formatNiDate(im.created_at || im.uploaded_at || "");
+        const curCode = fmtMap[_niActiveFmt] || md;
 
-        const dropCard = document.createElement("button");
-        dropCard.type = "button";
-        dropCard.className = "nsc-ni-dropcard";
-        dropCard.innerHTML = `
-          ${ICONS.imgHost}
-          <span style="font-size:12px;font-weight:700;">上传或拖拽图片</span>
-          <span style="font-size:10.5px;opacity:0.85;">支持多选 · Ctrl+V 粘贴直传</span>
-        `;
-        dropCard.addEventListener("click", () => niFileInput.click());
-        grid.appendChild(dropCard);
-
-        const visible = _niImages.slice(0, _niDisplayCount);
-        const galleryUrls = visible.map((im) => getImgUrls(im).directUrl);
-
-        const buildNiCard = (im) => {
-          const idKey = String(im.image_id || "");
-          const { directUrl, apiThumb, md, htmlTag, bbTag } = getImgUrls(im);
-          const fmtMap = { url: directUrl, html: htmlTag, md, bb: bbTag };
-          const isSel = _niSelected.has(idKey);
-          const fname = im.filename || im.name || `${idKey || "image"}`;
-          const sizeStr = formatNiBytes(im.size || im.file_size || 0);
-          const dateStr = formatNiDate(im.created_at || im.uploaded_at || "");
-          const curCode = fmtMap[_niActiveFmt] || md;
-
-          const card = document.createElement("div");
-          card.className = "nsc-ni-card" + (isSel ? " is-selected" : "");
-          card.innerHTML = `
+        const card = document.createElement("div");
+        card.className = "nsc-ni-card" + (isSel ? " is-selected" : "");
+        if (idKey) card.dataset.niId = idKey;
+        card.innerHTML = `
             <div class="nsc-ni-thumb-wrap" title="点击图片直接插入到编辑器">
               <input type="checkbox" class="nsc-ni-chk" ${isSel ? "checked" : ""} title="多选" />
               <div class="nsc-ni-top-acts">
@@ -552,147 +561,223 @@
             </div>
           `;
 
-          const chk = card.querySelector(".nsc-ni-chk");
-          chk.addEventListener("click", (e) => e.stopPropagation());
-          chk.addEventListener("change", () => {
-            if (!idKey) return;
-            if (chk.checked) _niSelected.add(idKey);
-            else _niSelected.delete(idKey);
-            card.classList.toggle("is-selected", chk.checked);
-            syncBatchBar();
-          });
+        const chk = card.querySelector(".nsc-ni-chk");
+        chk.addEventListener("click", (e) => e.stopPropagation());
+        chk.addEventListener("change", () => {
+          if (!idKey) return;
+          if (chk.checked) _niSelected.add(idKey);
+          else _niSelected.delete(idKey);
+          card.classList.toggle("is-selected", chk.checked);
+          syncBatchBar();
+        });
 
-          const insFn = () => {
-            NodeImage.insertToTarget(niTargetMode, md);
-            closeNi();
-          };
-          card.querySelector(".nsc-ni-thumb-wrap").addEventListener("click", (e) => {
-            if (e.target.closest("button, input")) return;
-            insFn();
-          });
-          card.querySelector(".nsc-ni-ins").addEventListener("click", (e) => {
-            e.stopPropagation();
-            insFn();
-          });
-          card.querySelector(".nsc-ni-zoom").addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (typeof openLightbox === "function") openLightbox(directUrl, galleryUrls);
-          });
+        const insFn = () => {
+          NodeImage.insertToTarget(niTargetMode, md);
+          closeNi();
+        };
+        card.querySelector(".nsc-ni-thumb-wrap").addEventListener("click", (e) => {
+          if (e.target.closest("button, input")) return;
+          insFn();
+        });
+        card.querySelector(".nsc-ni-ins").addEventListener("click", (e) => {
+          e.stopPropagation();
+          insFn();
+        });
+        card.querySelector(".nsc-ni-zoom").addEventListener("click", (e) => {
+          e.stopPropagation();
+          const galleryUrls = _niImages.slice(0, _niDisplayCount).map((item) => getImgUrls(item).directUrl);
+          if (typeof openLightbox === "function") openLightbox(directUrl, galleryUrls);
+        });
 
-          const delBtn = card.querySelector(".nsc-ni-del");
-          let delConfirmTimer = 0;
-          delBtn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            if (!idKey) return;
-            if (delBtn.dataset.armed !== "1") {
-              delBtn.dataset.armed = "1";
-              delBtn.classList.add("is-armed");
-              delBtn.textContent = "确认删除";
-              delBtn.title = "再次点击确认删除";
-              clearTimeout(delConfirmTimer);
-              delConfirmTimer = setTimeout(() => {
-                if (!delBtn.isConnected) return;
-                delBtn.dataset.armed = "";
-                delBtn.classList.remove("is-armed");
-                delBtn.title = "删除图片";
-                delBtn.innerHTML = ICONS.trash;
-              }, 2800);
-              return;
-            }
+        const delBtn = card.querySelector(".nsc-ni-del");
+        let delConfirmTimer = 0;
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (!idKey) return;
+          if (delBtn.dataset.armed !== "1") {
+            delBtn.dataset.armed = "1";
+            delBtn.classList.add("is-armed");
+            delBtn.textContent = "确认删除";
+            delBtn.title = "再次点击确认删除";
             clearTimeout(delConfirmTimer);
-            delBtn.disabled = true;
-            delBtn.textContent = "删除中...";
-            const ok = await NodeImage.deleteImage(idKey).catch(() => false);
-            if (ok) {
-              _niImages = _niImages.filter((x) => String(x.image_id || "") !== idKey);
-              _niSelected.delete(idKey);
-              syncBatchBar();
-              renderNiGrid();
-              if (tip) tip.textContent = `已删除图片，当前共 ${_niImages.length} 张`;
-            } else {
-              delBtn.disabled = false;
+            delConfirmTimer = setTimeout(() => {
+              if (!delBtn.isConnected) return;
               delBtn.dataset.armed = "";
               delBtn.classList.remove("is-armed");
               delBtn.title = "删除图片";
               delBtn.innerHTML = ICONS.trash;
-              if (tip) tip.textContent = "删除失败，请稍后重试";
-            }
-          });
+            }, 2800);
+            return;
+          }
+          clearTimeout(delConfirmTimer);
+          delBtn.disabled = true;
+          delBtn.textContent = "删除中...";
+          const ok = await NodeImage.deleteImage(idKey).catch(() => false);
+          if (ok) {
+            _niImages = _niImages.filter((x) => String(x.image_id || "") !== idKey);
+            if (_niDisplayCount > _niImages.length) _niDisplayCount = _niImages.length;
+            _niSelected.delete(idKey);
+            syncBatchBar();
+            renderNiGrid();
+            if (tip) tip.textContent = `已删除图片，当前共 ${_niImages.length} 张`;
+          } else {
+            delBtn.disabled = false;
+            delBtn.dataset.armed = "";
+            delBtn.classList.remove("is-armed");
+            delBtn.title = "删除图片";
+            delBtn.innerHTML = ICONS.trash;
+            if (tip) tip.textContent = "删除失败，请稍后重试";
+          }
+        });
 
-          const codeBox = card.querySelector(".nsc-ni-codebox");
-          let codeFadeTimer = 0;
-          const flashCodeBoxCopied = () => {
-            if (!codeBox || !codeBox.isConnected) return;
-            codeBox.classList.remove("is-copied");
-            void codeBox.offsetWidth;
-            codeBox.classList.add("is-copied");
-            clearTimeout(codeFadeTimer);
-            codeFadeTimer = setTimeout(() => {
-              if (codeBox.isConnected) codeBox.classList.remove("is-copied");
-            }, 950);
-          };
+        const codeBox = card.querySelector(".nsc-ni-codebox");
+        let codeFadeTimer = 0;
+        const flashCodeBoxCopied = () => {
+          if (!codeBox || !codeBox.isConnected) return;
+          codeBox.classList.remove("is-copied");
+          void codeBox.offsetWidth;
+          codeBox.classList.add("is-copied");
+          clearTimeout(codeFadeTimer);
+          codeFadeTimer = setTimeout(() => {
+            if (codeBox.isConnected) codeBox.classList.remove("is-copied");
+          }, 950);
+        };
 
-          codeBox.addEventListener("click", async () => {
-            const curFmt = card.dataset.fmt || _niActiveFmt;
-            const txt = fmtMap[curFmt] || md;
+        codeBox.addEventListener("click", async () => {
+          const curFmt = card.dataset.fmt || _niActiveFmt;
+          const txt = fmtMap[curFmt] || md;
+          if (await copyTextToClipboard(txt)) {
+            flashCodeBoxCopied();
+          }
+        });
+
+        card.querySelectorAll(".nsc-ni-fmt-btn").forEach((fb) => {
+          fb.addEventListener("click", async () => {
+            const fmt = fb.dataset.fmt || "md";
+            _niActiveFmt = fmt;
+            card.dataset.fmt = fmt;
+            const txt = fmtMap[fmt] || md;
+            codeBox.textContent = txt;
+            card.querySelectorAll(".nsc-ni-fmt-btn").forEach((b) => b.classList.toggle("is-active", b === fb));
             if (await copyTextToClipboard(txt)) {
               flashCodeBoxCopied();
             }
           });
+        });
 
-          card.querySelectorAll(".nsc-ni-fmt-btn").forEach((fb) => {
-            fb.addEventListener("click", async () => {
-              const fmt = fb.dataset.fmt || "md";
-              _niActiveFmt = fmt;
-              card.dataset.fmt = fmt;
-              const txt = fmtMap[fmt] || md;
-              codeBox.textContent = txt;
-              card.querySelectorAll(".nsc-ni-fmt-btn").forEach((b) => b.classList.toggle("is-active", b === fb));
-              if (await copyTextToClipboard(txt)) {
-                flashCodeBoxCopied();
-              }
-            });
-          });
+        return card;
+      };
 
-          return card;
-        };
-
-        for (const im of visible) {
-          grid.appendChild(buildNiCard(im));
+      const appendBatch = (items, beforeNode = null) => {
+        const canInsertBefore = Boolean(
+          beforeNode &&
+          typeof grid.insertBefore === "function" &&
+          (beforeNode.parentNode === grid || beforeNode.parentNode === undefined)
+        );
+        for (const im of items) {
+          const card = buildNiCard(im);
+          if (canInsertBefore) grid.insertBefore(card, beforeNode);
+          else grid.appendChild(card);
         }
+      };
+
+      const loadNextNiBatch = () => {
+        if (_niLoadingBatch || _niImages.length <= _niDisplayCount) return;
+        _niLoadingBatch = true;
+        try {
+          const step = getNiPageSize();
+          const nextSlice = _niImages.slice(_niDisplayCount, _niDisplayCount + step);
+          if (nextSlice.length === 0) return;
+          _niDisplayCount += nextSlice.length;
+          appendBatch(nextSlice, _niSentinelEl);
+          if (_niImages.length <= _niDisplayCount) {
+            disconnectNiObserver();
+            if (_niSentinelEl) {
+              _niSentinelEl.textContent = `已加载全部 ${_niImages.length} 张`;
+              _niSentinelEl.disabled = true;
+              _niSentinelEl.classList.add("is-done");
+            }
+          } else if (_niSentinelEl) {
+            const remain = _niImages.length - _niDisplayCount;
+            _niSentinelEl.textContent = `下滑自动预加载 · 点击再加载 ${Math.min(step, remain)} 张（剩余 ${remain} 张）`;
+          }
+          syncNiTip();
+        } finally {
+          _niLoadingBatch = false;
+        }
+      };
+
+      const observeNiSentinel = () => {
+        disconnectNiObserver();
+        if (!_niSentinelEl || _niImages.length <= _niDisplayCount) return;
+        if (typeof IntersectionObserver === "function") {
+          _niSentinelObs = new IntersectionObserver((entries) => {
+            if (entries && entries.some((ent) => ent && ent.isIntersecting)) {
+              loadNextNiBatch();
+            }
+          }, { root: grid, rootMargin: "120px" });
+          _niSentinelObs.observe(_niSentinelEl);
+        }
+      };
+
+      grid.addEventListener("scroll", () => {
+        if (_niImages.length <= _niDisplayCount) return;
+        if (grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 160) {
+          loadNextNiBatch();
+        }
+      }, { passive: true });
+
+      const renderNiGrid = () => {
+        disconnectNiObserver();
+        _niSentinelEl = null;
+        grid.innerHTML = "";
+
+        const dropCard = document.createElement("button");
+        dropCard.type = "button";
+        dropCard.className = "nsc-ni-dropcard";
+        dropCard.innerHTML = `
+          ${ICONS.imgHost}
+          <span style="font-size:12px;font-weight:700;">上传或拖拽图片</span>
+          <span style="font-size:10.5px;opacity:0.85;">支持多选 · Ctrl+V 粘贴直传</span>
+        `;
+        dropCard.addEventListener("click", () => niFileInput.click());
+        grid.appendChild(dropCard);
+
+        const visible = _niImages.slice(0, _niDisplayCount);
+        _niDisplayCount = visible.length;
+        appendBatch(visible, null);
 
         if (_niImages.length > _niDisplayCount) {
-          const step = state.nodeImagePageSize || 6;
+          const step = getNiPageSize();
           const remain = _niImages.length - _niDisplayCount;
-          const moreRow = document.createElement("div");
-          moreRow.className = "nsc-ni-more-row";
-          moreRow.innerHTML = `<button type="button" class="nsc-mini-btn" id="nsc-ni-more-btn">显示更多（再加载 ${Math.min(step, remain)} 张 · 剩余 ${remain} 张）</button>`;
-          moreRow.querySelector("#nsc-ni-more-btn").addEventListener("click", () => {
-            _niDisplayCount += step;
-            renderNiGrid();
-          });
-          grid.appendChild(moreRow);
+          const sentinel = document.createElement("button");
+          sentinel.type = "button";
+          sentinel.className = "nsc-ni-sentinel";
+          sentinel.textContent = `下滑自动预加载 · 点击再加载 ${Math.min(step, remain)} 张（剩余 ${remain} 张）`;
+          sentinel.addEventListener("click", loadNextNiBatch);
+          _niSentinelEl = sentinel;
+          grid.appendChild(sentinel);
+          observeNiSentinel();
         }
       };
 
       const niListGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
       const loadNiImages = async () => {
         const guardTok = niListGuard ? niListGuard.next() : null;
+        disconnectNiObserver();
+        _niSentinelEl = null;
         grid.innerHTML = `<div style="padding:18px;font-size:12px;color:var(--nsc-muted);">正在加载图床列表...</div>`;
         try {
           const list = await NodeImage.listImages();
           if (guardTok && niListGuard && !niListGuard.isCurrent(guardTok.seq)) return;
           _niImages = list;
-          const pageSize = state.nodeImagePageSize || 6;
+          const pageSize = getNiPageSize();
           _niDisplayCount = pageSize;
           _niSelected.clear();
           syncBatchBar();
           renderNiGrid();
-          if (tip) {
-            tip.textContent = _niImages.length > 0
-              ? `共 ${_niImages.length} 张 · 当前展示最近 ${Math.min(pageSize, _niImages.length)} 张（点击图片插入）`
-              : "暂无图片，点击首格卡片或 Ctrl+V 即可上传";
-          }
+          grid.scrollTop = 0;
+          syncNiTip();
         } catch (err) {
           if (guardTok && niListGuard && !niListGuard.isCurrent(guardTok.seq)) return;
           grid.innerHTML = `<div style="padding:18px;font-size:12px;color:var(--nsc-danger, #ff3b30);">加载失败: ${escHtml(err.message)}</div>`;
@@ -702,16 +787,18 @@
       niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const nextSize = Number(btn.dataset.nisize);
-          if (![6, 9, 12].includes(nextSize)) return;
+          if (![7, 11, 17].includes(nextSize)) return;
           state.nodeImagePageSize = nextSize;
           if (typeof safeSetLs === "function") safeSetLs(LS.NODEIMAGE_PAGE_SIZE, String(nextSize));
+          if (modalEl) modalEl.dataset.niTier = String(nextSize);
           niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]").forEach((b) => b.classList.toggle("is-active", b === btn));
           _niDisplayCount = nextSize;
           if (_niImages.length > 0) {
             renderNiGrid();
-            if (tip) tip.textContent = `共 ${_niImages.length} 张 · 当前展示最近 ${Math.min(nextSize, _niImages.length)} 张（点击图片插入）`;
+            grid.scrollTop = 0;
+            syncNiTip();
           } else if (tip) {
-            tip.textContent = `支持拖拽或 Ctrl+V 粘贴传图，每页展示 ${nextSize} 张`;
+            tip.textContent = `支持拖拽或 Ctrl+V 粘贴传图，每批展示 ${nextSize} 张`;
           }
         });
       });
@@ -801,7 +888,6 @@
         if (val) loadNiImages();
       });
 
-      niBackdrop.querySelector("#nsc-ni-pick-btn").addEventListener("click", () => niFileInput.click());
       niFileInput.addEventListener("change", () => {
         const files = Array.from(niFileInput.files || []);
         niFileInput.value = "";
@@ -810,18 +896,28 @@
 
       niBackdrop.querySelector("#nsc-ni-load-list").addEventListener("click", loadNiImages);
 
+      const syncNiGridSelection = () => {
+        grid.querySelectorAll(".nsc-ni-card").forEach((card) => {
+          const idKey = card.dataset ? String(card.dataset.niId || "") : "";
+          const sel = Boolean(idKey && _niSelected.has(idKey));
+          card.classList.toggle("is-selected", sel);
+          const chk = card.querySelector(".nsc-ni-chk");
+          if (chk) chk.checked = sel;
+        });
+      };
+
       niBackdrop.querySelector("#nsc-ni-sel-all").addEventListener("click", () => {
         const visible = _niImages.slice(0, _niDisplayCount);
         for (const im of visible) {
           if (im.image_id) _niSelected.add(String(im.image_id));
         }
         syncBatchBar();
-        renderNiGrid();
+        syncNiGridSelection();
       });
       niBackdrop.querySelector("#nsc-ni-sel-clear").addEventListener("click", () => {
         _niSelected.clear();
         syncBatchBar();
-        renderNiGrid();
+        syncNiGridSelection();
       });
       niBackdrop.querySelector("#nsc-ni-batch-ins").addEventListener("click", () => {
         const mds = _niImages
@@ -862,8 +958,11 @@
 
       niBackdrop._refreshAuthUi = refreshAuthUi;
       niBackdrop._loadNiImages = loadNiImages;
+      niBackdrop._observeNiSentinel = observeNiSentinel;
     }
 
+    const curModal = niBackdrop.querySelector(".nsc-ni-modal");
+    if (curModal) curModal.dataset.niTier = String(getNiPageSize());
     const k = NodeImage.getKey();
     if (niBackdrop._refreshAuthUi) niBackdrop._refreshAuthUi(!k);
     niBackdrop.classList.add("is-open");
@@ -872,6 +971,8 @@
     const gridEl = niBackdrop.querySelector("#nsc-ni-grid");
     if (k && gridEl && !gridEl.hasChildNodes() && niBackdrop._loadNiImages) {
       niBackdrop._loadNiImages();
+    } else if (niBackdrop._observeNiSentinel) {
+      niBackdrop._observeNiSentinel();
     }
     if (!k) {
       NodeImage.checkAuth().then((newK) => {

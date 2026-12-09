@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.22`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.23`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -338,7 +338,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - **用户直装（零二开）**：可在「工作台 → 插件管理 → 运行时动态插件插槽」直接粘贴或套用模板编写 `sdk.*` 插件脚本（支持即装即用、独立开关、编辑与卸载，持久化于 `LS.USER_PLUGINS`）。
 - **外部油猴脚本联动**：页面上其他油猴脚本可监听 `seekchat:ready` 事件并调用 `window.SeekChatSDK.registerExternalPlugin({ id, name, version, author, desc, setup(sdk) })` 动态接入导航、个人中心页签、名片动作、正文增强与主题，并在「插件管理」面板受统一启停开关管控。
 
-### 6.1 已完成能力清单（基线：`v7.29.22`）
+### 6.1 已完成能力清单（基线：`v7.29.23`）
 
 #### 工作台骨架、独立基座与外观主题
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
@@ -357,7 +357,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 #### 富媒体与协议卡片
 - [x] **星辰与投票卡片**：`nsapp://stardust-receive` 状态校验与弹窗打赏回刷；`nsapp://vote` 动态签名鉴权与实时占比条（`01`–`03`、`05`）
 - [x] **富媒体排版增强**：测评 `.nsk-magic-tabs` 直系结构保留、ANSI 终端彩色块、表格圆角滚动包装、代码块复制、16:9 宽屏自适应视频播放器（解除 `300×169` 锁死并随侧边栏收缩扩宽至 `1080px`）、宫格画廊与灯箱真实像素缩放（`03`、`05`）
-- [x] **NodeImage 图床直传**：授权检测、拖拽/粘贴上传、最近 12 张分页图库、对角防误触删除/插入图标与批量插删（`04`）
+- [x] **NodeImage 图床直传**：授权检测、拖拽/粘贴上传、`7 / 11 / 17` 满行三档网格图库与滚轮瀑布流自动预加载、对角防误触删除/插入图标与批量插删（`04`）
 
 #### 消息中心、社交、个人中心与更新
 - [x] **全通道消息中心**：`@我`、`回复我`、站内私信（含预览）及 UID 5230 系统通知结构化标签；支持点击频道/个人中心子页强制刷新、未读优先统一排序、官方分类 `markViewed` 标读与双端回读验证（`06`、`08`）
@@ -390,6 +390,10 @@ body.nsc-app-active [.nsc-head-collapsed]
     1. **模块化与 `--core` 构建**：`build.mjs` 支持目录化核心模块并导出 `readCoreModule()` / `collectCoreSourceFiles()` / `--core` 精简模式，将 `02-utils-api`（5 文件）、`03-styles`（4 文件）、`05-shell-composer`（4 文件）、`08-profile-right`（4 文件）按域拆分；把 `_sanitizeHtmlWithWhitelist`、`sanitizePostHtml`、`sanitizeSignatureHtml`、`renderSimpleMarkdown`、`fetchPostPageDoc` 与 `resolveUidByPostUrl` 统一收口下沉至 `02-utils-api/`；清理 5 个未用 `ICONS`、14 个死 `.nsc-*` CSS 类、未用 `LS.MV_STRATEGY_PREFIX` 及多处硬编码颜色/时间解析回退，统一纳入 `--nsc-danger` / `--nsc-success` 语义令牌；
     2. **编辑器、空间、搜索、移动端与角色徽章体验优化**：修复新帖/编辑连点防重入与异步过期隔离、CodeMirror 与统一编辑器上下文撤销历史重置、`NodeImage` 模态焦点防抢贴及 edit 宿主直传、延迟挂载独立观察标记、分层 `Escape` 逐层关闭、校验失败保留分屏状态与纯图楼层引用兜底；分级徽章色系新增高危红/橙（`scammer`、`muted` 及管理条 `禁言中`）与柔色（`staff`、`mediator`、`dev`、`verified`）；空间/Hub 索引新增 `#nsc-space-stop-btn` / `#nsc-hub-stop-btn` 即停控制（`abortControlledIndex`）与 `fillSpaceTime` IDB 时间持久化；搜索回车收历史、清空/退出不回弹、多条历史换行+「清空」；移动端 `<= 768px` 新增左右侧中下部边缘拇指抓手、遮罩、`#nsc-mobile-list-pin-btn` 顶部分栏固定列表并修复 `769–860px` 右抽屉访问；
     3. **安全与 macOS UI 统一**：头像 `safeUrl(info.avatar, true)`、白名单剥离 `nsc-*` 注入类名、原生页面投票补加 `_voteActionLock` 与 `-2` 鸡腿确认、`fetchRemoteMetaText`/`ensureRulingsWebSession` `anonymous: true` 及字典键 `isSafeDictKey` 防原型污染；统一 `--nsc-seg-*` 三处分段控件、内嵌搜索胶囊至 `.nsc-search-wrap.has-mode-switch`、分离「未读」/「最新」瞬态刷新动作、修复 `.nsc-chat-action-group` 换行左边框伪影，并全仓统一 `ICONS` 为 `1.75` 线宽线性 SVG。
+  - `v7.29.23` NodeImage 三档满行瀑布流、阅读区编辑时间提示与引用完整语法保留：
+    1. **NodeImage 满行三档与瀑布流预加载**：将每页张数校准为适配首格上传占位的 **`7 / 11 / 17`**（`6/9/12` 自动迁移），`7/11` 采用 4 列满行（`8/12` 格）、`17` 展宽为 `1140px` 6 列 3 行（`18` 格）且图片保持 `object-fit: contain` 不变形；移除右上角多余的 `#nsc-ni-pick-btn` 上传按钮，并在 `#nsc-ni-grid` 新增被动 `scroll` + `IntersectionObserver`（`.nsc-ni-sentinel`）无闪烁追加预加载；
+    2. **编辑修改时间展示**：在 `extractPostMetaFromTempScript` 与 `07.extractEditedTimeFromMeta` 兼容提取 `.date-edited time`、次 `<time>`、「编辑于」标记及 `#temp-script` 编辑时间戳，在主气泡 `.nsc-msg-meta` 与楼中楼 `.nsc-thread-meta` 渲染 `.nsc-edited-time`（如 `7天前 编辑于 3天前`），编辑保存刷新未即时生效时自动展示 `编辑于 刚刚`；
+    3. **引用完整保留 Markdown 语法**：重写 `buildQuoteSnippetForFloor` 复用增强版 `htmlToMarkdown(..., { forQuote: true })`，完整保留有效图片 `![alt](src)`、表情短码、解包 `/jump?to=` 的链接 `[text](href)`、加粗/斜体/删除线、行内与围栏代码（断句截断自动补齐闭合围栏）、列表与表格语法，仅在无有效图片地址时回退 `[图片]`。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

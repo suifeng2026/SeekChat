@@ -719,7 +719,7 @@ test("_sanitizeHtmlWithWhitelist strips nsc-* class tokens from user-authored HT
   assert.doesNotMatch(out, /nsc-/i);
 });
 
-test("buildQuoteSnippetForFloor represents image-only posts and stickers instead of an empty blockquote", () => {
+test("buildQuoteSnippetForFloor preserves Markdown, images, stickers, links, code, lists, tables, and safe fallbacks", () => {
   function makeNode(tagName, attrs = {}, children = []) {
     const classes = new Set(String(attrs.class || "").split(/\s+/).filter(Boolean));
     return {
@@ -730,8 +730,18 @@ test("buildQuoteSnippetForFloor represents image-only posts and stickers instead
       getAttribute: (k) => (k in attrs ? attrs[k] : null),
     };
   }
+  const txt = (v) => ({ nodeType: 3, nodeValue: v });
+
   let currentNodes = [];
-  const sandbox = load({
+  const sandbox = vm.createContext({
+    URL,
+    URLSearchParams,
+    location: { origin: "https://www.nodeseek.com", pathname: "/post-1-1" },
+    LS: {},
+    state: { registry: { bubbleEnhancers: [], userActions: [], hubTabs: [], navItems: [], themes: [] } },
+    registerBubbleEnhancer() {},
+    setTimeout,
+    clearTimeout,
     document: {
       createElement: () => ({
         content: {
@@ -740,24 +750,315 @@ test("buildQuoteSnippetForFloor represents image-only posts and stickers instead
         },
         set innerHTML(v) { void v; },
       }),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
     },
   });
+  for (const name of ["02-utils-api", "05-shell-composer", "07-post-chat"]) {
+    new vm.Script(readCoreModule(name), { filename: name }).runInContext(sandbox);
+  }
 
+  // Reply mode stays @author #floorId
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "3", bodyHtml: "<p>hi</p>" }, "回复"),
+    "@Alice #3 "
+  );
+
+  // Valid images produce real Markdown ![alt](url)
   currentNodes = [makeNode("p", {}, [makeNode("img", { src: "https://cdn.nodeimage.com/i/a.png", alt: "image" })])];
   assert.equal(
     sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "3", bodyHtml: "<p><img src=...></p>" }, "引用"),
-    "> @Alice #3\n> [图片]\n\n"
+    "> @Alice #3\n> ![image](https://cdn.nodeimage.com/i/a.png)\n\n"
   );
 
   currentNodes = [makeNode("p", {}, [makeNode("img", { src: "https://cdn.nodeimage.com/i/b.png", alt: "测速截图" })])];
   assert.equal(
     sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "4", bodyHtml: "<p><img ...></p>" }, "引用"),
-    "> @Alice #4\n> [图片: 测速截图]\n\n"
+    "> @Alice #4\n> ![测速截图](https://cdn.nodeimage.com/i/b.png)\n\n"
   );
 
+  // Stickers produce :packId:
   currentNodes = [makeNode("p", {}, [makeNode("img", { src: "/static/image/sticker/tieba/1.png", alt: ":tieba1:" })])];
   assert.equal(
     sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "5", bodyHtml: "<p><img ...></p>" }, "引用"),
     "> @Alice #5\n> :tieba1:\n\n"
   );
+
+  // Missing or unsafe image src falls back cleanly to [图片] / [图片: alt]
+  currentNodes = [makeNode("p", {}, [makeNode("img", { src: "javascript:alert(1)", alt: "image" })])];
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "6", bodyHtml: "<p><img ...></p>" }, "引用"),
+    "> @Alice #6\n> [图片]\n\n"
+  );
+  currentNodes = [makeNode("p", {}, [makeNode("img", { src: "", alt: "故障图" })])];
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor({ author: "Alice", floorId: "7", bodyHtml: "<p><img ...></p>" }, "引用"),
+    "> @Alice #7\n> [图片: 故障图]\n\n"
+  );
+
+  // Links (/jump?to= unwrapping + unsafe href stripping), inline code, bold/strike, fenced code, lists, tables, video
+  currentNodes = [
+    makeNode("p", {}, [
+      makeNode("strong", {}, [txt("加粗")]),
+      txt(" 和 "),
+      makeNode("del", {}, [txt("删除")]),
+      txt(" "),
+      makeNode("code", {}, [txt("npm test")]),
+      txt(" "),
+      makeNode("a", { href: "https://www.nodeseek.com/jump?to=https%3A%2F%2Fexample.com%2Fdocs" }, [txt("文档")]),
+      txt(" "),
+      makeNode("a", { href: "javascript:alert(1)" }, [txt("危险链接")]),
+    ]),
+    makeNode("pre", {}, [
+      makeNode("code", { class: "language-js" }, [txt("const a = 1;\nconsole.log(a);")]),
+    ]),
+    makeNode("ul", {}, [
+      makeNode("li", {}, [txt("第一项")]),
+      makeNode("li", {}, [txt("第二项")]),
+    ]),
+    makeNode("table", {}, [
+      makeNode("thead", {}, [
+        makeNode("tr", {}, [makeNode("th", {}, [txt("节点")]), makeNode("th", { align: "right" }, [txt("延迟")])]),
+      ]),
+      makeNode("tbody", {}, [
+        makeNode("tr", {}, [makeNode("td", {}, [txt("HK")]), makeNode("td", {}, [txt("28ms")])]),
+      ]),
+    ]),
+    makeNode("video", { src: "https://cdn.example.com/demo.mp4" }),
+  ];
+  const richQuote = sandbox.buildQuoteSnippetForFloor({ author: "Bob", floorId: "8", bodyHtml: "<p>rich</p>" }, "引用");
+  assert.equal(
+    richQuote,
+    [
+      "> @Bob #8",
+      "> **加粗** 和 ~~删除~~ `npm test` [文档](https://example.com/docs) 危险链接",
+      ">",
+      "> ```js",
+      "> const a = 1;",
+      "> console.log(a);",
+      "> ```",
+      ">",
+      "> - 第一项",
+      "> - 第二项",
+      ">",
+      "> | 节点 | 延迟 |",
+      "> | --- | ---: |",
+      "> | HK | 28ms |",
+      ">",
+      "> [视频](https://cdn.example.com/demo.mp4)",
+      "",
+      "",
+    ].join("\n")
+  );
+
+  // Truncation mid-fence closes the code fence cleanly
+  currentNodes = [
+    makeNode("pre", {}, [makeNode("code", { class: "language-txt" }, [txt("x".repeat(2100))])]),
+  ];
+  const truncatedQuote = sandbox.buildQuoteSnippetForFloor({ author: "Bob", floorId: "9", bodyHtml: "<pre>...</pre>" }, "引用");
+  assert.match(truncatedQuote, /^> @Bob #9\n> ```txt\n> x+/);
+  assert.match(truncatedQuote, /\n> ```\n> \.\.\.\n\n$/);
+
+  // Empty DOM falls back to rawMarkdown with top-level quote lines stripped
+  currentNodes = [];
+  assert.equal(
+    sandbox.buildQuoteSnippetForFloor(
+      { author: "Bob", floorId: "10", bodyHtml: "", rawMarkdown: "> @Someone #1\n> old\n\n新回复内容" },
+      "引用"
+    ),
+    "> @Bob #10\n> 新回复内容\n\n"
+  );
+});
+
+test("extractPostMetaFromTempScript extracts editedAt for OP and comments while ignoring non-edited timestamps", () => {
+  const sandbox = vm.createContext({
+    URL,
+    URLSearchParams,
+    location: { origin: "https://www.nodeseek.com", pathname: "/post-1-1" },
+    LS: {},
+    state: { registry: { bubbleEnhancers: [], userActions: [], hubTabs: [], navItems: [], themes: [] } },
+    registerBubbleEnhancer() {},
+    setTimeout,
+    clearTimeout,
+    atob,
+    TextDecoder,
+    document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+  });
+  new vm.Script(readCoreModule("02-utils-api"), { filename: "02-utils-api" }).runInContext(sandbox);
+
+  const payload = {
+    postData: {
+      createdAt: "2026-01-01T00:00:00Z",
+      editTime: "2026-01-02T00:00:00Z",
+      comments: [
+        // Within 5s of creation -> not treated as edited
+        { floorIndex: 1, commentId: 101, createdAt: "2026-01-01T01:00:00Z", updatedAt: "2026-01-01T01:00:03Z" },
+        // Edited > 5s after creation
+        { floorIndex: 2, commentId: 102, createdAt: "2026-01-01T01:00:00Z", editedAt: "2026-01-03T12:00:00Z" },
+        // Missing createdAt -> keep raw edited value for DOM comparison
+        { floorIndex: 3, commentId: 103, modifyTime: "2026-01-04T08:00:00Z" },
+      ],
+    },
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
+  const fakeDoc = { getElementById: (id) => (id === "temp-script" ? { textContent: b64 } : null) };
+  const metaMap = sandbox.extractPostMetaFromTempScript(fakeDoc);
+
+  // OP (#0) gets editedAt from pd even though comments omitted floor "0"
+  assert.equal(metaMap.get("0")?.editedAt, "2026-01-02T00:00:00Z");
+  assert.equal(metaMap.get("1")?.editedAt, "");
+  assert.equal(metaMap.get("2")?.editedAt, "2026-01-03T12:00:00Z");
+  assert.equal(metaMap.get("3")?.editedAt, "2026-01-04T08:00:00Z");
+});
+
+test("extractCommentObject and createMessageNode extract and render edited timestamps in main bubbles and threads", () => {
+  const created = [];
+  function makeEl(tag = "div") {
+    const qCache = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: "",
+      dataset: {},
+      style: {},
+      children: [],
+      innerHTML: "",
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        contains: (c) => classes.has(c),
+        toggle: () => {},
+      },
+      appendChild(child) { this.children.push(child); return child; },
+      addEventListener() {},
+      querySelector(sel) {
+        if (!qCache.has(sel)) qCache.set(sel, makeEl("span"));
+        return qCache.get(sel);
+      },
+      querySelectorAll: () => [],
+    };
+    created.push(el);
+    return el;
+  }
+
+  const sandbox = vm.createContext({
+    URL,
+    URLSearchParams,
+    location: { origin: "https://www.nodeseek.com", pathname: "/post-1-1" },
+    LS: {},
+    state: { currentUser: "", userCache: {}, signatureCache: {}, currentRoom: null, opAuthor: "", threadsCollapsed: false, registry: { bubbleEnhancers: [], userActions: [], hubTabs: [], navItems: [], themes: [] } },
+    ICONS: { like: "l", leg: "g", dislike: "d", quote: "q", reply: "r", pin: "p", edit: "e" },
+    registerBubbleEnhancer() {},
+    runBubbleEnhancers() {},
+    setTimeout,
+    clearTimeout,
+    document: {
+      createElement: makeEl,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+  });
+  for (const name of ["02-utils-api", "05-shell-composer", "07-post-chat"]) {
+    new vm.Script(readCoreModule(name), { filename: name }).runInContext(sandbox);
+  }
+
+  const now = Date.now();
+  const createdIso = new Date(now - 7 * 86400 * 1000).toISOString();
+  const editedIso1 = new Date(now - 3 * 86400 * 1000).toISOString();
+  const editedIso2 = new Date(now - 2 * 3600 * 1000).toISOString();
+
+  const makeFloor = ({ id, createdTimeAttrs, editedTimeEl = null, extraTimes = [], spans = [], hasQuerySelectorAll = true }) => {
+    const createdTimeEl = {
+      tagName: "TIME",
+      textContent: "7 days ago",
+      getAttribute: (k) => createdTimeAttrs[k] ?? null,
+      closest: (s) => (s.includes(".date-created") ? {} : null),
+    };
+    const meta = {
+      querySelector: (sel) => {
+        if (sel === ".author-name") return { textContent: `User${id}`, getAttribute: () => `/space/${id}` };
+        if (sel === ".avatar-wrapper img") return { getAttribute: () => `/avatar/${id}.png` };
+        if (sel === ".date-created time") return createdTimeEl;
+        if (sel.includes(".date-edited time") && editedTimeEl) return editedTimeEl;
+        return null;
+      },
+    };
+    if (hasQuerySelectorAll) {
+      meta.querySelectorAll = (sel) => {
+        if (sel === "time") return [createdTimeEl, ...extraTimes];
+        if (sel === "span") return spans;
+        return [];
+      };
+    }
+    return {
+      id: String(id),
+      getAttribute: () => null,
+      querySelector: (sel) => (sel === ".nsk-content-meta-info" ? meta : null),
+      querySelectorAll: () => [],
+    };
+  };
+
+  // 1) Explicit .date-edited time
+  const obj1 = sandbox.extractCommentObject(
+    makeFloor({
+      id: "1",
+      createdTimeAttrs: { datetime: createdIso, title: "2026-01-01 00:00:00" },
+      editedTimeEl: {
+        tagName: "TIME",
+        textContent: "3 days ago",
+        getAttribute: (k) => (k === "datetime" ? editedIso1 : k === "title" ? "2026-01-05 00:00:00" : null),
+      },
+    }),
+    false,
+    1,
+    null
+  );
+  assert.equal(obj1.timeText, "7天前");
+  assert.equal(obj1.editedTimeText, "3天前");
+  assert.equal(obj1.editedTimeTitle, "2026-01-05 00:00:00");
+
+  // 2) Fallback to #temp-script editedAt when DOM lacks edited node & querySelectorAll is absent
+  const tempMap = new Map([["2", { editedAt: editedIso2 }]]);
+  const obj2 = sandbox.extractCommentObject(
+    makeFloor({
+      id: "2",
+      createdTimeAttrs: { datetime: createdIso },
+      hasQuerySelectorAll: false,
+    }),
+    false,
+    1,
+    tempMap
+  );
+  assert.equal(obj2.editedTimeText, "2小时前");
+  assert.ok(obj2.editedTimeTitle.length > 0);
+
+  // 3) Span matching "编辑于 5 hours ago"
+  const obj3 = sandbox.extractCommentObject(
+    makeFloor({
+      id: "3",
+      createdTimeAttrs: { datetime: createdIso },
+      spans: [{ tagName: "SPAN", className: "edit-note", textContent: "编辑于 5 hours ago", closest: () => null }],
+    }),
+    false,
+    1,
+    null
+  );
+  assert.equal(obj3.editedTimeText, "5小时前");
+
+  // Render main bubble + threaded child and verify .nsc-edited-time appears in both
+  obj1.bodyHtml = "<p>hello</p>";
+  obj1.children = [{ ...obj2, bodyHtml: "<p>reply</p>", likes: 0, legs: 0, dislikes: 0, badges: [] }];
+  obj1.likes = 0;
+  obj1.legs = 0;
+  obj1.dislikes = 0;
+  obj1.badges = [];
+
+  sandbox.createMessageNode(obj1, false, false);
+  const msgMeta = created.find((el) => el.className === "nsc-msg-meta");
+  const threadItem = created.find((el) => String(el.className).startsWith("nsc-thread-item"));
+  assert.ok(msgMeta);
+  assert.ok(threadItem);
+  assert.match(msgMeta.innerHTML, /<span class="nsc-edited-time" title="编辑于 2026-01-05 00:00:00">编辑于 3天前<\/span>/);
+  assert.match(threadItem.innerHTML, /<span class="nsc-edited-time" title="编辑于 [^"]+">编辑于 2小时前<\/span>/);
 });

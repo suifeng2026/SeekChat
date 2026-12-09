@@ -1491,7 +1491,7 @@ test("04-nodeimage reuses LS.NODEIMAGE_API_KEY + secure storage, focuses modal o
     Event: function Event(t, o) { this.type = t; this.bubbles = Boolean(o && o.bubbles); },
     LS: { NODEIMAGE_API_KEY: "nsc_nodeimage_api_key", SEEK_MAIL_KEY: "nsc_v7_seek_mail_key", USER_PLUGINS: "nsc_v7_user_plugins", RULE_POSTS: "r", RULE_PRESETS_INIT: "ri" },
     ICONS: { refresh: "", close: "", external: "" },
-    state: { nodeImagePageSize: 6, activePmPeer: null, rulePosts: [], userPlugins: [] },
+    state: { nodeImagePageSize: 7, activePmPeer: null, rulePosts: [], userPlugins: [] },
     localStorage: {
       getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
       setItem: (k, v) => lsStore.set(k, String(v)),
@@ -1693,4 +1693,348 @@ test("fetchPostPageDoc, resolveUidByPostUrl, and standalone _sanitizeHtmlWithWhi
   });
   assert.doesNotThrow(() => sbox.sanitizePostHtml('<a id="evil" href="https://example.com">ok</a>'));
   assert.ok(removedAttrs.includes("id"));
+});
+
+test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) and defaults to 7", () => {
+  const cfgSrc = readCoreModule("01-config-icons");
+  const utilsSrc = readCoreModule("02-utils-api");
+
+  const runCfg = (initialLs) => {
+    const lsStore = new Map(Object.entries(initialLs));
+    const safeSetCalls = [];
+    const sbox = {
+      console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+      setTimeout, clearTimeout,
+      localStorage: {
+        getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+        setItem: (k, v) => lsStore.set(k, String(v)),
+        removeItem: (k) => lsStore.delete(k),
+      },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      location: { origin: "https://www.nodeseek.com", pathname: "/categories/tech", href: "https://www.nodeseek.com/categories/tech" },
+      document: {
+        documentElement: { classList: { add() {}, remove() {}, contains: () => false }, appendChild() {} },
+        head: { appendChild() {} },
+        createElement: () => ({ id: "", textContent: "" }),
+        getElementById: () => null,
+      },
+      window: {},
+    };
+    sbox.window = sbox;
+    sbox.self = sbox;
+    sbox.top = sbox;
+    // Wrap 01-config-icons + safeSetLs from 02-utils-api? Only load 01-config-icons with a spy safeSetLs to verify persistence!
+    sbox.loadJson = (_k, fb) => fb;
+    sbox.safeSetLs = (k, v) => {
+      safeSetCalls.push([k, String(v)]);
+      lsStore.set(k, String(v));
+      return true;
+    };
+    vm.runInNewContext(
+      `this.__out = (function () {\n${cfgSrc}\nreturn { state, LS };\n})();`,
+      sbox,
+      { filename: "src/01-config-icons.js" }
+    );
+    return { state: sbox.__out.state, LS: sbox.__out.LS, lsStore, safeSetCalls };
+  };
+
+  // Default when empty or invalid
+  const defRes = runCfg({});
+  assert.equal(defRes.state.nodeImagePageSize, 7);
+  assert.equal(defRes.safeSetCalls.length, 0);
+
+  const badRes = runCfg({ nsc_v7_nodeimage_page_size: "invalid" });
+  assert.equal(badRes.state.nodeImagePageSize, 7);
+  assert.equal(badRes.safeSetCalls.length, 0);
+
+  // Legacy migration 6->7, 9->11, 12->17
+  for (const [oldVal, expected] of [["6", 7], ["9", 11], ["12", 17]]) {
+    const res = runCfg({ nsc_v7_nodeimage_page_size: oldVal });
+    assert.equal(res.state.nodeImagePageSize, expected);
+    assert.equal(res.lsStore.get(res.LS.NODEIMAGE_PAGE_SIZE), String(expected));
+    assert.deepEqual(res.safeSetCalls, [[res.LS.NODEIMAGE_PAGE_SIZE, String(expected)]]);
+  }
+
+  // Already-migrated tiers stay untouched without extra write
+  for (const validVal of ["7", "11", "17"]) {
+    const res = runCfg({ nsc_v7_nodeimage_page_size: validVal });
+    assert.equal(res.state.nodeImagePageSize, Number(validVal));
+    assert.equal(res.safeSetCalls.length, 0);
+  }
+
+  // Legacy "undefined" storage key fallback
+  const undefRes = runCfg({ undefined: "9" });
+  assert.equal(undefRes.state.nodeImagePageSize, 11);
+  assert.equal(undefRes.lsStore.has("undefined"), false);
+  assert.equal(undefRes.lsStore.get(undefRes.LS.NODEIMAGE_PAGE_SIZE), "11");
+  assert.ok(utilsSrc.includes("safeSetLs"));
+});
+
+test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-ni-tier, and waterfall-preloads without wiping grid", async () => {
+  const utilsSrc = readCoreModule("02-utils-api");
+  const niSrc = readCoreModule("04-nodeimage");
+  const lsStore = new Map();
+  const gmStore = new Map([["nsc_nodeimage_api_key", "valid-key"]]);
+  const elementsById = new Map();
+  const observerInstances = [];
+  const lightboxCalls = [];
+
+  function parseHtmlAttrs(raw) {
+    const attrs = {};
+    for (const m of raw.matchAll(/([a-zA-Z0-9_-]+)="([^"]*)"/g)) {
+      attrs[m[1]] = m[2];
+    }
+    return attrs;
+  }
+
+  function makeEl(tag = "div", id = "") {
+    const classes = new Set();
+    const listeners = new Map();
+    const dataset = {};
+    let _innerHtml = "";
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: "",
+      value: "",
+      disabled: false,
+      checked: false,
+      textContent: "",
+      tabIndex: 0,
+      scrollTop: 0,
+      clientHeight: 400,
+      scrollHeight: 1000,
+      parentNode: null,
+      dataset,
+      style: {},
+      children: [],
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: (c) => classes.has(c),
+      },
+      set className(val) {
+        classes.clear();
+        String(val || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+      },
+      get className() {
+        return Array.from(classes).join(" ");
+      },
+      set innerHTML(html) {
+        _innerHtml = String(html || "");
+        el.children = [];
+        // Lightweight structural parse for modal/card subtrees used in 04-nodeimage.js
+        const idMatches = Array.from(_innerHtml.matchAll(/<(div|span|button|input)\b([^>]*)>/gi));
+        const parsedById = new Map();
+        const ensureNode = (t, attrStr) => {
+          const attrs = parseHtmlAttrs(attrStr);
+          const node = makeEl(t, attrs.id || "");
+          node.className = attrs.class || "";
+          for (const [k, v] of Object.entries(attrs)) {
+            if (k.startsWith("data-")) {
+              const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+              node.dataset[camel] = v;
+            }
+          }
+          if (attrs.id) parsedById.set(attrs.id, node);
+          el.children.push(node);
+          return node;
+        };
+        for (const m of idMatches) {
+          ensureNode(m[1], m[2]);
+        }
+        el._parsedById = parsedById;
+      },
+      get innerHTML() {
+        return _innerHtml;
+      },
+      focus() {},
+      setAttribute() {},
+      appendChild(c) {
+        c.parentNode = el;
+        el.children.push(c);
+        return c;
+      },
+      insertBefore(newNode, refNode) {
+        newNode.parentNode = el;
+        const idx = refNode ? el.children.indexOf(refNode) : -1;
+        if (idx >= 0) el.children.splice(idx, 0, newNode);
+        else el.children.push(newNode);
+        return newNode;
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      fire(ev, eventObj = {}) {
+        for (const fn of listeners.get(ev) || []) fn(eventObj);
+      },
+      hasChildNodes() {
+        return el.children.length > 0;
+      },
+      closest: () => null,
+      querySelector(sel) {
+        return el.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children || []) {
+            if (matchesSelector(ch, sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(el);
+        return out;
+      },
+    };
+    if (id) elementsById.set(id, el);
+    return el;
+  }
+
+  function matchesSelector(node, sel) {
+    if (!node) return false;
+    const parts = sel.trim().split(/\s+/);
+    const last = parts[parts.length - 1];
+    if (last.startsWith("#")) return node.id === last.slice(1);
+    if (last === "[data-nisize]") return node.dataset && node.dataset.nisize !== undefined;
+    if (last.startsWith(".")) return node.classList.contains(last.slice(1));
+    return false;
+  }
+
+  const fakeBody = makeEl("body");
+  class FakeIntersectionObserver {
+    constructor(cb, opts) {
+      this.cb = cb;
+      this.opts = opts;
+      this.observed = [];
+      this.disconnected = false;
+      observerInstances.push(this);
+    }
+    observe(target) { this.observed.push(target); }
+    disconnect() { this.disconnected = true; }
+    trigger(isIntersecting = true) {
+      this.cb([{ isIntersecting, target: this.observed[0] }]);
+    }
+  }
+
+  const fakeImages = Array.from({ length: 25 }, (_, i) => ({
+    image_id: `img_${i + 1}`,
+    filename: `pic_${i + 1}.png`,
+    size: 1024 * (i + 1),
+    links: { direct: `https://cdn.nodeimage.com/i/img_${i + 1}.png` },
+  }));
+
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    AbortController, setTimeout, clearTimeout,
+    IntersectionObserver: FakeIntersectionObserver,
+    LS: {
+      NODEIMAGE_API_KEY: "nsc_nodeimage_api_key",
+      NODEIMAGE_PAGE_SIZE: "nsc_v7_nodeimage_page_size",
+      SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
+      USER_PLUGINS: "nsc_v7_user_plugins",
+      RULE_POSTS: "r",
+      RULE_PRESETS_INIT: "ri",
+    },
+    ICONS: { refresh: "", close: "", external: "", imgHost: "", insert: "", zoomIn: "", trash: "", links: "" },
+    state: { nodeImagePageSize: 7, activePmPeer: null, rulePosts: [], userPlugins: [] },
+    localStorage: {
+      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => lsStore.set(k, String(v)),
+      removeItem: (k) => lsStore.delete(k),
+    },
+    GM_getValue: (k, d) => (gmStore.has(k) ? gmStore.get(k) : d),
+    GM_setValue: (k, v) => gmStore.set(k, v),
+    GM_xmlhttpRequest(opts) {
+      opts.onload({
+        status: 200,
+        responseText: JSON.stringify({ success: true, images: fakeImages }),
+      });
+    },
+    openLightbox: (url, gallery) => { lightboxCalls.push({ url, gallery }); },
+    document: {
+      body: fakeBody,
+      createElement: (tag) => makeEl(tag),
+      getElementById: (id) => elementsById.get(id) || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+  };
+  sbox.window = sbox;
+  vm.createContext(sbox);
+  vm.runInContext(utilsSrc + "\n" + niSrc + "\nthis.NodeImage = NodeImage;", sbox, { filename: "04-nodeimage.js" });
+
+  sbox.openNodeImageModal("chat");
+  // Wait for async loadNiImages promise to flush
+  await new Promise((r) => setTimeout(r, 10));
+
+  const niBackdrop = fakeBody.children.find((c) => c.id === "nsc-ni-backdrop");
+  assert.ok(niBackdrop);
+  const modal = niBackdrop.querySelector(".nsc-ni-modal");
+  assert.equal(modal.dataset.niTier, "7");
+  assert.equal(niBackdrop.querySelector("#nsc-ni-pick-btn"), null, "#nsc-ni-pick-btn must be removed");
+
+  const segBtns = niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]");
+  assert.deepEqual(segBtns.map((b) => b.dataset.nisize), ["7", "11", "17"]);
+  assert.equal(segBtns[0].classList.contains("is-active"), true);
+
+  const grid = niBackdrop.querySelector("#nsc-ni-grid");
+  const tip = niBackdrop.querySelector("#nsc-ni-tip");
+  const dropCard0 = grid.children.find((c) => c.classList.contains("nsc-ni-dropcard"));
+  assert.ok(dropCard0);
+  assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 7);
+  assert.ok(grid.querySelector(".nsc-ni-sentinel"));
+  assert.equal(tip.textContent, "已展示 7 / 25 张（下滑自动预加载）");
+
+  // Scroll near bottom appends next 7 cards without wiping dropCard or resetting scrollTop
+  grid.scrollTop = 500;
+  grid.clientHeight = 400;
+  grid.scrollHeight = 1000;
+  grid.fire("scroll");
+  assert.equal(grid.children.find((c) => c.classList.contains("nsc-ni-dropcard")), dropCard0, "dropCard must not be recreated on scroll preload");
+  assert.equal(grid.scrollTop, 500, "scrollTop must not reset on waterfall preload");
+  assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 14);
+  assert.equal(grid.children[grid.children.length - 1].classList.contains("nsc-ni-sentinel"), true, "sentinel remains last child");
+  assert.equal(tip.textContent, "已展示 14 / 25 张（下滑自动预加载）");
+
+  // IntersectionObserver trigger loads next batch (14 -> 21)
+  assert.ok(observerInstances.length >= 1);
+  const activeObs = observerInstances[observerInstances.length - 1];
+  assert.equal(activeObs.disconnected, false);
+  activeObs.trigger(true);
+  assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 21);
+  assert.equal(tip.textContent, "已展示 21 / 25 张（下滑自动预加载）");
+
+  // Manual click on sentinel loads remaining 4 -> 25 total and marks done
+  const sentinel = grid.querySelector(".nsc-ni-sentinel");
+  sentinel.fire("click");
+  assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 25);
+  assert.equal(activeObs.disconnected, true);
+  assert.equal(sentinel.disabled, true);
+  assert.equal(sentinel.classList.contains("is-done"), true);
+  assert.equal(sentinel.textContent, "已加载全部 25 张");
+  assert.equal(tip.textContent, "共 25 张 · 已全部加载（点击图片插入）");
+
+  // Lightbox zoom on any card includes all 25 loaded URLs
+  const cards = grid.querySelectorAll(".nsc-ni-card");
+  cards[0].querySelector(".nsc-ni-zoom").fire("click", { stopPropagation() {} });
+  assert.equal(lightboxCalls.length, 1);
+  assert.equal(lightboxCalls[0].gallery.length, 25);
+
+  // Switching to tier 17 updates data-ni-tier, LS, and initial slice to 17
+  segBtns[2].fire("click");
+  assert.equal(sbox.state.nodeImagePageSize, 17);
+  assert.equal(lsStore.get("nsc_v7_nodeimage_page_size"), "17");
+  assert.equal(modal.dataset.niTier, "17");
+  assert.equal(grid.querySelectorAll(".nsc-ni-card").length, 17);
+  assert.equal(tip.textContent, "已展示 17 / 25 张（下滑自动预加载）");
+
+  // Closing modal disconnects active IntersectionObserver
+  const tier17Obs = observerInstances[observerInstances.length - 1];
+  assert.equal(tier17Obs.disconnected, false);
+  niBackdrop.querySelector("#nsc-ni-close").fire("click");
+  assert.equal(tier17Obs.disconnected, true);
 });

@@ -63,6 +63,7 @@
       .nsc-msg-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; color: var(--nsc-muted); }
       .nsc-msg.is-right .nsc-msg-meta,
       .nsc-msg.is-self .nsc-msg-meta { flex-direction: row-reverse; }
+      .nsc-edited-time { font-size: 10.5px; color: var(--nsc-muted); opacity: 0.85; }
       .nsc-msg-author { font-weight: 600; color: var(--nsc-text); cursor: pointer; border: none; background: transparent; padding: 0; font-size: 12.5px; }
       .nsc-msg-author:hover { color: var(--nsc-accent); text-decoration: underline; }
       .nsc-lv-pill { font-size: 11px; padding: 0 2px; border-radius: 0; background: transparent; color: var(--nsc-accent); font-weight: 600; white-space: nowrap; }
@@ -1830,12 +1831,13 @@
       }
       #nsc-ni-backdrop.is-open { display: flex; }
       .nsc-ni-modal {
-        width: min(880px, 95vw); max-height: 88vh;
+        width: min(840px, 95vw); max-height: 88vh;
         background: var(--nsc-bg-card); color: var(--nsc-text);
         border: 1px solid var(--nsc-border); border-radius: 14px;
         box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
         display: flex; flex-direction: column; overflow: hidden;
       }
+      .nsc-ni-modal[data-ni-tier="17"] { width: min(1140px, 96vw); }
       .nsc-ni-settings {
         display: none; flex-direction: column; gap: 8px;
         padding: 10px 12px; border-radius: 9px;
@@ -1854,9 +1856,12 @@
       }
       .nsc-ni-batch-bar.is-open { display: flex; }
       .nsc-ni-grid {
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 11px; max-height: 58vh; overflow-y: auto; padding: 2px;
         contain: layout style;
+      }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
       }
       .nsc-ni-dropcard {
         border: 1.5px dashed var(--nsc-border); border-radius: 10px; min-height: 186px;
@@ -1865,6 +1870,7 @@
         gap: 6px; padding: 12px; text-align: center; cursor: pointer;
         transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
       }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-dropcard { min-height: 176px; }
       .nsc-ni-dropcard:hover {
         border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
       }
@@ -1881,6 +1887,7 @@
         position: relative; height: 124px; background: rgba(128, 128, 128, 0.06);
         overflow: hidden; cursor: pointer;
       }
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-thumb-wrap { height: 110px; }
       .nsc-ni-thumb-wrap img {
         width: 100%; height: 100%; box-sizing: border-box; padding: 4px;
         object-fit: contain; display: block;
@@ -1970,9 +1977,30 @@
       .nsc-ni-fmt-btn[data-fmt="bb"].is-active {
         background: #f43f5e; border-color: #f43f5e; color: #fff;
       }
-      .nsc-ni-more-row {
-        grid-column: 1 / -1; display: flex; align-items: center; justify-content: center;
-        padding: 6px 0 2px;
+      .nsc-ni-sentinel {
+        grid-column: 1 / -1; text-align: center; padding: 8px 10px;
+        font-size: 11.5px; color: var(--nsc-muted);
+        background: transparent; border: 1px dashed var(--nsc-border); border-radius: 8px;
+        cursor: pointer; transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+      }
+      .nsc-ni-sentinel:hover:not(:disabled) {
+        border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      .nsc-ni-sentinel.is-done,
+      .nsc-ni-sentinel:disabled {
+        border-style: solid; border-color: transparent; background: transparent;
+        cursor: default; opacity: 0.78;
+      }
+      @media (max-width: 960px) {
+        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 720px) {
+        .nsc-ni-grid,
+        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
+          grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        }
       }
 
 

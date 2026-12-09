@@ -1021,12 +1021,38 @@
       }
       return "";
     };
+    const pickTsField = (obj, keys) => {
+      if (!obj || typeof obj !== "object") return "";
+      for (const k of keys) {
+        const v = obj[k];
+        if (v !== undefined && v !== null && v !== false && v !== 0) {
+          const s = String(v).trim();
+          if (s && s !== "0") return typeof v === "number" ? v : s;
+        }
+      }
+      return "";
+    };
+    const pickEditedAt = (obj) => {
+      const edited = pickTsField(obj, ["editTime", "editedAt", "edited_at", "updatedAt", "updated_at", "lastEditTime", "modifyTime"]);
+      if (!edited) return "";
+      const created = pickTsField(obj, ["createdAt", "created_at", "createTime", "time"]);
+      if (created) {
+        const editMs = parseFlexibleDate(edited);
+        const createdMs = parseFlexibleDate(created);
+        if (!Number.isFinite(editMs) || !Number.isFinite(createdMs) || editMs - createdMs <= 5000) {
+          return "";
+        }
+      }
+      return edited;
+    };
     const opRawMd = pickRawMd(pd);
+    const opEditedAt = pickEditedAt(pd);
     for (const c of comments) {
       const floorNum = c.floorIndex !== undefined && c.floorIndex !== null ? Number(c.floorIndex) : NaN;
       const floorKey = Number.isFinite(floorNum) ? String(floorNum) : "";
       if (!floorKey) continue;
       const cRawMd = pickRawMd(c) || (floorKey === "0" ? opRawMd : "");
+      const cEditedAt = pickEditedAt(c) || (floorKey === "0" ? opEditedAt : "");
       map.set(floorKey, {
         commentId: String(c.commentId || c.id || ""),
         likes: Number(c.upvoteCount) || 0,
@@ -1037,9 +1063,10 @@
         liked: Boolean(c.liked),
         disliked: Boolean(c.disliked),
         rawMarkdown: cRawMd,
+        editedAt: cEditedAt,
       });
     }
-    if (opRawMd && !map.has("0")) {
+    if ((opRawMd || opEditedAt) && !map.has("0")) {
       map.set("0", {
         commentId: "",
         likes: 0,
@@ -1050,6 +1077,7 @@
         liked: false,
         disliked: false,
         rawMarkdown: opRawMd,
+        editedAt: opEditedAt,
       });
     }
     return map;

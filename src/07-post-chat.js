@@ -832,18 +832,110 @@
 
   // triggerNativePostView 统一由 05-shell-composer.js 定义并挂载 window.nscTriggerNativePostView
 
+  function extractEditedTimeFromMeta(meta, tempMeta, createdMs, primaryTimeEl = null) {
+    const empty = { text: "", title: "" };
+    const safeGetTime = (el) => {
+      if (!el || typeof el.getAttribute !== "function") return empty;
+      if (typeof getTimeFromEl === "function") return getTimeFromEl(el) || empty;
+      return empty;
+    };
+    const safeFormatChinese = (raw, dt = "", title = "") => {
+      const s = String(raw || "").trim();
+      if (!s && !dt && !title) return "";
+      if (typeof formatChineseTime === "function") return formatChineseTime(s, dt, title) || "";
+      return s;
+    };
+
+    if (meta && typeof meta.querySelector === "function") {
+      const explicitTime = meta.querySelector(".date-edited time, .date-updated time, .edit-time time, .edited-time time");
+      if (explicitTime) {
+        const res = safeGetTime(explicitTime);
+        if (res.text) return { text: res.text, title: res.title || res.text };
+      }
+      const explicitWrap = meta.querySelector(".date-edited, .date-updated, .edit-time, .edited-time");
+      if (explicitWrap) {
+        const innerTime = typeof explicitWrap.querySelector === "function" ? explicitWrap.querySelector("time") : null;
+        if (innerTime) {
+          const res = safeGetTime(innerTime);
+          if (res.text) return { text: res.text, title: res.title || res.text };
+        }
+        const stripped = String(explicitWrap.textContent || "")
+          .replace(/^(?:最后)?(?:编辑于|修改于|edited(?:\s+at|\s+on)?)\s*[:：]?\s*/i, "")
+          .trim();
+        const wrapTitle = typeof explicitWrap.getAttribute === "function" ? (explicitWrap.getAttribute("title") || "") : "";
+        const wrapDt = typeof explicitWrap.getAttribute === "function" ? (explicitWrap.getAttribute("datetime") || "") : "";
+        if (stripped || wrapDt || wrapTitle) {
+          const text = safeFormatChinese(stripped, wrapDt, wrapTitle);
+          if (text) return { text, title: wrapTitle || stripped || text };
+        }
+      }
+    }
+
+    if (meta && typeof meta.querySelectorAll === "function") {
+      const createdTimeEl = primaryTimeEl || (typeof meta.querySelector === "function" ? meta.querySelector(".date-created time") : null);
+      const timeNodes = meta.querySelectorAll("time") || [];
+      for (const t of timeNodes) {
+        if (!t || typeof t.getAttribute !== "function") continue;
+        if (t.tagName && t.tagName.toLowerCase() !== "time") continue;
+        if (createdTimeEl && t === createdTimeEl) continue;
+        const inCreated = typeof t.closest === "function" && Boolean(t.closest(".date-created"));
+        if (inCreated && !createdTimeEl) continue;
+        const res = safeGetTime(t);
+        if (res.text) return { text: res.text, title: res.title || res.text };
+      }
+
+      const spanNodes = meta.querySelectorAll("span") || [];
+      for (const sp of spanNodes) {
+        if (!sp) continue;
+        if (sp.tagName && sp.tagName.toLowerCase() !== "span") continue;
+        const cls = String(sp.className || (typeof sp.getAttribute === "function" ? sp.getAttribute("class") : "") || "");
+        if (/(?:^|\s)(?:author-name|nsk-badge|role-tag|date-created)(?:\s|$)/.test(cls)) continue;
+        if (/(?:^|\s)(?:nsc|nsx)-|nsc-|nsx-/.test(cls)) continue;
+        if (typeof sp.closest === "function" && sp.closest('.author-name, .nsk-badge, .role-tag, .date-created, [class*="nsc-"], [class*="nsx-"]')) continue;
+        const rawTxt = String(sp.textContent || "").trim();
+        if (!rawTxt) continue;
+        const m = rawTxt.match(/^(?:最后)?(?:编辑于|修改于|edited(?:\s+at|\s+on)?)\s*[:：]?\s*(.+)$/i);
+        if (m && m[1]) {
+          const innerTime = typeof sp.querySelector === "function" ? sp.querySelector("time") : null;
+          if (innerTime) {
+            const res = safeGetTime(innerTime);
+            if (res.text) return { text: res.text, title: res.title || res.text };
+          }
+          const innerVal = m[1].trim();
+          const spTitle = typeof sp.getAttribute === "function" ? (sp.getAttribute("title") || "") : "";
+          const spDt = typeof sp.getAttribute === "function" ? (sp.getAttribute("datetime") || "") : "";
+          const text = safeFormatChinese(innerVal, spDt, spTitle);
+          if (text) return { text, title: spTitle || innerVal };
+        }
+      }
+    }
+
+    if (tempMeta && tempMeta.editedAt) {
+      const editMs = typeof parseFlexibleDate === "function" ? parseFlexibleDate(tempMeta.editedAt) : NaN;
+      if (Number.isFinite(editMs) && editMs > 0 && (!createdMs || editMs - createdMs > 5000)) {
+        const text = typeof formatRelativeFromMs === "function" ? formatRelativeFromMs(editMs) : "";
+        if (text) {
+          const title = typeof formatUtcMsToBeijingStr === "function" ? formatUtcMsToBeijingStr(editMs) : "";
+          return { text, title };
+        }
+      }
+    }
+
+    return empty;
+  }
+
   function extractCommentObject(el, isOpFloor = false, pageNum = 1, tempMetaMap = null) {
     const floorId = isOpFloor ? "0" : String(el.id || "").trim();
     const tempMeta = tempMetaMap ? tempMetaMap.get(floorId) : null;
     const commentId = String(el.getAttribute("data-comment-id") || (tempMeta && tempMeta.commentId) || "").trim();
-    const meta = el.querySelector(".nsk-content-meta-info");
-    const authorEl = meta ? meta.querySelector(".author-name") : null;
+    const meta = el && typeof el.querySelector === "function" ? el.querySelector(".nsk-content-meta-info") : null;
+    const authorEl = meta && typeof meta.querySelector === "function" ? meta.querySelector(".author-name") : null;
     const author = authorEl ? authorEl.textContent.trim() : "匿名";
     const authorHref = authorEl ? authorEl.getAttribute("href") || "" : "";
     const uidMatch = authorHref.match(/\/space\/(\d+)/);
     const uid = uidMatch ? uidMatch[1] : "";
 
-    const avatarImg = meta ? meta.querySelector(".avatar-wrapper img") : null;
+    const avatarImg = meta && typeof meta.querySelector === "function" ? meta.querySelector(".avatar-wrapper img") : null;
     const avatar = avatarImg ? avatarImg.getAttribute("src") : uid ? `/avatar/${uid}.png` : "";
 
     let level = "";
@@ -852,11 +944,11 @@
       level = uc.days && uc.days !== "--" ? `${uc.level} · ${uc.days}` : uc.level;
     }
 
-    const hasOpBadge = meta
+    const hasOpBadge = meta && typeof meta.querySelectorAll === "function"
       ? Array.from(meta.querySelectorAll(".nsk-badge, .role-tag, span")).some((s) => s.textContent.trim() === "楼主")
       : false;
 
-    const badgeNodes = meta ? meta.querySelectorAll(".nsk-badge, .role-tag") : [];
+    const badgeNodes = meta && typeof meta.querySelectorAll === "function" ? meta.querySelectorAll(".nsk-badge, .role-tag") : [];
     const badges = Array.isArray(badgeNodes) ? badgeNodes.slice(0, 0) : [];
     if (meta) {
       const seenBadges = new Set();
@@ -894,8 +986,18 @@
       }
     }
 
-    const timeEl = meta ? meta.querySelector(".date-created time") : null;
-    const { text: timeText, title: timeTitle } = getTimeFromEl(timeEl);
+    const timeEl = meta && typeof meta.querySelector === "function" ? meta.querySelector(".date-created time") : null;
+    const { text: timeText, title: timeTitle } = typeof getTimeFromEl === "function" ? getTimeFromEl(timeEl) : { text: "", title: "" };
+    const createdRaw = timeEl && typeof timeEl.getAttribute === "function"
+      ? (timeEl.getAttribute("datetime") || timeEl.getAttribute("title") || "")
+      : "";
+    const createdMs = typeof parseFlexibleDate === "function" ? parseFlexibleDate(createdRaw) : NaN;
+    const { text: editedTimeText, title: editedTimeTitle } = extractEditedTimeFromMeta(
+      meta,
+      tempMeta,
+      Number.isFinite(createdMs) ? createdMs : 0,
+      timeEl
+    );
 
     const article = el.querySelector(":scope > article.post-content, article.post-content");
     let bodyHtml = "";
@@ -1004,6 +1106,8 @@
       badges,
       timeText,
       timeTitle,
+      editedTimeText,
+      editedTimeTitle,
       bodyHtml,
       rawMarkdown,
       signatureHtml,
@@ -2075,39 +2179,85 @@
     }
   }
 
-  function htmlToMarkdown(html) {
+  function htmlToMarkdown(html, { forQuote = false } = {}) {
     if (!html) return "";
-    const tpl = document.createElement("template");
-    tpl.innerHTML = html;
+    const tpl = html && typeof html === "object" && html.content
+      ? html
+      : (() => {
+          const t = document.createElement("template");
+          t.innerHTML = String(html || "");
+          return t;
+        })();
+    const childElementsOf = (el) => Array.from(
+      el?.children || (el?.childNodes ? Array.from(el.childNodes).filter((c) => c && c.nodeType === 1) : [])
+    );
+    const getTextContent = (el) => {
+      if (!el) return "";
+      if (typeof el.textContent === "string") return el.textContent;
+      if (el.nodeType === 3) return String(el.nodeValue !== undefined && el.nodeValue !== null ? el.nodeValue : "");
+      return Array.from(el.childNodes || []).map(getTextContent).join("");
+    };
+    const collectByTag = (root, tagNames) => {
+      if (root && typeof root.querySelectorAll === "function") {
+        return Array.from(root.querySelectorAll(tagNames.join(",")));
+      }
+      const want = new Set(tagNames.map((t) => t.toLowerCase()));
+      const res = [];
+      const visit = (cur) => {
+        for (const ch of childElementsOf(cur)) {
+          const t = (ch.tagName || "").toLowerCase();
+          if (want.has(t)) res.push(ch);
+          visit(ch);
+        }
+      };
+      visit(root);
+      return res;
+    };
+    const isSafeFallbackUrl = (raw) => {
+      const s = String(raw || "").replace(/[\r\n\t]+/g, "").trim();
+      if (!s) return "";
+      if (/^(?:javascript|data|vbscript|file|blob):/i.test(s)) return "";
+      if (s.startsWith("//") || s.startsWith("/\\")) return "";
+      return s;
+    };
     const isBlockEl = (el) =>
       Boolean(
         el &&
           el.nodeType === 1 &&
+          el.tagName &&
           /^(p|div|blockquote|pre|ul|ol|li|h[1-6]|hr|table|thead|tbody|tfoot|tr|details|figure|section|article)$/.test(
             el.tagName.toLowerCase()
           )
       );
     const getAlertType = (el) => {
-      if (!el || !el.classList) return "";
-      const cls = el.className || "";
+      if (!el) return "";
+      const cls = String(el.className || el.getAttribute?.("class") || "");
+      if (!cls) return "";
       const m = cls.match(/\bmarkdown-alert-(note|tip|important|warning|caution)\b/i);
       return m ? m[1].toUpperCase() : "";
     };
-    const walk = (node) => {
+    const walkChildren = (el, filterFn = null) => {
+      const raw = Array.from(el?.childNodes || []);
+      const list = filterFn ? raw.filter(filterFn) : raw;
+      return list.map((ch, idx) => walk(ch, el, list[idx - 1] || null, list[idx + 1] || null)).join("");
+    };
+    const walk = (node, parentEl = null, prevSib = null, nextSib = null) => {
       if (!node) return "";
       if (node.nodeType === 3) {
-        let val = (node.nodeValue || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\r\n?/g, "\n");
-        const parentTag = node.parentElement ? node.parentElement.tagName.toLowerCase() : "";
+        const rawVal = node.nodeValue !== undefined && node.nodeValue !== null ? node.nodeValue : (node.textContent || "");
+        let val = String(rawVal).replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\r\n?/g, "\n");
+        const effParent = node.parentElement || parentEl;
+        const parentTag = effParent && effParent.tagName ? effParent.tagName.toLowerCase() : "";
         if (
           /^(ul|ol|table|thead|tbody|tfoot|tr|blockquote|details)$/.test(parentTag) &&
           !/[^\s]/.test(val)
         ) {
           return "";
         }
-        const prev = node.previousSibling;
-        const next = node.nextSibling;
-        const prevIsBreak = (prev && prev.nodeType === 1 && prev.tagName.toLowerCase() === "br") || isBlockEl(prev);
-        const nextIsBreak = (next && next.nodeType === 1 && next.tagName.toLowerCase() === "br") || isBlockEl(next);
+        const prev = node.previousSibling || prevSib;
+        const next = node.nextSibling || nextSib;
+        const prevIsBreak = (prev && prev.nodeType === 1 && prev.tagName && prev.tagName.toLowerCase() === "br") || isBlockEl(prev);
+        const nextIsBreak = (next && next.nodeType === 1 && next.tagName && next.tagName.toLowerCase() === "br") || isBlockEl(next);
         if (!/[^\s]/.test(val) && (prevIsBreak || nextIsBreak || !parentTag)) {
           return "";
         }
@@ -2115,53 +2265,102 @@
         if (nextIsBreak) val = val.replace(/[ \t\n]+$/, "");
         return val;
       }
-      if (node.nodeType !== 1) return "";
+      if (node.nodeType !== 1 || !node.tagName) return "";
       const tag = node.tagName.toLowerCase();
       if (tag === "br") return "\n";
       if (tag === "hr") return "\n---\n\n";
       if (tag === "input") {
-        const tp = (node.getAttribute("type") || "").toLowerCase();
+        const tp = (node.getAttribute?.("type") || "").toLowerCase();
         if (tp === "checkbox") {
-          return node.hasAttribute("checked") ? "[x] " : "[ ] ";
+          const isChecked = typeof node.hasAttribute === "function"
+            ? node.hasAttribute("checked")
+            : node.getAttribute?.("checked") !== null && node.getAttribute?.("checked") !== undefined;
+          return isChecked ? "[x] " : "[ ] ";
         }
         return "";
       }
       if (tag === "img") {
-        const src = (node.getAttribute("src") || "").trim();
-        if (!src) return "";
+        const src = (node.getAttribute?.("src") || "").trim();
+        const alt = (node.getAttribute?.("alt") || "").replace(/[\r\n]+/g, " ").trim();
         const stickerMatch = src.match(/\/static\/image\/sticker\/([a-z]+)\/([0-9]+)\./i);
         if (stickerMatch) return `:${stickerMatch[1]}${stickerMatch[2]}:`;
-        const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
-        return `![${alt}](${src})`;
+        if (node.classList?.contains("sticker") && /^:[a-z0-9_+-]+:$/i.test(alt)) return alt;
+        const safeImgSrc = src
+          ? (typeof safeUrl === "function" ? safeUrl(src, true) : isSafeFallbackUrl(src))
+          : "";
+        if (safeImgSrc) return `![${alt}](${safeImgSrc})`;
+        if (forQuote) return alt && alt.toLowerCase() !== "image" ? `[图片: ${alt}]` : "[图片]";
+        return "";
       }
       if (tag === "iframe") {
-        const src = (node.getAttribute("src") || "").trim();
-        return src ? `\n<iframe src="${src}" allowfullscreen></iframe>\n\n` : "";
+        const src = (node.getAttribute?.("src") || "").trim();
+        const safeSrc = src
+          ? (typeof safeUrl === "function" ? safeUrl(src, true) : isSafeFallbackUrl(src))
+          : "";
+        if (!safeSrc) return "";
+        return forQuote ? `\n[内嵌视频](${safeSrc})\n\n` : `\n<iframe src="${safeSrc}" allowfullscreen></iframe>\n\n`;
       }
       if (tag === "video") {
-        const src = (node.getAttribute("src") || (node.querySelector("source") && node.querySelector("source").getAttribute("src")) || "").trim();
-        return src ? `\n<video src="${src}" controls></video>\n\n` : "";
+        const sourceEl = typeof node.querySelector === "function"
+          ? node.querySelector("source")
+          : childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "source");
+        const src = (node.getAttribute?.("src") || sourceEl?.getAttribute?.("src") || "").trim();
+        const safeSrc = src
+          ? (typeof safeUrl === "function" ? safeUrl(src, true) : isSafeFallbackUrl(src))
+          : "";
+        if (!safeSrc) return "";
+        return forQuote ? `\n[视频](${safeSrc})\n\n` : `\n<video src="${safeSrc}" controls></video>\n\n`;
       }
       if (tag === "pre") {
-        const preClone = node.cloneNode(true);
-        preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
-        preClone.querySelectorAll("[data-ansicode]").forEach((sp) => {
-          const ch = Number(sp.getAttribute("data-ansicode"));
-          sp.replaceWith(document.createTextNode(Number.isFinite(ch) ? String.fromCharCode(ch) : ""));
-        });
-        preClone.querySelectorAll("br").forEach((br) => br.replaceWith(document.createTextNode("\n")));
-        const codeEl = preClone.querySelector("code");
-        const cls = `${(codeEl && codeEl.className) || ""} ${preClone.className || ""}`;
+        let codeEl = null;
+        let preClass = node.className || "";
+        let rawCode = "";
+        if (typeof node.cloneNode === "function") {
+          const preClone = node.cloneNode(true);
+          preClone.querySelectorAll?.(".nsc-copy-code-btn").forEach((b) => b.remove());
+          preClone.querySelectorAll?.("[data-ansicode]").forEach((sp) => {
+            const ch = Number(sp.getAttribute("data-ansicode"));
+            sp.replaceWith(document.createTextNode(Number.isFinite(ch) ? String.fromCharCode(ch) : ""));
+          });
+          preClone.querySelectorAll?.("br").forEach((br) => br.replaceWith(document.createTextNode("\n")));
+          codeEl = preClone.querySelector?.("code") || childElementsOf(preClone).find((c) => c.tagName && c.tagName.toLowerCase() === "code");
+          preClass = preClone.className || "";
+          rawCode = getTextContent(preClone);
+        } else {
+          codeEl = childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "code");
+          const extractPreText = (cur) => {
+            if (!cur) return "";
+            if (cur.nodeType === 3) {
+              return String(cur.nodeValue !== undefined && cur.nodeValue !== null ? cur.nodeValue : (cur.textContent || ""));
+            }
+            if (cur.nodeType !== 1) return "";
+            const t = (cur.tagName || "").toLowerCase();
+            if (t === "br") return "\n";
+            if (cur.classList?.contains("nsc-copy-code-btn")) return "";
+            const ansi = cur.getAttribute?.("data-ansicode");
+            if (ansi !== null && ansi !== undefined && ansi !== "") {
+              const ch = Number(ansi);
+              return Number.isFinite(ch) ? String.fromCharCode(ch) : "";
+            }
+            if (cur.childNodes && cur.childNodes.length > 0) {
+              return Array.from(cur.childNodes).map(extractPreText).join("");
+            }
+            return typeof cur.textContent === "string" ? cur.textContent : "";
+          };
+          rawCode = extractPreText(node);
+        }
+        const cls = `${(codeEl && (codeEl.className || codeEl.getAttribute?.("class"))) || ""} ${preClass || node.getAttribute?.("class") || ""}`;
         const langMatch = cls.match(/(?:^|\s)language-([a-z0-9_+-]+)/i);
         const lang = langMatch ? langMatch[1] : "";
-        const code = (preClone.textContent || "").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+        const code = rawCode.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
         let fence = "```";
         while (code.includes(fence)) fence += "`";
         return `\n${fence}${lang}\n${code}\n${fence}\n\n`;
       }
       if (tag === "code") {
-        if (node.parentElement && node.parentElement.tagName.toLowerCase() === "pre") return node.textContent || "";
-        const codeTxt = (node.textContent || "").replace(/[\r\n]+/g, " ");
+        const effParent = node.parentElement || parentEl;
+        if (effParent && effParent.tagName && effParent.tagName.toLowerCase() === "pre") return getTextContent(node);
+        const codeTxt = getTextContent(node).replace(/[\r\n]+/g, " ");
         if (!codeTxt.includes("`")) return `\`${codeTxt}\``;
         let ticks = "``";
         while (codeTxt.includes(ticks)) ticks += "`";
@@ -2169,49 +2368,56 @@
         return `${ticks}${pad}${codeTxt}${pad}${ticks}`;
       }
       if (tag === "a") {
-        if (node.classList && node.classList.contains("nsc-decoded-email")) {
-          return (node.textContent || "").trim();
+        if (node.classList?.contains("nsc-decoded-email")) {
+          return getTextContent(node).trim();
         }
-        let href = (node.getAttribute("href") || "").trim();
+        let href = (node.getAttribute?.("href") || "").trim();
         if (typeof parseJumpTargetUrl === "function") {
           const jumpInfo = parseJumpTargetUrl(href);
           if (jumpInfo && jumpInfo.targetUrl) href = jumpInfo.targetUrl;
         }
-        const childEls = Array.from(node.children || []);
+        const cleanHref = href.replace(/[\r\n\t]+/g, "").trim();
+        const safeHref = !cleanHref
+          ? ""
+          : (/^(?:mailto:|nsapp:\/\/)/i.test(cleanHref)
+              ? cleanHref
+              : (typeof safeUrl === "function" ? safeUrl(cleanHref, true) : isSafeFallbackUrl(cleanHref)));
+        const childEls = childElementsOf(node);
         const onlyImg =
           childEls.length === 1 &&
           childEls[0].tagName &&
           childEls[0].tagName.toLowerCase() === "img" &&
-          !(node.textContent || "").trim();
+          !getTextContent(node).trim();
         if (onlyImg) {
-          const imgMd = walk(childEls[0]);
-          if (!href || href.startsWith("#")) return imgMd;
-          return `[${imgMd}](${href})`;
+          const imgMd = walk(childEls[0], node);
+          if (!imgMd) return "";
+          if (!safeHref || safeHref.startsWith("#")) return imgMd;
+          return `[${imgMd}](${safeHref})`;
         }
-        const inner = Array.from(node.childNodes).map(walk).join("");
-        const txt = inner.trim() || href;
-        if (/^nsapp:\/\//i.test(href) && txt === href) return href;
-        if (/^\/member\?t=/i.test(href) && txt.startsWith("@")) return txt;
-        if (!href || href.startsWith("#")) return txt;
-        return `[${txt}](${href})`;
+        const inner = walkChildren(node);
+        const txt = inner.trim() || safeHref;
+        if (/^nsapp:\/\//i.test(safeHref) && txt === safeHref) return safeHref;
+        if (/^\/member\?t=/i.test(safeHref) && txt.startsWith("@")) return txt;
+        if (!safeHref || safeHref.startsWith("#")) return txt;
+        return `[${txt}](${safeHref})`;
       }
       if (tag === "table") {
-        const rowEls = Array.from(node.querySelectorAll("tr"));
+        const rowEls = collectByTag(node, ["tr"]);
         if (rowEls.length === 0) return "";
         const getCellAlign = (cell) => {
-          const al = (cell.getAttribute("align") || "").toLowerCase();
+          const al = (cell.getAttribute?.("align") || "").toLowerCase();
           if (al === "left" || al === "center" || al === "right") return al;
-          const st = cell.getAttribute("style") || "";
+          const st = cell.getAttribute?.("style") || "";
           const m = st.match(/text-align\s*:\s*(left|center|right)/i);
           return m ? m[1].toLowerCase() : "";
         };
         let headerAligns = [];
         const rows = rowEls
           .map((tr, rIdx) => {
-            const cells = Array.from(tr.children || []).filter((c) => c.tagName && /^(th|td)$/i.test(c.tagName));
+            const cells = childElementsOf(tr).filter((c) => c.tagName && /^(th|td)$/i.test(c.tagName));
             if (rIdx === 0) headerAligns = cells.map(getCellAlign);
             return cells.map((cell) =>
-              Array.from(cell.childNodes).map(walk).join("").replace(/\s*\n+\s*/g, "<br>").replace(/^(?:<br>)+|(?:<br>)+$/g, "").trim().replace(/\|/g, "\\|")
+              walkChildren(cell).replace(/\s*\n+\s*/g, "<br>").replace(/^(?:<br>)+|(?:<br>)+$/g, "").trim().replace(/\|/g, "\\|")
             );
           })
           .filter((r) => r.length > 0);
@@ -2233,45 +2439,45 @@
         for (let i = 1; i < rows.length; i++) outRows.push(padRow(rows[i]));
         return `\n${outRows.join("\n")}\n\n`;
       }
-      if (tag === "div" && node.classList && node.classList.contains("nsk-magic-tabs")) {
-        const titles = Array.from(node.querySelectorAll(":scope > .nsk-magic-tab-title"));
-        const bodies = Array.from(node.querySelectorAll(":scope > .nsk-magic-tab-body"));
+      if (tag === "div" && node.classList?.contains("nsk-magic-tabs")) {
+        const directEls = childElementsOf(node);
+        const titles = typeof node.querySelectorAll === "function"
+          ? Array.from(node.querySelectorAll(":scope > .nsk-magic-tab-title"))
+          : directEls.filter((c) => c.classList?.contains("nsk-magic-tab-title"));
+        const bodies = typeof node.querySelectorAll === "function"
+          ? Array.from(node.querySelectorAll(":scope > .nsk-magic-tab-body"))
+          : directEls.filter((c) => c.classList?.contains("nsk-magic-tab-body"));
         if (titles.length > 0 && bodies.length > 0) {
           const blocks = [];
           const count = Math.max(titles.length, bodies.length);
           for (let i = 0; i < count; i++) {
-            const tTxt = titles[i] ? (titles[i].textContent || "").replace(/[\r\n]+/g, " ").trim() : `Tab ${i + 1}`;
-            const bMd = bodies[i] ? Array.from(bodies[i].childNodes).map(walk).join("").trim() : "";
+            const tTxt = titles[i] ? getTextContent(titles[i]).replace(/[\r\n]+/g, " ").trim() : `Tab ${i + 1}`;
+            const bMd = bodies[i] ? walkChildren(bodies[i]).trim() : "";
             blocks.push(`::: tab-item ${tTxt}\n${bMd}\n:::`);
           }
           return `\n:::: tabs\n${blocks.join("\n")}\n::::\n\n`;
         }
       }
       if (tag === "details") {
-        const sumEl = Array.from(node.children || []).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
-        const sumTxt = sumEl ? Array.from(sumEl.childNodes).map(walk).join("").trim() : "点击展开";
-        const bodyMd = Array.from(node.childNodes)
-          .filter((c) => c !== sumEl)
-          .map(walk)
-          .join("")
-          .trim();
-        const openAttr = node.hasAttribute("open") ? " open" : "";
+        const sumEl = childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
+        const sumTxt = sumEl ? walkChildren(sumEl).trim() : "点击展开";
+        const bodyMd = walkChildren(node, (c) => c !== sumEl).trim();
+        const isOpen = typeof node.hasAttribute === "function"
+          ? node.hasAttribute("open")
+          : node.getAttribute?.("open") !== null && node.getAttribute?.("open") !== undefined;
+        const openAttr = isOpen ? " open" : "";
         return `\n<details${openAttr}>\n<summary>${sumTxt}</summary>\n\n${bodyMd}\n\n</details>\n\n`;
       }
       if (tag === "summary") {
-        return Array.from(node.childNodes).map(walk).join("").trim();
+        return walkChildren(node).trim();
       }
       if (tag === "div" && getAlertType(node)) {
         const aType = getAlertType(node);
-        const bodyMd = Array.from(node.childNodes)
-          .filter((c) => !(c.nodeType === 1 && c.classList && c.classList.contains("markdown-alert-title")))
-          .map(walk)
-          .join("")
-          .trim();
+        const bodyMd = walkChildren(node, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
         const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
         return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
       }
-      const inner = Array.from(node.childNodes).map(walk).join("");
+      const inner = walkChildren(node);
       if (tag === "strong" || tag === "b") {
         const m = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
         return m && m[2] ? `${m[1]}**${m[2]}**${m[3]}` : inner;
@@ -2295,18 +2501,14 @@
         let aType = getAlertType(node);
         let bodySrcNode = node;
         if (!aType) {
-          const directAlert = Array.from(node.children || []).find((c) => getAlertType(c));
+          const directAlert = childElementsOf(node).find((c) => getAlertType(c));
           if (directAlert) {
             aType = getAlertType(directAlert);
             bodySrcNode = directAlert;
           }
         }
         if (aType) {
-          const bodyMd = Array.from(bodySrcNode.childNodes)
-            .filter((c) => !(c.nodeType === 1 && c.classList && c.classList.contains("markdown-alert-title")))
-            .map(walk)
-            .join("")
-            .trim();
+          const bodyMd = walkChildren(bodySrcNode, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
           const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
           return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
         }
@@ -2316,11 +2518,11 @@
         return `\n${lines}\n\n`;
       }
       if (tag === "li") {
-        const parentEl = node.parentElement;
-        const parentTag = parentEl && parentEl.tagName.toLowerCase();
+        const effParent = node.parentElement || parentEl;
+        const parentTag = effParent && effParent.tagName ? effParent.tagName.toLowerCase() : "";
         let prefix = "- ";
         if (parentTag === "ol") {
-          const siblings = Array.from(parentEl.children || []).filter((c) => c.tagName && c.tagName.toLowerCase() === "li");
+          const siblings = childElementsOf(effParent).filter((c) => c.tagName && c.tagName.toLowerCase() === "li");
           const idx = Math.max(0, siblings.indexOf(node)) + 1;
           prefix = `${idx}. `;
         }
@@ -2344,7 +2546,8 @@
       return inner;
     };
 
-    const rawMd = Array.from(tpl.content.childNodes).map(walk).join("");
+    const topNodes = Array.from(tpl.content.childNodes || []);
+    const rawMd = topNodes.map((ch, idx) => walk(ch, null, topNodes[idx - 1] || null, topNodes[idx + 1] || null)).join("");
     const lines = rawMd.split("\n");
     const out = [];
     if (typeof scanMarkdownFences === "function") {
@@ -2567,6 +2770,10 @@
               if (opEl) {
                 const updatedOp = extractCommentObject(opEl, true, 1, tempMetaMap);
                 if (!updatedOp.rawMarkdown) updatedOp.rawMarkdown = newContent;
+                if (!updatedOp.editedTimeText) {
+                  updatedOp.editedTimeText = "刚刚";
+                  updatedOp.editedTimeTitle = typeof formatUtcMsToBeijingStr === "function" ? formatUtcMsToBeijingStr(Date.now()) : "";
+                }
                 state.currentRoom.opObj = updatedOp;
               }
             } else {
@@ -2576,6 +2783,10 @@
               if (updatedEl) {
                 const updatedObj = extractCommentObject(updatedEl, false, targetPage, tempMetaMap);
                 if (!updatedObj.rawMarkdown) updatedObj.rawMarkdown = newContent;
+                if (!updatedObj.editedTimeText) {
+                  updatedObj.editedTimeText = "刚刚";
+                  updatedObj.editedTimeTitle = typeof formatUtcMsToBeijingStr === "function" ? formatUtcMsToBeijingStr(Date.now()) : "";
+                }
                 const idx = state.currentRoom.flatComments.findIndex((c) => c.floorId === curObj.floorId);
                 if (idx >= 0) {
                   updatedObj.isOp = state.currentRoom.flatComments[idx].isOp;
@@ -2958,6 +3169,7 @@
       <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
       ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
       ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
+      ${obj.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(obj.editedTimeTitle || obj.editedTimeText)}">编辑于 ${escHtml(obj.editedTimeText)}</span>` : ""}
     `;
     const authorBtn = meta.querySelector(".nsc-msg-author");
     authorBtn.textContent = obj.author;
@@ -3026,6 +3238,7 @@
               <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
               ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
               <span>${escHtml(ch.timeText || "")}</span>
+              ${ch.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(ch.editedTimeTitle || ch.editedTimeText)}">编辑于 ${escHtml(ch.editedTimeText)}</span>` : ""}
             </div>
             <div class="nsc-thread-content">${ch.bodyHtml}</div>
             <div class="nsc-reactions" style="margin-top:3px;"></div>
@@ -3108,123 +3321,37 @@
     }
     const tpl = document.createElement("template");
     tpl.innerHTML = obj.bodyHtml || "";
-    tpl.content.querySelectorAll("blockquote, script, style, .nsc-sd-card, .nsc-vote-card").forEach((n) => n.remove());
+    tpl.content.querySelectorAll?.("blockquote, script, style, .nsc-sd-card, .nsc-vote-card").forEach((n) => n.remove());
 
-    const lines = [{ text: "", isCode: false, isPre: false }];
-    const pushNewline = () => {
-      lines.push({ text: "", isCode: false, isPre: false });
-    };
-    const ensureLineStart = () => {
-      if (lines[lines.length - 1].text !== "") {
-        pushNewline();
-      }
-    };
-    const appendText = (str, isCode, isPre) => {
-      const normalized = String(str || "").replace(/\r\n?/g, "\n");
-      const parts = normalized.split("\n");
-      for (let i = 0; i < parts.length; i++) {
-        if (i > 0) pushNewline();
-        const cur = lines[lines.length - 1];
-        if (isCode) cur.isCode = true;
-        if (isPre) cur.isPre = true;
-        cur.text += isCode ? parts[i] : parts[i].replace(/[ \t]+/g, " ");
-      }
-    };
-    const walk = (node, inCode = false, inPre = false) => {
-      if (!node) return;
-      if (node.nodeType === 3) {
-        const val = node.nodeValue || "";
-        if (inCode || inPre) {
-          appendText(val, inCode, inPre);
-        } else {
-          appendText(val.replace(/[\r\n]+/g, " "), false, false);
-        }
-        return;
-      }
-      if (node.nodeType !== 1) return;
-      const tag = node.tagName.toLowerCase();
-      if (tag === "br") {
-        pushNewline();
-        return;
-      }
-      if (tag === "img") {
-        const src = (node.getAttribute("src") || "").trim();
-        const alt = (node.getAttribute("alt") || "").replace(/[\r\n]+/g, " ").trim();
-        const isSticker = /\/static\/image\/sticker\//i.test(src) || Boolean(node.classList?.contains("sticker"));
-        if (isSticker) {
-          appendText(alt || "[图片]", false, false);
-        } else {
-          appendText(alt && alt.toLowerCase() !== "image" ? `[图片: ${alt}]` : "[图片]", false, false);
-        }
-        return;
-      }
-      if (tag === "hr") {
-        ensureLineStart();
-        appendText("---", false, false);
-        pushNewline();
-        return;
-      }
-      if (tag === "pre") {
-        ensureLineStart();
-        const preClone = node.cloneNode(true);
-        preClone.querySelectorAll(".nsc-copy-code-btn").forEach((b) => b.remove());
-        const codeText = (preClone.textContent || "").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
-        if (codeText) {
-          appendText(codeText, true, true);
-          pushNewline();
-        }
-        return;
-      }
-      if (tag === "code") {
-        appendText(node.textContent || "", true, inPre);
-        return;
-      }
-      if (tag === "p" || /^h[1-6]$/.test(tag)) {
-        ensureLineStart();
-        for (const ch of node.childNodes) walk(ch, inCode, inPre);
-        ensureLineStart();
-        pushNewline();
-        return;
-      }
-      if (tag === "div" || tag === "li" || tag === "tr") {
-        ensureLineStart();
-        for (const ch of node.childNodes) walk(ch, inCode, inPre);
-        ensureLineStart();
-        return;
-      }
-      if (tag === "td" || tag === "th") {
-        for (const ch of node.childNodes) walk(ch, inCode, inPre);
-        appendText(" ", false, false);
-        return;
-      }
-      for (const ch of node.childNodes) walk(ch, inCode, inPre);
-    };
-
-    for (const ch of tpl.content.childNodes) walk(ch, false, false);
-
-    const cleanedLines = [];
-    let blankRun = 0;
-    for (const ln of lines) {
-      const txt = ln.isPre
-        ? ln.text.replace(/[ \t]+$/, "")
-        : (ln.isCode ? ln.text.trim() : ln.text.replace(/[ \t]+/g, " ").trim());
-      if (!txt) {
-        if (cleanedLines.length === 0) continue;
-        blankRun++;
-        if (blankRun <= 1) cleanedLines.push("");
+    let rawText = htmlToMarkdown(tpl, { forQuote: true });
+    if (!rawText && obj.rawMarkdown) {
+      const mdLines = String(obj.rawMarkdown).replace(/\r\n?/g, "\n").split("\n");
+      const kept = [];
+      if (typeof scanMarkdownFences === "function") {
+        scanMarkdownFences(mdLines, (ln, info) => {
+          if (info.inFence || !/^\s*>/.test(ln)) kept.push(ln);
+        });
       } else {
-        blankRun = 0;
-        cleanedLines.push(txt);
+        for (const ln of mdLines) {
+          if (!/^\s*>/.test(ln)) kept.push(ln);
+        }
       }
-    }
-    while (cleanedLines.length > 0 && cleanedLines[cleanedLines.length - 1] === "") {
-      cleanedLines.pop();
+      rawText = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
     }
 
-    const rawText = cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    const excerpt = rawText.length > 2000 ? `${rawText.slice(0, 2000)}...` : rawText;
+    let excerpt = rawText;
+    if (rawText.length > 2000) {
+      const slice = rawText.slice(0, 2000);
+      const fenceState = typeof scanMarkdownFences === "function" ? scanMarkdownFences(slice.split("\n")) : null;
+      if (fenceState && fenceState.inFence) {
+        const closingFence = (fenceState.fenceChar || "`").repeat(fenceState.fenceLen || 3);
+        excerpt = `${slice.replace(/\s+$/, "")}\n${closingFence}\n...`;
+      } else {
+        excerpt = `${slice}...`;
+      }
+    }
     if (!excerpt) return `> @${obj.author} #${obj.floorId}\n\n`;
-    const quotedLines = excerpt.split("\n").map((ln) => `> ${ln}`).join("\n");
+    const quotedLines = excerpt.split("\n").map((ln) => (ln ? `> ${ln}` : ">")).join("\n");
     return `> @${obj.author} #${obj.floorId}\n${quotedLines}\n\n`;
   }
 
