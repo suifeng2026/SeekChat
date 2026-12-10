@@ -610,3 +610,89 @@ test("openEditModal guards against double-submit, binds paste on editHost, and i
   assert.equal(submitBtn.disabled, false);
   assert.notEqual(statusEl.textContent, "修改成功，正在刷新内容...");
 });
+
+test("navigateToRoomPage refreshes an already-loaded last page on click and advances if a new page appeared", async () => {
+  const fetched = [];
+  const scrolled = [];
+  const appended = [];
+  const renderedDocs = [];
+  const room = {
+    pid: "42",
+    url: "/post-42-2",
+    currentPageNum: 2,
+    pages: [{ num: 1, href: "/post-42-1" }, { num: 2, href: "/post-42-2" }],
+    flatComments: [{ floorId: "12", pageNum: 2 }],
+  };
+  const state = {
+    currentRoom: room,
+    currentPostId: "42",
+    currentUserId: 9,
+    chatViewSeq: 1,
+    loadedPages: new Set([1, 2]),
+    registry: { bubbleEnhancers: [], userActions: [], hubTabs: [], navItems: [], themes: [] },
+  };
+  const msgsEl = {
+    scrollTop: 10,
+    scrollHeight: 900,
+    classList: { add() {}, remove() {} },
+    querySelector: () => null,
+    scrollTo: ({ top }) => scrolled.push(top),
+  };
+  const ctx = vm.createContext({
+    state,
+    LS: {},
+    URL,
+    CSS: { escape: String },
+    location: { origin: "https://www.nodeseek.com", pathname: "/post-42-2" },
+    registerBubbleEnhancer() {},
+    setTimeout,
+    clearTimeout,
+    syncBrowserUrl() {},
+    isBrowsePath: () => true,
+    document: {
+      body: { classList: { contains: () => true } },
+      getElementById: (id) => (id === "nsc-chat-messages" ? msgsEl : null),
+    },
+  });
+  for (const file of ["02-utils-api", "05-shell-composer", "07-post-chat"]) {
+    vm.runInContext(readCoreModule(file), ctx);
+  }
+
+  let serverTotal = 2;
+  ctx.fetchPostPageDoc = async (url, opts) => {
+    fetched.push({ url, opts });
+    return {
+      url,
+      querySelectorAll: () => [],
+    };
+  };
+  ctx.parsePagesFromDoc = (_, pid) =>
+    Array.from({ length: serverTotal }, (_, i) => ({ num: i + 1, href: `/post-${pid}-${i + 1}` }));
+  ctx.appendRoomCommentsIncrementally = (r, doc, page) => {
+    appended.push({ page, url: doc.url });
+    return 1;
+  };
+  ctx.renderPostDocument = (doc, url) => {
+    renderedDocs.push(url);
+    state.loadedPages = new Set([3]);
+    room.currentPageNum = 3;
+    room.pages = Array.from({ length: serverTotal }, (_, i) => ({ num: i + 1, href: `/post-42-${i + 1}` }));
+  };
+
+  // 1) Click loaded last page with refreshLoaded -> fetches no-store, merges, and scrolls to bottom
+  await ctx.navigateToRoomPage(room, 2, { refreshLoaded: true, toBottom: true });
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0].url, "/post-42-2");
+  assert.equal(fetched[0].opts.cache, "no-store");
+  assert.deepEqual(appended, [{ page: 2, url: "/post-42-2" }]);
+  assert.deepEqual(scrolled, [900]);
+
+  // 2) New replies overflow onto page 3 -> automatically loads page 3 incrementally & scrolls toBottom
+  serverTotal = 3;
+  await ctx.navigateToRoomPage(room, 2, { refreshLoaded: true, toBottom: true });
+  assert.equal(fetched.length, 3);
+  assert.equal(fetched[2].url, "/post-42-3");
+  assert.deepEqual(appended.at(-1), { page: 3, url: "/post-42-3" });
+  assert.equal(scrolled.at(-1), 900);
+  assert.equal(renderedDocs.length, 0);
+});

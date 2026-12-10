@@ -1947,21 +1947,25 @@
 
     backdrop.classList.add("is-open");
     const initName = userObj.author || userObj.name || "Seeker";
+    const initUid = userObj.uid ? String(userObj.uid).trim() : "";
+    const cachedSnap = initUid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, initUid)
+      ? state.userCache[initUid]
+      : null;
     renderModal(
       {
-        uid: userObj.uid || "",
-        name: initName,
-        avatar: userObj.avatar || "",
-        level: userObj.level || "--",
+        uid: initUid,
+        name: (cachedSnap && cachedSnap.name) || initName,
+        avatar: userObj.avatar || (cachedSnap && cachedSnap.avatar) || "",
+        level: userObj.level || (cachedSnap && cachedSnap.level) || "--",
         badges: cachedRoleBadges,
-        days: "--",
-        legs: "--",
-        stars: "--",
-        posts: "--",
-        comments: "--",
-        bio: "",
-        signature: "",
-        readme: "",
+        days: (cachedSnap && cachedSnap.days) || "--",
+        legs: (cachedSnap && cachedSnap.legs) || "--",
+        stars: (cachedSnap && cachedSnap.stars) || "--",
+        posts: (cachedSnap && cachedSnap.posts) || "--",
+        comments: (cachedSnap && cachedSnap.comments) || "--",
+        bio: (cachedSnap && cachedSnap.bio) || "",
+        signature: (cachedSnap && cachedSnap.signature) || "",
+        readme: (cachedSnap && cachedSnap.readme) || "",
       },
       true
     );
@@ -1975,10 +1979,10 @@
         if (backdrop.classList.contains("is-open") && currentInfo) renderModal(currentInfo, profileLoading);
       });
     }
-    const fullInfo = await fetchUserProfile(userObj.uid, initName);
+    const fullInfo = await fetchUserProfile(userObj.uid, initName, { forceRefresh: true });
     if (modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
-    if (fullInfo && userObj.uid) {
-      syncUserBadgeToChatDom(userObj.uid, fullInfo);
+    if (fullInfo && (userObj.uid || fullInfo.uid)) {
+      syncUserBadgeToChatDom(userObj.uid || fullInfo.uid, fullInfo);
     }
     if (backdrop.classList.contains("is-open")) {
       renderModal(fullInfo, false);

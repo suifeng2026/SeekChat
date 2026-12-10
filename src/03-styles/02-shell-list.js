@@ -28,7 +28,7 @@
 
       body.nsc-app-active.nsc-head-collapsed :is(#nsk-head, header:has(#nsk-head)) { display: none !important; }
       body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: calc(100vh - 8px); height: calc(100dvh - 8px); }
-      .nsc-mobile-bar, #nsc-mobile-compose-btn { display: none; }
+      .nsc-mobile-bar { display: none; }
       .nsc-mobile-edge-handles, .nsc-mobile-scrim, #nsc-mobile-list-pin-btn { display: none; }
       .nsc-chat-title-row .nsc-chrome-btn { flex: 0 0 auto; }
 

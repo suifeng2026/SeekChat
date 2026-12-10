@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.26
+// @version      7.29.27
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -531,7 +531,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.26",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.27",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -6724,7 +6724,7 @@
 
       body.nsc-app-active.nsc-head-collapsed :is(#nsk-head, header:has(#nsk-head)) { display: none !important; }
       body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: calc(100vh - 8px); height: calc(100dvh - 8px); }
-      .nsc-mobile-bar, #nsc-mobile-compose-btn { display: none; }
+      .nsc-mobile-bar { display: none; }
       .nsc-mobile-edge-handles, .nsc-mobile-scrim, #nsc-mobile-list-pin-btn { display: none; }
       .nsc-chat-title-row .nsc-chrome-btn { flex: 0 0 auto; }
 
@@ -10553,7 +10553,6 @@
         #nsc-app-shell.is-mobile-list-pinned #nsc-shell-chat {
           height: auto !important; flex: 1 1 0% !important; min-height: 0 !important;
         }
-        #nsc-mobile-compose-btn:not([hidden]) { display: inline-flex; min-height: 28px; }
         .nsc-chat-header { padding: 6px 8px; }
         .nsc-chat-title { white-space: normal; overflow-wrap: anywhere; }
         #nsc-app-shell .nsc-chat-messages { padding-inline: 8px; }
@@ -13096,7 +13095,6 @@
     const title = shell.querySelector("#nsc-chat-title");
     const copyTip = shell.querySelector("#nsc-chat-copy-tip");
     const messages = shell.querySelector("#nsc-chat-messages");
-    const composeBtn = shell.querySelector("#nsc-mobile-compose-btn");
     const isActive = () => document.body.classList.contains("nsc-app-active");
     const isRightDrawerViewport = () => mobile.matches || (typeof window.innerWidth === "number" && window.innerWidth <= 860);
     const mobileListPinLsKey = typeof LS !== "undefined" && LS.MOBILE_LIST_PINNED ? LS.MOBILE_LIST_PINNED : "";
@@ -13266,10 +13264,6 @@
       setDrawer("list");
       list.focus({ preventScroll: true });
     }, true);
-    composeBtn.addEventListener("click", () => {
-      if (!mobile.matches || !isActive()) return;
-      focusMobileComposer();
-    });
     // Selection handlers run synchronously up to their first fetch. Capture also sees
     // system-notice links that stop propagation and reading views without a composer.
     list.addEventListener("click", (e) => {
@@ -13463,7 +13457,6 @@
           <div class="nsc-chat-title-row">
             <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
             <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
-            <button type="button" class="nsc-chrome-btn" id="nsc-mobile-compose-btn" aria-controls="nsc-composer-body" hidden>写评论</button>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-head-native-fallback-btn" aria-label="切回原版" title="切回原版" hidden>${ICONS.doorOut}</button>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden></button>
           </div>
@@ -14873,24 +14866,6 @@
     }
   }
 
-  function focusMobileComposer() {
-    const body = document.getElementById("nsc-composer-body");
-    const native = body?.querySelector(".md-editor:not(.nsc-unified-editor)");
-    const unified = document.getElementById("nsc-unified-composer");
-    if (native && native.style.display !== "none") {
-      syncComposerCompactState(true);
-      ensureNativeEditorWriteTab(native);
-      const cm = getNativeCodeMirror(native);
-      cm?.refresh?.();
-      const input = cm?.getInputField?.() || native.querySelector(".CodeMirror textarea, textarea");
-      input?.focus({ preventScroll: true });
-    } else if (unified && unified.style.display !== "none") {
-      syncComposerCompactState(true);
-      unified._ensureWriteMode?.();
-      unified.querySelector("#nsc-unified-ta")?.focus({ preventScroll: true });
-    }
-  }
-
   function insertTextToActiveComposer(snippet, { asLine = true } = {}) {
     const text = String(snippet || "");
     if (!text) return false;
@@ -14991,6 +14966,7 @@
       return;
     }
 
+    if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
     const pid = state.currentPostId;
     if (!pid) return;
     const authSeq = _composerAuthSeq;
@@ -15907,11 +15883,6 @@
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
-    const mobileCompose = document.getElementById("nsc-mobile-compose-btn");
-    if (mobileCompose) {
-      mobileCompose.hidden = modeOrNative === "none";
-      mobileCompose.textContent = state.activePmPeer ? "写私信" : "写评论";
-    }
     if (modeOrNative === "none") {
       if (_activeComposerCtxKey && _activeComposerCtxKey !== "newpost") {
         const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
@@ -21698,17 +21669,19 @@
         if (((!ref && state.loadedPages.has(tail) && added === 0) || (ref && matches.size === 0)) && typeof setTimeout === "function") {
           await new Promise((r) => setTimeout(r, 360));
           if (!canRefresh()) return;
-          const retryDoc = await fetchPage(tail);
+          const prevTail = tail;
+          const retryDoc = await fetchPage(prevTail);
           if (!retryDoc || !canRefresh()) return;
-          const nextTail = Math.max(tail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
-          const nextTailDoc = nextTail === tail ? retryDoc : await fetchPage(nextTail);
+          const nextTail = Math.max(prevTail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
+          const nextTailDoc = nextTail === prevTail ? retryDoc : await fetchPage(nextTail);
           if (!nextTailDoc || !canRefresh()) return;
+          added += Number(appendRoomCommentsIncrementally(room, retryDoc, prevTail)) || 0;
+          if (nextTail !== prevTail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
           tail = nextTail;
           tailDoc = nextTailDoc;
-          added += Number(appendRoomCommentsIncrementally(room, retryDoc, tail)) || 0;
-          if (nextTail !== tail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
         }
         if (!ref) {
+          if (added > 0 && typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
           if (!state.loadedPages.has(tail)) {
             await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
           } else if (current()) {
@@ -21728,6 +21701,7 @@
               await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
               return;
             }
+            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
             if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
           } else if (room.flatComments.some((c) => c.floorId === ref)) {
             // A verified remote reply can appear in its thread without claiming its page is loaded.
@@ -21737,6 +21711,7 @@
               room.threadReplyCache.set(match.floorId, match);
               renderChatRoom(room, true);
             }
+            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
             if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
           }
         }
@@ -21959,13 +21934,19 @@
       pb.dataset.page = String(pNum);
       const isLoaded = state.loadedPages.has(pNum);
       const isCurrent = pNum === curPage;
+      const shouldRefreshLoaded = isCurrent || pNum === totalPages;
       pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
       pb.textContent = String(pNum);
       const edgeHint = pNum === 1 ? "首页 · " : (pNum === totalPages ? "尾页 · " : "");
       pb.title = isCurrent
-        ? `${edgeHint}当前第 ${pNum} 页`
-        : (isLoaded ? `${edgeHint}定位到第 ${pNum} 页` : `${edgeHint}加载第 ${pNum} 页`);
-      pb.addEventListener("click", () => navigateToRoomPage(room, pNum));
+        ? `${edgeHint}刷新当前第 ${pNum} 页`
+        : (isLoaded
+            ? (pNum === totalPages ? `${edgeHint}刷新第 ${pNum} 页最新内容` : `${edgeHint}定位到第 ${pNum} 页`)
+            : `${edgeHint}加载第 ${pNum} 页`);
+      pb.addEventListener("click", () => navigateToRoomPage(room, pNum, {
+        refreshLoaded: shouldRefreshLoaded,
+        toBottom: isCurrent && pNum === totalPages,
+      }));
       pager.appendChild(pb);
     }
 
@@ -22027,7 +22008,13 @@
             e.preventDefault();
             return;
           }
-          navigateToRoomPage(state.currentRoom || room, pNum);
+          const activeRoom = state.currentRoom || room;
+          const activeTotal = getRoomTotalPages(activeRoom);
+          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
+          navigateToRoomPage(activeRoom, pNum, {
+            refreshLoaded: pNum === activeCur || pNum === activeTotal,
+            toBottom: pNum === activeCur && pNum === activeTotal,
+          });
         });
         rail.appendChild(btn);
       }
@@ -22157,7 +22144,7 @@
     }
   }
 
-  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false } = {}) {
+  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false, refreshLoaded = false } = {}) {
     if (!room || state.activePmPeer) return;
     const totalPages = getRoomTotalPages(room);
     const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
@@ -22212,14 +22199,61 @@
       }
     };
 
+    const pageObj = (room.pages || []).find((p) => p.num === target);
+    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
+
     if (state.loadedPages.has(target)) {
-      scrollToLoadedPage(target);
+      if (!refreshLoaded) {
+        scrollToLoadedPage(target);
+        return;
+      }
+      const refSeq = ++state.chatViewSeq;
+      abortInFlightPageLoads();
+      const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._crossPageAbortCtrl = crossCtrl;
+      const wfTip = document.getElementById("nsc-waterfall-status");
+      if (wfTip) wfTip.textContent = `正在刷新第 ${target} 页最新内容...`;
+      try {
+        const doc = pageDoc || await fetchPostPageDoc(targetUrl, {
+          cache: "no-store",
+          ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
+        });
+        if (refSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+        const parsedPages = parsePagesFromDoc(doc, room.pid);
+        for (const np of parsedPages) {
+          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+        }
+        room.pages.sort((a, b) => a.num - b.num);
+        const nextTotal = Math.max(totalPages, ...parsedPages.map((p) => p.num));
+        appendRoomCommentsIncrementally(room, doc, target);
+        if (target === totalPages && nextTotal > target) {
+          await navigateToRoomPage(room, nextTotal, { toBottom: true });
+          return;
+        }
+        if (toBottom) {
+          state._suppressWaterfallUntil = Date.now() + 900;
+          room.currentPageNum = target;
+          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+          }
+          syncChatPagerUi(room);
+          syncPageRailUi(room);
+          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
+          else msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else {
+          scrollToLoadedPage(target);
+        }
+        saveCurrentRoomToCache();
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (wfTip && refSeq === state.chatViewSeq) wfTip.textContent = `刷新第 ${target} 页失败，请重试`;
+      } finally {
+        if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
+      }
       return;
     }
 
     const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
-    const pageObj = (room.pages || []).find((p) => p.num === target);
-    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
       const reqSeq = ++state.chatViewSeq;
@@ -22235,7 +22269,20 @@
         if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
         appendRoomCommentsIncrementally(room, doc, target);
         completedSelf = true;
-        scrollToLoadedPage(target);
+        if (toBottom) {
+          ++state.chatViewSeq;
+          state._suppressWaterfallUntil = Date.now() + 900;
+          room.currentPageNum = target;
+          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+          }
+          syncChatPagerUi(room);
+          syncPageRailUi(room);
+          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
+          else msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else {
+          scrollToLoadedPage(target);
+        }
         saveCurrentRoomToCache();
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -22427,8 +22474,8 @@
       renderChatRoom(cached.room, true);
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       if (Date.now() - cached.ts > 20000) {
-        const lastPage = Math.max(1, (cached.room.pages && cached.room.pages.length) || 1);
-        fetchPostPageDoc(`/post-${pid}-${lastPage}`).then((pDoc) => {
+        const lastPage = getRoomTotalPages(cached.room);
+        fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
           if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
           const prevTop = msgsEl ? msgsEl.scrollTop : 0;
           const added = appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
@@ -24407,7 +24454,7 @@
           if (sessionSeq !== _editModalSeq) return;
           edStatus.textContent = "修改成功，正在刷新内容...";
           const targetPage = curIsTopic ? 1 : curObj.pageNum || 1;
-          const pDoc = await fetchPostPageDoc(`/post-${curPid}-${targetPage}`);
+          const pDoc = await fetchPostPageDoc(`/post-${curPid}-${targetPage}`, { cache: "no-store" });
           if (sessionSeq !== _editModalSeq) return;
           if (!state.activePmPeer && state.currentRoom && state.currentRoom.pid === curPid && state.currentPostId === curPid) {
             const tempMetaMap = extractPostMetaFromTempScript(pDoc);
@@ -24445,6 +24492,7 @@
             const prevTop = msgsEl ? msgsEl.scrollTop : 0;
             renderChatRoom(state.currentRoom, true);
             if (msgsEl) msgsEl.scrollTop = prevTop;
+            saveCurrentRoomToCache();
           }
           if (sessionSeq === _editModalSeq) closeEdit();
         } catch (err) {
@@ -25180,39 +25228,54 @@
   // Module: 08-profile-right/01-profile-fans-spacetime.js
   // ==========================================================================
   const _profileInFlight = new Map();
+  const _profileForceInFlight = new Map();
   let _profileAuthGen = 0;
 
-  async function fetchUserProfile(uid, nameFallback) {
-    const cached = uid ? state.userCache[uid] : null;
-    if (cached && cached.v >= 2 && Date.now() - cached.ts < 12 * 3600000) {
+  async function fetchUserProfile(uid, nameFallback, { forceRefresh = false } = {}) {
+    let uidKey = uid ? String(uid).trim() : "";
+    if (!uidKey && nameFallback && nameFallback !== "Seeker" && typeof resolveUidByUsername === "function") {
+      uidKey = String(await resolveUidByUsername(nameFallback).catch(() => "") || "").trim();
+    }
+    const cached = uidKey ? state.userCache[uidKey] : null;
+    const isCompleteCache = Boolean(
+      cached &&
+      cached.v >= 2 &&
+      cached.posts !== undefined &&
+      cached.comments !== undefined &&
+      cached.fans !== undefined
+    );
+    if (!forceRefresh && isCompleteCache && Date.now() - cached.ts < 12 * 3600000) {
       return cached;
     }
-    const uidKey = uid ? String(uid) : "";
-    if (uidKey && _profileInFlight.has(uidKey)) {
-      return _profileInFlight.get(uidKey);
+    const flightMap = forceRefresh ? _profileForceInFlight : _profileInFlight;
+    if (uidKey && flightMap.has(uidKey)) {
+      return flightMap.get(uidKey);
     }
     const info = {
       v: 2,
-      uid: uid || "",
-      name: nameFallback || "Seeker",
-      avatar: uid ? `/avatar/${uid}.png` : "",
-      level: "--",
-      days: "--",
-      legs: "--",
-      stars: "--",
-      posts: "--",
-      comments: "--",
-      fans: "--",
-      bio: "",
-      signature: "",
-      readme: "",
+      uid: uidKey || "",
+      name: (cached && cached.name) || nameFallback || "Seeker",
+      avatar: uidKey ? `/avatar/${uidKey}.png` : "",
+      level: (cached && cached.level) || "--",
+      days: (cached && cached.days) || "--",
+      legs: (cached && cached.legs) || "--",
+      stars: (cached && cached.stars) || "--",
+      posts: (cached && cached.posts) || "--",
+      comments: (cached && cached.comments) || "--",
+      fans: (cached && cached.fans) || "--",
+      bio: (cached && cached.bio) || "",
+      signature: (cached && cached.signature) || "",
+      readme: (cached && cached.readme) || "",
       ts: Date.now(),
     };
     if (!uidKey) return info;
 
     const reqPromise = (async () => {
       try {
-        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, { credentials: "include" });
+        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, {
+          credentials: "include",
+          cache: "no-store",
+        });
         if (resp.ok) {
           const data = await resp.json();
           if (data && data.success && data.detail) {
@@ -25234,6 +25297,7 @@
                 info.days = `${days}天`;
               }
             }
+            info.ts = Date.now();
             state.userCache[uidKey] = info;
             pruneTimedCache(state.userCache, 400, 300);
             scheduleSaveJson(LS.USER_CACHE, state.userCache);
@@ -25243,10 +25307,10 @@
       } catch (_) {}
       return info;
     })().finally(() => {
-      _profileInFlight.delete(uidKey);
+      flightMap.delete(uidKey);
     });
 
-    _profileInFlight.set(uidKey, reqPromise);
+    flightMap.set(uidKey, reqPromise);
     return reqPromise;
   }
 
@@ -27734,21 +27798,25 @@
 
     backdrop.classList.add("is-open");
     const initName = userObj.author || userObj.name || "Seeker";
+    const initUid = userObj.uid ? String(userObj.uid).trim() : "";
+    const cachedSnap = initUid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, initUid)
+      ? state.userCache[initUid]
+      : null;
     renderModal(
       {
-        uid: userObj.uid || "",
-        name: initName,
-        avatar: userObj.avatar || "",
-        level: userObj.level || "--",
+        uid: initUid,
+        name: (cachedSnap && cachedSnap.name) || initName,
+        avatar: userObj.avatar || (cachedSnap && cachedSnap.avatar) || "",
+        level: userObj.level || (cachedSnap && cachedSnap.level) || "--",
         badges: cachedRoleBadges,
-        days: "--",
-        legs: "--",
-        stars: "--",
-        posts: "--",
-        comments: "--",
-        bio: "",
-        signature: "",
-        readme: "",
+        days: (cachedSnap && cachedSnap.days) || "--",
+        legs: (cachedSnap && cachedSnap.legs) || "--",
+        stars: (cachedSnap && cachedSnap.stars) || "--",
+        posts: (cachedSnap && cachedSnap.posts) || "--",
+        comments: (cachedSnap && cachedSnap.comments) || "--",
+        bio: (cachedSnap && cachedSnap.bio) || "",
+        signature: (cachedSnap && cachedSnap.signature) || "",
+        readme: (cachedSnap && cachedSnap.readme) || "",
       },
       true
     );
@@ -27762,10 +27830,10 @@
         if (backdrop.classList.contains("is-open") && currentInfo) renderModal(currentInfo, profileLoading);
       });
     }
-    const fullInfo = await fetchUserProfile(userObj.uid, initName);
+    const fullInfo = await fetchUserProfile(userObj.uid, initName, { forceRefresh: true });
     if (modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
-    if (fullInfo && userObj.uid) {
-      syncUserBadgeToChatDom(userObj.uid, fullInfo);
+    if (fullInfo && (userObj.uid || fullInfo.uid)) {
+      syncUserBadgeToChatDom(userObj.uid || fullInfo.uid, fullInfo);
     }
     if (backdrop.classList.contains("is-open")) {
       renderModal(fullInfo, false);

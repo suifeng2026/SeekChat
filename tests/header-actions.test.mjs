@@ -44,7 +44,8 @@ test("desktop recovery lives in the existing reading title and mobile reuses its
   assert.match(titleRow, /id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden/);
   assert.match(titleRow, /id="nsc-head-native-fallback-btn"[^>]+aria-label="切回原版"/);
   assert.doesNotMatch(source + styles, /nsc-(?:head|chat)-native-post-btn|syncHeaderNativePostBtn/);
-  assert.match(styles, /\.nsc-mobile-bar, #nsc-mobile-compose-btn \{ display: none; \}/);
+  assert.match(styles, /\.nsc-mobile-bar \{ display: none; \}/);
+  assert.doesNotMatch(source + styles, /nsc-mobile-compose-btn|focusMobileComposer/);
   assert.match(mobileBar, /id="nsc-mobile-right-btn" aria-controls="nsc-shell-right" aria-expanded="false"/);
   assert.doesNotMatch(source + styles, /nsc-mobile-nav-backdrop|is-mobile-nav-open|is-mobile-list-collapsed|36dvh/);
   const mobileStyles = styles.split("@media (max-width: 768px)")[1].split("@media")[0];
@@ -60,7 +61,7 @@ test("desktop recovery lives in the existing reading title and mobile reuses its
   assert.match(listDrawerCss, /width:\s*min\(320px,\s*84%\)/);
   assert.match(listDrawerCss, /left:\s*0/);
   const reader = source.match(/<main class="nsc-pane-chat"[\s\S]*?<\/main>/)?.[0];
-  assert.match(reader, /id="nsc-chat-title"[\s\S]*?id="nsc-mobile-compose-btn"[\s\S]*?id="nsc-chat-messages"[\s\S]*?id="nsc-composer-body"/);
+  assert.match(reader, /id="nsc-chat-title"[\s\S]*?id="nsc-chat-messages"[\s\S]*?id="nsc-composer-body"/);
   assert.match(mobileStyles, /:is\(#nsc-chat-head-expand-btn, #nsc-head-native-fallback-btn\)/);
   assert.doesNotMatch(source + styles, /nsc-head-grip|nsc-shell-actions/);
   assert.match(source, /\["#nsc-qb-post", "#nsc-mobile-post-btn"\][\s\S]*?addEventListener\("click", openNewPostModal\)/);
@@ -171,9 +172,9 @@ test("mobile defaults to full-screen reader, uses three exclusive overlay drawer
   const body = element();
   body.classList.toggle("nsc-app-active", true);
   const media = Object.assign(element(), { matches: true });
-  const ids = ["shell-nav", "mobile-nav-btn", "mobile-list-btn", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "mobile-compose-btn", "chat-title", "chat-copy-tip", "chat-messages"];
+  const ids = ["shell-nav", "mobile-nav-btn", "mobile-list-btn", "shell-right", "mobile-right-btn", "shell-list", "shell-chat", "chat-title", "chat-copy-tip", "chat-messages"];
   const nodes = Object.fromEntries(ids.map((id) => [`#nsc-${id}`, element()]));
-  const [nav, navBtn, listBtn, right, rightBtn, list, chat, compose, title, copyTip, messages] = Object.values(nodes);
+  const [nav, navBtn, listBtn, right, rightBtn, list, chat, title, copyTip, messages] = Object.values(nodes);
   const doc = Object.assign(element(), { body, getElementById: (id) => id === "nsc-app-shell" ? shell : nodes[`#${id}`] });
   doc.removeEventListener = (name) => doc.addEventListener(name, undefined);
   for (const node of Object.values(nodes)) {
@@ -258,17 +259,7 @@ test("mobile defaults to full-screen reader, uses three exclusive overlay drawer
   assert.equal(shell.dataset.mobileDrawer, undefined);
   assert.equal(listBtn.getAttribute("aria-expanded"), "false");
 
-  // nav <-> list <-> right switching, outside click, Escape, and compose focus
-  const input = element();
-  input.focus = () => { doc.activeElement = input; input.focused = true; };
-  const dock = Object.assign(element(), { querySelector: () => null });
-  dock.classList.toggle("is-compact", true);
-  dock.classList.remove = (name) => dock.classList.toggle(name, false);
-  let writeMode = false;
-  nodes["#nsc-composer-dock"] = dock;
-  nodes["#nsc-composer-body"] = { querySelector: () => null };
-  nodes["#nsc-unified-composer"] = { style: {}, _ensureWriteMode: () => { writeMode = true; }, querySelector: () => input };
-
+  // nav <-> list <-> right switching, outside click and Escape
   navBtn.fire("click");
   assert.equal(shell.dataset.mobileDrawer, "nav");
   assert.ok(!list.inert && !chat.inert && nav.focused);
@@ -303,14 +294,7 @@ test("mobile defaults to full-screen reader, uses three exclusive overlay drawer
   assert.equal(rightBtn.getAttribute("aria-expanded"), "false");
 
   rightBtn.fire("click");
-  compose.focus();
-  doc.fire("click", { target: compose });
-  compose.click();
-  assert.equal(writeMode, true);
-  assert.equal(input.focused, true);
-  assert.equal(dock.classList.contains("is-compact"), false);
-  assert.equal(doc.activeElement, input);
-  delete nodes["#nsc-composer-body"];
+  doc.fire("click", { target: title });
   assert.equal(shell.dataset.mobileDrawer, undefined);
 
   // Clicking a nav item switches nav drawer directly into list drawer

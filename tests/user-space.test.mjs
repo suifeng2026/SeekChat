@@ -1361,3 +1361,54 @@ test("abortControlledIndex aborts in-flight readContentPage, handles Space tab s
   assert.equal(savedIdb[0].key, "idx_17_posts");
   assert.equal(savedIdb[0].data.items[0].timestampMs, now - 3600_000);
 });
+
+test("fetchUserProfile ignores partial v2 cache and revalidates live legs/stars when forceRefresh is true", async () => {
+  let reqCount = 0;
+  let serverCoin = 520;
+  const ctx = load({
+    LS: { USER_CACHE: "k_user_cache" },
+    scheduleSaveJson() {},
+    pruneTimedCache() {},
+    async fetch(url, opts) {
+      reqCount += 1;
+      assert.equal(opts.cache, "no-store");
+      return {
+        ok: true,
+        async json() {
+          return {
+            success: true,
+            detail: {
+              member_name: "Alice",
+              rank: 4,
+              coin: serverCoin,
+              stardust: 88,
+              nPost: 10,
+              nComment: 25,
+              fans: 7,
+            },
+          };
+        },
+      };
+    },
+  });
+
+  // Partial v2 entry (missing posts/comments/fans, e.g. written by resolveUidByUsername) must NOT skip network fetch
+  ctx.state.userCache ??= {};
+  ctx.state.userCache["77"] = { v: 2, uid: "77", name: "Alice", legs: "100", stars: "10", ts: now };
+  const first = await ctx.fetchUserProfile("77", "Alice");
+  assert.equal(reqCount, 1);
+  assert.equal(first.legs, "520");
+  assert.equal(first.posts, "10");
+
+  // Default call uses fresh complete cache
+  const cached = await ctx.fetchUserProfile("77", "Alice");
+  assert.equal(reqCount, 1);
+  assert.equal(cached.legs, "520");
+
+  // Opening profile modal passes forceRefresh: true and picks up updated server coin count immediately
+  serverCoin = 525;
+  const live = await ctx.fetchUserProfile("77", "Alice", { forceRefresh: true });
+  assert.equal(reqCount, 2);
+  assert.equal(live.legs, "525");
+  assert.equal(ctx.state.userCache["77"].legs, "525");
+});

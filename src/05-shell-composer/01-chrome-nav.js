@@ -740,7 +740,6 @@
     const title = shell.querySelector("#nsc-chat-title");
     const copyTip = shell.querySelector("#nsc-chat-copy-tip");
     const messages = shell.querySelector("#nsc-chat-messages");
-    const composeBtn = shell.querySelector("#nsc-mobile-compose-btn");
     const isActive = () => document.body.classList.contains("nsc-app-active");
     const isRightDrawerViewport = () => mobile.matches || (typeof window.innerWidth === "number" && window.innerWidth <= 860);
     const mobileListPinLsKey = typeof LS !== "undefined" && LS.MOBILE_LIST_PINNED ? LS.MOBILE_LIST_PINNED : "";
@@ -910,10 +909,6 @@
       setDrawer("list");
       list.focus({ preventScroll: true });
     }, true);
-    composeBtn.addEventListener("click", () => {
-      if (!mobile.matches || !isActive()) return;
-      focusMobileComposer();
-    });
     // Selection handlers run synchronously up to their first fetch. Capture also sees
     // system-notice links that stop propagation and reading views without a composer.
     list.addEventListener("click", (e) => {

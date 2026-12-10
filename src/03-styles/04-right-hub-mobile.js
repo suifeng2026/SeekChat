@@ -783,7 +783,6 @@
         #nsc-app-shell.is-mobile-list-pinned #nsc-shell-chat {
           height: auto !important; flex: 1 1 0% !important; min-height: 0 !important;
         }
-        #nsc-mobile-compose-btn:not([hidden]) { display: inline-flex; min-height: 28px; }
         .nsc-chat-header { padding: 6px 8px; }
         .nsc-chat-title { white-space: normal; overflow-wrap: anywhere; }
         #nsc-app-shell .nsc-chat-messages { padding-inline: 8px; }

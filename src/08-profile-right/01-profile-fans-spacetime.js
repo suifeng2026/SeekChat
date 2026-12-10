@@ -1,37 +1,52 @@
   const _profileInFlight = new Map();
+  const _profileForceInFlight = new Map();
   let _profileAuthGen = 0;
 
-  async function fetchUserProfile(uid, nameFallback) {
-    const cached = uid ? state.userCache[uid] : null;
-    if (cached && cached.v >= 2 && Date.now() - cached.ts < 12 * 3600000) {
+  async function fetchUserProfile(uid, nameFallback, { forceRefresh = false } = {}) {
+    let uidKey = uid ? String(uid).trim() : "";
+    if (!uidKey && nameFallback && nameFallback !== "Seeker" && typeof resolveUidByUsername === "function") {
+      uidKey = String(await resolveUidByUsername(nameFallback).catch(() => "") || "").trim();
+    }
+    const cached = uidKey ? state.userCache[uidKey] : null;
+    const isCompleteCache = Boolean(
+      cached &&
+      cached.v >= 2 &&
+      cached.posts !== undefined &&
+      cached.comments !== undefined &&
+      cached.fans !== undefined
+    );
+    if (!forceRefresh && isCompleteCache && Date.now() - cached.ts < 12 * 3600000) {
       return cached;
     }
-    const uidKey = uid ? String(uid) : "";
-    if (uidKey && _profileInFlight.has(uidKey)) {
-      return _profileInFlight.get(uidKey);
+    const flightMap = forceRefresh ? _profileForceInFlight : _profileInFlight;
+    if (uidKey && flightMap.has(uidKey)) {
+      return flightMap.get(uidKey);
     }
     const info = {
       v: 2,
-      uid: uid || "",
-      name: nameFallback || "Seeker",
-      avatar: uid ? `/avatar/${uid}.png` : "",
-      level: "--",
-      days: "--",
-      legs: "--",
-      stars: "--",
-      posts: "--",
-      comments: "--",
-      fans: "--",
-      bio: "",
-      signature: "",
-      readme: "",
+      uid: uidKey || "",
+      name: (cached && cached.name) || nameFallback || "Seeker",
+      avatar: uidKey ? `/avatar/${uidKey}.png` : "",
+      level: (cached && cached.level) || "--",
+      days: (cached && cached.days) || "--",
+      legs: (cached && cached.legs) || "--",
+      stars: (cached && cached.stars) || "--",
+      posts: (cached && cached.posts) || "--",
+      comments: (cached && cached.comments) || "--",
+      fans: (cached && cached.fans) || "--",
+      bio: (cached && cached.bio) || "",
+      signature: (cached && cached.signature) || "",
+      readme: (cached && cached.readme) || "",
       ts: Date.now(),
     };
     if (!uidKey) return info;
 
     const reqPromise = (async () => {
       try {
-        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, { credentials: "include" });
+        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, {
+          credentials: "include",
+          cache: "no-store",
+        });
         if (resp.ok) {
           const data = await resp.json();
           if (data && data.success && data.detail) {
@@ -53,6 +68,7 @@
                 info.days = `${days}天`;
               }
             }
+            info.ts = Date.now();
             state.userCache[uidKey] = info;
             pruneTimedCache(state.userCache, 400, 300);
             scheduleSaveJson(LS.USER_CACHE, state.userCache);
@@ -62,10 +78,10 @@
       } catch (_) {}
       return info;
     })().finally(() => {
-      _profileInFlight.delete(uidKey);
+      flightMap.delete(uidKey);
     });
 
-    _profileInFlight.set(uidKey, reqPromise);
+    flightMap.set(uidKey, reqPromise);
     return reqPromise;
   }
 

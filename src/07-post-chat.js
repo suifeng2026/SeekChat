@@ -51,17 +51,19 @@
         if (((!ref && state.loadedPages.has(tail) && added === 0) || (ref && matches.size === 0)) && typeof setTimeout === "function") {
           await new Promise((r) => setTimeout(r, 360));
           if (!canRefresh()) return;
-          const retryDoc = await fetchPage(tail);
+          const prevTail = tail;
+          const retryDoc = await fetchPage(prevTail);
           if (!retryDoc || !canRefresh()) return;
-          const nextTail = Math.max(tail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
-          const nextTailDoc = nextTail === tail ? retryDoc : await fetchPage(nextTail);
+          const nextTail = Math.max(prevTail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
+          const nextTailDoc = nextTail === prevTail ? retryDoc : await fetchPage(nextTail);
           if (!nextTailDoc || !canRefresh()) return;
+          added += Number(appendRoomCommentsIncrementally(room, retryDoc, prevTail)) || 0;
+          if (nextTail !== prevTail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
           tail = nextTail;
           tailDoc = nextTailDoc;
-          added += Number(appendRoomCommentsIncrementally(room, retryDoc, tail)) || 0;
-          if (nextTail !== tail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
         }
         if (!ref) {
+          if (added > 0 && typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
           if (!state.loadedPages.has(tail)) {
             await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
           } else if (current()) {
@@ -81,6 +83,7 @@
               await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
               return;
             }
+            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
             if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
           } else if (room.flatComments.some((c) => c.floorId === ref)) {
             // A verified remote reply can appear in its thread without claiming its page is loaded.
@@ -90,6 +93,7 @@
               room.threadReplyCache.set(match.floorId, match);
               renderChatRoom(room, true);
             }
+            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
             if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
           }
         }
@@ -312,13 +316,19 @@
       pb.dataset.page = String(pNum);
       const isLoaded = state.loadedPages.has(pNum);
       const isCurrent = pNum === curPage;
+      const shouldRefreshLoaded = isCurrent || pNum === totalPages;
       pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
       pb.textContent = String(pNum);
       const edgeHint = pNum === 1 ? "首页 · " : (pNum === totalPages ? "尾页 · " : "");
       pb.title = isCurrent
-        ? `${edgeHint}当前第 ${pNum} 页`
-        : (isLoaded ? `${edgeHint}定位到第 ${pNum} 页` : `${edgeHint}加载第 ${pNum} 页`);
-      pb.addEventListener("click", () => navigateToRoomPage(room, pNum));
+        ? `${edgeHint}刷新当前第 ${pNum} 页`
+        : (isLoaded
+            ? (pNum === totalPages ? `${edgeHint}刷新第 ${pNum} 页最新内容` : `${edgeHint}定位到第 ${pNum} 页`)
+            : `${edgeHint}加载第 ${pNum} 页`);
+      pb.addEventListener("click", () => navigateToRoomPage(room, pNum, {
+        refreshLoaded: shouldRefreshLoaded,
+        toBottom: isCurrent && pNum === totalPages,
+      }));
       pager.appendChild(pb);
     }
 
@@ -380,7 +390,13 @@
             e.preventDefault();
             return;
           }
-          navigateToRoomPage(state.currentRoom || room, pNum);
+          const activeRoom = state.currentRoom || room;
+          const activeTotal = getRoomTotalPages(activeRoom);
+          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
+          navigateToRoomPage(activeRoom, pNum, {
+            refreshLoaded: pNum === activeCur || pNum === activeTotal,
+            toBottom: pNum === activeCur && pNum === activeTotal,
+          });
         });
         rail.appendChild(btn);
       }
@@ -510,7 +526,7 @@
     }
   }
 
-  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false } = {}) {
+  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false, refreshLoaded = false } = {}) {
     if (!room || state.activePmPeer) return;
     const totalPages = getRoomTotalPages(room);
     const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
@@ -565,14 +581,61 @@
       }
     };
 
+    const pageObj = (room.pages || []).find((p) => p.num === target);
+    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
+
     if (state.loadedPages.has(target)) {
-      scrollToLoadedPage(target);
+      if (!refreshLoaded) {
+        scrollToLoadedPage(target);
+        return;
+      }
+      const refSeq = ++state.chatViewSeq;
+      abortInFlightPageLoads();
+      const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._crossPageAbortCtrl = crossCtrl;
+      const wfTip = document.getElementById("nsc-waterfall-status");
+      if (wfTip) wfTip.textContent = `正在刷新第 ${target} 页最新内容...`;
+      try {
+        const doc = pageDoc || await fetchPostPageDoc(targetUrl, {
+          cache: "no-store",
+          ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
+        });
+        if (refSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+        const parsedPages = parsePagesFromDoc(doc, room.pid);
+        for (const np of parsedPages) {
+          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+        }
+        room.pages.sort((a, b) => a.num - b.num);
+        const nextTotal = Math.max(totalPages, ...parsedPages.map((p) => p.num));
+        appendRoomCommentsIncrementally(room, doc, target);
+        if (target === totalPages && nextTotal > target) {
+          await navigateToRoomPage(room, nextTotal, { toBottom: true });
+          return;
+        }
+        if (toBottom) {
+          state._suppressWaterfallUntil = Date.now() + 900;
+          room.currentPageNum = target;
+          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+          }
+          syncChatPagerUi(room);
+          syncPageRailUi(room);
+          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
+          else msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else {
+          scrollToLoadedPage(target);
+        }
+        saveCurrentRoomToCache();
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (wfTip && refSeq === state.chatViewSeq) wfTip.textContent = `刷新第 ${target} 页失败，请重试`;
+      } finally {
+        if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
+      }
       return;
     }
 
     const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
-    const pageObj = (room.pages || []).find((p) => p.num === target);
-    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
       const reqSeq = ++state.chatViewSeq;
@@ -588,7 +651,20 @@
         if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
         appendRoomCommentsIncrementally(room, doc, target);
         completedSelf = true;
-        scrollToLoadedPage(target);
+        if (toBottom) {
+          ++state.chatViewSeq;
+          state._suppressWaterfallUntil = Date.now() + 900;
+          room.currentPageNum = target;
+          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+          }
+          syncChatPagerUi(room);
+          syncPageRailUi(room);
+          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
+          else msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else {
+          scrollToLoadedPage(target);
+        }
         saveCurrentRoomToCache();
       } catch (err) {
         if (err && err.name === "AbortError") return;
@@ -780,8 +856,8 @@
       renderChatRoom(cached.room, true);
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       if (Date.now() - cached.ts > 20000) {
-        const lastPage = Math.max(1, (cached.room.pages && cached.room.pages.length) || 1);
-        fetchPostPageDoc(`/post-${pid}-${lastPage}`).then((pDoc) => {
+        const lastPage = getRoomTotalPages(cached.room);
+        fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
           if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
           const prevTop = msgsEl ? msgsEl.scrollTop : 0;
           const added = appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
@@ -2760,7 +2836,7 @@
           if (sessionSeq !== _editModalSeq) return;
           edStatus.textContent = "修改成功，正在刷新内容...";
           const targetPage = curIsTopic ? 1 : curObj.pageNum || 1;
-          const pDoc = await fetchPostPageDoc(`/post-${curPid}-${targetPage}`);
+          const pDoc = await fetchPostPageDoc(`/post-${curPid}-${targetPage}`, { cache: "no-store" });
           if (sessionSeq !== _editModalSeq) return;
           if (!state.activePmPeer && state.currentRoom && state.currentRoom.pid === curPid && state.currentPostId === curPid) {
             const tempMetaMap = extractPostMetaFromTempScript(pDoc);
@@ -2798,6 +2874,7 @@
             const prevTop = msgsEl ? msgsEl.scrollTop : 0;
             renderChatRoom(state.currentRoom, true);
             if (msgsEl) msgsEl.scrollTop = prevTop;
+            saveCurrentRoomToCache();
           }
           if (sessionSeq === _editModalSeq) closeEdit();
         } catch (err) {

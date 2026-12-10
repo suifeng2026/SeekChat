@@ -215,24 +215,6 @@
     }
   }
 
-  function focusMobileComposer() {
-    const body = document.getElementById("nsc-composer-body");
-    const native = body?.querySelector(".md-editor:not(.nsc-unified-editor)");
-    const unified = document.getElementById("nsc-unified-composer");
-    if (native && native.style.display !== "none") {
-      syncComposerCompactState(true);
-      ensureNativeEditorWriteTab(native);
-      const cm = getNativeCodeMirror(native);
-      cm?.refresh?.();
-      const input = cm?.getInputField?.() || native.querySelector(".CodeMirror textarea, textarea");
-      input?.focus({ preventScroll: true });
-    } else if (unified && unified.style.display !== "none") {
-      syncComposerCompactState(true);
-      unified._ensureWriteMode?.();
-      unified.querySelector("#nsc-unified-ta")?.focus({ preventScroll: true });
-    }
-  }
-
   function insertTextToActiveComposer(snippet, { asLine = true } = {}) {
     const text = String(snippet || "");
     if (!text) return false;
@@ -333,6 +315,7 @@
       return;
     }
 
+    if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
     const pid = state.currentPostId;
     if (!pid) return;
     const authSeq = _composerAuthSeq;
@@ -1249,11 +1232,6 @@
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     const composerBody = document.getElementById("nsc-composer-body");
     if (!composerBody) return;
-    const mobileCompose = document.getElementById("nsc-mobile-compose-btn");
-    if (mobileCompose) {
-      mobileCompose.hidden = modeOrNative === "none";
-      mobileCompose.textContent = state.activePmPeer ? "写私信" : "写评论";
-    }
     if (modeOrNative === "none") {
       if (_activeComposerCtxKey && _activeComposerCtxKey !== "newpost") {
         const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
