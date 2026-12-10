@@ -103,6 +103,12 @@
         display: inline-flex; align-items: center; gap: 3px;
       }
       .nsc-pin-pill svg { width: 10px; height: 10px; }
+      .nsc-hot-pill {
+        font-size: 10px; padding: 1px 6px; border-radius: 5px;
+        background: rgba(249, 115, 22, 0.14); color: #ea580c; font-weight: 700;
+        display: inline-flex; align-items: center; gap: 3px;
+      }
+      .nsc-hot-pill svg { width: 10px; height: 10px; }
       .nsc-floor-tag {
         font-size: 10px; padding: 1px 6px; border-radius: 5px;
         background: var(--nsc-hover); color: var(--nsc-muted); font-weight: 600; cursor: pointer;

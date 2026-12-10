@@ -183,6 +183,10 @@
     const newObjs = [];
     const added = mergePostPageComments(room, doc, pageNum, newObjs);
     if (added <= 0) return 0;
+    if (newObjs.some((o) => o && (o.pinned || (Number(o.likes) || 0) + (Number(o.legs) || 0) > 0))) {
+      renderChatRoom(room, true);
+      return added;
+    }
 
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl || !msgsEl.querySelector(".nsc-msg")) {
@@ -566,7 +570,7 @@
       }
       const escP = CSS.escape(String(pageNum));
       const div = msgsEl.querySelector(`.nsc-page-divider[data-page="${escP}"]`);
-      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"], .nsc-thread-item[data-page="${escP}"]`);
+      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"]:not([data-promoted]), .nsc-thread-item[data-page="${escP}"]`);
       const anchor = div || firstMsg;
       if (anchor) {
         const mRect = msgsEl.getBoundingClientRect();
@@ -753,6 +757,13 @@
       state.loadedPages.clear();
       state.opAuthor = "";
       state.members = [];
+    });
+  }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("post-chat", () => {
+      if (state.currentRoom && !state.activePmPeer) {
+        renderChatRoom(state.currentRoom, true);
+      }
     });
   }
 
@@ -1252,6 +1263,7 @@
       ++state.chatViewSeq;
       if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     }
+    if ((!state.currentUser || !state.currentUserId) && typeof detectCurrentUser === "function") detectCurrentUser();
     state.activePmPeer = null;
     const pid = getPostIdFromPath(url);
     const pageNum = parsePageNumFromUrl(url);
@@ -1274,11 +1286,25 @@
       pages.sort((a, b) => a.num - b.num);
     }
     const tempMetaMap = extractPostMetaFromTempScript(doc);
+    const cfgData = typeof parseTempScriptConfig === "function" ? parseTempScriptConfig(doc) : null;
+    const pd = cfgData && cfgData.postData;
+    const pdAuthor = String((pd && (pd.author?.member_name || pd.member_name || pd.poster)) || "").trim();
+    const pdUidRaw = pd && (pd.author?.member_id ?? pd.member_id ?? pd.uid);
+    const pdUid = pdUidRaw !== undefined && pdUidRaw !== null && /^[1-9]\d*$/.test(String(pdUidRaw).trim()) ? String(pdUidRaw).trim() : "";
 
     const opNode = doc.querySelector(".nsk-post .content-item");
     const opObj = opNode ? extractCommentObject(opNode, true, 1, tempMetaMap) : null;
-    if (opObj) state.opAuthor = opObj.author;
-    else if (itemHint && itemHint.author) state.opAuthor = itemHint.author;
+    let opAuthor = "";
+    let opUid = pdUid;
+    if (opObj) {
+      opAuthor = opObj.author;
+      if (opObj.uid) opUid = opObj.uid;
+    } else if (pdAuthor) {
+      opAuthor = pdAuthor;
+    } else if (itemHint && itemHint.author && itemHint.author !== "我") {
+      opAuthor = itemHint.author;
+    }
+    state.opAuthor = opAuthor;
 
     const allCommentEls = Array.from(doc.querySelectorAll("ul.comments li.content-item"));
     const flatComments = [];
@@ -1287,7 +1313,11 @@
       const obj = extractCommentObject(el, false, pageNum, tempMetaMap);
       if (obj.floorId && seenFloors.has(obj.floorId)) continue;
       if (obj.floorId) seenFloors.add(obj.floorId);
-      if (!state.opAuthor && obj.isOp) state.opAuthor = obj.author;
+      if (!state.opAuthor && obj.isOp) {
+        state.opAuthor = obj.author;
+        opAuthor = obj.author;
+      }
+      if (!opUid && obj.isOp && obj.uid) opUid = obj.uid;
       flatComments.push(obj);
     }
 
@@ -1317,8 +1347,15 @@
     }
 
     const rank = typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0;
-    state.currentRoom = { pid, url, title, catName, pages, opObj, flatComments, isNativePage, currentPageNum: pageNum, rank };
+    state.currentRoom = { pid, url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank };
     renderChatRoom(state.currentRoom);
+    if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
+      ensureCurrentUserId().then((resolved) => {
+        if (resolved && state.currentRoom && !state.activePmPeer && String(state.currentRoom.pid) === String(pid)) {
+          renderChatRoom(state.currentRoom, true);
+        }
+      });
+    }
   }
 
   async function tryAutoLoadNextPage() {
@@ -1805,7 +1842,7 @@
     }
     const roots = [];
     for (const c of flatComments) {
-      if (c.replyToFloor && c.replyToFloor !== "0" && byFloor.has(c.replyToFloor)) {
+      if (!c.pinned && c.replyToFloor && c.replyToFloor !== "0" && byFloor.has(c.replyToFloor)) {
         let parent = byFloor.get(c.replyToFloor);
         let guard = 0;
         while (parent.replyToFloor && parent.replyToFloor !== "0" && byFloor.has(parent.replyToFloor) && guard < 10) {
@@ -1820,6 +1857,31 @@
       roots.push(c);
     }
     return roots;
+  }
+
+  const MAX_HOT_COMMENTS = 5;
+  function partitionPromotedRootComments(roots) {
+    const list = Array.isArray(roots) ? roots : [];
+    const pinnedRoots = [];
+    const hotCandidates = [];
+    for (const r of list) {
+      if (!r) continue;
+      r._isHot = false;
+      if (r.pinned) {
+        pinnedRoots.push(r);
+      } else {
+        const hotScore = (Number(r.likes) || 0) + (Number(r.legs) || 0);
+        if (hotScore > 0) hotCandidates.push({ root: r, score: hotScore, legs: Number(r.legs) || 0, floorNum: Number(r.floorId) || 0 });
+      }
+    }
+    hotCandidates.sort((a, b) => (b.score - a.score) || (b.legs - a.legs) || (a.floorNum - b.floorNum));
+    const hotRoots = hotCandidates.slice(0, MAX_HOT_COMMENTS).map((x) => {
+      x.root._isHot = true;
+      return x.root;
+    });
+    const hotSet = new Set(hotRoots);
+    const normalRoots = list.filter((r) => r && !r.pinned && !hotSet.has(r));
+    return { pinnedRoots, hotRoots, normalRoots };
   }
 
   let _nativeFloorMap = null;
@@ -2021,8 +2083,18 @@
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
     const roots = buildThreadedComments(getRoomThreadComments(room));
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
+    const { pinnedRoots, hotRoots, normalRoots } = partitionPromotedRootComments(roots);
+    const appendPromotedRoots = (items, kind) => {
+      for (const r of items) {
+        const node = createMessageNode(r, false, room.isNativePage);
+        if (node && node.dataset) node.dataset.promoted = kind;
+        msgsEl.appendChild(node);
+      }
+    };
+    appendPromotedRoots(pinnedRoots, "pinned");
+    appendPromotedRoots(hotRoots, "hot");
     let lastPageShown = room.opObj ? 1 : 0;
-    for (const r of roots) {
+    for (const r of normalRoots) {
       if (r.pageNum && r.pageNum !== lastPageShown && totalPages > 1) {
         const div = document.createElement("div");
         div.className = "nsc-page-divider";
@@ -3083,8 +3155,7 @@
         obj.pinned = desired;
         const activeObj = room.flatComments.find((comment) => String(comment.floorId) === floorId);
         if (activeObj) activeObj.pinned = desired;
-        syncPinButton(button, floorId, desired);
-        syncPinBadgeInDom(floorId, desired);
+        renderChatRoom(room, true);
         saveCurrentRoomToCache();
       } else {
         alert("未能确认置顶操作结果，请重新打开帖子核对。未自动重试。");
@@ -3132,14 +3203,17 @@
       triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl, bar);
     });
 
-    if (!state.currentUser && typeof detectCurrentUser === "function") detectCurrentUser();
-    const isMyPost = Boolean(
-      state.currentUser &&
-      state.opAuthor &&
-      state.currentUser.trim().toLowerCase() === state.opAuthor.trim().toLowerCase() &&
-      !isOpCard &&
-      obj.floorId !== "0"
+    if ((!state.currentUser || !state.currentUserId) && typeof detectCurrentUser === "function") detectCurrentUser();
+    const curRoom = state.currentRoom;
+    const effectiveOpAuthor = String(state.opAuthor || curRoom?.opAuthor || curRoom?.opObj?.author || "").trim().toLowerCase();
+    const effectiveOpUid = String(curRoom?.opUid || curRoom?.opObj?.uid || "").trim();
+    const curUid = state.currentUserId ? String(state.currentUserId).trim() : "";
+    const curUserName = String(state.currentUser || "").trim().toLowerCase();
+    const isPostOwner = Boolean(
+      (curUid && effectiveOpUid && curUid === effectiveOpUid) ||
+      (curUserName && effectiveOpAuthor && curUserName === effectiveOpAuthor)
     );
+    const isMyPost = Boolean(isPostOwner && !isOpCard && obj.floorId !== "0");
     let hasNativePin = false;
     if (isNativePage && !isOpCard && obj.floorId !== "0") {
       const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
@@ -3244,7 +3318,7 @@
       ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
       ${renderRoleBadgesHtml(obj.badges)}
       <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
-      ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
+      ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : (obj._isHot && !isOpCard ? `<span class="nsc-hot-pill">${ICONS.flame || ""}<span>Hot</span></span>` : "")}
       ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
       ${obj.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(obj.editedTimeTitle || obj.editedTimeText)}">编辑于 ${escHtml(obj.editedTimeText)}</span>` : ""}
     `;

@@ -131,6 +131,7 @@
       body.nsc-app-active.dark-layout .nsc-role-pill[data-role-tone="verified"],
       body.nsc-app-active[data-nsc-theme="dark"] .nsc-role-pill[data-role-tone="verified"] { background: rgba(16, 185, 129, 0.20); color: #6ee7b7; }
       body.nsc-app-active.dark-layout .nsc-pin-pill { background: rgba(255, 69, 58, 0.18); color: #ff6961; }
+      body.nsc-app-active.dark-layout .nsc-hot-pill { background: rgba(251, 146, 60, 0.20); color: #fb923c; }
       body.nsc-app-active.dark-layout .nsc-react-pill.is-leg { color: #ffb340; }
       body.nsc-app-active.dark-layout .nsc-react-pill.is-dislike { color: #ff6961; }
 

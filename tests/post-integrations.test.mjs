@@ -1393,3 +1393,115 @@ test("enhanceNativeEditor opens vote and stardust modals inside newpost dialog w
   flushTimers();
   assert.equal(voteBd.classList.contains("is-open"), false);
 });
+
+test("pinned comments float first, top 5 Hot comments (likes+legs > 0) follow before #1, and own-post Pin button works immediately", () => {
+  const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const loginHooks = [];
+  const createdNodes = [];
+  function makeEl(tag = "div") {
+    const classes = new Set();
+    const attrs = new Map();
+    let html = "";
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id: "",
+      dataset: {},
+      style: {},
+      title: "",
+      children: [],
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (x, f) => (f === undefined ? (classes.has(x) ? (classes.delete(x), false) : (classes.add(x), true)) : (f ? classes.add(x) : classes.delete(x), Boolean(f))),
+        contains: (x) => classes.has(x),
+      },
+      get className() { return Array.from(classes).join(" "); },
+      set className(v) { classes.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((x) => classes.add(x)); },
+      get innerHTML() { return html; },
+      set innerHTML(v) { html = String(v || ""); },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      appendChild(c) { this.children.push(c); return c; },
+      querySelector(sel) {
+        if (sel === ".nsc-msg-author") return makeEl("button");
+        if (sel === ".nsc-floor-tag") return makeEl("span");
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener() {},
+      closest: () => null,
+    };
+    createdNodes.push(el);
+    return el;
+  }
+
+  const sandbox = vm.createContext({
+    URL,
+    CSS: { escape: String },
+    state: {
+      currentUser: "HostUser",
+      currentUserId: 100,
+      opAuthor: "HostUser",
+      currentPostId: "42",
+      currentRoom: { pid: "42", opAuthor: "HostUser", opUid: "100", floorColorMap: new Map() },
+      registry: { bubbleEnhancers: [], userActions: [], hubTabs: [], navItems: [], themes: [] },
+    },
+    ICONS: { like: "L", leg: "G", dislike: "D", pin: "P", quote: "Q", reply: "R", edit: "E", flame: "F" },
+    escHtml,
+    safeUrl: (u) => u,
+    getLevelTierNumber: () => 1,
+    renderRoleBadgesHtml: () => "",
+    registerBubbleEnhancer() {},
+    registerAuthLoginHook: (name, fn) => loginHooks.push({ name, fn }),
+    runBubbleEnhancers() {},
+    detectCurrentUser() {},
+    document: {
+      createElement: makeEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+  });
+  vm.runInContext(readCoreModule("07-post-chat"), sandbox);
+
+  // 1) Auth login hook is registered on 07-post-chat so async hydration re-renders open room
+  assert.equal(loginHooks.some((h) => h.name === "post-chat"), true);
+
+  // 2) buildHoverBar renders Pin button on both others' and own replies in own post (including UID match without opAuthor)
+  const barOther = sandbox.buildHoverBar({ floorId: "5", author: "Bob", uid: "200", pageNum: 1, pinned: false }, false, makeEl());
+  assert.equal(barOther.children.some((b) => b.className.includes("is-pin")), true);
+  sandbox.state.currentUser = "";
+  sandbox.state.opAuthor = "";
+  const barViaUid = sandbox.buildHoverBar({ floorId: "6", author: "Alice", uid: "100", pageNum: 1, pinned: true }, false, makeEl());
+  assert.equal(barViaUid.children.some((b) => b.className.includes("is-pin")), true);
+
+  // 3) Pinned reply (even nested under #3) floats to root & sorts before Hot; Hot takes max 5 with likes+legs > 0; 0-score stays normal
+  const flat = [
+    { floorId: "1", author: "A", pageNum: 1, likes: 0, legs: 0, pinned: false, bodyHtml: "<p>1</p>" },
+    { floorId: "2", author: "B", pageNum: 1, likes: 2, legs: 1, pinned: false, bodyHtml: "<p>2</p>" },
+    { floorId: "3", author: "C", pageNum: 1, likes: 1, legs: 0, pinned: false, bodyHtml: "<p>3</p>" },
+    { floorId: "4", author: "D", pageNum: 1, likes: 5, legs: 0, pinned: false, bodyHtml: "<p>4</p>" },
+    { floorId: "5", author: "E", pageNum: 1, likes: 0, legs: 4, pinned: false, bodyHtml: "<p>5</p>" },
+    { floorId: "6", author: "F", pageNum: 1, likes: 6, legs: 2, pinned: false, bodyHtml: "<p>6</p>" },
+    { floorId: "7", author: "G", pageNum: 1, likes: 3, legs: 0, pinned: false, bodyHtml: "<p>7</p>" },
+    { floorId: "8", author: "H", pageNum: 1, likes: 0, legs: 0, pinned: false, bodyHtml: "<p>8</p>" },
+    { floorId: "9", author: "HostUser", pageNum: 1, likes: 10, legs: 0, pinned: true, replyToFloor: "3", bodyHtml: "<p>9</p>" },
+  ];
+  const roots = sandbox.buildThreadedComments(flat);
+  assert.equal(roots.some((r) => r.floorId === "9"), true);
+  const { pinnedRoots, hotRoots, normalRoots } = sandbox.partitionPromotedRootComments(roots);
+  assert.deepEqual(Array.from(pinnedRoots, (r) => r.floorId), ["9"]);
+  assert.deepEqual(Array.from(hotRoots, (r) => r.floorId), ["6", "4", "5", "2", "7"]);
+  assert.equal(hotRoots.every((r) => r._isHot === true), true);
+  assert.deepEqual(Array.from(normalRoots, (r) => r.floorId), ["1", "3", "8"]);
+  assert.equal(normalRoots.every((r) => r._isHot === false), true);
+
+  // 4) createMessageNode shows .nsc-hot-pill on Hot comments and NOT on 0-score or pinned comments
+  const hotNode = sandbox.createMessageNode(hotRoots[0], false, false);
+  const hotMeta = createdNodes.find((n) => n.className === "nsc-msg-meta" && n.innerHTML.includes("#6"));
+  assert.ok(hotNode && hotMeta && hotMeta.innerHTML.includes("nsc-hot-pill") && hotMeta.innerHTML.includes(">Hot<"));
+  const zeroNode = sandbox.createMessageNode(normalRoots[0], false, false);
+  const zeroMeta = createdNodes.find((n) => n.className === "nsc-msg-meta" && n.innerHTML.includes("#1"));
+  assert.ok(zeroNode && zeroMeta && !zeroMeta.innerHTML.includes("nsc-hot-pill"));
+});
