@@ -11,7 +11,10 @@
     if (!editor) return null;
     const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : (typeof window !== "undefined" ? window : null);
     const inNp = Boolean(editor.closest && editor.closest("#nsc-np-editor-host"));
-    const sel = inNp ? "#nsc-np-editor-host .md-editor .CodeMirror" : "#nsc-composer-body .md-editor .CodeMirror";
+    const inEdit = Boolean(editor.closest && editor.closest("#nsc-edit-editor-host"));
+    const sel = inNp
+      ? "#nsc-np-editor-host .md-editor .CodeMirror"
+      : (inEdit ? "#nsc-edit-editor-host .md-editor .CodeMirror" : "#nsc-composer-body .md-editor .CodeMirror");
     const cmEl =
       (pageWin && pageWin.document && typeof pageWin.document.querySelector === "function" && pageWin.document.querySelector(sel)) ||
       editor.querySelector(".CodeMirror");
@@ -480,8 +483,11 @@
         const refInp = bd.querySelector("#nsc-app-sd-ref");
         if (refInp) refInp.value = genRefId();
       });
-      const doSubmitSd = () => {
+      const doSubmitSd = async () => {
         detectCurrentUser();
+        if (!state.currentUserId && typeof ensureCurrentUserId === "function") {
+          await ensureCurrentUserId().catch(() => "");
+        }
         const uid = state.currentUserId;
         const errEl = bd.querySelector("#nsc-app-sd-err");
         if (!uid) {
@@ -758,6 +764,9 @@
         }
 
         detectCurrentUser();
+        if (!state.currentUserId && typeof ensureCurrentUserId === "function") {
+          await ensureCurrentUserId().catch(() => "");
+        }
         if (!state.currentUserId) {
           setErr("请先登录后再发起投票");
           return;
@@ -1858,7 +1867,7 @@
           const cands = document.querySelectorAll('.msc-confirm, .msc-dialog, .msc-overlay, .el-dialog, [role="dialog"], [class*="vote"][style*="fixed"], [class*="stardust"][style*="fixed"]');
           for (const el of cands) {
             if (el.id && el.id.startsWith("nsc-")) continue;
-            if (el.closest(".nsc-app-modal-backdrop, .nsc-vote-card, .nsc-sd-card, #nsc-chat-messages")) continue;
+            if (el.closest('[id^="nsc-"], .nsc-app-modal-backdrop, .nsc-newpost-modal, .nsc-vote-card, .nsc-sd-card, #nsc-chat-messages')) continue;
             const st = getComputedStyle(el);
             if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
             const r = el.getBoundingClientRect();

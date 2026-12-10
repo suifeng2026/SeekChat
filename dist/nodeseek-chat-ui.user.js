@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.25
+// @version      7.29.26
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -531,7 +531,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.25",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.26",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -14669,7 +14669,10 @@
     if (!editor) return null;
     const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : (typeof window !== "undefined" ? window : null);
     const inNp = Boolean(editor.closest && editor.closest("#nsc-np-editor-host"));
-    const sel = inNp ? "#nsc-np-editor-host .md-editor .CodeMirror" : "#nsc-composer-body .md-editor .CodeMirror";
+    const inEdit = Boolean(editor.closest && editor.closest("#nsc-edit-editor-host"));
+    const sel = inNp
+      ? "#nsc-np-editor-host .md-editor .CodeMirror"
+      : (inEdit ? "#nsc-edit-editor-host .md-editor .CodeMirror" : "#nsc-composer-body .md-editor .CodeMirror");
     const cmEl =
       (pageWin && pageWin.document && typeof pageWin.document.querySelector === "function" && pageWin.document.querySelector(sel)) ||
       editor.querySelector(".CodeMirror");
@@ -15138,8 +15141,11 @@
         const refInp = bd.querySelector("#nsc-app-sd-ref");
         if (refInp) refInp.value = genRefId();
       });
-      const doSubmitSd = () => {
+      const doSubmitSd = async () => {
         detectCurrentUser();
+        if (!state.currentUserId && typeof ensureCurrentUserId === "function") {
+          await ensureCurrentUserId().catch(() => "");
+        }
         const uid = state.currentUserId;
         const errEl = bd.querySelector("#nsc-app-sd-err");
         if (!uid) {
@@ -15416,6 +15422,9 @@
         }
 
         detectCurrentUser();
+        if (!state.currentUserId && typeof ensureCurrentUserId === "function") {
+          await ensureCurrentUserId().catch(() => "");
+        }
         if (!state.currentUserId) {
           setErr("请先登录后再发起投票");
           return;
@@ -16516,7 +16525,7 @@
           const cands = document.querySelectorAll('.msc-confirm, .msc-dialog, .msc-overlay, .el-dialog, [role="dialog"], [class*="vote"][style*="fixed"], [class*="stardust"][style*="fixed"]');
           for (const el of cands) {
             if (el.id && el.id.startsWith("nsc-")) continue;
-            if (el.closest(".nsc-app-modal-backdrop, .nsc-vote-card, .nsc-sd-card, #nsc-chat-messages")) continue;
+            if (el.closest('[id^="nsc-"], .nsc-app-modal-backdrop, .nsc-newpost-modal, .nsc-vote-card, .nsc-sd-card, #nsc-chat-messages')) continue;
             const st = getComputedStyle(el);
             if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
             const r = el.getBoundingClientRect();

@@ -1239,3 +1239,157 @@ test("detectCurrentUser and ensureCurrentUserId hydrate UID from card href, temp
   assert.equal(state.currentUserId, 54321);
   assert.equal(state.currentUser, "Alice");
 });
+
+test("enhanceNativeEditor opens vote and stardust modals inside newpost dialog without self-blocking on [role=dialog]", async () => {
+  const timers = [];
+  const docListeners = [];
+  const bodyChildren = [];
+  const npModal = { className: "nsc-newpost-modal" };
+  let externalDialogs = [];
+
+  const createEl = (tag) => {
+    const cls = new Set();
+    const listeners = {};
+    const el = {
+      tagName: String(tag || "div").toUpperCase(),
+      id: "",
+      dataset: {},
+      style: {},
+      value: "",
+      innerHTML: "",
+      textContent: "",
+      children: [],
+      isConnected: true,
+      classList: {
+        add: (...a) => a.forEach((x) => cls.add(x)),
+        remove: (...a) => a.forEach((x) => cls.delete(x)),
+        toggle: (x, f) => (f === undefined ? (cls.has(x) ? (cls.delete(x), false) : (cls.add(x), true)) : (f ? cls.add(x) : cls.delete(x), Boolean(f))),
+        contains: (x) => cls.has(x),
+      },
+      get className() { return Array.from(cls).join(" "); },
+      set className(v) { cls.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((x) => cls.add(x)); },
+      appendChild(c) { this.children.push(c); return c; },
+      after() {},
+      remove() {},
+      focus() {},
+      contains(node) { return node === this || this.children.includes(node); },
+      closest(sel) {
+        if (sel.includes(".nsc-newpost-modal") && this._inNewpost) return npModal;
+        if (sel.includes('[id^="nsc-"]') && this._inNewpost) return { id: "nsc-newpost-backdrop" };
+        if (sel.includes(".exp-item") || sel.includes("button")) return this;
+        return null;
+      },
+      querySelector: () => null,
+      querySelectorAll(sel) {
+        if (sel.includes("input")) return this.children.filter((c) => c.tagName === "INPUT");
+        return [];
+      },
+      getAttribute(k) { return k === "title" ? this.title || "" : null; },
+      setAttribute() {},
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+      removeEventListener() {},
+      dispatch(type, ev = {}) {
+        for (const fn of listeners[type] || []) fn({ target: this, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...ev });
+      },
+    };
+    return el;
+  };
+
+  const voteBtn = createEl("button");
+  voteBtn.title = "发起投票";
+  const sdBtn = createEl("button");
+  sdBtn.title = "星辰收款";
+  const expContainer = createEl("div");
+  expContainer.className = "exp-container cur-sticker-group-app";
+  expContainer.appendChild(voteBtn);
+  expContainer.appendChild(sdBtn);
+  expContainer.contains = (n) => n === expContainer || n === voteBtn || n === sdBtn;
+
+  const editor = createEl("div");
+  editor.closest = (sel) => (sel.includes("#nsc-newpost-backdrop") ? { id: "nsc-newpost-backdrop" } : null);
+  editor.querySelector = (sel) => {
+    if (sel === ".exp-container") return expContainer;
+    return null;
+  };
+
+  const documentMock = {
+    body: {
+      classList: { contains: (c) => c === "nsc-app-active" },
+      appendChild(el) { bodyChildren.push(el); return el; },
+    },
+    createElement: createEl,
+    getElementById: (id) => bodyChildren.find((el) => el.id === id) || null,
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      if (sel.includes('[role="dialog"]')) {
+        return [{ id: "", _inNewpost: true, closest: (s) => (s.includes('[id^="nsc-"]') || s.includes(".nsc-newpost-modal") ? npModal : null), getBoundingClientRect: () => ({ width: 700, height: 500 }) }, ...externalDialogs];
+      }
+      return [];
+    },
+    addEventListener(t, fn) { docListeners.push({ t, fn }); },
+    removeEventListener() {},
+  };
+  // Wire nested modal selectors cleanly on created backdrops
+  const origCreateEl = documentMock.createElement;
+  documentMock.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    el.querySelector = (sel) => {
+      if (!el._sub) el._sub = {};
+      if (!el._sub[sel]) el._sub[sel] = origCreateEl("div");
+      return el._sub[sel];
+    };
+    return el;
+  };
+
+  const sandbox = vm.createContext({
+    URL,
+    URLSearchParams,
+    MutationObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+    getComputedStyle: () => ({ display: "flex", visibility: "visible", opacity: "1" }),
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+    document: documentMock,
+    ICONS: { close: "x", refresh: "r", fullscreen: "f", imgHost: "i", imgLink: "l", bold: "b", italic: "i", strike: "s", heading: "h", listUl: "u", listOl: "o", quote: "q", links: "k", photo: "p", codeInline: "c", codeBlock: "cb", table: "t", hr: "-" },
+    LS: {},
+    state: { currentUserId: 99, composerPrefs: { pinned: false, size: "md" }, registry: {} },
+    escHtml: (s) => String(s || ""),
+    registerBubbleEnhancer() {},
+    detectCurrentUser() { return "99"; },
+  });
+  for (const name of ["05-shell-composer"]) {
+    new vm.Script(readCoreModule(name), { filename: name }).runInContext(sandbox);
+  }
+
+  sandbox.enhanceNativeEditor(editor);
+  const flushTimers = () => {
+    let guard = 10;
+    while (timers.length && guard-- > 0) timers.shift()();
+  };
+
+  // 1) Click Vote inside New Post modal (nsc-newpost-modal[role=dialog] visible)
+  expContainer.dispatch("click", { target: voteBtn });
+  assert.equal(timers.length > 0, true);
+  flushTimers();
+  const voteBd = bodyChildren.find((el) => el.id === "nsc-app-vote-backdrop");
+  assert.ok(voteBd && voteBd.classList.contains("is-open"));
+  voteBd.classList.remove("is-open");
+
+  // 2) Click Stardust inside New Post modal
+  expContainer.dispatch("click", { target: sdBtn });
+  flushTimers();
+  const sdBd = bodyChildren.find((el) => el.id === "nsc-app-sd-backdrop");
+  assert.ok(sdBd && sdBd.classList.contains("is-open"));
+  sdBd.classList.remove("is-open");
+
+  // 3) External non-SeekChat visible dialog still suppresses fallback modal
+  externalDialogs = [{
+    id: "",
+    closest: () => null,
+    getBoundingClientRect: () => ({ width: 320, height: 220 }),
+  }];
+  expContainer.dispatch("click", { target: voteBtn });
+  flushTimers();
+  assert.equal(voteBd.classList.contains("is-open"), false);
+});

@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.25`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.26`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -396,6 +396,7 @@ body.nsc-app-active [.nsc-head-collapsed]
     3. **引用完整保留 Markdown 语法**：重写 `buildQuoteSnippetForFloor` 复用增强版 `htmlToMarkdown(..., { forQuote: true })`，完整保留有效图片 `![alt](src)`、表情短码、解包 `/jump?to=` 的链接 `[text](href)`、加粗/斜体/删除线、行内与围栏代码（断句截断自动补齐闭合围栏）、列表与表格语法，仅在无有效图片地址时回退 `[图片]`。
   - `v7.29.24` NodeImage 图床黄金比例与视图图标切换优化：默认/中图/宽屏三档视图切换（`7` 默认 `880px` 4×2 满排、`11` 中图 `980px` 4×3、`17` 宽屏多图 `1240px` 6×3）改用统一分段图标按钮与 `16:10` / `16:9` 缩略图框比例，消除卡片竖长变形；取消打开弹窗前哨自动提前触发（仅在用户滚轮/滚动或点击时追加下批），避免第 3 行误露头；精简顶栏提示文案。
 - `v7.29.25` 个人信息区与用户空间「转账」点击无响应修复与身份识别增强：修复 `bindProfileStardustGift` 与 `openUserProfileModal` 在首屏未识别到 `state.currentUserId` 时永久冻结 `account = ""` 导致 `#nsc-p-transfer` 锁死失效的问题；扩充 `02.detectCurrentUser()` 识别 `.user-card a[href*="/space/"]`、头像 `/avatar/:uid.png` 及 `#temp-script` 元数据并新增单一权威 `ensureCurrentUserId()` 异步补全当前 UID；未登录/未识别/本人名片禁用态动态标注精确提示与清晰禁用视觉；在用户空间「主页资料 / README」补齐复用意图态的「转账」快捷按钮。
+- `v7.29.26` 发帖/编辑弹窗 App「投票 / 星辰收款」点击无响应修复：修复 `05.enhanceNativeEditor` 内 `hasVisibleNativeDialog()` 误将发帖弹窗 `.nsc-newpost-modal[role="dialog"]` 等 SeekChat 自身对话框识别为已弹出原版模态框，导致在发帖主题编辑器中点击 App「发起投票」与「生成 Stardust 收款码」静默退出的问题；同步为收款码/投票提交补充 `ensureCurrentUserId()` 异步身份兜底与 `#nsc-edit-editor-host` 的 `getNativeCodeMirror()` 宿主匹配。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。
