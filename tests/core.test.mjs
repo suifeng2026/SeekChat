@@ -2050,3 +2050,183 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   niBackdrop.querySelector("#nsc-ni-close").fire("click");
   assert.equal(tier17Obs.disconnected, true);
 });
+
+test("04-nodeimage captures modal image paste even from title focus and redirects external bottom CM image inserts", async () => {
+  const niSrc = readCoreModule("04-nodeimage");
+  const docListeners = new Map();
+  const elements = new Map();
+  const makeEl = (tag = "div", id = "") => {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      value: "",
+      textContent: "",
+      isConnected: true,
+      selectionStart: 0,
+      selectionEnd: 0,
+      dataset: {},
+      style: {},
+      children: [],
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+      },
+      focus() {},
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => c === target || (c.contains && c.contains(target)));
+      },
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      fire(ev, eventObj) {
+        for (const fn of listeners.get(ev) || []) fn(eventObj);
+      },
+      setRangeText(txt, s, e) {
+        this.value = this.value.slice(0, s) + txt + this.value.slice(e);
+        this.selectionStart = this.selectionEnd = s + txt.length;
+      },
+      dispatchEvent() {},
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    if (id) elements.set(id, el);
+    return el;
+  };
+
+  let pluginNiEnabled = true;
+  let cmChangeHandler = null;
+  const cmReverts = [];
+  let cmDoc = "existing reply draft";
+  const fakeCm = {
+    on(ev, fn) { if (ev === "change") cmChangeHandler = fn; },
+    off(ev, fn) { if (ev === "change" && cmChangeHandler === fn) cmChangeHandler = null; },
+    replaceRange(txt, _from, _to, origin) {
+      cmReverts.push({ txt, origin });
+      cmDoc = "existing reply draft";
+    },
+  };
+  const bottomCmEl = {
+    offsetParent: {},
+    CodeMirror: fakeCm,
+    querySelector: () => null,
+  };
+
+  const editBd = makeEl("div", "nsc-edit-backdrop");
+  editBd.classList.add("is-open");
+  const editTitle = makeEl("input", "nsc-edit-title");
+  const editHost = makeEl("div", "nsc-edit-editor-host");
+  const editComp = makeEl("div", "nsc-edit-unified-composer");
+  const editTa = makeEl("textarea", "nsc-edit-unified-ta");
+  editTa.value = "old topic";
+  editTa.selectionStart = editTa.selectionEnd = editTa.value.length;
+  const editStatus = makeEl("span", "nsc-edit-status");
+  editBd.appendChild(editTitle);
+  editBd.appendChild(editHost);
+  editHost.appendChild(editComp);
+  editComp.appendChild(editTa);
+
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    setTimeout, clearTimeout,
+    Event: function Event(t, o) { this.type = t; this.bubbles = Boolean(o && o.bubbles); },
+    LS: { NODEIMAGE_API_KEY: "nsc_ni_key" },
+    ICONS: { refresh: "", close: "", external: "" },
+    state: { nodeImagePageSize: 7, activePmPeer: null },
+    isPluginEnabled: () => pluginNiEnabled,
+    GM_getValue: () => "k-test",
+    GM_setValue() {},
+    document: {
+      body: makeEl("body"),
+      activeElement: editTitle,
+      createElement: (tag) => makeEl(tag),
+      getElementById: (id) => elements.get(id) || null,
+      querySelector: (sel) => (sel === "#nsc-composer-body .md-editor .CodeMirror" ? bottomCmEl : null),
+      querySelectorAll: () => [],
+      addEventListener(ev, fn, cap) {
+        if (!docListeners.has(ev)) docListeners.set(ev, []);
+        docListeners.get(ev).push({ fn, cap: Boolean(cap) });
+      },
+    },
+  };
+  sbox.window = sbox;
+  vm.createContext(sbox);
+  vm.runInContext(niSrc + "\nthis.NodeImage = NodeImage;", sbox);
+
+  const uploaded = [];
+  sbox.NodeImage.uploadFile = async (f) => {
+    uploaded.push(f.name);
+    return "![pasted](https://cdn.nodeimage.com/i/edit-paste.png)";
+  };
+
+  // 1) Plain text paste on #nsc-edit-title must NOT be intercepted
+  let textPrevented = false;
+  for (const h of docListeners.get("paste") || []) {
+    h.fn({
+      target: editTitle,
+      clipboardData: { files: [], items: [], getData: () => "just text" },
+      preventDefault() { textPrevented = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+    });
+  }
+  assert.equal(textPrevented, false);
+
+  // 2) Image Ctrl+V while focus is on #nsc-edit-title captures in capture phase and inserts into #nsc-edit-unified-ta
+  let imgPrevented = false;
+  let imgStoppedImm = false;
+  const imgEvt = {
+    target: editTitle,
+    clipboardData: { files: [{ type: "image/png", name: "shot.png" }] },
+    preventDefault() { imgPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() { imgStoppedImm = true; },
+  };
+  for (const h of docListeners.get("paste") || []) {
+    assert.equal(h.cap, true);
+    h.fn(imgEvt);
+  }
+  assert.equal(imgPrevented, true);
+  assert.equal(imgStoppedImm, true);
+  assert.equal(imgEvt._nscNiHandled, true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(uploaded, ["shot.png"]);
+  assert.equal(editTa.value, "old topic\n![pasted](https://cdn.nodeimage.com/i/edit-paste.png)\n");
+  assert.equal(editStatus.textContent, "图片已上传并插入");
+
+  // 3) External NodeImage script fallback: when built-in plugin disabled & external writes into bottom CodeMirror, attachEditCmGuard reverts bottom CM & inserts into editTa
+  pluginNiEnabled = false;
+  sbox.NodeImage.attachEditCmGuard(editBd);
+  assert.ok(typeof cmChangeHandler === "function");
+  for (const h of docListeners.get("paste") || []) {
+    h.fn({
+      target: editTitle,
+      clipboardData: { files: [{ type: "image/png", name: "ext.png" }] },
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+    });
+  }
+  cmChangeHandler(fakeCm, {
+    origin: "+input",
+    from: { line: 0, ch: 20 },
+    text: ["![ext](https://cdn.nodeimage.com/i/ext.png)"],
+    removed: [""],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(cmReverts.length, 1);
+  assert.equal(cmReverts[0].origin, "+nsc-revert");
+  assert.equal(cmDoc, "existing reply draft");
+  assert.equal(
+    editTa.value,
+    "old topic\n![pasted](https://cdn.nodeimage.com/i/edit-paste.png)\n![ext](https://cdn.nodeimage.com/i/ext.png)\n",
+  );
+  sbox.NodeImage.detachEditCmGuard();
+  assert.equal(cmChangeHandler, null);
+});

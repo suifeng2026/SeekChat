@@ -520,6 +520,7 @@ test("openEditModal guards against double-submit, binds paste on editHost, and i
   const byId = new Map();
   let bd = null;
   const pasteBindings = [];
+  const guardCalls = [];
   const fetchDeferreds = [];
   const { ctx, room } = load({
     ICONS: { screenDefault: "", screenMedium: "", screenWide: "", doorOut: "", close: "" },
@@ -528,6 +529,8 @@ test("openEditModal guards against double-submit, binds paste on editHost, and i
     htmlToMarkdown: (h) => h,
     NodeImage: {
       bindPasteAndDrop(el, mode, statusSel) { pasteBindings.push({ el, mode, statusSel }); },
+      attachEditCmGuard(el) { guardCalls.push(["attach", el && el.id]); },
+      detachEditCmGuard() { guardCalls.push(["detach"]); },
       syncDots() {},
     },
     fetch: () => new Promise((resolve) => { fetchDeferreds.push(resolve); }),
@@ -584,6 +587,7 @@ test("openEditModal guards against double-submit, binds paste on editHost, and i
   assert.equal(pasteBindings.length, 1);
   assert.equal(pasteBindings[0].el.id, "nsc-edit-editor-host");
   assert.equal(pasteBindings[0].mode, "edit");
+  assert.deepEqual(guardCalls, [["attach", "nsc-edit-backdrop"]]);
 
   const submitBtn = byId.get("nsc-edit-submit");
   const ta = byId.get("nsc-edit-content");
@@ -598,6 +602,7 @@ test("openEditModal guards against double-submit, binds paste on editHost, and i
 
   // Close and reopen modal on another floor while first request is still pending
   byId.get("nsc-edit-cancel").fire("click");
+  assert.deepEqual(guardCalls, [["attach", "nsc-edit-backdrop"], ["detach"]]);
   assert.equal(bd.classList.contains("is-open"), false);
   ctx.openEditModal({ floorId: "5", commentId: "500", pageNum: 1, rawMarkdown: "second text" }, false);
   assert.equal(bd.classList.contains("is-open"), true);

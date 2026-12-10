@@ -2819,6 +2819,9 @@
       const closeEdit = () => {
         _editModalSeq += 1;
         _editModalCtx = null;
+        if (typeof NodeImage !== "undefined" && typeof NodeImage.detachEditCmGuard === "function") {
+          NodeImage.detachEditCmGuard();
+        }
         applyEditScreenMode("default");
         bd.style.display = "none";
         bd.classList.remove("is-open");
@@ -3023,6 +3026,9 @@
     if (typeof NodeImage !== "undefined" && typeof NodeImage.syncDots === "function") NodeImage.syncDots();
     bd.style.display = "flex";
     bd.classList.add("is-open");
+    if (typeof NodeImage !== "undefined" && typeof NodeImage.attachEditCmGuard === "function") {
+      NodeImage.attachEditCmGuard(bd);
+    }
     setTimeout(() => {
       if (isTopic) titleInp.focus();
       else if (typeof bd._nscFocusEditContent === "function") bd._nscFocusEditContent();

@@ -1017,6 +1017,9 @@
         undoStack.push(nextVal);
         redoStack.length = 0;
         lastSnap = nextVal;
+        if (typeof ta.setSelectionRange === "function" && (typeof document === "undefined" || document.activeElement !== ta)) {
+          try { ta.setSelectionRange(nextVal.length, nextVal.length); } catch (_) {}
+        }
       }
       ta.dispatchEvent(new Event("input", { bubbles: true }));
       syncPreview();
@@ -1643,7 +1646,9 @@
             _composerEngaged = true;
             syncComposerCompactState(true);
           }
-          const mode = editor.closest("#nsc-newpost-backdrop") ? "newpost" : (state.activePmPeer ? "pm" : "chat");
+          const mode = editor.closest("#nsc-edit-backdrop")
+            ? "edit"
+            : (editor.closest("#nsc-newpost-backdrop") ? "newpost" : (state.activePmPeer ? "pm" : "chat"));
           openNodeImageModal(mode);
         });
         mdeToolbar.appendChild(niBtn);

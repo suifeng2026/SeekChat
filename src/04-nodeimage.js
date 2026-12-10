@@ -1,6 +1,133 @@
   let _niMemKey = "";
   const getNiStorageKey = () => (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
 
+  function _isImageFile(file) {
+    if (!file) return false;
+    if (file.type && String(file.type).startsWith("image/")) return true;
+    return /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(String(file.name || ""));
+  }
+
+  function _extractClipboardImageFiles(cd) {
+    if (!cd) return [];
+    const files = [];
+    if (cd.files && cd.files.length > 0) {
+      for (const f of cd.files) {
+        if (_isImageFile(f)) files.push(f);
+      }
+    }
+    if (files.length === 0 && cd.items) {
+      for (const it of cd.items) {
+        if (it && it.kind === "file" && (!it.type || String(it.type).startsWith("image/"))) {
+          const f = typeof it.getAsFile === "function" ? it.getAsFile() : null;
+          if (_isImageFile(f)) files.push(f);
+        }
+      }
+    }
+    return files;
+  }
+
+  function _getOpenEditorModalContext() {
+    if (typeof document === "undefined" || typeof document.getElementById !== "function") return null;
+    const edBd = document.getElementById("nsc-edit-backdrop");
+    if (edBd && edBd.classList && edBd.classList.contains("is-open")) {
+      return { mode: "edit", backdrop: edBd, statusSelector: "#nsc-edit-status" };
+    }
+    const npBd = document.getElementById("nsc-newpost-backdrop");
+    if (npBd && npBd.classList && npBd.classList.contains("is-open")) {
+      return { mode: "newpost", backdrop: npBd, statusSelector: "#nsc-np-status" };
+    }
+    return null;
+  }
+
+  function _resolveUploadStatusEl(effMode, statusSelector) {
+    if (typeof document === "undefined") return null;
+    if (effMode === "newpost") return document.getElementById("nsc-np-status") || document.getElementById("nsc-np-unified-status");
+    if (effMode === "edit") return document.getElementById("nsc-edit-status") || document.getElementById("nsc-edit-unified-status");
+    return (
+      (typeof document.querySelector === "function" && document.querySelector("#nsc-composer-body .nsc-ni-status")) ||
+      document.getElementById("nsc-unified-status") ||
+      (statusSelector && typeof document.querySelector === "function" && document.querySelector(statusSelector)) ||
+      document.getElementById("nsc-composer-status")
+    );
+  }
+
+  function _stopImageEvent(e) {
+    if (!e) return;
+    e._nscNiHandled = true;
+    if (typeof e.preventDefault === "function") e.preventDefault();
+    if (typeof e.stopPropagation === "function") e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+  }
+
+  let _modalPasteGuardBound = false;
+  let _extModalPasteUntil = 0;
+  let _editCmGuard = null;
+
+  async function _uploadAndInsertImages(files, effMode, statusSelector) {
+    const imgs = Array.from(files || []).filter(_isImageFile);
+    if (imgs.length === 0) return false;
+    const statusEl = _resolveUploadStatusEl(effMode, statusSelector);
+    for (const f of imgs) {
+      if (statusEl) statusEl.textContent = "正在上传图片到 NodeImage...";
+      try {
+        const md = await NodeImage.uploadFile(f);
+        NodeImage.insertToTarget(effMode, md);
+        if (statusEl) statusEl.textContent = "图片已上传并插入";
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message;
+        openNodeImageModal(effMode);
+        break;
+      }
+    }
+    return true;
+  }
+
+  function ensureModalPasteGuard() {
+    if (_modalPasteGuardBound || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    _modalPasteGuardBound = true;
+    document.addEventListener("paste", (e) => {
+      if (!e || e._nscNiHandled) return;
+      const activeNiBd = typeof document.getElementById === "function" ? document.getElementById("nsc-ni-backdrop") : null;
+      if (activeNiBd && activeNiBd.classList && activeNiBd.classList.contains("is-open")) return;
+      const modalCtx = _getOpenEditorModalContext();
+      if (!modalCtx) return;
+      const files = _extractClipboardImageFiles(e.clipboardData);
+      if (files.length === 0) return;
+      if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) {
+        _extModalPasteUntil = Date.now() + 30000;
+        return;
+      }
+      _stopImageEvent(e);
+      _uploadAndInsertImages(files, modalCtx.mode, modalCtx.statusSelector);
+    }, true);
+    document.addEventListener("dragover", (e) => {
+      const modalCtx = _getOpenEditorModalContext();
+      if (!modalCtx || !modalCtx.backdrop) return;
+      if (e.target && typeof modalCtx.backdrop.contains === "function" && !modalCtx.backdrop.contains(e.target) && e.target !== modalCtx.backdrop) return;
+      if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
+      const dt = e.dataTransfer;
+      if (dt && Array.from(dt.types || []).includes("Files")) {
+        e.preventDefault();
+      }
+    }, true);
+    document.addEventListener("drop", (e) => {
+      if (!e || e._nscNiHandled) return;
+      const activeNiBd = typeof document.getElementById === "function" ? document.getElementById("nsc-ni-backdrop") : null;
+      if (activeNiBd && activeNiBd.classList && activeNiBd.classList.contains("is-open")) return;
+      const modalCtx = _getOpenEditorModalContext();
+      if (!modalCtx || !modalCtx.backdrop) return;
+      if (e.target && typeof modalCtx.backdrop.contains === "function" && !modalCtx.backdrop.contains(e.target) && e.target !== modalCtx.backdrop) return;
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []).filter(_isImageFile);
+      if (files.length === 0) return;
+      if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) {
+        _extModalPasteUntil = Date.now() + 30000;
+        return;
+      }
+      _stopImageEvent(e);
+      _uploadAndInsertImages(files, modalCtx.mode, modalCtx.statusSelector);
+    }, true);
+  }
+
   if (typeof hydrateSecureStorage === "function") {
     hydrateSecureStorage();
   } else {
@@ -173,6 +300,7 @@
     },
     insertToTarget(targetMode, markdown) {
       const smartWrapTa = (ta) => {
+        if (typeof ta._nscPushSnap === "function") ta._nscPushSnap(ta.value || "");
         const s = ta.selectionStart || 0;
         const e = ta.selectionEnd || 0;
         const before = ta.value.slice(0, s);
@@ -252,69 +380,80 @@
       const uTa = document.getElementById("nsc-unified-ta") || document.getElementById("nsc-pm-ta") || document.getElementById("nsc-fallback-ta");
       if (uTa) smartWrapTa(uTa);
     },
+    detachEditCmGuard() {
+      if (_editCmGuard && _editCmGuard.cm && typeof _editCmGuard.cm.off === "function") {
+        try { _editCmGuard.cm.off("change", _editCmGuard.handler); } catch (_) {}
+      }
+      _editCmGuard = null;
+    },
+    attachEditCmGuard(bd) {
+      NodeImage.detachEditCmGuard();
+      if (!bd) return;
+      const pageWin = typeof unsafeWindow !== "undefined" ? unsafeWindow : (typeof window !== "undefined" ? window : null);
+      const cmEl =
+        (pageWin && pageWin.document && typeof pageWin.document.querySelector === "function" && pageWin.document.querySelector("#nsc-composer-body .md-editor .CodeMirror")) ||
+        (typeof document !== "undefined" && typeof document.querySelector === "function" && document.querySelector("#nsc-composer-body .md-editor .CodeMirror"));
+      if (!cmEl) return;
+      const cm = cmEl.CodeMirror || (cmEl.wrappedJSObject && cmEl.wrappedJSObject.CodeMirror) || null;
+      if (!cm || typeof cm.on !== "function") return;
+      const handler = (cmInst, changeObj) => {
+        if (!bd.isConnected || !bd.classList || !bd.classList.contains("is-open")) {
+          NodeImage.detachEditCmGuard();
+          return;
+        }
+        if (!changeObj || changeObj.origin === "+nsc-revert") return;
+        const inserted = Array.isArray(changeObj.text) ? changeObj.text.join("\n") : "";
+        const trimmed = inserted.trim();
+        if (!trimmed) return;
+        const hasImgMd = /!\[[^\]]*\]\(https?:\/\/[^\s)]+\)/i.test(trimmed);
+        const hasDirectImgUrl = /^https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i.test(trimmed);
+        if (!hasImgMd && !hasDirectImgUrl) return;
+        if (Date.now() > _extModalPasteUntil && changeObj.origin === "setValue") return;
+        const from = changeObj.from && typeof changeObj.from.line === "number" ? { line: changeObj.from.line, ch: changeObj.from.ch || 0 } : null;
+        if (!from) return;
+        const lineCount = changeObj.text.length;
+        const to = {
+          line: from.line + lineCount - 1,
+          ch: lineCount === 1 ? from.ch + changeObj.text[0].length : changeObj.text[lineCount - 1].length,
+        };
+        const removedText = Array.isArray(changeObj.removed) ? changeObj.removed.join("\n") : "";
+        setTimeout(() => {
+          if (!bd.isConnected || !bd.classList || !bd.classList.contains("is-open")) return;
+          try {
+            if (cmInst === cm && typeof cm.replaceRange === "function") {
+              cm.replaceRange(removedText, from, to, "+nsc-revert");
+            }
+          } catch (_) {}
+          NodeImage.insertToTarget("edit", trimmed);
+          const statusEl = _resolveUploadStatusEl("edit", "#nsc-edit-status");
+          if (statusEl) statusEl.textContent = "已将图片链接插入到当前编辑框";
+        }, 0);
+      };
+      cm.on("change", handler);
+      _editCmGuard = { cm, handler };
+    },
     bindPasteAndDrop(containerEl, targetMode, statusSelector) {
+      ensureModalPasteGuard();
       if (!containerEl || containerEl.dataset.nscNiBound === "1") return;
       containerEl.dataset.nscNiBound = "1";
       const resolveMode = () => {
-        const npBd = document.getElementById("nsc-newpost-backdrop");
-        if (npBd && npBd.classList.contains("is-open") && containerEl.closest("#nsc-newpost-backdrop")) return "newpost";
-        const edBd = document.getElementById("nsc-edit-backdrop");
-        if (edBd && edBd.classList.contains("is-open") && containerEl.closest("#nsc-edit-backdrop")) return "edit";
+        const modalCtx = _getOpenEditorModalContext();
+        if (modalCtx) return modalCtx.mode;
         if (targetMode === "chat" && state.activePmPeer) return "pm";
         return targetMode;
       };
-      const getStatusEl = (effMode) => {
-        if (effMode === "newpost") return document.getElementById("nsc-np-status") || document.getElementById("nsc-np-unified-status");
-        if (effMode === "edit") return document.getElementById("nsc-edit-status") || document.getElementById("nsc-edit-unified-status");
-        return (
-          document.querySelector("#nsc-composer-body .nsc-ni-status") ||
-          document.getElementById("nsc-unified-status") ||
-          (statusSelector && document.querySelector(statusSelector)) ||
-          document.getElementById("nsc-composer-status")
-        );
-      };
       const handleFiles = async (files) => {
-        const imgs = Array.from(files || []).filter((f) => f && f.type && f.type.startsWith("image/"));
-        if (imgs.length === 0) return false;
         const effMode = resolveMode();
-        const statusEl = getStatusEl(effMode);
-        for (const f of imgs) {
-          if (statusEl) statusEl.textContent = "正在上传图片到 NodeImage...";
-          try {
-            const md = await NodeImage.uploadFile(f);
-            NodeImage.insertToTarget(effMode, md);
-            if (statusEl) statusEl.textContent = "图片已上传并插入";
-          } catch (err) {
-            if (statusEl) statusEl.textContent = err.message;
-            openNodeImageModal(effMode);
-            break;
-          }
-        }
-        return true;
+        return _uploadAndInsertImages(files, effMode, statusSelector);
       };
       containerEl.addEventListener("paste", (e) => {
+        if (!e || e._nscNiHandled) return;
         if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
         const activeNiBd = document.getElementById("nsc-ni-backdrop");
         if (activeNiBd && activeNiBd.classList.contains("is-open")) return;
-        const cd = e.clipboardData;
-        if (!cd) return;
-        const files = [];
-        if (cd.files && cd.files.length > 0) {
-          for (const f of cd.files) {
-            if (f && f.type && f.type.startsWith("image/")) files.push(f);
-          }
-        }
-        if (files.length === 0 && cd.items) {
-          for (const it of cd.items) {
-            if (it.kind === "file" && it.type && it.type.startsWith("image/")) {
-              const f = it.getAsFile();
-              if (f) files.push(f);
-            }
-          }
-        }
+        const files = _extractClipboardImageFiles(e.clipboardData);
         if (files.length > 0) {
-          e.preventDefault();
-          e.stopPropagation();
+          _stopImageEvent(e);
           handleFiles(files);
         }
       }, true);
@@ -326,11 +465,11 @@
         }
       }, true);
       containerEl.addEventListener("drop", (e) => {
+        if (!e || e._nscNiHandled) return;
         if (typeof isPluginEnabled === "function" && !isPluginEnabled("feature:nodeimage")) return;
-        const files = e.dataTransfer && e.dataTransfer.files;
-        if (files && Array.from(files).some((f) => f.type && f.type.startsWith("image/"))) {
-          e.preventDefault();
-          e.stopPropagation();
+        const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []).filter(_isImageFile);
+        if (files.length > 0) {
+          _stopImageEvent(e);
           handleFiles(files);
         }
       }, true);
@@ -857,25 +996,9 @@
         if (active && niBackdrop.contains(active) && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
           if (!(e.clipboardData && e.clipboardData.files && e.clipboardData.files.length > 0)) return;
         }
-        const cd = e.clipboardData;
-        if (!cd) return;
-        const files = [];
-        if (cd.files && cd.files.length > 0) {
-          for (const f of cd.files) {
-            if (f && f.type && f.type.startsWith("image/")) files.push(f);
-          }
-        }
-        if (files.length === 0 && cd.items) {
-          for (const it of cd.items) {
-            if (it.kind === "file" && it.type && it.type.startsWith("image/")) {
-              const f = it.getAsFile();
-              if (f) files.push(f);
-            }
-          }
-        }
+        const files = _extractClipboardImageFiles(e.clipboardData);
         if (files.length > 0) {
-          e.preventDefault();
-          e.stopPropagation();
+          _stopImageEvent(e);
           handleUploadFiles(files);
         }
       };
@@ -1010,3 +1133,4 @@
     const dock = document.getElementById("nsc-composer-dock");
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
   }
+  ensureModalPasteGuard();
