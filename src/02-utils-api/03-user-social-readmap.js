@@ -422,14 +422,19 @@
             avatar: uid ? `/avatar/${uid}.png` : "",
           });
         }
+        const prevKeySig = (state.blacklist || []).map((b) => `${b.uid || ""}:${b.name || ""}`).join("|");
+        const nextKeySig = mapped.map((b) => `${b.uid || ""}:${b.name || ""}`).join("|");
+        const changed = prevKeySig !== nextKeySig;
         store.items = mapped;
         store.loaded = true;
         state.blacklist = mapped;
         rebuildBlacklistSet();
         saveJson(LS.BLACKLIST, state.blacklist);
         safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
-        renderTopicList();
-        applyMessageFilters();
+        if (changed) {
+          renderTopicList();
+          applyMessageFilters();
+        }
         return mapped;
       } catch (err) {
         if (current()) store.error = err.message;
@@ -500,21 +505,33 @@
   let _readMapIdbHydrated = false;
   let _readMapHydratePromise = null;
   let _readMapEpoch = 0;
+  let _lastReadMapPruneAt = 0;
+  let _readMapWritesSincePrune = 0;
 
-  function pruneReadMapInPlace(mapObj) {
+  function pruneReadMapInPlace(mapObj, force = true) {
     if (!mapObj || typeof mapObj !== "object") return;
-    const cutoff = Date.now() - READ_MAP_TTL_MS;
+    const now = Date.now();
+    if (!force && now - _lastReadMapPruneAt < 60 * 1000 && _readMapWritesSincePrune < 200) {
+      return;
+    }
+    _lastReadMapPruneAt = now;
+    _readMapWritesSincePrune = 0;
+    const cutoff = now - READ_MAP_TTL_MS;
     const keys = Object.keys(mapObj);
+    let remCount = 0;
     for (const k of keys) {
       const rec = mapObj[k];
       if (!isSafeDictKey(k) || !rec || (rec.ts && rec.ts < cutoff)) delete mapObj[k];
+      else remCount += 1;
     }
-    const rem = Object.keys(mapObj);
-    if (rem.length > READ_MAP_MAX_ITEMS) {
-      rem
-        .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
-        .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
-        .forEach((k) => delete mapObj[k]);
+    if (remCount > READ_MAP_MAX_ITEMS) {
+      const rem = Object.keys(mapObj);
+      if (rem.length > READ_MAP_MAX_ITEMS) {
+        rem
+          .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
+          .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
+          .forEach((k) => delete mapObj[k]);
+      }
     }
   }
 
@@ -558,14 +575,16 @@
             }
           }
         }
-        pruneReadMapInPlace(state.readMap);
+        pruneReadMapInPlace(state.readMap, true);
         _readMapIdbHydrated = true;
+        state._readMapLastHydrateMerged = merged;
         if (merged) {
-          scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+          scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 400);
           if (typeof renderLeftNav === "function") renderLeftNav();
         }
       } else {
         _readMapIdbHydrated = true;
+        state._readMapLastHydrateMerged = false;
         if (Object.keys(state.readMap).length > 0) {
           await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
         }
@@ -579,7 +598,7 @@
   }
 
   let _readMapIdbTimer = 0;
-  function scheduleSaveReadMapIdb(delayMs = 1500) {
+  function scheduleSaveReadMapIdb(delayMs = 2500) {
     if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
     const schedEpoch = _readMapEpoch;
     _readMapIdbTimer = setTimeout(async () => {
@@ -588,6 +607,7 @@
         await hydrateReadMapFromIdb();
       }
       if (schedEpoch !== _readMapEpoch) return;
+      pruneReadMapInPlace(state.readMap, false);
       await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     }, delayMs);
   }
@@ -596,6 +616,8 @@
     _readMapEpoch += 1;
     _readMapHydratePromise = null;
     _readMapIdbHydrated = true;
+    _lastReadMapPruneAt = 0;
+    _readMapWritesSincePrune = 0;
     if (_readMapIdbTimer) {
       clearTimeout(_readMapIdbTimer);
       _readMapIdbTimer = 0;
@@ -612,8 +634,12 @@
   function markPostOpenedAsRead(meta) {
     if (!meta || !isSafeDictKey(meta.postId)) return;
     const postId = String(meta.postId);
-    const prev = (Object.prototype.hasOwnProperty.call(state.readMap, postId) && state.readMap[postId]) || {};
-    const replies = Math.max(Number(prev.replies) || 0, Number(meta.replies) || 0);
+    const hadPrev = Object.prototype.hasOwnProperty.call(state.readMap, postId) && Boolean(state.readMap[postId]);
+    const prev = hadPrev ? state.readMap[postId] : {};
+    const prevReplies = Number(prev.replies) || 0;
+    const replies = Math.max(prevReplies, Number(meta.replies) || 0);
+    const prevTs = Number(prev.ts) || 0;
+    const now = Date.now();
     state.readMap[postId] = {
       postId,
       url: meta.url || prev.url || `/post-${postId}-1`,
@@ -622,12 +648,16 @@
       avatar: meta.avatar || prev.avatar || "",
       category: meta.category || prev.category || "",
       replies,
-      ts: Date.now(),
+      ts: now,
     };
-    pruneReadMapInPlace(state.readMap);
-    scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+    _readMapWritesSincePrune += 1;
+    pruneReadMapInPlace(state.readMap, false);
+    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 500);
     scheduleSaveReadMapIdb();
-    renderLeftNav();
+    // 同帖刚打开后的二次元数据补全且回复数未增加时，跳过重复全频道未读扫描
+    if (!hadPrev || replies > prevReplies || now - prevTs > 4000) {
+      renderLeftNav();
+    }
   }
 
   function getReadStatus(postId, repliesCount) {
@@ -755,7 +785,7 @@
         }
         if (action === "add") state.collectedSet.add(pid);
         else state.collectedSet.delete(pid);
-        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
         state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
 
         if (btnEl) {

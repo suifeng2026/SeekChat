@@ -2230,3 +2230,97 @@ test("04-nodeimage captures modal image paste even from title focus and redirect
   sbox.NodeImage.detachEditCmGuard();
   assert.equal(cmChangeHandler, null);
 });
+
+test("v7.29.30: dual-source ruling calibration merges parallel sources, degrades cleanly, and scheduleSaveJson supports lazy getters", async () => {
+  const utilsSrc = readCoreModule("02-utils-api");
+  const lsStore = new Map();
+  let navRenders = 0;
+  const gmCalls = [];
+  const sbox = {
+    console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
+    AbortController, setTimeout, clearTimeout,
+    LS: { READ_MAP: "nsc_rm", RULING_CACHE: "nsc_rc" },
+    state: { readMap: {}, rulingCache: {} },
+    localStorage: {
+      getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => lsStore.set(k, String(v)),
+      removeItem: (k) => lsStore.delete(k),
+    },
+    renderLeftNav() { navRenders++; },
+    document: { body: { classList: { contains: () => true } }, getElementById: () => null },
+    GM_xmlhttpRequest: (opts) => {
+      gmCalls.push(opts);
+      if (opts.url.includes("/api/v1/search/session")) {
+        opts.onload({ status: 200, responseHeaders: "", responseText: JSON.stringify({ success: true, csrfToken: "tok1" }) });
+      } else if (opts.url.includes("/api/v1/search")) {
+        opts.onload({
+          status: 200,
+          responseHeaders: "",
+          responseText: JSON.stringify({
+            success: true,
+            data: {
+              records: [
+                { id: "r1", postId: 100, floorIndex: 3, createdAt: "2026-10-01T10:00:00Z", request: { reason: "web-richer-reason", changeCoin: -10 } },
+                { id: "r2", postId: 200, floorIndex: 5, createdAt: "2026-10-02T10:00:00Z", request: { reason: "only-in-web", muteDays: 3 } },
+              ],
+            },
+          }),
+        });
+      } else if (typeof opts.onerror === "function") {
+        opts.onerror(new Error("gm_network_down"));
+      }
+    },
+    fetch: async (url) => {
+      if (String(url).includes("api.xxboxx.de")) {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            ok: true,
+            rows: [
+              { record_id: "r1", reason_text: "-", actions_text: "扣鸡腿 10/1/2026, 10:00:00 AM", action_points_delta: -10, action_category: "punish", post_url: "/post-100-1#3" },
+              { record_id: "r3", reason_text: "only-in-xxboxx", actions_text: "警告 10/3/2026, 10:00:00 AM", action_points_delta: -5, action_category: "punish", post_url: "/post-300-1#1" },
+            ],
+          }),
+        };
+      }
+      throw new Error("unexpected fetch");
+    },
+  };
+  sbox.window = sbox;
+  vm.createContext(sbox);
+  vm.runInContext(utilsSrc, sbox);
+
+  // 1) Dual-source parallel calibration merges r1/r2/r3, preserves richer reason on r1, and keeps anonymous: true even without cookiePair
+  const dualRes = await sbox.fetchUserRulingRecords("Alice", true);
+  assert.equal(dualRes.ok, true);
+  assert.equal(dualRes.calibrated, true);
+  assert.equal(dualRes.source, "dual");
+  assert.deepEqual(Array.from(dualRes.sources), ["xxboxx", "rulings-web"]);
+  assert.equal(dualRes.rows.length, 3);
+  const r1 = dualRes.rows.find((r) => r.recordId === "r1");
+  assert.equal(r1.reasonText, "web-richer-reason");
+  const webSearchReq = gmCalls.find((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
+  assert.equal(webSearchReq.anonymous, true, "third-party rulings-web must keep anonymous: true even if cookiePair is empty");
+
+  // 2) Single-source degradation when xxboxx fails
+  sbox.fetch = async () => { throw new Error("network_down"); };
+  const degRes = await sbox.fetchUserRulingRecords("Bob", true);
+  assert.equal(degRes.ok, true);
+  assert.equal(degRes.calibrated, false);
+  assert.equal(degRes.degraded, true);
+  assert.equal(degRes.source, "rulings-web");
+  assert.equal(degRes.rows.length, 2);
+
+  // 3) Lazy scheduleSaveJson getter does NOT evaluate synchronously; markPostOpenedAsRead deduplicates rapid identical-reply nav renders
+  let getterCalls = 0;
+  sbox.scheduleSaveJson("lazy_k", () => { getterCalls++; return { ok: 1 }; }, 15);
+  assert.equal(getterCalls, 0);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(getterCalls, 1);
+  assert.equal(lsStore.get("lazy_k"), '{"ok":1}');
+
+  sbox.markPostOpenedAsRead({ postId: "900", replies: 10, title: "T1" });
+  sbox.markPostOpenedAsRead({ postId: "900", replies: 10, title: "T1 full" });
+  assert.equal(navRenders, 1, "rapid metadata backfill with unchanged replies should skip duplicate renderLeftNav");
+  sbox.clearReadMapAll();
+});

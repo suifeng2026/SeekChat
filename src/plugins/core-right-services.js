@@ -812,9 +812,6 @@
           const next = btn.dataset.rstab || "subs";
           if (restockState.subTab === next) return;
           restockState.subTab = next;
-          if (next === "events") {
-            restockState.eventsLoaded = false;
-          }
           renderRestockMonitor(host);
         });
       });
@@ -901,7 +898,7 @@
         }
       }
     } else if (restockState.subTab === "events") {
-      const p = fetchRestockEvents(true);
+      const p = fetchRestockEvents(!restockState.eventsLoaded);
       syncRestockControls(root);
       await p;
       if (root.isConnected) {
@@ -977,7 +974,7 @@
   function renderRestockListOnly(root) {
     const listHost = root.querySelector("#nsc-rs-list-host");
     if (!listHost) return;
-    const scrollContainer = document.getElementById("nsc-right-scroll");
+    const scrollContainer = listHost;
     const prevScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
     listHost.innerHTML = "";
     const watch = getRestockWatch();
@@ -1255,9 +1252,12 @@
       return;
     }
 
+    const prodFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const prodHost = prodFrag || listHost;
     items.forEach((p) => {
-      listHost.appendChild(renderRestockProductCard(p, watch, root));
+      prodHost.appendChild(renderRestockProductCard(p, watch, root));
     });
+    if (prodFrag) listHost.appendChild(prodFrag);
     if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
   }
 
@@ -2454,6 +2454,7 @@
           await agentSignedRequest("/api/auth/logout", { method: "POST" }).catch(() => null);
         } catch (_) {}
         agentState.me = null;
+        agentState.signKey = "";
         agentState.conversations = [];
         agentState.messages = [];
         agentState.activeConversationId = "";

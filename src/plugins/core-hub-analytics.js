@@ -66,7 +66,9 @@
             stats.feedReceived += val;
             const m = reason.match(/^被(.+?)投喂鸡腿$/);
             const sender = m ? m[1] : reason;
-            stats.feeders[sender] = (stats.feeders[sender] || 0) + val;
+            if (typeof isSafeDictKey !== "function" || isSafeDictKey(sender)) {
+              stats.feeders[sender] = (stats.feeders[sender] || 0) + val;
+            }
           } else {
             stats.otherGain += val;
           }

@@ -351,6 +351,84 @@
     `;
   }
 
+  function renderFallbackRightUserCard(containerEl, info = {}) {
+    if (!containerEl) return null;
+    const uid = String(info.uid || state.currentUserId || "").trim();
+    if (!/^[1-9]\d*$/.test(uid)) return null;
+    const name = String(info.name || state.currentUser || `用户#${uid}`).trim() || `用户#${uid}`;
+    const avatarRaw = String(info.avatar || `/avatar/${uid}.png`);
+    const avatarUrl = (typeof safeUrl === "function" ? safeUrl(avatarRaw, true) : avatarRaw) || `/avatar/${uid}.png`;
+    const level = String(info.level || "--");
+    const legs = info.legs !== undefined && info.legs !== null && info.legs !== "" ? String(info.legs) : "--";
+    const stars = info.stars !== undefined && info.stars !== null && info.stars !== "" ? String(info.stars) : "--";
+    const posts = info.posts !== undefined && info.posts !== null && info.posts !== "" ? String(info.posts) : "--";
+    const comments = info.comments !== undefined && info.comments !== null && info.comments !== "" ? String(info.comments) : "--";
+    const fans = info.fans !== undefined && info.fans !== null && info.fans !== "" ? String(info.fans) : "--";
+    const collections = info.collections !== undefined && info.collections !== null && info.collections !== ""
+      ? String(info.collections)
+      : (state.collectionsLoaded && state.collectedSet ? String(state.collectedSet.size) : "--");
+    const unreadTotal = typeof getTotalUnreadCount === "function"
+      ? getTotalUnreadCount()
+      : ((Number(state.unreadCounts?.atMe) || 0) + (Number(state.unreadCounts?.reply) || 0) + (Number(state.unreadCounts?.message) || 0) + (Number(state.unreadCounts?.sysNotice) || 0));
+
+    let card = containerEl.querySelector(".user-card.nsc-synth-user-card");
+    if (!card || card.dataset.uid !== uid) {
+      containerEl.innerHTML = "";
+      card = document.createElement("div");
+      card.className = "user-card nsc-synth-user-card";
+      card.dataset.uid = uid;
+      card.innerHTML = `
+        <div class="user-head">
+          <a title="${escHtml(name)}" href="/space/${escHtml(uid)}">
+            <img src="${escHtml(avatarUrl)}" alt="${escHtml(name)}" width="44" height="44" class="avatar-normal" />
+          </a>
+          <div class="menu">
+            <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
+            <div>
+              <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${ICONS.mail}</a>
+              <span title="签到" role="button" tabindex="0" aria-label="每日签到">${ICONS.spark}</span>
+              <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust}</a>
+              <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools}</a>
+              <a href="/api/account/signOut" title="登出" aria-label="登出">${ICONS.doorOut}</a>
+            </div>
+          </div>
+        </div>
+        <div class="user-stat">
+          <div class="stat-block">
+            <a href="/progress" data-nsc-stat="level">${ICONS.award}<span>等级 ${escHtml(level)}</span></a>
+            <a href="/credit" data-nsc-stat="legs">${ICONS.leg}<span>鸡腿 ${escHtml(legs)}</span></a>
+            <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust}<span>星辰 ${escHtml(stars)}</span></a>
+            <a href="/notification" data-nsc-stat="notif">${ICONS.bell}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
+          </div>
+          <div class="stat-block">
+            <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home}<span>主题帖 ${escHtml(posts)}</span></a>
+            <a href="/space/${escHtml(uid)}#comments" data-nsc-stat="comments">${ICONS.reply}<span>评论数 ${escHtml(comments)}</span></a>
+            <a href="/fans?type=fans" data-nsc-stat="fans">${ICONS.opOnly}<span>粉丝 ${escHtml(fans)}</span></a>
+            <a href="/space/${escHtml(uid)}#collections" data-nsc-stat="collections">${ICONS.bookmark}<span>收藏 ${escHtml(collections)}</span></a>
+          </div>
+        </div>
+      `;
+      containerEl.appendChild(card);
+      if (typeof bindUserCardStatLinks === "function") bindUserCardStatLinks(card);
+    } else {
+      const nameLink = card.querySelector(".Username");
+      if (nameLink) nameLink.textContent = name;
+      const setStat = (key, text) => {
+        const sp = card.querySelector(`[data-nsc-stat="${key}"] > span`);
+        if (sp) sp.textContent = text;
+      };
+      if (level !== "--") setStat("level", `等级 ${level}`);
+      if (legs !== "--") setStat("legs", `鸡腿 ${legs}`);
+      if (stars !== "--") setStat("stars", `星辰 ${stars}`);
+      if (posts !== "--") setStat("posts", `主题帖 ${posts}`);
+      if (comments !== "--") setStat("comments", `评论数 ${comments}`);
+      if (fans !== "--") setStat("fans", `粉丝 ${fans}`);
+      if (collections !== "--") setStat("collections", `收藏 ${collections}`);
+    }
+    if (typeof syncNotificationUserBadge === "function") syncNotificationUserBadge();
+    return card;
+  }
+
   function parseBookmarkUrl(value) {
     const raw = value.trim();
     if (!raw) return { url: "" };

@@ -43,9 +43,10 @@
 
     const reqPromise = (async () => {
       try {
-        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, {
+        const resp = await fetchWithTimeout(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, {
           credentials: "include",
           cache: "no-store",
+          timeoutMs: 12000,
         });
         if (resp.ok) {
           const data = await resp.json();
@@ -69,9 +70,11 @@
               }
             }
             info.ts = Date.now();
-            state.userCache[uidKey] = info;
-            pruneTimedCache(state.userCache, 400, 300);
-            scheduleSaveJson(LS.USER_CACHE, state.userCache);
+            if (isSafeDictKey(uidKey)) {
+              state.userCache[uidKey] = info;
+              pruneTimedCache(state.userCache, 400, 300);
+              scheduleSaveJson(LS.USER_CACHE, state.userCache);
+            }
             return info;
           }
         }

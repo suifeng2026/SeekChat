@@ -74,6 +74,12 @@
         transform: scale(1.03);
         transition: opacity 0.18s ease;
       }
+      .nsc-pane-nav[style*="--nsc-pane-bg-img: none"]::before,
+      .nsc-pane-list[style*="--nsc-pane-bg-img: none"]::before,
+      .nsc-pane-chat[style*="--nsc-pane-bg-img: none"]::before,
+      .nsc-pane-right[style*="--nsc-pane-bg-img: none"]::before {
+        display: none;
+      }
       .nsc-mac-traffic {
         display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 1px 4px 6px 6px; flex: 0 0 auto;
       }
@@ -103,13 +109,14 @@
         box-shadow: var(--nsc-seg-thumb-shadow);
       }
 
-      .nsc-nav-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+      .nsc-nav-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
       .nsc-nav-item {
         width: 100%; box-sizing: border-box; flex: 1 1 0; min-height: 24px; max-height: 36px;
         padding: 0 9px; border-radius: 7px;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         cursor: pointer; color: var(--nsc-muted); font-size: clamp(12.5px, 1.38vh, 13.5px); font-weight: 500;
-        user-select: none; transition: all 0.12s ease; border: none; background: transparent;
+        user-select: none; touch-action: manipulation;
+        transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease; border: none; background: transparent;
         text-decoration: none !important;
       }
       .nsc-nav-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -427,10 +434,10 @@
       .nsc-mac-toolbar-group > .nsc-chrome-icon > svg,
       .nsc-ns-switch > .nsc-chrome-icon > svg { width: 13px; height: 13px; flex: 0 0 13px; }
 
-      .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; }
+      .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; scrollbar-gutter: stable; }
       .nsc-topic-item {
         display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; margin-bottom: 2px;
-        border-radius: 9px; cursor: pointer; transition: background 0.12s ease;
+        border-radius: 9px; cursor: pointer; contain: layout style; transition: background-color 0.12s ease;
       }
       .nsc-topic-item:hover { background: var(--nsc-hover); }
       .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
@@ -449,7 +456,7 @@
         font-size: 12.5px; font-weight: 600; line-height: 1.38; color: var(--nsc-text);
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
-      .nsc-topic-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--nsc-muted); gap: 6px; }
+      .nsc-topic-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--nsc-muted); gap: 6px; font-variant-numeric: tabular-nums; }
       .nsc-badge-dot {
         width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; margin-top: 5px;
         background: var(--nsc-unread-dot-bg, var(--nsc-accent));

@@ -579,6 +579,7 @@
         const inp = niBackdrop.querySelector("#nsc-ni-key-input");
         if (inp) inp.value = "";
       };
+      niBackdrop._nscCloseNi = closeNi;
       if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(niBackdrop, closeNi);
       else niBackdrop.addEventListener("click", (e) => { if (e.target === niBackdrop) closeNi(); });
       niBackdrop.querySelector("#nsc-ni-close").addEventListener("click", closeNi);

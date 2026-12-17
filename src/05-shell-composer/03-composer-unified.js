@@ -268,7 +268,10 @@
   let _composerSubmitSeq = 0;
   let _composerAuthSeq = 0;
   if (typeof registerAuthResetHook === "function") {
-    registerAuthResetHook("composer-submit", () => { ++_composerAuthSeq; });
+    registerAuthResetHook("composer-submit", () => {
+      ++_composerAuthSeq;
+      _composerDrafts.clear();
+    });
   }
 
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
@@ -316,11 +319,14 @@
     }
 
     if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
+    if (!state.currentUserId && typeof ensureCurrentUserId === "function") {
+      await ensureCurrentUserId().catch(() => "");
+    }
     const pid = state.currentPostId;
     if (!pid) return;
     const authSeq = _composerAuthSeq;
     const uid = state.currentUserId;
-    const sameAccount = () => authSeq === _composerAuthSeq && state.currentUserId === uid;
+    const sameAccount = () => authSeq === _composerAuthSeq && (!uid || state.currentUserId === uid);
     const canUpdateComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
     const room = state.currentRoom;
     const viewSeq = state.chatViewSeq;

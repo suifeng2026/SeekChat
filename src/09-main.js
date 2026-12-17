@@ -48,7 +48,7 @@
               const pid = getPostIdFromPath(location.pathname);
               const page = typeof parsePageNumFromUrl === "function" ? parsePageNumFromUrl(location.pathname) : 1;
               if (pid && (String(pid) !== String(state.currentPostId) || page !== (state.currentRoom && state.currentRoom.currentPageNum))) {
-                if (typeof openPostInChat === "function") openPostInChat({ postId: pid, url: location.pathname, skipUrlSync: true });
+                if (typeof openPostInChat === "function") openPostInChat({ postId: pid, url: location.pathname + (location.hash || ""), skipUrlSync: true });
               }
             } else if (typeof resolveChannelIdFromPath === "function") {
               const chId = resolveChannelIdFromPath(location.pathname);
@@ -96,7 +96,9 @@
     setTimeout(() => {
       checkAuthStateChange();
       if (!state.enabled || !isForumBrowseRoute()) return;
-      const needUserCard = !document.querySelector("#nsc-right-user .user-card") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"));
+      const needUserCard =
+        (!document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"))) ||
+        (Boolean(document.getElementById("nsc-right-user")) && !document.querySelector("#nsc-right-user .user-card") && Boolean(state.currentUserId));
       const needEditor = !document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") && Boolean(document.querySelector("#nsk-frame .md-editor"));
       if (needUserCard || needEditor) {
         mountNativeWidgetsIntoApp();
@@ -138,7 +140,9 @@
         if (document.body.classList.contains("nsc-app-active") !== shouldActive) {
           toggleAppMode(state.enabled);
         } else if (shouldActive) {
-          const needUserCard = !document.querySelector("#nsc-right-user .user-card") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"));
+          const needUserCard =
+            (!document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"))) ||
+            (Boolean(document.getElementById("nsc-right-user")) && !document.querySelector("#nsc-right-user .user-card") && Boolean(state.currentUserId));
           const needEditor = !document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") && Boolean(document.querySelector("#nsk-frame .md-editor"));
           if (needUserCard || needEditor) mountNativeWidgetsIntoApp();
         }

@@ -96,7 +96,8 @@
           radial-gradient(ellipse at 86% 92%, rgba(120, 118, 255, 0.08), transparent 52%),
           #13151a !important;
       }
-      body.nsc-app-active.dark-layout header {
+      html:has(> body.dark-layout) { color-scheme: dark; }
+      body.nsc-app-active.dark-layout > header {
         background: rgba(30, 32, 38, 0.88) !important;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
       }
@@ -184,7 +185,7 @@
           #ded1bc !important;
         color: #3a3025 !important;
       }
-      body.nsc-app-active.nsc-theme-dusk header {
+      body.nsc-app-active.nsc-theme-dusk > header {
         background: rgba(236, 225, 207, 0.92) !important;
         border-bottom: 1px solid rgba(115, 86, 52, 0.14) !important;
         color: #3a3025 !important;
@@ -233,7 +234,7 @@
 
       html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
       body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
-      body.nsc-app-active header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
+      body.nsc-app-active > header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
       body.nsc-app-active footer,
       body.nsc-app-active #fast-nav-button-group { display: none !important; }
       body.nsc-app-active #nsk-frame:not(:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"])) { display: none !important; }

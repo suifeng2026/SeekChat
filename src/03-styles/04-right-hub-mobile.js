@@ -3,7 +3,7 @@
         width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px);
         border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
-      .nsc-right-user { padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
+      .nsc-right-user { flex: 0 0 auto; padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
       .nsc-guest-card {
         display: flex; flex-direction: column; gap: 10px;
         padding: 10px; border-radius: 11px;
@@ -26,7 +26,7 @@
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
         font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none !important;
         display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-        transition: all 0.13s ease;
+        transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease;
       }
       .nsc-guest-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
       .nsc-guest-btn.is-primary {
@@ -40,6 +40,8 @@
       }
       .nsc-guest-btn.is-primary:hover { filter: brightness(1.06); color: #fff !important; }
       .nsc-right-user .user-card {
+        display: block !important; visibility: visible !important; opacity: 1 !important;
+        position: static !important; height: auto !important; max-height: none !important; overflow: visible !important;
         border: none !important; box-shadow: none !important; background: transparent !important;
         padding: 0 !important; margin: 0 !important; width: 100% !important;
       }
@@ -61,7 +63,7 @@
         text-decoration: none !important; line-height: 1.2;
       }
       .nsc-right-user .user-card .user-head .menu > div {
-        display: flex !important; align-items: center !important; gap: 5px !important;
+        display: flex !important; align-items: center !important; flex-wrap: wrap !important; gap: 5px !important;
         margin: 0 !important; padding: 0 !important;
       }
       .nsc-right-user .user-card .user-head .menu > div > a[title="切换主题模式"] {
@@ -75,7 +77,8 @@
         padding: 0 !important; margin: 0 !important; box-sizing: border-box !important;
         line-height: 1 !important; font-size: 0 !important; flex: 0 0 24px !important;
         vertical-align: middle !important;
-        color: var(--nsc-muted) !important; cursor: pointer; transition: all 0.13s ease !important;
+        color: var(--nsc-muted) !important; cursor: pointer;
+        transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease, transform 0.13s ease !important;
       }
       .nsc-right-user .user-card .user-head .menu > div > a:hover,
       .nsc-right-user .user-card .user-head .menu > div > span:hover {
@@ -93,13 +96,14 @@
       .nsc-right-user .user-card .user-stat {
         background: var(--nsc-hover) !important; border: 1px solid var(--nsc-border) !important;
         border-radius: 11px !important; padding: 7px 10px !important; margin: 0 !important;
-        display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 6px 10px !important;
+        display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px 10px !important;
       }
-      .nsc-right-user .user-card .stat-block { display: flex !important; flex-direction: column !important; gap: 4px !important; }
+      .nsc-right-user .user-card .stat-block { display: flex !important; flex-direction: column !important; gap: 4px !important; min-width: 0 !important; }
       .nsc-right-user .user-card .stat-block a {
         font-size: 11.5px !important; color: var(--nsc-text) !important; text-decoration: none !important;
         display: inline-flex !important; align-items: center !important; gap: 5px !important;
-        padding: 1px 0 !important;
+        padding: 1px 0 !important; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
       .nsc-right-user .user-card .stat-block a:hover { color: var(--nsc-accent) !important; }
       .nsc-right-user .user-card .stat-block svg { width: 13px !important; height: 13px !important; color: var(--nsc-muted) !important; flex: 0 0 13px; }
@@ -110,16 +114,17 @@
       }
 
       .nsc-right-quickbar {
+        flex: 0 0 auto;
         display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
         padding: 7px 10px; border-bottom: 1px solid var(--nsc-border);
       }
       .nsc-quick-btn {
         height: 27px; border-radius: 8px; border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-text);
-        font-size: 11.5px; font-weight: 600; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; cursor: pointer; touch-action: manipulation;
         display: inline-flex; align-items: center; justify-content: center; gap: 3px;
         text-decoration: none !important; box-shadow: 0 1px 2px rgba(0,0,0,0.03);
-        transition: all 0.13s ease;
+        transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease;
       }
       .nsc-quick-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
       .nsc-quick-btn.is-primary {
@@ -143,6 +148,7 @@
         font-size: 12px; color: var(--nsc-text);
       }
       .nsc-right-tabs {
+        flex: 0 0 auto;
         display: flex; gap: 2px; margin: 7px 10px 3px; padding: 2px;
         background: var(--nsc-seg-bg); border-radius: 7px; border: 1px solid var(--nsc-seg-border);
       }
@@ -159,7 +165,7 @@
         color: var(--nsc-seg-thumb-fg); background: var(--nsc-seg-thumb-bg);
         box-shadow: var(--nsc-seg-thumb-shadow);
       }
-      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 9px 14px; }
+      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 9px 14px; }
       .nsc-right-scroll:has(> .nsc-rs-wrap),
       .nsc-right-scroll:has(> .nsc-sm-wrap) {
         overflow: hidden; display: flex; flex-direction: column; padding: 8px 9px 0;
@@ -211,6 +217,10 @@
       .nsc-bm-item:focus-within .nsc-bm-acts {
         opacity: 1; pointer-events: auto;
       }
+      @media (hover: none) {
+        .nsc-bm-acts { opacity: 1; pointer-events: auto; position: static; transform: none; margin-left: auto; box-shadow: none; }
+        .nsc-bm-pin-mark { display: none; }
+      }
       .nsc-bm-act-btn {
         width: 20px; height: 20px; padding: 0; border: none; border-radius: 4px;
         background: transparent; color: var(--nsc-muted); cursor: pointer;
@@ -226,7 +236,7 @@
         width: 24px; height: 24px; padding: 0; border-radius: var(--nsc-control-radius); border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-muted); cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px;
-        transition: all 0.12s ease;
+        transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
       .nsc-eye-btn svg,
       .nsc-icon-btn svg { width: 13px; height: 13px; }
@@ -703,10 +713,19 @@
         }
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           display: flex; position: absolute; top: 0; right: 0; bottom: 0; z-index: 60;
-          width: min(320px, 78%) !important; box-sizing: border-box;
-          background: var(--nsc-bg-card); opacity: 1; pointer-events: auto;
+          width: min(320px, 86vw) !important; box-sizing: border-box;
+          background: var(--nsc-bg-card); backdrop-filter: none !important; opacity: 1; pointer-events: auto;
+          overscroll-behavior: contain;
           border-left: 1px solid var(--nsc-border) !important;
           box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+        }
+      }
+      @media (max-width: 860px) and (max-height: 540px) {
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
+          overflow-y: auto !important;
+        }
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right .nsc-right-scroll {
+          flex: 0 0 auto; overflow-y: visible;
         }
       }
       @media (max-width: 768px) {
@@ -714,9 +733,10 @@
           display: flex !important; flex-direction: column !important;
           height: 100vh !important; height: 100dvh !important;
         }
-        body.nsc-app-active header {
+        body.nsc-app-active > header {
           flex: 0 0 auto !important; width: 100% !important;
           height: auto !important; min-height: 40px !important; z-index: 70 !important;
+          backdrop-filter: none !important;
         }
         body.nsc-app-active #nsk-head {
           min-height: 40px; padding-inline: 8px; box-sizing: border-box;
@@ -735,7 +755,9 @@
         #nsc-app-shell #nsc-shell-chat > :is(.nsc-chat-header, .nsc-chat-stage) { min-width: 0; }
         .nsc-mobile-bar {
           display: flex; align-items: center; justify-content: space-between;
-          flex: 0 0 auto; min-height: 38px; padding: 3px 8px; gap: 4px; flex-wrap: nowrap;
+          flex: 0 0 auto; min-height: 38px;
+          padding: max(3px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 3px max(8px, env(safe-area-inset-left, 0px));
+          gap: 4px; flex-wrap: nowrap;
           background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
           position: relative; z-index: 30;
         }
@@ -753,8 +775,9 @@
         #nsc-app-shell[data-mobile-drawer="list"] #nsc-shell-list,
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           display: flex; position: absolute; top: 0; bottom: 0; z-index: 60;
-          width: min(320px, 78%) !important; box-sizing: border-box;
-          background: var(--nsc-bg-card); opacity: 1; pointer-events: auto; transition: none;
+          width: min(320px, 84vw) !important; box-sizing: border-box;
+          background: var(--nsc-bg-card); backdrop-filter: none !important; opacity: 1; pointer-events: auto; transition: none;
+          overscroll-behavior: contain;
           box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
         }
         #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav {
@@ -764,7 +787,7 @@
           left: 0; width: min(320px, 84%) !important; border-right: 1px solid var(--nsc-border) !important;
         }
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
-          right: 0; border-left: 1px solid var(--nsc-border) !important;
+          right: 0; width: min(320px, 86vw) !important; border-left: 1px solid var(--nsc-border) !important;
         }
         #nsc-edge-nav-btn,
         #nsc-edge-list-btn,
@@ -1528,6 +1551,34 @@
         color: var(--nsc-accent); font-size: 11px; font-weight: 600; cursor: pointer;
       }
       .nsc-ruling-post-btn:hover { background: var(--nsc-accent-soft); }
+      .nsc-sn-card,
+      .nsc-hub-row { contain: layout style; }
+      .nsc-hot-rank,
+      .nsc-hub-kpi-val,
+      .nsc-ruling-time,
+      .nsc-react-pill,
+      .nsc-sd-amount-pill,
+      .nsc-vote-res-meta,
+      .nsc-sn-time { font-variant-numeric: tabular-nums; }
+      .nsc-wf-refresh-btn {
+        appearance: none; background: transparent; border: 1px dashed transparent;
+        color: var(--nsc-muted); font-size: 11.5px; padding: 4px 10px; border-radius: 7px;
+        cursor: pointer; touch-action: manipulation; transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+      }
+      .nsc-wf-refresh-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-border); background: var(--nsc-accent-soft); }
+      #nsc-app-shell :is(.nsc-nav-item, .nsc-mini-btn, .nsc-ns-switch-item, .nsc-right-tab, .nsc-hub-tab, .nsc-quick-btn, .nsc-mac-btn, .nsc-send-btn, .nsc-pager-btn, .nsc-hb-btn, .nsc-wf-refresh-btn):focus-visible {
+        outline: 2px solid var(--nsc-accent); outline-offset: 1px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #nsc-app-shell *,
+        #nsc-hub-backdrop *,
+        #nsc-profile-backdrop *,
+        #nsc-ni-backdrop * {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
   `);
 
   function injectStyles() {

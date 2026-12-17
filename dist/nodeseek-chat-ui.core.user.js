@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.29
+// @version      7.29.30
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -532,7 +532,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.29",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.30",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -841,7 +841,8 @@
     if (_saveJsonTimers.has(key)) clearTimeout(_saveJsonTimers.get(key));
     _saveJsonTimers.set(key, setTimeout(() => {
       _saveJsonTimers.delete(key);
-      saveJson(key, val);
+      const resolved = typeof val === "function" ? val() : val;
+      saveJson(key, resolved);
     }, delayMs));
   }
 
@@ -3419,14 +3420,19 @@
             avatar: uid ? `/avatar/${uid}.png` : "",
           });
         }
+        const prevKeySig = (state.blacklist || []).map((b) => `${b.uid || ""}:${b.name || ""}`).join("|");
+        const nextKeySig = mapped.map((b) => `${b.uid || ""}:${b.name || ""}`).join("|");
+        const changed = prevKeySig !== nextKeySig;
         store.items = mapped;
         store.loaded = true;
         state.blacklist = mapped;
         rebuildBlacklistSet();
         saveJson(LS.BLACKLIST, state.blacklist);
         safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
-        renderTopicList();
-        applyMessageFilters();
+        if (changed) {
+          renderTopicList();
+          applyMessageFilters();
+        }
         return mapped;
       } catch (err) {
         if (current()) store.error = err.message;
@@ -3497,21 +3503,33 @@
   let _readMapIdbHydrated = false;
   let _readMapHydratePromise = null;
   let _readMapEpoch = 0;
+  let _lastReadMapPruneAt = 0;
+  let _readMapWritesSincePrune = 0;
 
-  function pruneReadMapInPlace(mapObj) {
+  function pruneReadMapInPlace(mapObj, force = true) {
     if (!mapObj || typeof mapObj !== "object") return;
-    const cutoff = Date.now() - READ_MAP_TTL_MS;
+    const now = Date.now();
+    if (!force && now - _lastReadMapPruneAt < 60 * 1000 && _readMapWritesSincePrune < 200) {
+      return;
+    }
+    _lastReadMapPruneAt = now;
+    _readMapWritesSincePrune = 0;
+    const cutoff = now - READ_MAP_TTL_MS;
     const keys = Object.keys(mapObj);
+    let remCount = 0;
     for (const k of keys) {
       const rec = mapObj[k];
       if (!isSafeDictKey(k) || !rec || (rec.ts && rec.ts < cutoff)) delete mapObj[k];
+      else remCount += 1;
     }
-    const rem = Object.keys(mapObj);
-    if (rem.length > READ_MAP_MAX_ITEMS) {
-      rem
-        .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
-        .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
-        .forEach((k) => delete mapObj[k]);
+    if (remCount > READ_MAP_MAX_ITEMS) {
+      const rem = Object.keys(mapObj);
+      if (rem.length > READ_MAP_MAX_ITEMS) {
+        rem
+          .sort((a, b) => ((mapObj[a] && mapObj[a].ts) || 0) - ((mapObj[b] && mapObj[b].ts) || 0))
+          .slice(0, rem.length - READ_MAP_KEEP_ITEMS)
+          .forEach((k) => delete mapObj[k]);
+      }
     }
   }
 
@@ -3555,14 +3573,16 @@
             }
           }
         }
-        pruneReadMapInPlace(state.readMap);
+        pruneReadMapInPlace(state.readMap, true);
         _readMapIdbHydrated = true;
+        state._readMapLastHydrateMerged = merged;
         if (merged) {
-          scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+          scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 400);
           if (typeof renderLeftNav === "function") renderLeftNav();
         }
       } else {
         _readMapIdbHydrated = true;
+        state._readMapLastHydrateMerged = false;
         if (Object.keys(state.readMap).length > 0) {
           await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
         }
@@ -3576,7 +3596,7 @@
   }
 
   let _readMapIdbTimer = 0;
-  function scheduleSaveReadMapIdb(delayMs = 1500) {
+  function scheduleSaveReadMapIdb(delayMs = 2500) {
     if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
     const schedEpoch = _readMapEpoch;
     _readMapIdbTimer = setTimeout(async () => {
@@ -3585,6 +3605,7 @@
         await hydrateReadMapFromIdb();
       }
       if (schedEpoch !== _readMapEpoch) return;
+      pruneReadMapInPlace(state.readMap, false);
       await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     }, delayMs);
   }
@@ -3593,6 +3614,8 @@
     _readMapEpoch += 1;
     _readMapHydratePromise = null;
     _readMapIdbHydrated = true;
+    _lastReadMapPruneAt = 0;
+    _readMapWritesSincePrune = 0;
     if (_readMapIdbTimer) {
       clearTimeout(_readMapIdbTimer);
       _readMapIdbTimer = 0;
@@ -3609,8 +3632,12 @@
   function markPostOpenedAsRead(meta) {
     if (!meta || !isSafeDictKey(meta.postId)) return;
     const postId = String(meta.postId);
-    const prev = (Object.prototype.hasOwnProperty.call(state.readMap, postId) && state.readMap[postId]) || {};
-    const replies = Math.max(Number(prev.replies) || 0, Number(meta.replies) || 0);
+    const hadPrev = Object.prototype.hasOwnProperty.call(state.readMap, postId) && Boolean(state.readMap[postId]);
+    const prev = hadPrev ? state.readMap[postId] : {};
+    const prevReplies = Number(prev.replies) || 0;
+    const replies = Math.max(prevReplies, Number(meta.replies) || 0);
+    const prevTs = Number(prev.ts) || 0;
+    const now = Date.now();
     state.readMap[postId] = {
       postId,
       url: meta.url || prev.url || `/post-${postId}-1`,
@@ -3619,12 +3646,16 @@
       avatar: meta.avatar || prev.avatar || "",
       category: meta.category || prev.category || "",
       replies,
-      ts: Date.now(),
+      ts: now,
     };
-    pruneReadMapInPlace(state.readMap);
-    scheduleSaveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap), 400);
+    _readMapWritesSincePrune += 1;
+    pruneReadMapInPlace(state.readMap, false);
+    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 500);
     scheduleSaveReadMapIdb();
-    renderLeftNav();
+    // 同帖刚打开后的二次元数据补全且回复数未增加时，跳过重复全频道未读扫描
+    if (!hadPrev || replies > prevReplies || now - prevTs > 4000) {
+      renderLeftNav();
+    }
   }
 
   function getReadStatus(postId, repliesCount) {
@@ -3752,7 +3783,7 @@
         }
         if (action === "add") state.collectedSet.add(pid);
         else state.collectedSet.delete(pid);
-        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
         state.hubData.collections = { items: [], page: 0, loading: false, noMore: false, error: null };
 
         if (btnEl) {
@@ -3945,7 +3976,7 @@
     if (fetchRemote && typeof parsePostListFromDoc === "function") {
       for (const path of ["/categories/dev", "/categories/inside"]) {
         try {
-          const resp = await fetch(path, { credentials: "include" });
+          const resp = await fetchWithTimeout(path, { credentials: "include", timeoutMs: 12000 });
           if (resp.ok) {
             const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
             parsePostListFromDoc(doc).forEach(pushItem);
@@ -4018,7 +4049,7 @@
     let category = "";
     if (!title) {
       try {
-        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
+        const resp = await fetchWithTimeout(`/post-${pid}-1`, { credentials: "include", timeoutMs: 12000 });
         if (resp.ok) {
           const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
           const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
@@ -4238,7 +4269,7 @@
         });
         return;
       }
-      fetch(url, { cache: "no-store", credentials: "omit" })
+      fetchWithTimeout(url, { cache: "no-store", credentials: "omit", timeoutMs: 10000 })
         .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
         .then(resolve, reject);
     });
@@ -5577,7 +5608,7 @@
         headers,
         data: JSON.stringify({ target: username }),
         timeout: 12000,
-        anonymous: Boolean(s.cookiePair),
+        anonymous: true,
       });
     };
 
@@ -5627,6 +5658,91 @@
     return { ok: true, rows: (Array.isArray(data.rows) ? data.rows : []).map(normalizeRulingRow), source: "xxboxx" };
   }
 
+  function _rulingRowFingerprint(row) {
+    if (!row || typeof row !== "object") return "";
+    if (row.recordId) return `id:${String(row.recordId)}`;
+    const pt = row.postTarget;
+    const postKey = pt ? `${pt.postId || ""}:${pt.floorId || ""}` : "";
+    const minBucket = row.utcMs ? Math.round(Number(row.utcMs) / 60000) : 0;
+    const pts = row.pointsDelta === null || row.pointsDelta === undefined ? "" : String(row.pointsDelta);
+    return `fp:${postKey}|${minBucket}|${row.kind || ""}|${pts}|${Number(row.muteDays) || 0}`;
+  }
+
+  function _mergeRulingPair(primary, secondary) {
+    if (!primary) return secondary;
+    if (!secondary) return primary;
+    const pickText = (a, b) => {
+      const sa = String(a || "").trim();
+      const sb = String(b || "").trim();
+      if (sa && sa !== "-") return sa;
+      if (sb && sb !== "-") return sb;
+      return sa || sb || "-";
+    };
+    const utcMs = Number(primary.utcMs) > 0 ? Number(primary.utcMs) : (Number(secondary.utcMs) || 0);
+    const kind = primary.kind && primary.kind !== "other" ? primary.kind : (secondary.kind || "other");
+    const kindLabel = kind === "punish" ? "处罚" : (kind === "reward" ? "奖励" : "管理");
+    const pointsDelta = primary.pointsDelta !== null && primary.pointsDelta !== undefined
+      ? primary.pointsDelta
+      : (secondary.pointsDelta !== null && secondary.pointsDelta !== undefined ? secondary.pointsDelta : null);
+    const readLevel = primary.readLevel !== null && primary.readLevel !== undefined
+      ? primary.readLevel
+      : (secondary.readLevel !== null && secondary.readLevel !== undefined ? secondary.readLevel : null);
+    const muteDays = Math.max(Number(primary.muteDays) || 0, Number(secondary.muteDays) || 0);
+    return {
+      recordId: primary.recordId || secondary.recordId || "",
+      reasonText: pickText(primary.reasonText, secondary.reasonText),
+      cleanActions: pickText(primary.cleanActions, secondary.cleanActions),
+      pointsDelta,
+      muteDays,
+      moveTo: primary.moveTo || secondary.moveTo || "",
+      readLevel,
+      postTarget: primary.postTarget || secondary.postTarget || null,
+      utcMs,
+      beijingTime: primary.beijingTime || secondary.beijingTime || formatUtcMsToBeijingStr(utcMs),
+      relTime: primary.relTime || secondary.relTime || formatRelativeFromMs(utcMs),
+      kind,
+      kindLabel,
+    };
+  }
+
+  function mergeCalibratedRulingRows(xxboxxRows, webRows) {
+    const byKey = new Map();
+    const byId = new Map();
+    const ingest = (rows, preferNew) => {
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r || typeof r !== "object") continue;
+        const idKey = r.recordId ? `id:${String(r.recordId)}` : "";
+        const fpKey = _rulingRowFingerprint({ ...r, recordId: "" });
+        const existingKey = (idKey && byId.get(idKey)) || (fpKey && byKey.has(fpKey) ? fpKey : "");
+        if (existingKey && byKey.has(existingKey)) {
+          const cur = byKey.get(existingKey);
+          const merged = preferNew ? _mergeRulingPair(r, cur) : _mergeRulingPair(cur, r);
+          byKey.set(existingKey, merged);
+          if (idKey) byId.set(idKey, existingKey);
+        } else {
+          const storeKey = idKey || fpKey || `idx:${byKey.size}`;
+          byKey.set(storeKey, r);
+          if (idKey) byId.set(idKey, storeKey);
+          if (fpKey && fpKey !== storeKey && !byKey.has(fpKey)) {
+            byId.set(fpKey, storeKey);
+          }
+        }
+      }
+    };
+    // 优先采用结构化更完整的 rulings-web 字段，再用 xxboxx 补齐并合并缺失记录
+    ingest(webRows, true);
+    ingest(xxboxxRows, false);
+    const deduped = [];
+    const seenObjs = new Set();
+    for (const row of byKey.values()) {
+      if (seenObjs.has(row)) continue;
+      seenObjs.add(row);
+      deduped.push(row);
+    }
+    deduped.sort((a, b) => (Number(b.utcMs) || 0) - (Number(a.utcMs) || 0) || String(b.recordId || "").localeCompare(String(a.recordId || "")));
+    return deduped;
+  }
+
   async function fetchUserRulingRecords(username, force = false) {
     const cleanName = String(username || "").trim();
     if (!cleanName || cleanName === "Seeker") {
@@ -5638,7 +5754,15 @@
       ? state.rulingCache[cacheKey]
       : null;
     if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < RULING_CACHE_TTL_MS) {
-      return { ok: true, rows: cached.rows, fromCache: true, ts: cached.ts, source: cached.source || "cache" };
+      return {
+        ok: true,
+        rows: cached.rows,
+        fromCache: true,
+        ts: cached.ts,
+        source: cached.source || "cache",
+        sources: Array.isArray(cached.sources) ? cached.sources : (cached.source === "dual" ? ["xxboxx", "rulings-web"] : (cached.source ? [cached.source] : [])),
+        calibrated: Boolean(cached.calibrated || cached.source === "dual"),
+      };
     }
 
     if (!force && _rulingInFlight.has(cacheKey)) {
@@ -5670,19 +5794,43 @@
         return null;
       };
 
-      const res = (await trySource(fetchFromXxboxxSeek)) || (await trySource(fetchFromRulingsWeb));
-      if (res && res.ok) {
+      const [xxRes, webRes] = await Promise.all([
+        trySource(fetchFromXxboxxSeek),
+        trySource(fetchFromRulingsWeb),
+      ]);
+      const okSources = [];
+      if (xxRes && xxRes.ok) okSources.push("xxboxx");
+      if (webRes && webRes.ok) okSources.push("rulings-web");
+
+      if (okSources.length > 0) {
+        const calibrated = okSources.length === 2;
+        const mergedRows = calibrated
+          ? mergeCalibratedRulingRows(xxRes.rows, webRes.rows)
+          : ((xxRes && xxRes.ok ? xxRes.rows : webRes.rows) || []);
+        const sourceLabel = calibrated ? "dual" : okSources[0];
+        const nowTs = Date.now();
         if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
           state.rulingCache[cacheKey] = {
-            ts: Date.now(),
+            ts: nowTs,
             username: cleanName,
-            source: res.source || "xxboxx",
-            rows: res.rows,
+            source: sourceLabel,
+            sources: okSources,
+            calibrated,
+            rows: mergedRows,
           };
           pruneTimedCache(state.rulingCache, 180, 120);
           scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
         }
-        return { ok: true, rows: res.rows, fromCache: false, ts: Date.now(), source: res.source };
+        return {
+          ok: true,
+          rows: mergedRows,
+          fromCache: false,
+          ts: nowTs,
+          source: sourceLabel,
+          sources: okSources,
+          calibrated,
+          degraded: !calibrated,
+        };
       }
 
       const staleRows = cached && Array.isArray(cached.rows) ? cached.rows : [];
@@ -5693,9 +5841,13 @@
         rows: staleRows,
         fromCache: staleRows.length > 0,
         source: (cached && cached.source) || "",
+        sources: [],
+        calibrated: false,
       };
     })().finally(() => {
-      _rulingInFlight.delete(cacheKey);
+      if (_rulingInFlight.get(cacheKey) === reqPromise) {
+        _rulingInFlight.delete(cacheKey);
+      }
     });
 
     _rulingInFlight.set(cacheKey, reqPromise);
@@ -6505,7 +6657,8 @@
           radial-gradient(ellipse at 86% 92%, rgba(120, 118, 255, 0.08), transparent 52%),
           #13151a !important;
       }
-      body.nsc-app-active.dark-layout header {
+      html:has(> body.dark-layout) { color-scheme: dark; }
+      body.nsc-app-active.dark-layout > header {
         background: rgba(30, 32, 38, 0.88) !important;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
       }
@@ -6593,7 +6746,7 @@
           #ded1bc !important;
         color: #3a3025 !important;
       }
-      body.nsc-app-active.nsc-theme-dusk header {
+      body.nsc-app-active.nsc-theme-dusk > header {
         background: rgba(236, 225, 207, 0.92) !important;
         border-bottom: 1px solid rgba(115, 86, 52, 0.14) !important;
         color: #3a3025 !important;
@@ -6642,7 +6795,7 @@
 
       html:has(> body.nsc-app-active) { overflow: hidden !important; overflow: clip !important; }
       body.nsc-app-active { overflow: hidden !important; overflow: clip !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; font-family: var(--mac-font); }
-      body.nsc-app-active header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
+      body.nsc-app-active > header { position: relative; z-index: 600; box-sizing: border-box !important; height: 40px !important; margin: 0 !important; backdrop-filter: blur(18px); }
       body.nsc-app-active footer,
       body.nsc-app-active #fast-nav-button-group { display: none !important; }
       body.nsc-app-active #nsk-frame:not(:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"])) { display: none !important; }
@@ -6772,6 +6925,12 @@
         transform: scale(1.03);
         transition: opacity 0.18s ease;
       }
+      .nsc-pane-nav[style*="--nsc-pane-bg-img: none"]::before,
+      .nsc-pane-list[style*="--nsc-pane-bg-img: none"]::before,
+      .nsc-pane-chat[style*="--nsc-pane-bg-img: none"]::before,
+      .nsc-pane-right[style*="--nsc-pane-bg-img: none"]::before {
+        display: none;
+      }
       .nsc-mac-traffic {
         display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 1px 4px 6px 6px; flex: 0 0 auto;
       }
@@ -6801,13 +6960,14 @@
         box-shadow: var(--nsc-seg-thumb-shadow);
       }
 
-      .nsc-nav-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+      .nsc-nav-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
       .nsc-nav-item {
         width: 100%; box-sizing: border-box; flex: 1 1 0; min-height: 24px; max-height: 36px;
         padding: 0 9px; border-radius: 7px;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
         cursor: pointer; color: var(--nsc-muted); font-size: clamp(12.5px, 1.38vh, 13.5px); font-weight: 500;
-        user-select: none; transition: all 0.12s ease; border: none; background: transparent;
+        user-select: none; touch-action: manipulation;
+        transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease; border: none; background: transparent;
         text-decoration: none !important;
       }
       .nsc-nav-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -7125,10 +7285,10 @@
       .nsc-mac-toolbar-group > .nsc-chrome-icon > svg,
       .nsc-ns-switch > .nsc-chrome-icon > svg { width: 13px; height: 13px; flex: 0 0 13px; }
 
-      .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; }
+      .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; scrollbar-gutter: stable; }
       .nsc-topic-item {
         display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; margin-bottom: 2px;
-        border-radius: 9px; cursor: pointer; transition: background 0.12s ease;
+        border-radius: 9px; cursor: pointer; contain: layout style; transition: background-color 0.12s ease;
       }
       .nsc-topic-item:hover { background: var(--nsc-hover); }
       .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
@@ -7147,7 +7307,7 @@
         font-size: 12.5px; font-weight: 600; line-height: 1.38; color: var(--nsc-text);
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
-      .nsc-topic-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--nsc-muted); gap: 6px; }
+      .nsc-topic-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--nsc-muted); gap: 6px; font-variant-numeric: tabular-nums; }
       .nsc-badge-dot {
         width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; margin-top: 5px;
         background: var(--nsc-unread-dot-bg, var(--nsc-accent));
@@ -7425,6 +7585,7 @@
       .nsc-chat-messages {
         flex: 1; overflow-y: auto; padding: 14px 18px 18px;
         display: flex; flex-direction: column; gap: var(--nsc-chat-msg-gap, 12px); position: relative;
+        overscroll-behavior: contain;
         transition: opacity 0.12s ease;
       }
       .nsc-chat-messages.is-switching {
@@ -8339,11 +8500,16 @@
         white-space: nowrap; flex: 0 0 auto;
       }
       .nsc-msg:hover > .nsc-msg-main > .nsc-msg-meta > .nsc-hover-bar,
+      .nsc-msg:focus-within > .nsc-msg-main > .nsc-msg-meta > .nsc-hover-bar,
       .nsc-msg-meta:hover > .nsc-hover-bar,
       .nsc-thread-item:hover > .nsc-thread-body > .nsc-thread-meta > .nsc-hover-bar,
+      .nsc-thread-item:focus-within > .nsc-thread-body > .nsc-thread-meta > .nsc-hover-bar,
       .nsc-thread-meta:hover > .nsc-hover-bar {
         opacity: 1; visibility: visible; pointer-events: auto;
         transition: opacity 0.18s ease 0.5s, visibility 0s linear 0.5s;
+      }
+      @media (hover: none) {
+        .nsc-hover-bar { opacity: 0.92; visibility: visible; pointer-events: auto; transition: none; }
       }
       .nsc-hb-btn {
         border: none; background: transparent; color: var(--nsc-muted);
@@ -9448,11 +9614,9 @@
       }
 
 
-      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升 */
-      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]) {
+      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升（窄化 :has 防止列表重绘引发全树样式重算） */
+      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog),
+      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog) {
         overflow: visible !important;
         backdrop-filter: none !important;
       }
@@ -9781,7 +9945,7 @@
         width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px);
         border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
-      .nsc-right-user { padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
+      .nsc-right-user { flex: 0 0 auto; padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
       .nsc-guest-card {
         display: flex; flex-direction: column; gap: 10px;
         padding: 10px; border-radius: 11px;
@@ -9804,7 +9968,7 @@
         border: 1px solid var(--nsc-border); background: var(--nsc-bg-card); color: var(--nsc-text);
         font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none !important;
         display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-        transition: all 0.13s ease;
+        transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease;
       }
       .nsc-guest-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
       .nsc-guest-btn.is-primary {
@@ -9818,6 +9982,8 @@
       }
       .nsc-guest-btn.is-primary:hover { filter: brightness(1.06); color: #fff !important; }
       .nsc-right-user .user-card {
+        display: block !important; visibility: visible !important; opacity: 1 !important;
+        position: static !important; height: auto !important; max-height: none !important; overflow: visible !important;
         border: none !important; box-shadow: none !important; background: transparent !important;
         padding: 0 !important; margin: 0 !important; width: 100% !important;
       }
@@ -9839,7 +10005,7 @@
         text-decoration: none !important; line-height: 1.2;
       }
       .nsc-right-user .user-card .user-head .menu > div {
-        display: flex !important; align-items: center !important; gap: 5px !important;
+        display: flex !important; align-items: center !important; flex-wrap: wrap !important; gap: 5px !important;
         margin: 0 !important; padding: 0 !important;
       }
       .nsc-right-user .user-card .user-head .menu > div > a[title="切换主题模式"] {
@@ -9853,7 +10019,8 @@
         padding: 0 !important; margin: 0 !important; box-sizing: border-box !important;
         line-height: 1 !important; font-size: 0 !important; flex: 0 0 24px !important;
         vertical-align: middle !important;
-        color: var(--nsc-muted) !important; cursor: pointer; transition: all 0.13s ease !important;
+        color: var(--nsc-muted) !important; cursor: pointer;
+        transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease, transform 0.13s ease !important;
       }
       .nsc-right-user .user-card .user-head .menu > div > a:hover,
       .nsc-right-user .user-card .user-head .menu > div > span:hover {
@@ -9871,13 +10038,14 @@
       .nsc-right-user .user-card .user-stat {
         background: var(--nsc-hover) !important; border: 1px solid var(--nsc-border) !important;
         border-radius: 11px !important; padding: 7px 10px !important; margin: 0 !important;
-        display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 6px 10px !important;
+        display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px 10px !important;
       }
-      .nsc-right-user .user-card .stat-block { display: flex !important; flex-direction: column !important; gap: 4px !important; }
+      .nsc-right-user .user-card .stat-block { display: flex !important; flex-direction: column !important; gap: 4px !important; min-width: 0 !important; }
       .nsc-right-user .user-card .stat-block a {
         font-size: 11.5px !important; color: var(--nsc-text) !important; text-decoration: none !important;
         display: inline-flex !important; align-items: center !important; gap: 5px !important;
-        padding: 1px 0 !important;
+        padding: 1px 0 !important; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
       .nsc-right-user .user-card .stat-block a:hover { color: var(--nsc-accent) !important; }
       .nsc-right-user .user-card .stat-block svg { width: 13px !important; height: 13px !important; color: var(--nsc-muted) !important; flex: 0 0 13px; }
@@ -9888,16 +10056,17 @@
       }
 
       .nsc-right-quickbar {
+        flex: 0 0 auto;
         display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
         padding: 7px 10px; border-bottom: 1px solid var(--nsc-border);
       }
       .nsc-quick-btn {
         height: 27px; border-radius: 8px; border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-text);
-        font-size: 11.5px; font-weight: 600; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; cursor: pointer; touch-action: manipulation;
         display: inline-flex; align-items: center; justify-content: center; gap: 3px;
         text-decoration: none !important; box-shadow: 0 1px 2px rgba(0,0,0,0.03);
-        transition: all 0.13s ease;
+        transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease;
       }
       .nsc-quick-btn:hover { border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft); }
       .nsc-quick-btn.is-primary {
@@ -9921,6 +10090,7 @@
         font-size: 12px; color: var(--nsc-text);
       }
       .nsc-right-tabs {
+        flex: 0 0 auto;
         display: flex; gap: 2px; margin: 7px 10px 3px; padding: 2px;
         background: var(--nsc-seg-bg); border-radius: 7px; border: 1px solid var(--nsc-seg-border);
       }
@@ -9937,7 +10107,7 @@
         color: var(--nsc-seg-thumb-fg); background: var(--nsc-seg-thumb-bg);
         box-shadow: var(--nsc-seg-thumb-shadow);
       }
-      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 9px 14px; }
+      .nsc-right-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 9px 14px; }
       .nsc-right-scroll:has(> .nsc-rs-wrap),
       .nsc-right-scroll:has(> .nsc-sm-wrap) {
         overflow: hidden; display: flex; flex-direction: column; padding: 8px 9px 0;
@@ -9989,6 +10159,10 @@
       .nsc-bm-item:focus-within .nsc-bm-acts {
         opacity: 1; pointer-events: auto;
       }
+      @media (hover: none) {
+        .nsc-bm-acts { opacity: 1; pointer-events: auto; position: static; transform: none; margin-left: auto; box-shadow: none; }
+        .nsc-bm-pin-mark { display: none; }
+      }
       .nsc-bm-act-btn {
         width: 20px; height: 20px; padding: 0; border: none; border-radius: 4px;
         background: transparent; color: var(--nsc-muted); cursor: pointer;
@@ -10004,7 +10178,7 @@
         width: 24px; height: 24px; padding: 0; border-radius: var(--nsc-control-radius); border: 1px solid var(--nsc-border);
         background: var(--nsc-bg-card); color: var(--nsc-muted); cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px;
-        transition: all 0.12s ease;
+        transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
       .nsc-eye-btn svg,
       .nsc-icon-btn svg { width: 13px; height: 13px; }
@@ -10481,10 +10655,19 @@
         }
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           display: flex; position: absolute; top: 0; right: 0; bottom: 0; z-index: 60;
-          width: min(320px, 78%) !important; box-sizing: border-box;
-          background: var(--nsc-bg-card); opacity: 1; pointer-events: auto;
+          width: min(320px, 86vw) !important; box-sizing: border-box;
+          background: var(--nsc-bg-card); backdrop-filter: none !important; opacity: 1; pointer-events: auto;
+          overscroll-behavior: contain;
           border-left: 1px solid var(--nsc-border) !important;
           box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+        }
+      }
+      @media (max-width: 860px) and (max-height: 540px) {
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
+          overflow-y: auto !important;
+        }
+        #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right .nsc-right-scroll {
+          flex: 0 0 auto; overflow-y: visible;
         }
       }
       @media (max-width: 768px) {
@@ -10492,9 +10675,10 @@
           display: flex !important; flex-direction: column !important;
           height: 100vh !important; height: 100dvh !important;
         }
-        body.nsc-app-active header {
+        body.nsc-app-active > header {
           flex: 0 0 auto !important; width: 100% !important;
           height: auto !important; min-height: 40px !important; z-index: 70 !important;
+          backdrop-filter: none !important;
         }
         body.nsc-app-active #nsk-head {
           min-height: 40px; padding-inline: 8px; box-sizing: border-box;
@@ -10513,7 +10697,9 @@
         #nsc-app-shell #nsc-shell-chat > :is(.nsc-chat-header, .nsc-chat-stage) { min-width: 0; }
         .nsc-mobile-bar {
           display: flex; align-items: center; justify-content: space-between;
-          flex: 0 0 auto; min-height: 38px; padding: 3px 8px; gap: 4px; flex-wrap: nowrap;
+          flex: 0 0 auto; min-height: 38px;
+          padding: max(3px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 3px max(8px, env(safe-area-inset-left, 0px));
+          gap: 4px; flex-wrap: nowrap;
           background: var(--nsc-bg-right); border-bottom: 1px solid var(--nsc-border);
           position: relative; z-index: 30;
         }
@@ -10531,8 +10717,9 @@
         #nsc-app-shell[data-mobile-drawer="list"] #nsc-shell-list,
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
           display: flex; position: absolute; top: 0; bottom: 0; z-index: 60;
-          width: min(320px, 78%) !important; box-sizing: border-box;
-          background: var(--nsc-bg-card); opacity: 1; pointer-events: auto; transition: none;
+          width: min(320px, 84vw) !important; box-sizing: border-box;
+          background: var(--nsc-bg-card); backdrop-filter: none !important; opacity: 1; pointer-events: auto; transition: none;
+          overscroll-behavior: contain;
           box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
         }
         #nsc-app-shell[data-mobile-drawer="nav"] #nsc-shell-nav {
@@ -10542,7 +10729,7 @@
           left: 0; width: min(320px, 84%) !important; border-right: 1px solid var(--nsc-border) !important;
         }
         #nsc-app-shell[data-mobile-drawer="right"] #nsc-shell-right {
-          right: 0; border-left: 1px solid var(--nsc-border) !important;
+          right: 0; width: min(320px, 86vw) !important; border-left: 1px solid var(--nsc-border) !important;
         }
         #nsc-edge-nav-btn,
         #nsc-edge-list-btn,
@@ -11306,6 +11493,34 @@
         color: var(--nsc-accent); font-size: 11px; font-weight: 600; cursor: pointer;
       }
       .nsc-ruling-post-btn:hover { background: var(--nsc-accent-soft); }
+      .nsc-sn-card,
+      .nsc-hub-row { contain: layout style; }
+      .nsc-hot-rank,
+      .nsc-hub-kpi-val,
+      .nsc-ruling-time,
+      .nsc-react-pill,
+      .nsc-sd-amount-pill,
+      .nsc-vote-res-meta,
+      .nsc-sn-time { font-variant-numeric: tabular-nums; }
+      .nsc-wf-refresh-btn {
+        appearance: none; background: transparent; border: 1px dashed transparent;
+        color: var(--nsc-muted); font-size: 11.5px; padding: 4px 10px; border-radius: 7px;
+        cursor: pointer; touch-action: manipulation; transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+      }
+      .nsc-wf-refresh-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-border); background: var(--nsc-accent-soft); }
+      #nsc-app-shell :is(.nsc-nav-item, .nsc-mini-btn, .nsc-ns-switch-item, .nsc-right-tab, .nsc-hub-tab, .nsc-quick-btn, .nsc-mac-btn, .nsc-send-btn, .nsc-pager-btn, .nsc-hb-btn, .nsc-wf-refresh-btn):focus-visible {
+        outline: 2px solid var(--nsc-accent); outline-offset: 1px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #nsc-app-shell *,
+        #nsc-hub-backdrop *,
+        #nsc-profile-backdrop *,
+        #nsc-ni-backdrop * {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
   `);
 
   function injectStyles() {
@@ -11926,6 +12141,7 @@
         const inp = niBackdrop.querySelector("#nsc-ni-key-input");
         if (inp) inp.value = "";
       };
+      niBackdrop._nscCloseNi = closeNi;
       if (typeof bindBackdropSafeClose === "function") bindBackdropSafeClose(niBackdrop, closeNi);
       else niBackdrop.addEventListener("click", (e) => { if (e.target === niBackdrop) closeNi(); });
       niBackdrop.querySelector("#nsc-ni-close").addEventListener("click", closeNi);
@@ -13297,7 +13513,10 @@
         document.removeEventListener("click", dismissOutside, true);
         document.removeEventListener("keydown", dismissOnEscape);
       }
-      if (returnFocus) previous.button.focus({ preventScroll: true });
+      if (returnFocus) {
+        const focusBtn = (!mobile.matches && previous.edgeButton) ? previous.edgeButton : previous.button;
+        focusBtn.focus({ preventScroll: true });
+      }
     };
     const syncMobileListPinned = () => {
       const pinned = isPinnedMobileList();
@@ -13331,6 +13550,12 @@
         return;
       }
       const next = drawer === side ? "" : side;
+      if (next === "right" && typeof mountNativeWidgetsIntoApp === "function") {
+        const rightUserHost = document.getElementById("nsc-right-user");
+        if (rightUserHost && !rightUserHost.querySelector(".user-card")) {
+          mountNativeWidgetsIntoApp();
+        }
+      }
       setDrawer(next);
       if (drawer === side) drawers[side].pane.focus({ preventScroll: true });
       else triggerBtn?.focus({ preventScroll: true });
@@ -13987,7 +14212,8 @@
         const niBd = (typeof niBackdrop !== "undefined" && niBackdrop) || document.getElementById("nsc-ni-backdrop");
         if (niBd && niBd.classList.contains("is-open")) {
           e.preventDefault();
-          niBd.classList.remove("is-open");
+          if (typeof niBd._nscCloseNi === "function") niBd._nscCloseNi();
+          else niBd.classList.remove("is-open");
           return;
         }
         const baseBd = document.getElementById("nsc-base-backdrop");
@@ -13999,7 +14225,8 @@
         const spaceBd = document.getElementById("nsc-space-backdrop");
         if (spaceBd && spaceBd.classList.contains("is-open")) {
           e.preventDefault();
-          spaceBd.classList.remove("is-open");
+          if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
+          else spaceBd.classList.remove("is-open");
           return;
         }
         const editBd = document.getElementById("nsc-edit-backdrop");
@@ -14440,11 +14667,12 @@
       npSubmit.textContent = "发布中...";
       npStatus.textContent = "正在提交到 NodeSeek...";
       try {
-        const resp = await fetch("/api/content/new-discussion", {
+        const resp = await fetchWithTimeout("/api/content/new-discussion", {
           method: "POST",
           credentials: "include",
           headers: getNodeSeekPostHeaders(),
           body: JSON.stringify({ content, mode: "new-discussion", title, category, rank: Number(npRank ? npRank.value : 0) || 0 }),
+          timeoutMs: 20000,
         });
         const resJson = await resp.json().catch(() => ({}));
         if (!resp.ok || resJson.success === false) {
@@ -14697,7 +14925,7 @@
           tryAutoLoadNextTopicPage();
         }
       });
-    });
+    }, { passive: true });
 
     const msgsEl = shell.querySelector("#nsc-chat-messages");
     let chatScrollRaf = 0;
@@ -14716,9 +14944,10 @@
           tryAutoLoadNextPage();
         }
       });
-    });
+    }, { passive: true });
     msgsEl.addEventListener("wheel", (e) => {
       if (state.activePmPeer || !state.currentRoom) return;
+      if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
       if (e.deltaY < 0 && msgsEl.scrollTop <= 2) {
         tryAutoLoadPrevPage();
       }
@@ -15051,7 +15280,10 @@
   let _composerSubmitSeq = 0;
   let _composerAuthSeq = 0;
   if (typeof registerAuthResetHook === "function") {
-    registerAuthResetHook("composer-submit", () => { ++_composerAuthSeq; });
+    registerAuthResetHook("composer-submit", () => {
+      ++_composerAuthSeq;
+      _composerDrafts.clear();
+    });
   }
 
   async function submitUnifiedComposerContent(rawContent, { clearFn, setStatusFn, setBusyFn } = {}) {
@@ -15099,11 +15331,14 @@
     }
 
     if (!state.currentUserId && typeof detectCurrentUser === "function") detectCurrentUser();
+    if (!state.currentUserId && typeof ensureCurrentUserId === "function") {
+      await ensureCurrentUserId().catch(() => "");
+    }
     const pid = state.currentPostId;
     if (!pid) return;
     const authSeq = _composerAuthSeq;
     const uid = state.currentUserId;
-    const sameAccount = () => authSeq === _composerAuthSeq && state.currentUserId === uid;
+    const sameAccount = () => authSeq === _composerAuthSeq && (!uid || state.currentUserId === uid);
     const canUpdateComposer = () => sameAccount() && isLatestSubmit() && isSameCtx() && document.body.classList.contains("nsc-app-active");
     const room = state.currentRoom;
     const viewSeq = state.chatViewSeq;
@@ -18231,12 +18466,18 @@
         state.unreadCounts[countKey] = count;
         if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
       }
+      const prevTotal = state.totalMessageUnread;
       const total = parseUnreadCount(counts, "message");
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = tok.seq;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
+        const passiveUnchanged = !forceMessageRefresh && !skipKind && state.unreadLoaded &&
+          prevTotal === total &&
+          state.pmList.loaded && state.sysNoticeList.loaded &&
+          !state.pmList.error && !state.sysNoticeList.error &&
+          !state.pmList.loading && !state.sysNoticeList.loading;
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
         const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
         if (activeSettling) {
           state._messageSettlingGeneration = tok.seq;
@@ -18334,6 +18575,52 @@
     }
   }
 
+  let _rightUserObserver = null;
+  let _synthCardHydratedUid = "";
+  let _synthCardHydratingUid = "";
+
+  function disconnectRightUserObserver() {
+    if (_rightUserObserver) {
+      try { _rightUserObserver.disconnect(); } catch (_) {}
+      _rightUserObserver = null;
+    }
+  }
+
+  function ensureRightUserObserver(rightUserHost) {
+    if (!rightUserHost || _rightUserObserver || typeof MutationObserver !== "function") return;
+    _rightUserObserver = new MutationObserver(() => {
+      if (!document.body.classList.contains("nsc-app-active")) return;
+      if (!rightUserHost.isConnected) {
+        disconnectRightUserObserver();
+        return;
+      }
+      if (!rightUserHost.querySelector(".user-card")) {
+        mountNativeWidgetsIntoApp();
+      }
+    });
+    _rightUserObserver.observe(rightUserHost, { childList: true });
+  }
+
+  function hydrateSyntheticRightUserCard(rightUserHost, uidStr) {
+    if (!rightUserHost || !uidStr || _synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
+    if (typeof fetchUserProfile !== "function") return;
+    _synthCardHydratingUid = uidStr;
+    fetchUserProfile(uidStr, state.currentUser || "", { forceRefresh: false })
+      .then((info) => {
+        if (_synthCardHydratingUid === uidStr) _synthCardHydratingUid = "";
+        if (!info || String(state.currentUserId || "") !== uidStr) return;
+        _synthCardHydratedUid = uidStr;
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
+        if (typeof renderFallbackRightUserCard === "function") {
+          renderFallbackRightUserCard(rightUserHost, info);
+        }
+      })
+      .catch(() => {
+        if (_synthCardHydratingUid === uidStr) _synthCardHydratingUid = "";
+      });
+  }
+
   function mountNativeWidgetsIntoApp() {
     const rightUserHost = document.getElementById("nsc-right-user");
     const nativeUserCard = document.querySelector("#nsk-right-panel-container .user-card");
@@ -18342,10 +18629,47 @@
       rightUserHost.appendChild(nativeUserCard);
       detectCurrentUser();
     }
-    const mountedUserCard = document.querySelector("#nsc-right-user .user-card");
-    if (mountedUserCard) {
-      bindUserCardStatLinks(mountedUserCard);
-      const menuRow = mountedUserCard.querySelector(".user-head .menu > div");
+    let mountedUserCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
+    if (!mountedUserCard && rightUserHost) {
+      detectCurrentUser();
+      const uidStr = state.currentUserId > 0 ? String(state.currentUserId) : "";
+      if (uidStr && typeof renderFallbackRightUserCard === "function") {
+        const cachedSnap = (typeof isSafeDictKey === "function" ? isSafeDictKey(uidStr) : true) && state.userCache && state.userCache[uidStr];
+        mountedUserCard = renderFallbackRightUserCard(rightUserHost, {
+          uid: uidStr,
+          name: (cachedSnap && cachedSnap.name) || state.currentUser || "",
+          avatar: (cachedSnap && cachedSnap.avatar) || `/avatar/${uidStr}.png`,
+          level: (cachedSnap && cachedSnap.level) || "--",
+          legs: (cachedSnap && cachedSnap.legs) || "--",
+          stars: (cachedSnap && cachedSnap.stars) || "--",
+          posts: (cachedSnap && cachedSnap.posts) || "--",
+          comments: (cachedSnap && cachedSnap.comments) || "--",
+          fans: (cachedSnap && cachedSnap.fans) || "--",
+        });
+        hydrateSyntheticRightUserCard(rightUserHost, uidStr);
+      } else if (!uidStr) {
+        const hasExplicitSignIn = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+        if (!hasExplicitSignIn && typeof ensureCurrentUserId === "function" && !_synthCardHydratingUid) {
+          _synthCardHydratingUid = "pending";
+          ensureCurrentUserId()
+            .then((resolved) => {
+              if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
+              if (resolved && document.body.classList.contains("nsc-app-active")) {
+                mountNativeWidgetsIntoApp();
+                if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+              }
+            })
+            .catch(() => {
+              if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
+            });
+        }
+      }
+    }
+    if (rightUserHost) ensureRightUserObserver(rightUserHost);
+    const activeUserCard = mountedUserCard || document.querySelector("#nsc-right-user .user-card");
+    if (activeUserCard) {
+      bindUserCardStatLinks(activeUserCard);
+      const menuRow = activeUserCard.querySelector(".user-head .menu > div");
       if (menuRow && !menuRow.querySelector(".nsc-menu-mail-btn")) {
         const mailBtn = document.createElement("a");
         mailBtn.className = "nsc-menu-mail-btn";
@@ -18353,6 +18677,7 @@
         mailBtn.target = "_blank";
         mailBtn.rel = "noopener noreferrer";
         mailBtn.title = "Seek.li 邮箱";
+        mailBtn.setAttribute("aria-label", "Seek.li 邮箱");
         mailBtn.innerHTML = ICONS.pm;
         const signSpan = menuRow.querySelector('span[title="签到"]');
         if (signSpan) menuRow.insertBefore(mailBtn, signSpan);
@@ -18481,8 +18806,11 @@
     if (typeof state._closeRestockStream === "function") state._closeRestockStream();
     else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
 
+    disconnectRightUserObserver();
+    document.querySelectorAll("#nsc-right-user .nsc-synth-user-card").forEach((el) => el.remove());
+
     const rightPanel = document.getElementById("nsk-right-panel-container");
-    const userCard = document.querySelector("#nsc-right-user .user-card");
+    const userCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
     if (userCard) {
       userCard.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
     }
@@ -18571,7 +18899,7 @@
       detectCurrentUser();
       if (typeof hydrateReadMapFromIdb === "function") {
         Promise.resolve(hydrateReadMapFromIdb()).then(() => {
-          if (document.body.classList.contains("nsc-app-active") && (state.activeChannel === "history" || state.readFilterMode === "read" || state.channelData[state.activeChannel])) {
+          if (state._readMapLastHydrateMerged !== false && document.body.classList.contains("nsc-app-active") && (state.activeChannel === "history" || state.readFilterMode === "read" || state.channelData[state.activeChannel])) {
             renderTopicList();
           }
         }).catch(() => {});
@@ -18939,6 +19267,7 @@
       }
     }
     state.activeChannel = channelId;
+    state._readListLimit = 100;
     if (typeof safeSetLs === "function") safeSetLs(LS.ACTIVE_CHANNEL, channelId);
     else try { localStorage.setItem(LS.ACTIVE_CHANNEL, channelId); } catch (_) {}
     syncListSearchHeaderUi();
@@ -18963,7 +19292,7 @@
       if (st.items.length > 0) renderTopicList();
       if (forceRefresh || !st.loaded) {
         fetchNotifications(channelId);
-      } else {
+      } else if (!st.marking) {
         fetchUnreadCounts(channelId);
       }
       return;
@@ -19405,7 +19734,16 @@
       const config = _notificationChannels[kind];
       const store = state.notifData[kind];
       if (!config || !store) return;
-      if (store.marking) return store.marking;
+      if (store.marking) {
+        if (!store._pendingMarkQueue) store._pendingMarkQueue = [];
+        store._pendingMarkQueue.push(idsOrAll);
+        await store.marking;
+        if (!store._pendingMarkQueue || store._pendingMarkQueue.length === 0) return;
+        const queued = store._pendingMarkQueue.splice(0, store._pendingMarkQueue.length);
+        const nextAll = queued.some((x) => x === "all");
+        const nextIds = nextAll ? "all" : queued.flatMap((x) => (Array.isArray(x) ? x : [x]));
+        return markCategoryNotificationsRead(kind, nextIds);
+      }
       const isAll = idsOrAll === "all";
       const ids = isAll
         ? []
@@ -19528,12 +19866,14 @@
     return button;
   }
 
-  async function loadMessageRows(peer, uid, signal, targetUnread = state.totalMessageUnread) {
+  async function loadMessageRows(peer, uid, signal, targetUnread = state.totalMessageUnread, requiredIds = null) {
     const rows = [];
     const seen = new Set();
+    const seenMsgIds = new Set();
     const expectedUnread = typeof targetUnread === "number" && Number.isSafeInteger(targetUnread) && targetUnread >= 0
       ? targetUnread
       : null;
+    const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
     for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
@@ -19554,6 +19894,7 @@
           const key = id || `${row.sender_id}:${row.receiver_id}:${row.created_at}:${row.content}`;
           if (seen.has(key)) continue;
           seen.add(key);
+          if (id) seenMsgIds.add(id);
           added++;
           const owner = messagePeerId(row, uid, peer);
           if (owner && (peer !== null || owner !== 5230)) {
@@ -19562,7 +19903,8 @@
           }
         }
         if (pageRows.length < 20 || !added) break;
-        if (expectedUnread !== null && unreadFound >= expectedUnread) break;
+        const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
+        if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
         return { rows, error: err.message };
@@ -20097,6 +20439,7 @@
   let _snTitleQueueRunning = false;
   async function enrichSysNoticeTitles() {
     if (_snTitleQueueRunning) return;
+    const startUid = notificationAccountId();
     const targets = state.sysNoticeList.items
       .filter((it) => it.firstPost && it.firstPost.needsTitle && it.firstPost.postId && !resolveKnownPostTitle(it.firstPost.postId))
       .slice(0, 35);
@@ -20106,7 +20449,7 @@
       const seenPids = new Set();
       let resolvedBatch = 0;
       for (const it of targets) {
-        if (state.activeChannel !== "sys-notice") break;
+        if (state.activeChannel !== "sys-notice" || startUid !== notificationAccountId()) break;
         const pid = it.firstPost.postId;
         if (seenPids.has(pid)) continue;
         seenPids.add(pid);
@@ -20121,6 +20464,7 @@
               doc = new DOMParser().parseFromString(await resp.text(), "text/html");
             }
           }
+          if (startUid !== notificationAccountId()) break;
           if (doc) {
             const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
             const title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
@@ -20143,8 +20487,12 @@
                 }
               }
               resolvedBatch++;
-              if (resolvedBatch % 5 === 0 && state.activeChannel === "sys-notice") {
-                renderTopicList();
+              // 原地更新已渲染标题，不反复销毁重绘整张系统通知列表
+              const scrollEl = document.getElementById("nsc-topic-scroll");
+              if (scrollEl && state.activeChannel === "sys-notice") {
+                scrollEl.querySelectorAll(`.nsc-sn-post[data-pid="${pid}"]`).forEach((linkEl) => {
+                  linkEl.textContent = title;
+                });
               }
             }
           }
@@ -20157,7 +20505,6 @@
           ptKeys.slice(0, ptKeys.length - 350).forEach((k) => delete state.postTitleCache[k]);
         }
         scheduleSaveJson(LS.POST_TITLE_CACHE, state.postTitleCache);
-        if (state.activeChannel === "sys-notice") renderTopicList();
       }
     } finally {
       _snTitleQueueRunning = false;
@@ -20289,7 +20636,11 @@
     return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
       await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
       if (!current()) return;
-      const result = await loadMessageRows(peer, uid, signal);
+      const otherKnownUnread = other.accountId === uid && other.loaded ? other.unreadMsgIds.length : 0;
+      const channelTarget = typeof state.totalMessageUnread === "number"
+        ? Math.max(0, state.totalMessageUnread - otherKnownUnread - targetIds.size)
+        : state.totalMessageUnread;
+      const result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
       if (!current()) return;
       const confirmed = new Set(result.rows.filter(({ row }) => messageViewed(row) === true)
         .map(({ row }) => incomingMessageId(row, uid)));
@@ -20521,7 +20872,7 @@
 
       const btnRef = createToolbarIconButton(ICONS.refresh, "刷新会话", () => {
         const pending = fetchPmList();
-        fetchUnreadCounts();
+        fetchUnreadCounts("pm");
         renderListToolbar();
         return pending.finally(() => {
           if (state.activeChannel === "pm") renderListToolbar();
@@ -20651,6 +21002,7 @@
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
       state.readFilterMode = state.readFilterMode === "read" ? "all" : "read";
+      state._readListLimit = 100;
       if (state.readFilterMode === "read") state.boardUnreadTopChannel = "";
       renderListToolbar();
       renderTopicList();
@@ -20775,8 +21127,9 @@
       const base = ch.path === "/" ? "" : ch.path;
       const pagePart = page > 1 ? `${base}/page-${page}` : ch.path;
       const sortQuery = ch.id === "award" ? "" : state.sortMode === "post" ? "?sortBy=postTime" : "";
-      const resp = await fetch(pagePart + sortQuery, {
+      const resp = await fetchWithTimeout(pagePart + sortQuery, {
         credentials: "include",
+        timeoutMs: 15000,
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
       if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted)) return;
@@ -20813,7 +21166,6 @@
         if (state.activeChannel === channelId) {
           renderListToolbar();
           renderTopicList();
-          if (topicScroll && page > 1 && !getListSearchSession()) topicScroll.scrollTop = prevTop;
         }
       }
     }
@@ -20829,7 +21181,14 @@
       }
       return;
     }
-    if (state.readFilterMode === "read" || (state.listSearchMode === "user" && !isMessageChannelId(state.activeChannel))) return;
+    if (state.activeChannel === "history" || state.readFilterMode === "read") {
+      if (state._readListHasMore) {
+        state._readListLimit = (Number(state._readListLimit) || 100) + 100;
+        renderTopicList();
+      }
+      return;
+    }
+    if (state.listSearchMode === "user" && !isMessageChannelId(state.activeChannel)) return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -21140,9 +21499,12 @@
         return;
       }
       scrollEl.innerHTML = "";
+      const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const notifHost = notifFrag || scrollEl;
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
+        if (row.dataset) row.dataset.rowKey = rowKey;
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
@@ -21162,6 +21524,10 @@
         row.querySelector(".nsc-topic-meta span:first-child").textContent = `${it.author} ${kind === "at-me" ? "@了你" : "回复了你"}`;
         row.addEventListener("click", () => {
           state.selectedNotifKey = rowKey;
+          if (typeof scrollEl.querySelectorAll === "function") {
+            scrollEl.querySelectorAll(".nsc-topic-item.is-selected").forEach((el) => el.classList.remove("is-selected"));
+          }
+          row.classList.add("is-selected");
           if (!it.viewed) {
             markNotificationViewed(kind, it);
           }
@@ -21174,8 +21540,9 @@
             targetFloor: it.floorId ? String(it.floorId) : (it.commentId ? String(it.commentId) : ""),
           });
         });
-        scrollEl.appendChild(row);
+        notifHost.appendChild(row);
       });
+      if (notifFrag) scrollEl.appendChild(notifFrag);
       appendNotificationStatus(scrollEl, kind, list);
       restoreScroll();
       return;
@@ -21656,8 +22023,16 @@
       return;
     }
 
+    const readLimit = Math.max(100, Number(state._readListLimit) || 100);
+    const totalItemsCount = items.length;
+    const isReadPaginated = (isHistoryChannel || isBoardReadView) && totalItemsCount > readLimit;
+    state._readListHasMore = isReadPaginated;
+    const visibleItems = isReadPaginated ? items.slice(0, readLimit) : items;
+
     scrollEl.innerHTML = "";
-    items.forEach((it) => {
+    const topicFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const topicHost = topicFrag || scrollEl;
+    visibleItems.forEach((it) => {
       const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
       const row = document.createElement("div");
       row.dataset.postId = it.postId;
@@ -21708,8 +22083,21 @@
       }
 
       row.addEventListener("click", () => openPostInChat(it));
-      scrollEl.appendChild(row);
+      topicHost.appendChild(row);
     });
+    if (topicFrag) scrollEl.appendChild(topicFrag);
+
+    if (isReadPaginated) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "nsc-load-more-btn";
+      moreBtn.textContent = `显示更多已读（已显 ${visibleItems.length} / 共 ${totalItemsCount} 条）`;
+      moreBtn.addEventListener("click", () => {
+        state._readListLimit = readLimit + 100;
+        renderTopicList();
+      });
+      scrollEl.appendChild(moreBtn);
+    }
 
     if (kw && !isBoardReadView) {
       const remoteHint = document.createElement("div");
@@ -21755,37 +22143,84 @@
   // ==========================================================================
   function preparePostedCommentRefresh(room, content, uid, current) {
     // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
-    const ref = content.match(/^(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|$)/)?.[1];
-    const knownFloors = ref ? new Set(getRoomThreadComments(room).map((c) => String(c.floorId))) : null;
+    const normCompact = (s) => String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
+    const refAt = content.match(/(?:^|\n)(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|[,，。！？!?:：;；]|$)/)?.[1];
+    const refDirect = !refAt ? content.match(/^(?:>[ \t]*)?(?:#(\d+)|(\d+)#)(?=\s|[,，。！？!?:：;；]|$)/)?.slice(1).find(Boolean) : undefined;
+    const ref = refAt || refDirect;
+    const existingList = getRoomThreadComments(room);
+    const knownFloors = new Set(existingList.map((c) => String(c.floorId)));
+    let maxKnownFloor = 0;
+    for (const f of knownFloors) {
+      const n = Number(f);
+      if (Number.isFinite(n) && n > maxKnownFloor) maxKnownFloor = n;
+    }
     const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
+    const normContent = normCompact(content);
     const firstTail = getRoomTotalPages(room);
     const startedAt = Date.now();
-    const minCreatedAt = Math.floor((startedAt - 5000) / 1000) * 1000;
+    const minCreatedAt = Math.floor((startedAt - 60000) / 1000) * 1000;
     const submittedFrom = _activeJumpTarget;
     const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
     const matches = new Map();
+    const unthreadedMatches = new Map();
+    const scrollMsgsToBottom = () => {
+      const doScroll = () => {
+        if (!canRefresh()) return;
+        const msgsEl = document.getElementById("nsc-chat-messages");
+        if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+      };
+      doScroll();
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(doScroll);
+      if (typeof setTimeout === "function") setTimeout(doScroll, 180);
+    };
     const fetchPage = async (page) => {
       const doc = await fetchPostPageDoc(`/post-${room.pid}-${page}`, { cache: "no-store" });
       if (!canRefresh()) return null;
       // 登录页不代表刷新成功。
       if (!doc.querySelector(".nsk-post .content-item")) throw new Error("帖子刷新无效");
-      if (ref && /^[1-9]\d*$/.test(String(uid))) {
+      const effUid = String(uid || state.currentUserId || "").trim();
+      const hasUid = /^[1-9]\d*$/.test(effUid);
+      const effUser = String(state.currentUser || "").trim().toLowerCase();
+      if (hasUid || effUser) {
         const meta = extractPostMetaFromTempScript(doc);
         for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
           if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
           const time = el.querySelector(".date-created time");
           const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
-          if (!Number.isFinite(createdAt) || createdAt < minCreatedAt) continue;
-          const md = meta.get(el.id)?.rawMarkdown;
-          if (md) {
-            if (md.replace(/\r\n?/g, "\n").trim() !== content) continue;
-          } else if (plainReply) {
-            // Without source Markdown only match a plain one-paragraph reply verbatim.
-            const p = el.querySelector("article.post-content > p:only-child");
-            if (!p || p.querySelector(":not(a)") || p.textContent.trim() !== content) continue;
+          const floorNum = Number(el.id);
+          if (Number.isFinite(createdAt) && createdAt > 0) {
+            if (createdAt < minCreatedAt) continue;
+          } else if (!(floorNum > maxKnownFloor)) {
+            continue;
           }
+          const md = meta.get(el.id)?.rawMarkdown;
+          let contentMatched = true;
+          if (md) {
+            contentMatched = normCompact(md) === normContent;
+          } else if (ref && plainReply) {
+            const p = el.querySelector("article.post-content > p:only-child");
+            const hasSticker = Boolean(p && p.querySelector && p.querySelector("img"));
+            if (!p) {
+              contentMatched = false;
+            } else if (!hasSticker) {
+              if (p.querySelector && p.querySelector(":not(a)")) {
+                contentMatched = false;
+              } else {
+                contentMatched = normCompact(p.textContent) === normContent;
+              }
+            }
+          }
+          if (ref && !contentMatched) continue;
           const obj = extractCommentObject(el, false, page, meta);
-          if (obj.uid === String(uid) && obj.replyToFloor === ref) matches.set(obj.floorId, obj);
+          const authorOk = hasUid
+            ? obj.uid === effUid
+            : (effUser && String(obj.author || "").trim().toLowerCase() === effUser);
+          if (!authorOk) continue;
+          if (ref) {
+            if (obj.replyToFloor === ref) matches.set(obj.floorId, obj);
+          } else if (contentMatched) {
+            unthreadedMatches.set(obj.floorId, obj);
+          }
         }
       }
       return doc;
@@ -21803,8 +22238,13 @@
         if (!tailDoc || !canRefresh()) return;
         let added = Number(appendRoomCommentsIncrementally(room, doc, firstTail)) || 0;
         if (tail !== firstTail) added += Number(appendRoomCommentsIncrementally(room, tailDoc, tail)) || 0;
-        if (((!ref && state.loadedPages.has(tail) && added === 0) || (ref && matches.size === 0)) && typeof setTimeout === "function") {
-          await new Promise((r) => setTimeout(r, 360));
+        const retryDelays = [360, 750];
+        for (const delayMs of retryDelays) {
+          const needRetry = ref
+            ? matches.size === 0
+            : (added === 0 && unthreadedMatches.size === 0 && state.loadedPages.has(tail));
+          if (!needRetry || typeof setTimeout !== "function") break;
+          await new Promise((r) => setTimeout(r, delayMs));
           if (!canRefresh()) return;
           const prevTail = tail;
           const retryDoc = await fetchPage(prevTail);
@@ -21819,11 +22259,17 @@
         }
         if (!ref) {
           if (added > 0 && typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+          const newSelfFloor = unthreadedMatches.size === 1 ? unthreadedMatches.values().next().value : null;
           if (!state.loadedPages.has(tail)) {
             await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+            if (newSelfFloor && canRefresh() && document.getElementById(`nsc-floor-${newSelfFloor.floorId}`)) {
+              await jumpToFloor(newSelfFloor.floorId, { instant: true, current, expandThread: true });
+            }
           } else if (current()) {
-            const msgsEl = document.getElementById("nsc-chat-messages");
-            if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+            if (newSelfFloor && await jumpToFloor(newSelfFloor.floorId, { instant: true, current, expandThread: true })) {
+              return;
+            }
+            scrollMsgsToBottom();
           }
           return;
         }
@@ -21832,15 +22278,19 @@
       }
       if (ref && canRefresh()) {
         const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
+        const parentInRoom = getRoomThreadComments(room).some((c) => String(c.floorId) === String(ref));
         if (match) {
           if (ref === "0") {
             if (!state.loadedPages.has(tail) && tailDoc) {
               await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+              if (canRefresh() && document.getElementById(`nsc-floor-${match.floorId}`)) {
+                await jumpToFloor(match.floorId, { instant: true, current, expandThread: true });
+              }
               return;
             }
             if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
             if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
-          } else if (room.flatComments.some((c) => c.floorId === ref)) {
+          } else if (parentInRoom) {
             // A verified remote reply can appear in its thread without claiming its page is loaded.
             if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
               room.threadReplyCache ??= new Map();
@@ -21850,6 +22300,24 @@
             }
             if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
             if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          } else {
+            // 父楼位于未加载远页：若新回复就在当前已加载页，直接跳转并高亮新回复；否则跳到父楼后挂载缓存
+            if (room.flatComments.some((c) => c.floorId === match.floorId)) {
+              if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+              if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+            }
+            if (await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
+              const activeRoom = state.currentRoom;
+              if (activeRoom && String(activeRoom.pid) === String(room.pid) && !activeRoom.flatComments.some((c) => c.floorId === match.floorId)) {
+                activeRoom.threadReplyCache ??= new Map();
+                match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
+                activeRoom.threadReplyCache.set(match.floorId, match);
+                renderChatRoom(activeRoom, true);
+                if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+                await jumpToFloor(match.floorId, { instant: true, current, expandThread: true });
+              }
+              return;
+            }
           }
         }
         if (current() && !await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
@@ -21878,8 +22346,9 @@
     return Math.max(1, maxNum);
   }
 
-  function mergePostPageComments(room, doc, pageNum, outAdded = null) {
+  function mergePostPageComments(room, doc, pageNum, outAdded = null, opts = {}) {
     if (!room || !doc) return 0;
+    room._lastMergeUpdated = 0;
     const tempMetaMap = extractPostMetaFromTempScript(doc);
     if (pageNum === 1 && !room.opObj) {
       const opNode = doc.querySelector(".nsk-post .content-item");
@@ -21888,18 +22357,47 @@
         state.opAuthor = room.opObj.author;
       }
     }
-    const seenFloors = new Set(room.flatComments.map((c) => c.floorId));
+    const updateExisting = Boolean(opts && opts.updateExisting);
+    const byFloor = new Map(room.flatComments.map((c) => [c.floorId, c]));
     let added = 0;
+    let updated = 0;
     for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
       const obj = extractCommentObject(el, false, pageNum, tempMetaMap);
-      if (obj.floorId && seenFloors.has(obj.floorId)) continue;
-      if (obj.floorId) seenFloors.add(obj.floorId);
+      if (obj.floorId && byFloor.has(obj.floorId)) {
+        if (updateExisting) {
+          const cur = byFloor.get(obj.floorId);
+          const changed =
+            cur.likes !== obj.likes ||
+            cur.legs !== obj.legs ||
+            cur.dislikes !== obj.dislikes ||
+            Boolean(cur.pinned) !== Boolean(obj.pinned) ||
+            cur.editedTimeText !== obj.editedTimeText ||
+            cur.bodyHtml !== obj.bodyHtml;
+          if (changed) {
+            cur.likes = obj.likes;
+            cur.legs = obj.legs;
+            cur.dislikes = obj.dislikes;
+            cur.upvoted = obj.upvoted;
+            cur.liked = obj.liked;
+            cur.disliked = obj.disliked;
+            cur.pinned = obj.pinned;
+            cur.editedTimeText = obj.editedTimeText;
+            cur.editedTimeTitle = obj.editedTimeTitle;
+            cur.bodyHtml = obj.bodyHtml;
+            if (obj.rawMarkdown) cur.rawMarkdown = obj.rawMarkdown;
+            updated++;
+          }
+        }
+        continue;
+      }
+      if (obj.floorId) byFloor.set(obj.floorId, obj);
       if (state.opAuthor && obj.author === state.opAuthor) obj.isOp = true;
       room.flatComments.push(obj);
       room.threadReplyCache?.delete(obj.floorId);
       if (Array.isArray(outAdded)) outAdded.push(obj);
       added++;
     }
+    room._lastMergeUpdated = updated;
     for (const np of parsePagesFromDoc(doc, room.pid)) {
       if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
     }
@@ -21916,7 +22414,7 @@
     return added;
   }
 
-  function appendRoomCommentsIncrementally(room, doc, pageNum) {
+  function appendRoomCommentsIncrementally(room, doc, pageNum, opts = {}) {
     if (!room || !doc || state.activePmPeer || state.currentRoom !== room) return 0;
     const loadedArr = Array.from(state.loadedPages);
     const isContiguous =
@@ -21935,12 +22433,15 @@
       syncPageRailUi(room);
       return 0;
     }
+    const refreshExisting = Boolean(opts && opts.refreshExisting);
     const newObjs = [];
-    const added = mergePostPageComments(room, doc, pageNum, newObjs);
-    if (added <= 0) return 0;
-    if (newObjs.some((o) => o && (o.pinned || (Number(o.likes) || 0) + (Number(o.legs) || 0) > 0))) {
-      renderChatRoom(room, true);
-      return added;
+    const added = mergePostPageComments(room, doc, pageNum, newObjs, { updateExisting: refreshExisting });
+    const updated = Number(room._lastMergeUpdated) || 0;
+    if (added <= 0 && updated <= 0) {
+      syncChatSubtitleStats(room);
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      return 0;
     }
 
     const msgsEl = document.getElementById("nsc-chat-messages");
@@ -21949,8 +22450,27 @@
       return added;
     }
 
+    if (updated > 0) {
+      renderChatRoom(room, true);
+      return added;
+    }
+
     room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
     const roots = buildThreadedComments(getRoomThreadComments(room));
+    // 仅当置顶或 Top-5 Hot 提升列表实际发生变化时才全量重排，避免常规翻页退化为整页重绘
+    const curPromotedSig = Array.from(msgsEl.querySelectorAll(".nsc-msg[data-promoted]"))
+      .map((el) => `${el.dataset.promoted}:${el.dataset.floor}`)
+      .join(",");
+    const { pinnedRoots, hotRoots } = partitionPromotedRootComments(roots);
+    const nextPromotedSig = [
+      ...pinnedRoots.map((r) => `pinned:${r.floorId}`),
+      ...hotRoots.map((r) => `hot:${r.floorId}`),
+    ].join(",");
+    if (curPromotedSig !== nextPromotedSig) {
+      renderChatRoom(room, true);
+      return added;
+    }
+
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
     const insertBeforeEl = msgsEl.querySelector("#nsc-waterfall-status") || null;
@@ -21982,7 +22502,13 @@
         if (parentRoot && !updatedRoots.has(parentRoot.floorId)) {
           updatedRoots.add(parentRoot.floorId);
           const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
-          if (oldEl) oldEl.replaceWith(createMessageNode(parentRoot, false, room.isNativePage));
+          if (oldEl) {
+            const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+            if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+              nextEl.dataset.promoted = oldEl.dataset.promoted;
+            }
+            oldEl.replaceWith(nextEl);
+          }
         }
       }
     }
@@ -21990,8 +22516,8 @@
     syncChatSubtitleStats(room);
     const wfTip = document.getElementById("nsc-waterfall-status");
     if (wfTip) {
-      const maxLoaded = Math.max(...Array.from(state.loadedPages));
-      wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层";
+      const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
+      wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层 · 点击刷新";
     }
     applyMessageFilters();
     syncChatPagerUi(room);
@@ -22035,7 +22561,25 @@
     if (!wrapEl || !room) return;
     const totalPages = getRoomTotalPages(room);
     if (totalPages <= 1) {
+      const pager = document.createElement("div");
+      pager.className = "nsc-chat-pager";
+      pager.setAttribute("role", "navigation");
+      pager.setAttribute("aria-label", "刷新帖子");
+      const pb = document.createElement("button");
+      pb.type = "button";
+      pb.dataset.page = "1";
+      pb.className = "nsc-pager-btn is-current is-loaded";
+      pb.textContent = "1";
+      pb.title = "点击刷新第 1 页最新回复";
+      pb.setAttribute("aria-label", "刷新第 1 页最新回复");
+      pb.addEventListener("click", () => navigateToRoomPage(room, 1, { refreshLoaded: true, toBottom: true }));
+      pager.appendChild(pb);
+      const lbl = document.createElement("span");
+      lbl.className = "nsc-header-pager-lbl";
+      lbl.textContent = "页:";
       wrapEl.innerHTML = "";
+      wrapEl.appendChild(lbl);
+      wrapEl.appendChild(pager);
       return;
     }
     const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
@@ -22048,14 +22592,14 @@
     pager.setAttribute("role", "navigation");
     pager.setAttribute("aria-label", "帖子分页");
 
-    const mkNavBtn = (label, target, cls, disabled, title) => {
+    const mkNavBtn = (label, target, cls, disabled, title, navOpts = {}) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `nsc-pager-btn ${cls}`;
       btn.textContent = label;
       btn.title = title;
       btn.disabled = Boolean(disabled);
-      btn.addEventListener("click", () => navigateToRoomPage(room, target));
+      btn.addEventListener("click", () => navigateToRoomPage(room, target, navOpts));
       return btn;
     };
 
@@ -22086,12 +22630,20 @@
             : `${edgeHint}加载第 ${pNum} 页`);
       pb.addEventListener("click", () => navigateToRoomPage(room, pNum, {
         refreshLoaded: shouldRefreshLoaded,
-        toBottom: isCurrent && pNum === totalPages,
+        toBottom: pNum === totalPages,
       }));
       pager.appendChild(pb);
     }
 
-    pager.appendChild(mkNavBtn("›", Math.min(totalPages, curPage + 1), "is-step", curPage >= totalPages, "下一页"));
+    const nextTarget = Math.min(totalPages, curPage + 1);
+    pager.appendChild(mkNavBtn(
+      "›",
+      nextTarget,
+      "is-step",
+      curPage >= totalPages,
+      "下一页",
+      nextTarget === totalPages ? { refreshLoaded: true, toBottom: true } : {}
+    ));
 
     const lbl = document.createElement("span");
     lbl.className = "nsc-header-pager-lbl";
@@ -22105,8 +22657,7 @@
   function syncChatPagerUi(room) {
     const host = document.getElementById("nsc-header-pager-host");
     if (!host) return;
-    const totalPages = getRoomTotalPages(room);
-    if (!room || state.activePmPeer || totalPages <= 1) {
+    if (!room || state.activePmPeer) {
       hideChatPager();
       return;
     }
@@ -22154,7 +22705,7 @@
           const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
           navigateToRoomPage(activeRoom, pNum, {
             refreshLoaded: pNum === activeCur || pNum === activeTotal,
-            toBottom: pNum === activeCur && pNum === activeTotal,
+            toBottom: pNum === activeTotal,
           });
         });
         rail.appendChild(btn);
@@ -22227,7 +22778,13 @@
         if (moved) {
           rail.dataset.justScrubbed = "1";
           setTimeout(() => { delete rail.dataset.justScrubbed; }, 60);
-          navigateToRoomPage(state.currentRoom || room, scrubPage);
+          const activeRoom = state.currentRoom || room;
+          const activeTotal = getRoomTotalPages(activeRoom);
+          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
+          navigateToRoomPage(activeRoom, scrubPage, {
+            refreshLoaded: scrubPage === activeCur || scrubPage === activeTotal,
+            toBottom: scrubPage === activeTotal,
+          });
         }
       };
       rail.onpointerup = finishScrub;
@@ -22262,9 +22819,12 @@
 
     const cTop = msgsEl.getBoundingClientRect().top + 56;
     let activePage = room.currentPageNum || 1;
-    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter)");
-    if (msgsEl.scrollTop <= 12) {
-      activePage = Math.min(...Array.from(state.loadedPages));
+    const loadedArr = Array.from(state.loadedPages);
+    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
+    if (msgsEl.scrollTop <= 12 && loadedArr.length > 0) {
+      activePage = Math.min(...loadedArr);
+    } else if (loadedArr.length > 0 && msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight <= 24) {
+      activePage = Math.max(...loadedArr);
     } else {
       for (const el of nodes) {
         const p = Number(el.dataset.page);
@@ -22366,10 +22926,17 @@
         }
         room.pages.sort((a, b) => a.num - b.num);
         const nextTotal = Math.max(totalPages, ...parsedPages.map((p) => p.num));
-        appendRoomCommentsIncrementally(room, doc, target);
+        const added = Number(appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: true })) || 0;
+        const updated = Number(room._lastMergeUpdated) || 0;
         if (target === totalPages && nextTotal > target) {
-          await navigateToRoomPage(room, nextTotal, { toBottom: true });
+          await navigateToRoomPage(room, nextTotal, { toBottom: true, refreshLoaded: true });
           return;
+        }
+        const liveWfTip = document.getElementById("nsc-waterfall-status");
+        if (liveWfTip) {
+          liveWfTip.textContent = added > 0
+            ? `已刷新 · 新增 ${added} 条回复`
+            : (updated > 0 ? `已刷新 · 已同步 ${updated} 条改动` : "已是最新 · 点击再次刷新");
         }
         if (toBottom) {
           state._suppressWaterfallUntil = Date.now() + 900;
@@ -22406,9 +22973,13 @@
       const wfTip = document.getElementById("nsc-waterfall-status");
       if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
       try {
-        const doc = await fetchPostPageDoc(targetUrl, ctrl ? { signal: ctrl.signal } : {});
+        const fetchOpts = {
+          ...(ctrl ? { signal: ctrl.signal } : {}),
+          ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+        };
+        const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
         if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-        appendRoomCommentsIncrementally(room, doc, target);
+        appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: refreshLoaded });
         completedSelf = true;
         if (toBottom) {
           ++state.chatViewSeq;
@@ -22444,7 +23015,11 @@
     state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
-      const doc = pageDoc || await fetchPostPageDoc(targetUrl, crossCtrl ? { signal: crossCtrl.signal } : {});
+      const fetchOpts = {
+        ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
+        ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+      };
+      const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
       if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
@@ -22454,10 +23029,13 @@
         { title: room.title, category: room.catName, author: state.opAuthor },
         { bumpSeq: false, preservePages: preservedPages }
       );
-      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+      if (state.currentRoom && String(state.currentRoom.pid) === String(room.pid) && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
         syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
       }
-      if (toBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
+      if (toBottom) {
+        state._suppressWaterfallUntil = Date.now() + 900;
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
       saveCurrentRoomToCache();
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -22512,6 +23090,7 @@
       state.loadedPages.clear();
       state.opAuthor = "";
       state.members = [];
+      state.signatureCache = {};
     });
   }
   if (typeof registerAuthLoginHook === "function") {
@@ -22620,6 +23199,9 @@
       state.opAuthor = cached.opAuthor || "";
       if (msgsEl) msgsEl.classList.remove("is-switching");
       renderChatRoom(cached.room, true);
+      if (cached.room.title && typeof document !== "undefined") {
+        try { document.title = `${cached.room.title} - NodeSeek`; } catch (_) {}
+      }
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       if (Date.now() - cached.ts > 20000) {
         const lastPage = getRoomTotalPages(cached.room);
@@ -22985,11 +23567,11 @@
       if (!Number.isFinite(num) || num <= 0) continue;
       const isCur = Boolean(a.classList && a.classList.contains("pager-cur"));
       const prev = byNum.get(num);
-      if (!prev || (!prev.cur && isCur) || (!prev.href && href)) {
+      if (!prev || (!prev.cur && isCur) || (!prev.href && hrefMatch)) {
         byNum.set(num, {
           num,
           label: String(num),
-          href: href || `/post-${pid}-${num}`,
+          href: hrefMatch ? href : `/post-${pid}-${num}`,
           cur: isCur || Boolean(prev && prev.cur),
         });
       }
@@ -23095,10 +23677,11 @@
       category: catName,
       replies: maxFloor,
     });
-    if (state.activeChannel === "history" || state.readFilterMode === "read") {
-      renderTopicList();
-    } else if (typeof updateTopicListSelection === "function") {
+    if (typeof updateTopicListSelection === "function") {
       updateTopicListSelection(pid);
+    }
+    if (title && typeof document !== "undefined") {
+      try { document.title = `${title} - NodeSeek`; } catch (_) {}
     }
 
     const rank = typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0;
@@ -23714,9 +24297,13 @@
             room.opObj = extractCommentObject(opNode, true, 1, tempMetaMap);
             state.opAuthor = room.opObj.author;
             renderChatRoom(room, true);
+          } else {
+            b.disabled = false;
+            b.textContent = "展开首楼";
           }
         } catch (_) {
-          b.textContent = "加载失败";
+          b.disabled = false;
+          b.textContent = "加载失败，重试";
         }
       });
     }
@@ -23861,14 +24448,21 @@
       msgsEl.appendChild(createMessageNode(r, false, room.isNativePage));
     }
 
-    if (totalPages > 1) {
-      const wfTip = document.createElement("div");
-      wfTip.id = "nsc-waterfall-status";
-      wfTip.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:6px 0 4px;";
-      const maxLoaded = Math.max(...Array.from(state.loadedPages));
-      wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层";
-      msgsEl.appendChild(wfTip);
-    }
+    const wfTip = document.createElement("button");
+    wfTip.type = "button";
+    wfTip.id = "nsc-waterfall-status";
+    wfTip.className = "nsc-wf-refresh-btn";
+    if (wfTip.style) wfTip.style.cssText = "display:block;margin:6px auto 4px;";
+    const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
+    wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层 · 点击刷新";
+    wfTip.title = "点击刷新尾页最新回复";
+    wfTip.addEventListener("click", () => {
+      const latestTotal = getRoomTotalPages(room);
+      const curMax = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
+      if (curMax < latestTotal) tryAutoLoadNextPage();
+      else navigateToRoomPage(room, latestTotal, { refreshLoaded: true, toBottom: true });
+    });
+    msgsEl.appendChild(wfTip);
     syncChatPagerUi(room);
     syncPageRailUi(room);
 
@@ -24936,8 +25530,10 @@
 
     const btnLike = document.createElement("button");
     btnLike.type = "button";
+    if (btnLike.dataset) btnLike.dataset.act = "like";
     btnLike.className = "nsc-hb-btn" + (obj.upvoted ? " is-active" : "");
     btnLike.title = "点赞";
+    if (typeof btnLike.setAttribute === "function") btnLike.setAttribute("aria-label", "点赞");
     btnLike.innerHTML = ICONS.like;
     btnLike.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -24946,8 +25542,10 @@
 
     const btnLeg = document.createElement("button");
     btnLeg.type = "button";
+    if (btnLeg.dataset) btnLeg.dataset.act = "leg";
     btnLeg.className = "nsc-hb-btn is-leg" + (obj.liked ? " is-active" : "");
     btnLeg.title = "加鸡腿";
+    if (typeof btnLeg.setAttribute === "function") btnLeg.setAttribute("aria-label", "加鸡腿");
     btnLeg.innerHTML = ICONS.leg;
     btnLeg.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -24956,8 +25554,10 @@
 
     const btnDislike = document.createElement("button");
     btnDislike.type = "button";
+    if (btnDislike.dataset) btnDislike.dataset.act = "dislike";
     btnDislike.className = "nsc-hb-btn is-dislike" + (obj.disliked ? " is-active" : "");
     btnDislike.title = "反对";
+    if (typeof btnDislike.setAttribute === "function") btnDislike.setAttribute("aria-label", "反对");
     btnDislike.innerHTML = ICONS.dislike;
     btnDislike.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -25297,12 +25897,12 @@
       if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
       const floorNode = obj.floorId !== undefined ? document.getElementById(`nsc-floor-${obj.floorId}`) : null;
       if (floorNode) {
-        const hoverLike = floorNode.querySelector('.nsc-hover-bar .nsc-hover-btn[data-act="like"]');
-        const hoverLeg = floorNode.querySelector('.nsc-hover-bar .nsc-hover-btn[data-act="leg"]');
-        const hoverDislike = floorNode.querySelector('.nsc-hover-bar .nsc-hover-btn[data-act="dislike"]');
-        if (hoverLike) hoverLike.classList.toggle("is-voted", Boolean(obj.upvoted));
-        if (hoverLeg) hoverLeg.classList.toggle("is-voted", Boolean(obj.liked));
-        if (hoverDislike) hoverDislike.classList.toggle("is-voted", Boolean(obj.disliked));
+        const hoverLike = floorNode.querySelector('.nsc-hover-bar .nsc-hb-btn[data-act="like"]');
+        const hoverLeg = floorNode.querySelector('.nsc-hover-bar .nsc-hb-btn[data-act="leg"]');
+        const hoverDislike = floorNode.querySelector('.nsc-hover-bar .nsc-hb-btn[data-act="dislike"]');
+        if (hoverLike) hoverLike.classList.toggle("is-active", Boolean(obj.upvoted));
+        if (hoverLeg) hoverLeg.classList.toggle("is-active", Boolean(obj.liked));
+        if (hoverDislike) hoverDislike.classList.toggle("is-active", Boolean(obj.disliked));
       }
     };
 
@@ -25489,9 +26089,10 @@
 
     const reqPromise = (async () => {
       try {
-        const resp = await fetch(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, {
+        const resp = await fetchWithTimeout(`/api/account/getInfo/${encodeURIComponent(uidKey)}?readme=1`, {
           credentials: "include",
           cache: "no-store",
+          timeoutMs: 12000,
         });
         if (resp.ok) {
           const data = await resp.json();
@@ -25515,9 +26116,11 @@
               }
             }
             info.ts = Date.now();
-            state.userCache[uidKey] = info;
-            pruneTimedCache(state.userCache, 400, 300);
-            scheduleSaveJson(LS.USER_CACHE, state.userCache);
+            if (isSafeDictKey(uidKey)) {
+              state.userCache[uidKey] = info;
+              pruneTimedCache(state.userCache, 400, 300);
+              scheduleSaveJson(LS.USER_CACHE, state.userCache);
+            }
             return info;
           }
         }
@@ -26189,7 +26792,20 @@
       if (pid) state.collectedSet.add(pid);
     }
     state.collectionsLoaded = true;
-    saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+    saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
+  }
+
+  function closeUserSpaceModal() {
+    const bd = document.getElementById("nsc-space-backdrop");
+    if (bd) {
+      bd.classList.remove("is-open");
+      if (typeof cleanupHubIframes === "function") cleanupHubIframes(bd);
+    }
+    const curStore = _spaceModalState && _spaceModalState.uid ? _userSpaceCache.get(String(_spaceModalState.uid)) : null;
+    if (curStore) {
+      abortControlledIndex(curStore.posts);
+      abortControlledIndex(curStore.comments);
+    }
   }
 
   function abortControlledIndex(st) {
@@ -26522,7 +27138,7 @@
     try {
       const nextPage = st.page + 1;
       const rows = await readContentPage(store.uid, kind, nextPage, reset, ctrl?.signal);
-      if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid && st._pageSeq !== reqSeq) return;
+      if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid) return;
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
       } else {
@@ -26722,14 +27338,7 @@
         <div class="nsc-hub-subbar" id="nsc-space-subbar"></div>
         <div class="nsc-hub-body" id="nsc-space-body"></div>
       `;
-      const closeSpaceModal = () => {
-        bd.classList.remove("is-open");
-        const curStore = _userSpaceCache.get(String(_spaceModalState.uid));
-        if (curStore) {
-          abortControlledIndex(curStore.posts);
-          abortControlledIndex(curStore.comments);
-        }
-      };
+      const closeSpaceModal = closeUserSpaceModal;
       modal.querySelector("#nsc-space-close").addEventListener("click", closeSpaceModal);
       modal.querySelector("#nsc-space-back").addEventListener("click", () => {
         closeSpaceModal();
@@ -26746,11 +27355,13 @@
           if (bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight < 180) {
             const curStore = _userSpaceCache.get(String(_spaceModalState.uid));
             if (!curStore) return;
-            if (_spaceModalState.tab === "posts") loadSpaceTabPage(curStore, "posts", false);
-            else if (_spaceModalState.tab === "comments") loadSpaceTabPage(curStore, "comments", false);
+            const activeTab = _spaceModalState.tab;
+            const activeSt = activeTab === "posts" ? curStore.posts : (activeTab === "comments" ? curStore.comments : null);
+            if (!activeSt || (activeSt.searchQuery && activeSt.searchQuery.trim())) return;
+            loadSpaceTabPage(curStore, activeTab, false);
           }
         });
-      });
+      }, { passive: true });
     }
 
     const sameTab = modal.dataset.nscSpaceLastTab === tab && modal.dataset.nscSpaceLastUid === uid;
@@ -26830,7 +27441,7 @@
     bodyEl.style.overflow = "";
 
     const closeAllModals = () => {
-      bd.classList.remove("is-open");
+      closeUserSpaceModal();
       const pBd = document.getElementById("nsc-profile-backdrop");
       if (pBd) pBd.classList.remove("is-open");
     };
@@ -26901,7 +27512,7 @@
       transferBtn.title = !selfAccount ? "请先登录后再转账" : (selfAccount === String(uid) ? "不能向自己转账" : "前往名片赠送星辰");
       transferBtn.addEventListener("click", () => {
         if (transferBtn.disabled) return;
-        bd.classList.remove("is-open");
+        closeUserSpaceModal();
         const pBd = document.getElementById("nsc-profile-backdrop");
         if (pBd && _openProfileGift && typeof _openProfileGift.trigger === "function") {
           pBd.classList.add("is-open");
@@ -27084,10 +27695,10 @@
       bd.id = "nsc-space-backdrop";
       bd.innerHTML = `<div class="nsc-space-modal" role="dialog" aria-label="用户空间主页"></div>`;
       if (typeof bindBackdropSafeClose === "function") {
-        bindBackdropSafeClose(bd, () => bd.classList.remove("is-open"));
+        bindBackdropSafeClose(bd, closeUserSpaceModal);
       } else {
         bd.addEventListener("click", (e) => {
-          if (e.target === bd) bd.classList.remove("is-open");
+          if (e.target === bd) closeUserSpaceModal();
         });
       }
       document.body.appendChild(bd);
@@ -27556,14 +28167,32 @@
       }
 
       const rows = rulingState.rows || [];
+      const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
+      const srcLabel = isCalibrated
+        ? "双源并行校准 (api.xxboxx.de + nodeseek-rulings)"
+        : rulingState.source === "rulings-web"
+          ? "单源 nodeseek-rulings（主源降级）"
+          : rulingState.source === "xxboxx"
+            ? "单源 api.xxboxx.de（备用源降级）"
+            : "";
+      const srcBadgeText = isCalibrated
+        ? "双源校准"
+        : rulingState.source === "rulings-web"
+          ? "单源·备用"
+          : rulingState.source === "xxboxx"
+            ? "单源·主源"
+            : "";
       if (rows.length === 0) {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <div class="nsc-ruling-tags">
-              <span class="nsc-ruling-prefix">管理记录</span>
+              <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
               <span class="nsc-ruling-empty-ok">无管理记录</span>
             </div>
-            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录">${ICONS.refresh}</button>
+            <div class="nsc-ruling-ops">
+              ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
+              <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${ICONS.refresh}</button>
+            </div>
           </div>
         `;
         strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", () => {
@@ -27582,7 +28211,6 @@
         .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
 
-      const srcLabel = rulingState.source === "rulings-web" ? "备用源 nodeseek-rulings" : rulingState.source === "xxboxx" ? "主源 api.xxboxx.de" : "";
       strip.innerHTML = `
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
@@ -27590,9 +28218,9 @@
             ${activeMuteHtml}${tagsHtml}
           </div>
           <div class="nsc-ruling-ops">
-            ${rulingState.source === "rulings-web" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">备用源</span>` : ""}
+            ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
             ${rulingState.error === "rate_limited" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">冷却 ${rulingState.retryAfter}s</span>` : ""}
-            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录">${rulingState.status === "loading" ? "..." : ICONS.refresh}</button>
+            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${rulingState.status === "loading" ? "…" : ICONS.refresh}</button>
           </div>
         </div>
       `;
@@ -27677,12 +28305,14 @@
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
         rulingState.source = res.source || "";
+        rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
         rulingState.error = "";
       } else {
         rulingState.error = (res && res.error) || "query_failed";
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
+        rulingState.calibrated = false;
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
       renderRulingStrip({ name: cleanName });
@@ -28420,6 +29050,84 @@
     `;
   }
 
+  function renderFallbackRightUserCard(containerEl, info = {}) {
+    if (!containerEl) return null;
+    const uid = String(info.uid || state.currentUserId || "").trim();
+    if (!/^[1-9]\d*$/.test(uid)) return null;
+    const name = String(info.name || state.currentUser || `用户#${uid}`).trim() || `用户#${uid}`;
+    const avatarRaw = String(info.avatar || `/avatar/${uid}.png`);
+    const avatarUrl = (typeof safeUrl === "function" ? safeUrl(avatarRaw, true) : avatarRaw) || `/avatar/${uid}.png`;
+    const level = String(info.level || "--");
+    const legs = info.legs !== undefined && info.legs !== null && info.legs !== "" ? String(info.legs) : "--";
+    const stars = info.stars !== undefined && info.stars !== null && info.stars !== "" ? String(info.stars) : "--";
+    const posts = info.posts !== undefined && info.posts !== null && info.posts !== "" ? String(info.posts) : "--";
+    const comments = info.comments !== undefined && info.comments !== null && info.comments !== "" ? String(info.comments) : "--";
+    const fans = info.fans !== undefined && info.fans !== null && info.fans !== "" ? String(info.fans) : "--";
+    const collections = info.collections !== undefined && info.collections !== null && info.collections !== ""
+      ? String(info.collections)
+      : (state.collectionsLoaded && state.collectedSet ? String(state.collectedSet.size) : "--");
+    const unreadTotal = typeof getTotalUnreadCount === "function"
+      ? getTotalUnreadCount()
+      : ((Number(state.unreadCounts?.atMe) || 0) + (Number(state.unreadCounts?.reply) || 0) + (Number(state.unreadCounts?.message) || 0) + (Number(state.unreadCounts?.sysNotice) || 0));
+
+    let card = containerEl.querySelector(".user-card.nsc-synth-user-card");
+    if (!card || card.dataset.uid !== uid) {
+      containerEl.innerHTML = "";
+      card = document.createElement("div");
+      card.className = "user-card nsc-synth-user-card";
+      card.dataset.uid = uid;
+      card.innerHTML = `
+        <div class="user-head">
+          <a title="${escHtml(name)}" href="/space/${escHtml(uid)}">
+            <img src="${escHtml(avatarUrl)}" alt="${escHtml(name)}" width="44" height="44" class="avatar-normal" />
+          </a>
+          <div class="menu">
+            <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
+            <div>
+              <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${ICONS.mail}</a>
+              <span title="签到" role="button" tabindex="0" aria-label="每日签到">${ICONS.spark}</span>
+              <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust}</a>
+              <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools}</a>
+              <a href="/api/account/signOut" title="登出" aria-label="登出">${ICONS.doorOut}</a>
+            </div>
+          </div>
+        </div>
+        <div class="user-stat">
+          <div class="stat-block">
+            <a href="/progress" data-nsc-stat="level">${ICONS.award}<span>等级 ${escHtml(level)}</span></a>
+            <a href="/credit" data-nsc-stat="legs">${ICONS.leg}<span>鸡腿 ${escHtml(legs)}</span></a>
+            <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust}<span>星辰 ${escHtml(stars)}</span></a>
+            <a href="/notification" data-nsc-stat="notif">${ICONS.bell}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
+          </div>
+          <div class="stat-block">
+            <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home}<span>主题帖 ${escHtml(posts)}</span></a>
+            <a href="/space/${escHtml(uid)}#comments" data-nsc-stat="comments">${ICONS.reply}<span>评论数 ${escHtml(comments)}</span></a>
+            <a href="/fans?type=fans" data-nsc-stat="fans">${ICONS.opOnly}<span>粉丝 ${escHtml(fans)}</span></a>
+            <a href="/space/${escHtml(uid)}#collections" data-nsc-stat="collections">${ICONS.bookmark}<span>收藏 ${escHtml(collections)}</span></a>
+          </div>
+        </div>
+      `;
+      containerEl.appendChild(card);
+      if (typeof bindUserCardStatLinks === "function") bindUserCardStatLinks(card);
+    } else {
+      const nameLink = card.querySelector(".Username");
+      if (nameLink) nameLink.textContent = name;
+      const setStat = (key, text) => {
+        const sp = card.querySelector(`[data-nsc-stat="${key}"] > span`);
+        if (sp) sp.textContent = text;
+      };
+      if (level !== "--") setStat("level", `等级 ${level}`);
+      if (legs !== "--") setStat("legs", `鸡腿 ${legs}`);
+      if (stars !== "--") setStat("stars", `星辰 ${stars}`);
+      if (posts !== "--") setStat("posts", `主题帖 ${posts}`);
+      if (comments !== "--") setStat("comments", `评论数 ${comments}`);
+      if (fans !== "--") setStat("fans", `粉丝 ${fans}`);
+      if (collections !== "--") setStat("collections", `收藏 ${collections}`);
+    }
+    if (typeof syncNotificationUserBadge === "function") syncNotificationUserBadge();
+    return card;
+  }
+
   function parseBookmarkUrl(value) {
     const raw = value.trim();
     if (!raw) return { url: "" };
@@ -29037,7 +29745,7 @@
           }
         }
         state.collectionsLoaded = true;
-        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
       },
       reset,
       false,
@@ -30142,7 +30850,7 @@
         <div class="nsc-hub-subbar" id="nsc-hub-subbar"></div>
         <div class="nsc-hub-body" id="nsc-hub-body"></div>
       `;
-      modal.querySelector("#nsc-hub-close").addEventListener("click", () => bd.classList.remove("is-open"));
+      modal.querySelector("#nsc-hub-close").addEventListener("click", closeUserHubModal);
       const persistentBody = modal.querySelector("#nsc-hub-body");
       let hubScrollRaf = 0;
       persistentBody.addEventListener("scroll", () => {
@@ -30173,7 +30881,7 @@
             }
           }
         });
-      });
+      }, { passive: true });
     }
 
     if (modal.dataset.nscTabSig !== tabSig) {
@@ -30196,7 +30904,7 @@
       }
     }
 
-    const closeHub = () => bd.classList.remove("is-open");
+    const closeHub = closeUserHubModal;
     const avImg = modal.querySelector("#nsc-hub-avatar");
     if (avImg) avImg.src = avatarUrl;
     const uNameEl = modal.querySelector("#nsc-hub-uname");
@@ -30352,10 +31060,15 @@
         : createNotificationBulkReadButton(kind);
       readAllBtn.dataset.toolbarAction = `mark-all-${kind}`;
       const refBtn = createToolbarIconButton(ICONS.refresh, kind === "pm" ? "刷新会话" : kind === "sys-notice" ? "刷新系统通知" : "刷新通知", () => {
-        fetchUnreadCounts();
-        if (kind === "pm") fetchPmList();
-        else if (kind === "sys-notice") fetchSysNotices(false);
-        else fetchNotifications(kind);
+        if (kind === "pm") {
+          fetchPmList();
+          fetchUnreadCounts("pm");
+        } else if (kind === "sys-notice") {
+          fetchSysNotices(false);
+          fetchUnreadCounts("sys-notice");
+        } else {
+          fetchNotifications(kind);
+        }
       }, store?.loading);
       refBtn.classList.toggle("is-spinning", Boolean(store?.loading));
       refBtn.dataset.toolbarAction = `refresh-${kind}`;
@@ -30405,8 +31118,8 @@
             ${notificationReadBadgeHtml(it)}
           `;
           row.addEventListener("click", () => {
-            if (!it.viewed) markNotificationViewed(notifKind, it);
             closeHub();
+            if (!it.viewed) markNotificationViewed(notifKind, it);
             switchChannel(state.hubNotifSub, false);
             openPostInChat({
               postId: it.postId,
@@ -30545,8 +31258,8 @@
             pEl.addEventListener("click", (e) => {
               e.preventDefault();
               e.stopPropagation();
-              if (it.unread && ids.length) markSysNoticesRead(ids);
               closeHub();
+              if (it.unread && ids.length) markSysNoticesRead(ids);
               switchChannel("sys-notice", false);
               openPostInChat({
                 postId: pEl.dataset.pid,
@@ -30557,9 +31270,9 @@
             });
           });
           card.addEventListener("click", () => {
-            if (it.unread && ids.length) markSysNoticesRead(ids);
             if (it.firstPost) {
               closeHub();
+              if (it.unread && ids.length) markSysNoticesRead(ids);
               switchChannel("sys-notice", false);
               openPostInChat({
                 postId: it.firstPost.postId,
@@ -30567,12 +31280,15 @@
                 title: it.firstPost.title,
                 targetFloor: it.floorId ? String(it.floorId) : "",
               });
+            } else if (it.unread && ids.length) {
+              markSysNoticesRead(ids);
             }
           });
           body.appendChild(card);
         });
         appendNotificationStatus(body, "sys-notice");
       }
+      restoreHubScroll();
       return;
     }
 
@@ -31612,7 +32328,7 @@
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";
       else if ((Number(state.unreadCounts.sysNotice) || 0) > 0) state.hubNotifSub = "sys-notice";
-      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(state.hubNotifSub);
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
         if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub);
       } else if (state.hubNotifSub === "pm") {
@@ -34608,7 +35324,7 @@ sdk.registerUserAction({
               const pid = getPostIdFromPath(location.pathname);
               const page = typeof parsePageNumFromUrl === "function" ? parsePageNumFromUrl(location.pathname) : 1;
               if (pid && (String(pid) !== String(state.currentPostId) || page !== (state.currentRoom && state.currentRoom.currentPageNum))) {
-                if (typeof openPostInChat === "function") openPostInChat({ postId: pid, url: location.pathname, skipUrlSync: true });
+                if (typeof openPostInChat === "function") openPostInChat({ postId: pid, url: location.pathname + (location.hash || ""), skipUrlSync: true });
               }
             } else if (typeof resolveChannelIdFromPath === "function") {
               const chId = resolveChannelIdFromPath(location.pathname);
@@ -34656,7 +35372,9 @@ sdk.registerUserAction({
     setTimeout(() => {
       checkAuthStateChange();
       if (!state.enabled || !isForumBrowseRoute()) return;
-      const needUserCard = !document.querySelector("#nsc-right-user .user-card") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"));
+      const needUserCard =
+        (!document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"))) ||
+        (Boolean(document.getElementById("nsc-right-user")) && !document.querySelector("#nsc-right-user .user-card") && Boolean(state.currentUserId));
       const needEditor = !document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") && Boolean(document.querySelector("#nsk-frame .md-editor"));
       if (needUserCard || needEditor) {
         mountNativeWidgetsIntoApp();
@@ -34698,7 +35416,9 @@ sdk.registerUserAction({
         if (document.body.classList.contains("nsc-app-active") !== shouldActive) {
           toggleAppMode(state.enabled);
         } else if (shouldActive) {
-          const needUserCard = !document.querySelector("#nsc-right-user .user-card") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"));
+          const needUserCard =
+            (!document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)") && Boolean(document.querySelector("#nsk-right-panel-container .user-card"))) ||
+            (Boolean(document.getElementById("nsc-right-user")) && !document.querySelector("#nsc-right-user .user-card") && Boolean(state.currentUserId));
           const needEditor = !document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") && Boolean(document.querySelector("#nsk-frame .md-editor"));
           if (needUserCard || needEditor) mountNativeWidgetsIntoApp();
         }

@@ -120,7 +120,7 @@
           }
         }
         state.collectionsLoaded = true;
-        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+        saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
       },
       reset,
       false,
@@ -1225,7 +1225,7 @@
         <div class="nsc-hub-subbar" id="nsc-hub-subbar"></div>
         <div class="nsc-hub-body" id="nsc-hub-body"></div>
       `;
-      modal.querySelector("#nsc-hub-close").addEventListener("click", () => bd.classList.remove("is-open"));
+      modal.querySelector("#nsc-hub-close").addEventListener("click", closeUserHubModal);
       const persistentBody = modal.querySelector("#nsc-hub-body");
       let hubScrollRaf = 0;
       persistentBody.addEventListener("scroll", () => {
@@ -1256,7 +1256,7 @@
             }
           }
         });
-      });
+      }, { passive: true });
     }
 
     if (modal.dataset.nscTabSig !== tabSig) {
@@ -1279,7 +1279,7 @@
       }
     }
 
-    const closeHub = () => bd.classList.remove("is-open");
+    const closeHub = closeUserHubModal;
     const avImg = modal.querySelector("#nsc-hub-avatar");
     if (avImg) avImg.src = avatarUrl;
     const uNameEl = modal.querySelector("#nsc-hub-uname");
@@ -1435,10 +1435,15 @@
         : createNotificationBulkReadButton(kind);
       readAllBtn.dataset.toolbarAction = `mark-all-${kind}`;
       const refBtn = createToolbarIconButton(ICONS.refresh, kind === "pm" ? "刷新会话" : kind === "sys-notice" ? "刷新系统通知" : "刷新通知", () => {
-        fetchUnreadCounts();
-        if (kind === "pm") fetchPmList();
-        else if (kind === "sys-notice") fetchSysNotices(false);
-        else fetchNotifications(kind);
+        if (kind === "pm") {
+          fetchPmList();
+          fetchUnreadCounts("pm");
+        } else if (kind === "sys-notice") {
+          fetchSysNotices(false);
+          fetchUnreadCounts("sys-notice");
+        } else {
+          fetchNotifications(kind);
+        }
       }, store?.loading);
       refBtn.classList.toggle("is-spinning", Boolean(store?.loading));
       refBtn.dataset.toolbarAction = `refresh-${kind}`;
@@ -1488,8 +1493,8 @@
             ${notificationReadBadgeHtml(it)}
           `;
           row.addEventListener("click", () => {
-            if (!it.viewed) markNotificationViewed(notifKind, it);
             closeHub();
+            if (!it.viewed) markNotificationViewed(notifKind, it);
             switchChannel(state.hubNotifSub, false);
             openPostInChat({
               postId: it.postId,
@@ -1628,8 +1633,8 @@
             pEl.addEventListener("click", (e) => {
               e.preventDefault();
               e.stopPropagation();
-              if (it.unread && ids.length) markSysNoticesRead(ids);
               closeHub();
+              if (it.unread && ids.length) markSysNoticesRead(ids);
               switchChannel("sys-notice", false);
               openPostInChat({
                 postId: pEl.dataset.pid,
@@ -1640,9 +1645,9 @@
             });
           });
           card.addEventListener("click", () => {
-            if (it.unread && ids.length) markSysNoticesRead(ids);
             if (it.firstPost) {
               closeHub();
+              if (it.unread && ids.length) markSysNoticesRead(ids);
               switchChannel("sys-notice", false);
               openPostInChat({
                 postId: it.firstPost.postId,
@@ -1650,12 +1655,15 @@
                 title: it.firstPost.title,
                 targetFloor: it.floorId ? String(it.floorId) : "",
               });
+            } else if (it.unread && ids.length) {
+              markSysNoticesRead(ids);
             }
           });
           body.appendChild(card);
         });
         appendNotificationStatus(body, "sys-notice");
       }
+      restoreHubScroll();
       return;
     }
 
@@ -2695,7 +2703,7 @@
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";
       else if ((Number(state.unreadCounts.sysNotice) || 0) > 0) state.hubNotifSub = "sys-notice";
-      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(state.hubNotifSub);
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
         if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub);
       } else if (state.hubNotifSub === "pm") {

@@ -283,7 +283,8 @@
     if (_saveJsonTimers.has(key)) clearTimeout(_saveJsonTimers.get(key));
     _saveJsonTimers.set(key, setTimeout(() => {
       _saveJsonTimers.delete(key);
-      saveJson(key, val);
+      const resolved = typeof val === "function" ? val() : val;
+      saveJson(key, resolved);
     }, delayMs));
   }
 

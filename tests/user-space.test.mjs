@@ -1412,3 +1412,59 @@ test("fetchUserProfile ignores partial v2 cache and revalidates live legs/stars 
   assert.equal(live.legs, "525");
   assert.equal(ctx.state.userCache["77"].legs, "525");
 });
+
+test("v7.29.30: mobile fallback renders synthetic user-card when native #nsk-right-panel-container .user-card is absent and binds Hub links", () => {
+  const ctx = load({
+    document: {
+      createElement: (tag) => ({
+        tagName: tag.toUpperCase(),
+        className: "",
+        dataset: {},
+        innerHTML: "",
+        querySelector: () => null,
+      }),
+    },
+    ICONS: {
+      mail: "", spark: "", stardust: "", tools: "", doorOut: "",
+      award: "", leg: "", bell: "", home: "", reply: "", opOnly: "", bookmark: "",
+    },
+    state: {
+      currentUserId: 99001,
+      currentUser: "DemoUser",
+      collectionsLoaded: true,
+      collectedSet: new Set(["1", "2"]),
+      unreadCounts: { atMe: 1, reply: 2, message: 0, sysNotice: 0 },
+      userCache: {
+        "99001": { uid: "99001", name: "DemoUser", level: "Lv 6", legs: "1234", stars: "567", posts: "42", comments: "88", fans: "12" },
+      },
+    },
+  });
+  let appendedCard = null;
+  let boundCard = null;
+  ctx.bindUserCardStatLinks = (c) => { boundCard = c; };
+  ctx.syncNotificationUserBadge = () => {};
+  const host = {
+    innerHTML: "",
+    children: [],
+    querySelector: (sel) => (sel.includes("nsc-synth-user-card") ? appendedCard : null),
+    appendChild(node) { appendedCard = node; this.children.push(node); return node; },
+  };
+  const card = ctx.renderFallbackRightUserCard(host, {
+    uid: "99001",
+    name: "DemoUser",
+    level: "Lv 6",
+    legs: "1234",
+    stars: "567",
+    posts: "42",
+    comments: "88",
+    fans: "12",
+  });
+  assert.ok(card, "synthetic user card must be created when uid is valid");
+  assert.equal(card.className, "user-card nsc-synth-user-card");
+  assert.equal(card.dataset.uid, "99001");
+  assert.equal(boundCard, card, "synthetic card must bind Hub stat links");
+  assert.ok(card.innerHTML.includes("DemoUser"));
+  assert.ok(card.innerHTML.includes("鸡腿 1234"));
+  assert.ok(card.innerHTML.includes("星辰 567"));
+  assert.ok(card.innerHTML.includes("/space/99001"));
+});

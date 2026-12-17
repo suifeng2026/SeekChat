@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.29`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.30`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -190,7 +190,7 @@ body.nsc-app-active [.nsc-head-collapsed]
           │   ├── #nsc-chat-stage                 // #nsc-chat-messages + #nsc-page-rail
           │   └── #nsc-composer-dock              // 原生 .md-editor 或 buildUnifiedComposer
           └── <aside class="nsc-pane-right">      // 右信息生态区
-              ├── #nsc-right-user                 // 原生 .user-card（含 Seek.li 快捷入口）
+              ├── #nsc-right-user                 // 原生 .user-card（移动端被官方 Vue 收纳至 #left-slide-panel 时自动兜底 .nsc-synth-user-card 合成卡并异步水合）
               ├── #nsc-right-quickbar             // 发帖 / 中介 / 抽奖 / 邀请
               ├── #nsc-right-mode-switch          // 社交 | 监控 | 邮箱 | 书签
               ├── #nsc-right-tabs                 // 热榜 / 好友 / 粉丝 / 黑名单
@@ -267,7 +267,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 | 帖子搜索 | `GET /search?q=&page=&sortBy=&category=` | SSR HTML，结构为 `ul.post-list > li.post-list-item` + `.nsk-pager`；支持 `parsePostListFromDoc` 直接解析，`sortBy` 为 `replyTime` / `postTime` | 官方全站与分区帖子搜索 |
 | 用户搜索 | `GET /member?q=` | Vue CSR 页面，渲染 `.member-list.nsk-container .user-card-wrapper .user-card`（含 `/space/:uid`、`.Username`、`Joined ...`、`.user-stat`）；需通过 `withHiddenIframe` 水合采集并配合 `resolveUidByUsername` | 官方模糊用户名查找与卡片属性采集 |
 | 外部热榜接口 | `GET https://api.bimg.eu.org/(hot\|daily\|weekly).json` | CORS `fetchJsonWithTimeout`（不新增未验证 `@connect` 权限）；失败自动回退站内 `/` 与 `/page-2` | 右栏热榜数据读取（失败静默回退站内统计） |
-| 第三方生态与页面直读 | `https://api.nodeimage.com/*` / `https://seek.li/openapi/v1/*` / `https://stockping.meowvps.com/v1/*` / `https://agent-api.nodeseek.org/*` / `https://api.xxboxx.de/*` / `https://nodeseek-rulings.898252.xyz/*` & 站内 `/categories/*`、`/post-:id-:page`、`/space/:uid` | `@connect` 白名单按服务声明（外部/公开请求强制 `anonymous: true` 防泄漏 Cookie）；站内 HTML 页经 `fetchPostPageDoc` / `fetchWithTimeout` 读取 | NodeImage 图床、Seek.li 邮箱、补货监控、nTrade 中介、管理记录查询与帖子/空间 HTML 补全 |
+| 第三方生态与页面直读 | `https://api.nodeimage.com/*` / `https://seek.li/openapi/v1/*` / `https://stockping.meowvps.com/v1/*` / `https://agent-api.nodeseek.org/*` / `https://api.xxboxx.de/*` / `https://nodeseek-rulings.898252.xyz/*` & 站内 `/categories/*`、`/post-:id-:page`、`/space/:uid` | `@connect` 白名单按服务声明（外部/公开请求强制 `anonymous: true` 防泄漏 Cookie）；管理记录由 `api.xxboxx.de`（主源）与 `nodeseek-rulings.898252.xyz`（网页源）经 `Promise.all` 双源并行去重校准（官方 `/ruling` 仅保留只读外链，未猜测官方写/读接口）；站内 HTML 页经 `fetchPostPageDoc` / `fetchWithTimeout` 读取 | NodeImage 图床、Seek.li 邮箱、补货监控、nTrade 中介、管理记录双源校准与帖子/空间 HTML 补全 |
 
 ---
 
@@ -407,6 +407,11 @@ body.nsc-app-active [.nsc-head-collapsed]
 - `v7.29.29` 修复编辑主题 / 新帖弹窗 `Ctrl+V` 贴图被阅读区底部评论框劫持：
   1. **全局弹窗捕获守卫与焦点包容**：`04-nodeimage.js` 新增 `ensureModalPasteGuard()` 与 `bindPasteAndDrop` 的全局弹窗解析（`_getOpenEditorModalContext()`），打开 `#nsc-edit-backdrop` 或 `#nsc-newpost-backdrop` 时（即使焦点落在 `#nsc-edit-title` 标题框、工具栏或弹窗空白处）于 `document` 捕获阶段优先拦截图片 `paste` / `drop`（放行纯文本粘贴）并调用 `stopImmediatePropagation()` 阻断外部脚本抢占，直接上传并插入 `#nsc-edit-unified-ta` / `#nsc-np-editor-host`，同时设置 `_setValue(..., true)` 光标默认落点为文末；
   2. **外部图床与底层 CodeMirror 防串台重定向**：为 `openEditModal` / `closeEdit` 接入 `NodeImage.attachEditCmGuard()` / `detachEditCmGuard()`（监听并在关闭时销毁），当关闭内置图床使用外部脚本导致图片 Markdown 误写入底部 `#nsc-composer-body .md-editor .CodeMirror` 时自动撤回底部改动并转插回编辑主题弹窗输入框（纯文本编辑或外部页面状态尚待真机浏览器进一步联调核验）。
+- `v7.29.30` 点击已读卡顿与冲突渲染治理、移动端信息区自愈、回复定位与尾页刷新闭环及管理记录双源并行校准：
+  1. **已读卡顿与渲染冲突治理**：`02.scheduleSaveJson` 支持惰性求值把 `buildReadMapLsMirror` O(N log N) 移出点击同步路径，节流 `pruneReadMapInPlace` 并对同帖开帖去重 `renderLeftNav`；`06.renderTopicListInner` 为「已读 / 已读足迹」引入 100 条分批加载与 `DocumentFragment` 批量挂载；`markMessageRowsRead` 按对端已知未读扣减目标页数避免单条标读串行翻满 40 页，`markCategoryNotificationsRead` 队列化并发点击不吞意图；`fetchUnreadCounts` 轮询总数未变时不重复全量翻页；`enrichSysNoticeTitles` 原地更新标题；窄化顶层 `:has()` 通配选择器、按需关闭空皮肤 `::before` 模糊与增加列表 `contain: layout style`；
+  2. **移动端信息区被官方 `=` 菜单收纳根治**：新增 `08.renderFallbackRightUserCard` 在移动端或 NodeSeek Vue 卸载 `#nsk-right-panel-container .user-card` 至 `#left-slide-panel` 时于 `#nsc-right-user` 渲染等结构合成用户卡（`.nsc-synth-user-card`）并异步水合真实资产/统计，搭配 `#nsc-right-user` 自愈监听与 `restoreNativeWidgets` 清理；修复 `body.nsc-app-active > header` 误伤管理记录弹窗 `<header>` 与移动端 `<header>` `backdrop-filter` 裁切原生抽屉、强化右侧抽屉窄屏与横屏滚动布局；
+  3. **回复定位与尾页实时刷新增强**：`05.submitUnifiedComposerContent` 发评前补全 `ensureCurrentUserId()` 且容忍 `0 -> uid` 水合不中断回读；`07.preparePostedCommentRefresh` 放宽非严格空白/表情/60s 时钟偏差匹配、支持无引用新回复直跳高亮与双轮渐进重试及跨页父楼不丢失；`07.navigateToRoomPage` / `renderChatPagerInto` / `syncPageRailUi` / `syncActivePageFromScroll` 补齐单页刷新按钮、可点击底部 `#nsc-waterfall-status`、短尾页触底判当前、刷新同步已有楼层编辑/赞数与置顶、`:not([data-promoted])` 及 `document.title` 同步；
+  4. **管理记录双源并行校准与全库审计 P0 修复**：`02.fetchUserRulingRecords` 升级为 `api.xxboxx.de` 与 `nodeseek-rulings.898252.xyz` 并行 `Promise.all` 去重融合校准（`mergeCalibratedRulingRows`）并在名片标注「双源校准」/「单源降级」（官方 `/ruling` 仍为只读外链，未猜测未核实接口）；顺手修复 `fetchFromRulingsWeb` 固定 `anonymous: true`、Hub/Space/NodeImage 关闭路径资源泄漏、悬停条点赞高亮（`.nsc-hb-btn[data-act]`）、StockPing 滚动容器与 `since=lastSeq` 增量拉取、频道瀑布流不回弹与 `fetchWithTimeout` 全覆盖。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

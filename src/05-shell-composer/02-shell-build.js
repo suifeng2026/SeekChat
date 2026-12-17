@@ -484,7 +484,8 @@
         const niBd = (typeof niBackdrop !== "undefined" && niBackdrop) || document.getElementById("nsc-ni-backdrop");
         if (niBd && niBd.classList.contains("is-open")) {
           e.preventDefault();
-          niBd.classList.remove("is-open");
+          if (typeof niBd._nscCloseNi === "function") niBd._nscCloseNi();
+          else niBd.classList.remove("is-open");
           return;
         }
         const baseBd = document.getElementById("nsc-base-backdrop");
@@ -496,7 +497,8 @@
         const spaceBd = document.getElementById("nsc-space-backdrop");
         if (spaceBd && spaceBd.classList.contains("is-open")) {
           e.preventDefault();
-          spaceBd.classList.remove("is-open");
+          if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
+          else spaceBd.classList.remove("is-open");
           return;
         }
         const editBd = document.getElementById("nsc-edit-backdrop");
@@ -937,11 +939,12 @@
       npSubmit.textContent = "发布中...";
       npStatus.textContent = "正在提交到 NodeSeek...";
       try {
-        const resp = await fetch("/api/content/new-discussion", {
+        const resp = await fetchWithTimeout("/api/content/new-discussion", {
           method: "POST",
           credentials: "include",
           headers: getNodeSeekPostHeaders(),
           body: JSON.stringify({ content, mode: "new-discussion", title, category, rank: Number(npRank ? npRank.value : 0) || 0 }),
+          timeoutMs: 20000,
         });
         const resJson = await resp.json().catch(() => ({}));
         if (!resp.ok || resJson.success === false) {
@@ -1194,7 +1197,7 @@
           tryAutoLoadNextTopicPage();
         }
       });
-    });
+    }, { passive: true });
 
     const msgsEl = shell.querySelector("#nsc-chat-messages");
     let chatScrollRaf = 0;
@@ -1213,9 +1216,10 @@
           tryAutoLoadNextPage();
         }
       });
-    });
+    }, { passive: true });
     msgsEl.addEventListener("wheel", (e) => {
       if (state.activePmPeer || !state.currentRoom) return;
+      if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
       if (e.deltaY < 0 && msgsEl.scrollTop <= 2) {
         tryAutoLoadPrevPage();
       }

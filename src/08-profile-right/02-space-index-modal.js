@@ -121,7 +121,20 @@
       if (pid) state.collectedSet.add(pid);
     }
     state.collectionsLoaded = true;
-    saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 300));
+    saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
+  }
+
+  function closeUserSpaceModal() {
+    const bd = document.getElementById("nsc-space-backdrop");
+    if (bd) {
+      bd.classList.remove("is-open");
+      if (typeof cleanupHubIframes === "function") cleanupHubIframes(bd);
+    }
+    const curStore = _spaceModalState && _spaceModalState.uid ? _userSpaceCache.get(String(_spaceModalState.uid)) : null;
+    if (curStore) {
+      abortControlledIndex(curStore.posts);
+      abortControlledIndex(curStore.comments);
+    }
   }
 
   function abortControlledIndex(st) {
@@ -454,7 +467,7 @@
     try {
       const nextPage = st.page + 1;
       const rows = await readContentPage(store.uid, kind, nextPage, reset, ctrl?.signal);
-      if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid && st._pageSeq !== reqSeq) return;
+      if (reqSeq !== st._pageSeq || String(_spaceModalState.uid || store.uid) !== targetUid) return;
       if (!Array.isArray(rows) || rows.length === 0) {
         st.noMore = true;
       } else {
@@ -654,14 +667,7 @@
         <div class="nsc-hub-subbar" id="nsc-space-subbar"></div>
         <div class="nsc-hub-body" id="nsc-space-body"></div>
       `;
-      const closeSpaceModal = () => {
-        bd.classList.remove("is-open");
-        const curStore = _userSpaceCache.get(String(_spaceModalState.uid));
-        if (curStore) {
-          abortControlledIndex(curStore.posts);
-          abortControlledIndex(curStore.comments);
-        }
-      };
+      const closeSpaceModal = closeUserSpaceModal;
       modal.querySelector("#nsc-space-close").addEventListener("click", closeSpaceModal);
       modal.querySelector("#nsc-space-back").addEventListener("click", () => {
         closeSpaceModal();
@@ -678,11 +684,13 @@
           if (bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight < 180) {
             const curStore = _userSpaceCache.get(String(_spaceModalState.uid));
             if (!curStore) return;
-            if (_spaceModalState.tab === "posts") loadSpaceTabPage(curStore, "posts", false);
-            else if (_spaceModalState.tab === "comments") loadSpaceTabPage(curStore, "comments", false);
+            const activeTab = _spaceModalState.tab;
+            const activeSt = activeTab === "posts" ? curStore.posts : (activeTab === "comments" ? curStore.comments : null);
+            if (!activeSt || (activeSt.searchQuery && activeSt.searchQuery.trim())) return;
+            loadSpaceTabPage(curStore, activeTab, false);
           }
         });
-      });
+      }, { passive: true });
     }
 
     const sameTab = modal.dataset.nscSpaceLastTab === tab && modal.dataset.nscSpaceLastUid === uid;
@@ -762,7 +770,7 @@
     bodyEl.style.overflow = "";
 
     const closeAllModals = () => {
-      bd.classList.remove("is-open");
+      closeUserSpaceModal();
       const pBd = document.getElementById("nsc-profile-backdrop");
       if (pBd) pBd.classList.remove("is-open");
     };
@@ -833,7 +841,7 @@
       transferBtn.title = !selfAccount ? "请先登录后再转账" : (selfAccount === String(uid) ? "不能向自己转账" : "前往名片赠送星辰");
       transferBtn.addEventListener("click", () => {
         if (transferBtn.disabled) return;
-        bd.classList.remove("is-open");
+        closeUserSpaceModal();
         const pBd = document.getElementById("nsc-profile-backdrop");
         if (pBd && _openProfileGift && typeof _openProfileGift.trigger === "function") {
           pBd.classList.add("is-open");
@@ -1016,10 +1024,10 @@
       bd.id = "nsc-space-backdrop";
       bd.innerHTML = `<div class="nsc-space-modal" role="dialog" aria-label="用户空间主页"></div>`;
       if (typeof bindBackdropSafeClose === "function") {
-        bindBackdropSafeClose(bd, () => bd.classList.remove("is-open"));
+        bindBackdropSafeClose(bd, closeUserSpaceModal);
       } else {
         bd.addEventListener("click", (e) => {
-          if (e.target === bd) bd.classList.remove("is-open");
+          if (e.target === bd) closeUserSpaceModal();
         });
       }
       document.body.appendChild(bd);
@@ -1488,14 +1496,32 @@
       }
 
       const rows = rulingState.rows || [];
+      const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
+      const srcLabel = isCalibrated
+        ? "双源并行校准 (api.xxboxx.de + nodeseek-rulings)"
+        : rulingState.source === "rulings-web"
+          ? "单源 nodeseek-rulings（主源降级）"
+          : rulingState.source === "xxboxx"
+            ? "单源 api.xxboxx.de（备用源降级）"
+            : "";
+      const srcBadgeText = isCalibrated
+        ? "双源校准"
+        : rulingState.source === "rulings-web"
+          ? "单源·备用"
+          : rulingState.source === "xxboxx"
+            ? "单源·主源"
+            : "";
       if (rows.length === 0) {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <div class="nsc-ruling-tags">
-              <span class="nsc-ruling-prefix">管理记录</span>
+              <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
               <span class="nsc-ruling-empty-ok">无管理记录</span>
             </div>
-            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录">${ICONS.refresh}</button>
+            <div class="nsc-ruling-ops">
+              ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
+              <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${ICONS.refresh}</button>
+            </div>
           </div>
         `;
         strip.querySelector("#nsc-ruling-ref-btn")?.addEventListener("click", () => {
@@ -1514,7 +1540,6 @@
         .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
 
-      const srcLabel = rulingState.source === "rulings-web" ? "备用源 nodeseek-rulings" : rulingState.source === "xxboxx" ? "主源 api.xxboxx.de" : "";
       strip.innerHTML = `
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
@@ -1522,9 +1547,9 @@
             ${activeMuteHtml}${tagsHtml}
           </div>
           <div class="nsc-ruling-ops">
-            ${rulingState.source === "rulings-web" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">备用源</span>` : ""}
+            ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
             ${rulingState.error === "rate_limited" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">冷却 ${rulingState.retryAfter}s</span>` : ""}
-            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录">${rulingState.status === "loading" ? "..." : ICONS.refresh}</button>
+            <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${rulingState.status === "loading" ? "…" : ICONS.refresh}</button>
           </div>
         </div>
       `;
@@ -1609,12 +1634,14 @@
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
         rulingState.source = res.source || "";
+        rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
         rulingState.error = "";
       } else {
         rulingState.error = (res && res.error) || "query_failed";
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
+        rulingState.calibrated = false;
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
       renderRulingStrip({ name: cleanName });

@@ -701,3 +701,86 @@ test("navigateToRoomPage refreshes an already-loaded last page on click and adva
   assert.equal(scrolled.at(-1), 900);
   assert.equal(renderedDocs.length, 0);
 });
+
+test("v7.29.30: reply positioning matches unthreaded & sticker replies, tolerates 0->uid hydration, and single-page pager + short tail detect last page", async () => {
+  // 1) Reply with sticker img (no rawMarkdown) + extra space + 0->uid hydration locates newly posted floor
+  const { ctx, room, state, calls, replies } = load();
+  state.currentUserId = 0;
+  ctx.detectCurrentUser = () => {};
+  ctx.ensureCurrentUserId = async () => { state.currentUserId = 9; return 9; };
+  const stickerReply = "@Author #4  好棒 :ac01:";
+  const pNode = {
+    textContent: "@Author #4 好棒",
+    querySelector: (sel) => (sel === "img" ? { tagName: "IMG" } : null),
+  };
+  replies.push({
+    id: "70",
+    uid: "9",
+    querySelector: (sel) => (sel === "article.post-content > p:only-child" ? pNode : { getAttribute: () => new Date().toISOString() }),
+  });
+  ctx.extractCommentObject = (el) => ({ floorId: el.id, uid: el.uid, author: "Me", replyToFloor: "4", pageNum: 7, bodyHtml: "<p>@Author #4</p>" });
+  ctx.apiPostJson = async () => ({ success: true });
+  await ctx.submitUnifiedComposerContent(stickerReply, { clearFn() {}, setStatusFn() {}, setBusyFn() {} });
+  assert.deepEqual(calls.at(-1), ["jump", "70", true]);
+
+  // 2) Single-page post renders clickable page 1 refresh button & short last page sets currentPageNum = maxLoaded
+  const createdBtns = [];
+  const makeStubEl = (tag) => {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      textContent: "",
+      title: "",
+      dataset: {},
+      style: {},
+      children: [],
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+        toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
+      },
+      setAttribute() {},
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(ev, fn) { listeners.set(ev, fn); },
+      click() { listeners.get("click")?.(); },
+    };
+    if (tag === "button") createdBtns.push(el);
+    return el;
+  };
+  const pagerHost = makeStubEl("div");
+  const msgsStub = {
+    scrollTop: 500,
+    scrollHeight: 910,
+    clientHeight: 400,
+    getBoundingClientRect: () => ({ top: 0 }),
+    querySelectorAll: () => [
+      { dataset: { page: "1" }, getBoundingClientRect: () => ({ top: -100 }) },
+      { dataset: { page: "2" }, getBoundingClientRect: () => ({ top: 150 }) },
+    ],
+  };
+  const navHits = [];
+  const { ctx: ctx2, room: room2, state: state2 } = load({
+    document: {
+      cookie: "csrf_token=tok",
+      body: { classList: { contains: () => true } },
+      createElement: makeStubEl,
+      getElementById: (id) => (id === "nsc-chat-messages" ? msgsStub : id === "nsc-header-pager-host" ? pagerHost : null),
+    },
+  });
+  room2.pages = [{ num: 1, href: "/post-42-1" }];
+  ctx2.navigateToRoomPage = (r, p, opts) => navHits.push({ pid: r.pid, p, opts });
+  ctx2.renderChatPagerInto(pagerHost, room2);
+  assert.equal(createdBtns.length, 1);
+  createdBtns[0].click();
+  assert.deepEqual(JSON.parse(JSON.stringify(navHits)), [{ pid: "42", p: 1, opts: { refreshLoaded: true, toBottom: true } }]);
+
+  // Short last page scrolled to bottom marks page 2 as currentPageNum
+  room2.pages = [{ num: 1, href: "/post-42-1" }, { num: 2, href: "/post-42-2" }];
+  room2.currentPageNum = 1;
+  state2.loadedPages = new Set([1, 2]);
+  ctx2.syncActivePageFromScroll();
+  assert.equal(room2.currentPageNum, 2);
+});

@@ -120,12 +120,18 @@
         state.unreadCounts[countKey] = count;
         if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
       }
+      const prevTotal = state.totalMessageUnread;
       const total = parseUnreadCount(counts, "message");
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = tok.seq;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
+        const passiveUnchanged = !forceMessageRefresh && !skipKind && state.unreadLoaded &&
+          prevTotal === total &&
+          state.pmList.loaded && state.sysNoticeList.loaded &&
+          !state.pmList.error && !state.sysNoticeList.error &&
+          !state.pmList.loading && !state.sysNoticeList.loading;
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
         const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
         if (activeSettling) {
           state._messageSettlingGeneration = tok.seq;
@@ -223,6 +229,52 @@
     }
   }
 
+  let _rightUserObserver = null;
+  let _synthCardHydratedUid = "";
+  let _synthCardHydratingUid = "";
+
+  function disconnectRightUserObserver() {
+    if (_rightUserObserver) {
+      try { _rightUserObserver.disconnect(); } catch (_) {}
+      _rightUserObserver = null;
+    }
+  }
+
+  function ensureRightUserObserver(rightUserHost) {
+    if (!rightUserHost || _rightUserObserver || typeof MutationObserver !== "function") return;
+    _rightUserObserver = new MutationObserver(() => {
+      if (!document.body.classList.contains("nsc-app-active")) return;
+      if (!rightUserHost.isConnected) {
+        disconnectRightUserObserver();
+        return;
+      }
+      if (!rightUserHost.querySelector(".user-card")) {
+        mountNativeWidgetsIntoApp();
+      }
+    });
+    _rightUserObserver.observe(rightUserHost, { childList: true });
+  }
+
+  function hydrateSyntheticRightUserCard(rightUserHost, uidStr) {
+    if (!rightUserHost || !uidStr || _synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
+    if (typeof fetchUserProfile !== "function") return;
+    _synthCardHydratingUid = uidStr;
+    fetchUserProfile(uidStr, state.currentUser || "", { forceRefresh: false })
+      .then((info) => {
+        if (_synthCardHydratingUid === uidStr) _synthCardHydratingUid = "";
+        if (!info || String(state.currentUserId || "") !== uidStr) return;
+        _synthCardHydratedUid = uidStr;
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
+        if (typeof renderFallbackRightUserCard === "function") {
+          renderFallbackRightUserCard(rightUserHost, info);
+        }
+      })
+      .catch(() => {
+        if (_synthCardHydratingUid === uidStr) _synthCardHydratingUid = "";
+      });
+  }
+
   function mountNativeWidgetsIntoApp() {
     const rightUserHost = document.getElementById("nsc-right-user");
     const nativeUserCard = document.querySelector("#nsk-right-panel-container .user-card");
@@ -231,10 +283,47 @@
       rightUserHost.appendChild(nativeUserCard);
       detectCurrentUser();
     }
-    const mountedUserCard = document.querySelector("#nsc-right-user .user-card");
-    if (mountedUserCard) {
-      bindUserCardStatLinks(mountedUserCard);
-      const menuRow = mountedUserCard.querySelector(".user-head .menu > div");
+    let mountedUserCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
+    if (!mountedUserCard && rightUserHost) {
+      detectCurrentUser();
+      const uidStr = state.currentUserId > 0 ? String(state.currentUserId) : "";
+      if (uidStr && typeof renderFallbackRightUserCard === "function") {
+        const cachedSnap = (typeof isSafeDictKey === "function" ? isSafeDictKey(uidStr) : true) && state.userCache && state.userCache[uidStr];
+        mountedUserCard = renderFallbackRightUserCard(rightUserHost, {
+          uid: uidStr,
+          name: (cachedSnap && cachedSnap.name) || state.currentUser || "",
+          avatar: (cachedSnap && cachedSnap.avatar) || `/avatar/${uidStr}.png`,
+          level: (cachedSnap && cachedSnap.level) || "--",
+          legs: (cachedSnap && cachedSnap.legs) || "--",
+          stars: (cachedSnap && cachedSnap.stars) || "--",
+          posts: (cachedSnap && cachedSnap.posts) || "--",
+          comments: (cachedSnap && cachedSnap.comments) || "--",
+          fans: (cachedSnap && cachedSnap.fans) || "--",
+        });
+        hydrateSyntheticRightUserCard(rightUserHost, uidStr);
+      } else if (!uidStr) {
+        const hasExplicitSignIn = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+        if (!hasExplicitSignIn && typeof ensureCurrentUserId === "function" && !_synthCardHydratingUid) {
+          _synthCardHydratingUid = "pending";
+          ensureCurrentUserId()
+            .then((resolved) => {
+              if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
+              if (resolved && document.body.classList.contains("nsc-app-active")) {
+                mountNativeWidgetsIntoApp();
+                if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+              }
+            })
+            .catch(() => {
+              if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
+            });
+        }
+      }
+    }
+    if (rightUserHost) ensureRightUserObserver(rightUserHost);
+    const activeUserCard = mountedUserCard || document.querySelector("#nsc-right-user .user-card");
+    if (activeUserCard) {
+      bindUserCardStatLinks(activeUserCard);
+      const menuRow = activeUserCard.querySelector(".user-head .menu > div");
       if (menuRow && !menuRow.querySelector(".nsc-menu-mail-btn")) {
         const mailBtn = document.createElement("a");
         mailBtn.className = "nsc-menu-mail-btn";
@@ -242,6 +331,7 @@
         mailBtn.target = "_blank";
         mailBtn.rel = "noopener noreferrer";
         mailBtn.title = "Seek.li 邮箱";
+        mailBtn.setAttribute("aria-label", "Seek.li 邮箱");
         mailBtn.innerHTML = ICONS.pm;
         const signSpan = menuRow.querySelector('span[title="签到"]');
         if (signSpan) menuRow.insertBefore(mailBtn, signSpan);
@@ -370,8 +460,11 @@
     if (typeof state._closeRestockStream === "function") state._closeRestockStream();
     else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
 
+    disconnectRightUserObserver();
+    document.querySelectorAll("#nsc-right-user .nsc-synth-user-card").forEach((el) => el.remove());
+
     const rightPanel = document.getElementById("nsk-right-panel-container");
-    const userCard = document.querySelector("#nsc-right-user .user-card");
+    const userCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
     if (userCard) {
       userCard.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
     }
@@ -460,7 +553,7 @@
       detectCurrentUser();
       if (typeof hydrateReadMapFromIdb === "function") {
         Promise.resolve(hydrateReadMapFromIdb()).then(() => {
-          if (document.body.classList.contains("nsc-app-active") && (state.activeChannel === "history" || state.readFilterMode === "read" || state.channelData[state.activeChannel])) {
+          if (state._readMapLastHydrateMerged !== false && document.body.classList.contains("nsc-app-active") && (state.activeChannel === "history" || state.readFilterMode === "read" || state.channelData[state.activeChannel])) {
             renderTopicList();
           }
         }).catch(() => {});
@@ -828,6 +921,7 @@
       }
     }
     state.activeChannel = channelId;
+    state._readListLimit = 100;
     if (typeof safeSetLs === "function") safeSetLs(LS.ACTIVE_CHANNEL, channelId);
     else try { localStorage.setItem(LS.ACTIVE_CHANNEL, channelId); } catch (_) {}
     syncListSearchHeaderUi();
@@ -852,7 +946,7 @@
       if (st.items.length > 0) renderTopicList();
       if (forceRefresh || !st.loaded) {
         fetchNotifications(channelId);
-      } else {
+      } else if (!st.marking) {
         fetchUnreadCounts(channelId);
       }
       return;
@@ -1294,7 +1388,16 @@
       const config = _notificationChannels[kind];
       const store = state.notifData[kind];
       if (!config || !store) return;
-      if (store.marking) return store.marking;
+      if (store.marking) {
+        if (!store._pendingMarkQueue) store._pendingMarkQueue = [];
+        store._pendingMarkQueue.push(idsOrAll);
+        await store.marking;
+        if (!store._pendingMarkQueue || store._pendingMarkQueue.length === 0) return;
+        const queued = store._pendingMarkQueue.splice(0, store._pendingMarkQueue.length);
+        const nextAll = queued.some((x) => x === "all");
+        const nextIds = nextAll ? "all" : queued.flatMap((x) => (Array.isArray(x) ? x : [x]));
+        return markCategoryNotificationsRead(kind, nextIds);
+      }
       const isAll = idsOrAll === "all";
       const ids = isAll
         ? []
@@ -1417,12 +1520,14 @@
     return button;
   }
 
-  async function loadMessageRows(peer, uid, signal, targetUnread = state.totalMessageUnread) {
+  async function loadMessageRows(peer, uid, signal, targetUnread = state.totalMessageUnread, requiredIds = null) {
     const rows = [];
     const seen = new Set();
+    const seenMsgIds = new Set();
     const expectedUnread = typeof targetUnread === "number" && Number.isSafeInteger(targetUnread) && targetUnread >= 0
       ? targetUnread
       : null;
+    const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
     for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
@@ -1443,6 +1548,7 @@
           const key = id || `${row.sender_id}:${row.receiver_id}:${row.created_at}:${row.content}`;
           if (seen.has(key)) continue;
           seen.add(key);
+          if (id) seenMsgIds.add(id);
           added++;
           const owner = messagePeerId(row, uid, peer);
           if (owner && (peer !== null || owner !== 5230)) {
@@ -1451,7 +1557,8 @@
           }
         }
         if (pageRows.length < 20 || !added) break;
-        if (expectedUnread !== null && unreadFound >= expectedUnread) break;
+        const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
+        if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
         return { rows, error: err.message };
@@ -1986,6 +2093,7 @@
   let _snTitleQueueRunning = false;
   async function enrichSysNoticeTitles() {
     if (_snTitleQueueRunning) return;
+    const startUid = notificationAccountId();
     const targets = state.sysNoticeList.items
       .filter((it) => it.firstPost && it.firstPost.needsTitle && it.firstPost.postId && !resolveKnownPostTitle(it.firstPost.postId))
       .slice(0, 35);
@@ -1995,7 +2103,7 @@
       const seenPids = new Set();
       let resolvedBatch = 0;
       for (const it of targets) {
-        if (state.activeChannel !== "sys-notice") break;
+        if (state.activeChannel !== "sys-notice" || startUid !== notificationAccountId()) break;
         const pid = it.firstPost.postId;
         if (seenPids.has(pid)) continue;
         seenPids.add(pid);
@@ -2010,6 +2118,7 @@
               doc = new DOMParser().parseFromString(await resp.text(), "text/html");
             }
           }
+          if (startUid !== notificationAccountId()) break;
           if (doc) {
             const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
             const title = (h1 ? h1.textContent.trim() : (doc.title || "").replace(/\s*-\s*NodeSeek.*$/i, "").trim());
@@ -2032,8 +2141,12 @@
                 }
               }
               resolvedBatch++;
-              if (resolvedBatch % 5 === 0 && state.activeChannel === "sys-notice") {
-                renderTopicList();
+              // 原地更新已渲染标题，不反复销毁重绘整张系统通知列表
+              const scrollEl = document.getElementById("nsc-topic-scroll");
+              if (scrollEl && state.activeChannel === "sys-notice") {
+                scrollEl.querySelectorAll(`.nsc-sn-post[data-pid="${pid}"]`).forEach((linkEl) => {
+                  linkEl.textContent = title;
+                });
               }
             }
           }
@@ -2046,7 +2159,6 @@
           ptKeys.slice(0, ptKeys.length - 350).forEach((k) => delete state.postTitleCache[k]);
         }
         scheduleSaveJson(LS.POST_TITLE_CACHE, state.postTitleCache);
-        if (state.activeChannel === "sys-notice") renderTopicList();
       }
     } finally {
       _snTitleQueueRunning = false;
@@ -2178,7 +2290,11 @@
     return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
       await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
       if (!current()) return;
-      const result = await loadMessageRows(peer, uid, signal);
+      const otherKnownUnread = other.accountId === uid && other.loaded ? other.unreadMsgIds.length : 0;
+      const channelTarget = typeof state.totalMessageUnread === "number"
+        ? Math.max(0, state.totalMessageUnread - otherKnownUnread - targetIds.size)
+        : state.totalMessageUnread;
+      const result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
       if (!current()) return;
       const confirmed = new Set(result.rows.filter(({ row }) => messageViewed(row) === true)
         .map(({ row }) => incomingMessageId(row, uid)));
@@ -2410,7 +2526,7 @@
 
       const btnRef = createToolbarIconButton(ICONS.refresh, "刷新会话", () => {
         const pending = fetchPmList();
-        fetchUnreadCounts();
+        fetchUnreadCounts("pm");
         renderListToolbar();
         return pending.finally(() => {
           if (state.activeChannel === "pm") renderListToolbar();
@@ -2540,6 +2656,7 @@
     btnReadHistory.textContent = "已读";
     btnReadHistory.addEventListener("click", () => {
       state.readFilterMode = state.readFilterMode === "read" ? "all" : "read";
+      state._readListLimit = 100;
       if (state.readFilterMode === "read") state.boardUnreadTopChannel = "";
       renderListToolbar();
       renderTopicList();
@@ -2664,8 +2781,9 @@
       const base = ch.path === "/" ? "" : ch.path;
       const pagePart = page > 1 ? `${base}/page-${page}` : ch.path;
       const sortQuery = ch.id === "award" ? "" : state.sortMode === "post" ? "?sortBy=postTime" : "";
-      const resp = await fetch(pagePart + sortQuery, {
+      const resp = await fetchWithTimeout(pagePart + sortQuery, {
         credentials: "include",
+        timeoutMs: 15000,
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
       if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted)) return;
@@ -2702,7 +2820,6 @@
         if (state.activeChannel === channelId) {
           renderListToolbar();
           renderTopicList();
-          if (topicScroll && page > 1 && !getListSearchSession()) topicScroll.scrollTop = prevTop;
         }
       }
     }
@@ -2718,7 +2835,14 @@
       }
       return;
     }
-    if (state.readFilterMode === "read" || (state.listSearchMode === "user" && !isMessageChannelId(state.activeChannel))) return;
+    if (state.activeChannel === "history" || state.readFilterMode === "read") {
+      if (state._readListHasMore) {
+        state._readListLimit = (Number(state._readListLimit) || 100) + 100;
+        renderTopicList();
+      }
+      return;
+    }
+    if (state.listSearchMode === "user" && !isMessageChannelId(state.activeChannel)) return;
     const chId = state.activeChannel;
     const ch = CHANNELS.find((c) => c.id === chId);
     if (!ch || ch.path.startsWith("__")) return;
@@ -3029,9 +3153,12 @@
         return;
       }
       scrollEl.innerHTML = "";
+      const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const notifHost = notifFrag || scrollEl;
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
+        if (row.dataset) row.dataset.rowKey = rowKey;
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
@@ -3051,6 +3178,10 @@
         row.querySelector(".nsc-topic-meta span:first-child").textContent = `${it.author} ${kind === "at-me" ? "@了你" : "回复了你"}`;
         row.addEventListener("click", () => {
           state.selectedNotifKey = rowKey;
+          if (typeof scrollEl.querySelectorAll === "function") {
+            scrollEl.querySelectorAll(".nsc-topic-item.is-selected").forEach((el) => el.classList.remove("is-selected"));
+          }
+          row.classList.add("is-selected");
           if (!it.viewed) {
             markNotificationViewed(kind, it);
           }
@@ -3063,8 +3194,9 @@
             targetFloor: it.floorId ? String(it.floorId) : (it.commentId ? String(it.commentId) : ""),
           });
         });
-        scrollEl.appendChild(row);
+        notifHost.appendChild(row);
       });
+      if (notifFrag) scrollEl.appendChild(notifFrag);
       appendNotificationStatus(scrollEl, kind, list);
       restoreScroll();
       return;
@@ -3545,8 +3677,16 @@
       return;
     }
 
+    const readLimit = Math.max(100, Number(state._readListLimit) || 100);
+    const totalItemsCount = items.length;
+    const isReadPaginated = (isHistoryChannel || isBoardReadView) && totalItemsCount > readLimit;
+    state._readListHasMore = isReadPaginated;
+    const visibleItems = isReadPaginated ? items.slice(0, readLimit) : items;
+
     scrollEl.innerHTML = "";
-    items.forEach((it) => {
+    const topicFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const topicHost = topicFrag || scrollEl;
+    visibleItems.forEach((it) => {
       const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
       const row = document.createElement("div");
       row.dataset.postId = it.postId;
@@ -3597,8 +3737,21 @@
       }
 
       row.addEventListener("click", () => openPostInChat(it));
-      scrollEl.appendChild(row);
+      topicHost.appendChild(row);
     });
+    if (topicFrag) scrollEl.appendChild(topicFrag);
+
+    if (isReadPaginated) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "nsc-load-more-btn";
+      moreBtn.textContent = `显示更多已读（已显 ${visibleItems.length} / 共 ${totalItemsCount} 条）`;
+      moreBtn.addEventListener("click", () => {
+        state._readListLimit = readLimit + 100;
+        renderTopicList();
+      });
+      scrollEl.appendChild(moreBtn);
+    }
 
     if (kw && !isBoardReadView) {
       const remoteHint = document.createElement("div");

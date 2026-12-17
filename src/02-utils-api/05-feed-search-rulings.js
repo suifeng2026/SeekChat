@@ -530,7 +530,7 @@
         headers,
         data: JSON.stringify({ target: username }),
         timeout: 12000,
-        anonymous: Boolean(s.cookiePair),
+        anonymous: true,
       });
     };
 
@@ -580,6 +580,91 @@
     return { ok: true, rows: (Array.isArray(data.rows) ? data.rows : []).map(normalizeRulingRow), source: "xxboxx" };
   }
 
+  function _rulingRowFingerprint(row) {
+    if (!row || typeof row !== "object") return "";
+    if (row.recordId) return `id:${String(row.recordId)}`;
+    const pt = row.postTarget;
+    const postKey = pt ? `${pt.postId || ""}:${pt.floorId || ""}` : "";
+    const minBucket = row.utcMs ? Math.round(Number(row.utcMs) / 60000) : 0;
+    const pts = row.pointsDelta === null || row.pointsDelta === undefined ? "" : String(row.pointsDelta);
+    return `fp:${postKey}|${minBucket}|${row.kind || ""}|${pts}|${Number(row.muteDays) || 0}`;
+  }
+
+  function _mergeRulingPair(primary, secondary) {
+    if (!primary) return secondary;
+    if (!secondary) return primary;
+    const pickText = (a, b) => {
+      const sa = String(a || "").trim();
+      const sb = String(b || "").trim();
+      if (sa && sa !== "-") return sa;
+      if (sb && sb !== "-") return sb;
+      return sa || sb || "-";
+    };
+    const utcMs = Number(primary.utcMs) > 0 ? Number(primary.utcMs) : (Number(secondary.utcMs) || 0);
+    const kind = primary.kind && primary.kind !== "other" ? primary.kind : (secondary.kind || "other");
+    const kindLabel = kind === "punish" ? "处罚" : (kind === "reward" ? "奖励" : "管理");
+    const pointsDelta = primary.pointsDelta !== null && primary.pointsDelta !== undefined
+      ? primary.pointsDelta
+      : (secondary.pointsDelta !== null && secondary.pointsDelta !== undefined ? secondary.pointsDelta : null);
+    const readLevel = primary.readLevel !== null && primary.readLevel !== undefined
+      ? primary.readLevel
+      : (secondary.readLevel !== null && secondary.readLevel !== undefined ? secondary.readLevel : null);
+    const muteDays = Math.max(Number(primary.muteDays) || 0, Number(secondary.muteDays) || 0);
+    return {
+      recordId: primary.recordId || secondary.recordId || "",
+      reasonText: pickText(primary.reasonText, secondary.reasonText),
+      cleanActions: pickText(primary.cleanActions, secondary.cleanActions),
+      pointsDelta,
+      muteDays,
+      moveTo: primary.moveTo || secondary.moveTo || "",
+      readLevel,
+      postTarget: primary.postTarget || secondary.postTarget || null,
+      utcMs,
+      beijingTime: primary.beijingTime || secondary.beijingTime || formatUtcMsToBeijingStr(utcMs),
+      relTime: primary.relTime || secondary.relTime || formatRelativeFromMs(utcMs),
+      kind,
+      kindLabel,
+    };
+  }
+
+  function mergeCalibratedRulingRows(xxboxxRows, webRows) {
+    const byKey = new Map();
+    const byId = new Map();
+    const ingest = (rows, preferNew) => {
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r || typeof r !== "object") continue;
+        const idKey = r.recordId ? `id:${String(r.recordId)}` : "";
+        const fpKey = _rulingRowFingerprint({ ...r, recordId: "" });
+        const existingKey = (idKey && byId.get(idKey)) || (fpKey && byKey.has(fpKey) ? fpKey : "");
+        if (existingKey && byKey.has(existingKey)) {
+          const cur = byKey.get(existingKey);
+          const merged = preferNew ? _mergeRulingPair(r, cur) : _mergeRulingPair(cur, r);
+          byKey.set(existingKey, merged);
+          if (idKey) byId.set(idKey, existingKey);
+        } else {
+          const storeKey = idKey || fpKey || `idx:${byKey.size}`;
+          byKey.set(storeKey, r);
+          if (idKey) byId.set(idKey, storeKey);
+          if (fpKey && fpKey !== storeKey && !byKey.has(fpKey)) {
+            byId.set(fpKey, storeKey);
+          }
+        }
+      }
+    };
+    // 优先采用结构化更完整的 rulings-web 字段，再用 xxboxx 补齐并合并缺失记录
+    ingest(webRows, true);
+    ingest(xxboxxRows, false);
+    const deduped = [];
+    const seenObjs = new Set();
+    for (const row of byKey.values()) {
+      if (seenObjs.has(row)) continue;
+      seenObjs.add(row);
+      deduped.push(row);
+    }
+    deduped.sort((a, b) => (Number(b.utcMs) || 0) - (Number(a.utcMs) || 0) || String(b.recordId || "").localeCompare(String(a.recordId || "")));
+    return deduped;
+  }
+
   async function fetchUserRulingRecords(username, force = false) {
     const cleanName = String(username || "").trim();
     if (!cleanName || cleanName === "Seeker") {
@@ -591,7 +676,15 @@
       ? state.rulingCache[cacheKey]
       : null;
     if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < RULING_CACHE_TTL_MS) {
-      return { ok: true, rows: cached.rows, fromCache: true, ts: cached.ts, source: cached.source || "cache" };
+      return {
+        ok: true,
+        rows: cached.rows,
+        fromCache: true,
+        ts: cached.ts,
+        source: cached.source || "cache",
+        sources: Array.isArray(cached.sources) ? cached.sources : (cached.source === "dual" ? ["xxboxx", "rulings-web"] : (cached.source ? [cached.source] : [])),
+        calibrated: Boolean(cached.calibrated || cached.source === "dual"),
+      };
     }
 
     if (!force && _rulingInFlight.has(cacheKey)) {
@@ -623,19 +716,43 @@
         return null;
       };
 
-      const res = (await trySource(fetchFromXxboxxSeek)) || (await trySource(fetchFromRulingsWeb));
-      if (res && res.ok) {
+      const [xxRes, webRes] = await Promise.all([
+        trySource(fetchFromXxboxxSeek),
+        trySource(fetchFromRulingsWeb),
+      ]);
+      const okSources = [];
+      if (xxRes && xxRes.ok) okSources.push("xxboxx");
+      if (webRes && webRes.ok) okSources.push("rulings-web");
+
+      if (okSources.length > 0) {
+        const calibrated = okSources.length === 2;
+        const mergedRows = calibrated
+          ? mergeCalibratedRulingRows(xxRes.rows, webRes.rows)
+          : ((xxRes && xxRes.ok ? xxRes.rows : webRes.rows) || []);
+        const sourceLabel = calibrated ? "dual" : okSources[0];
+        const nowTs = Date.now();
         if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
           state.rulingCache[cacheKey] = {
-            ts: Date.now(),
+            ts: nowTs,
             username: cleanName,
-            source: res.source || "xxboxx",
-            rows: res.rows,
+            source: sourceLabel,
+            sources: okSources,
+            calibrated,
+            rows: mergedRows,
           };
           pruneTimedCache(state.rulingCache, 180, 120);
           scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
         }
-        return { ok: true, rows: res.rows, fromCache: false, ts: Date.now(), source: res.source };
+        return {
+          ok: true,
+          rows: mergedRows,
+          fromCache: false,
+          ts: nowTs,
+          source: sourceLabel,
+          sources: okSources,
+          calibrated,
+          degraded: !calibrated,
+        };
       }
 
       const staleRows = cached && Array.isArray(cached.rows) ? cached.rows : [];
@@ -646,9 +763,13 @@
         rows: staleRows,
         fromCache: staleRows.length > 0,
         source: (cached && cached.source) || "",
+        sources: [],
+        calibrated: false,
       };
     })().finally(() => {
-      _rulingInFlight.delete(cacheKey);
+      if (_rulingInFlight.get(cacheKey) === reqPromise) {
+        _rulingInFlight.delete(cacheKey);
+      }
     });
 
     _rulingInFlight.set(cacheKey, reqPromise);

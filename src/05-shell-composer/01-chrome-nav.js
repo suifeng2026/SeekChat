@@ -810,7 +810,10 @@
         document.removeEventListener("click", dismissOutside, true);
         document.removeEventListener("keydown", dismissOnEscape);
       }
-      if (returnFocus) previous.button.focus({ preventScroll: true });
+      if (returnFocus) {
+        const focusBtn = (!mobile.matches && previous.edgeButton) ? previous.edgeButton : previous.button;
+        focusBtn.focus({ preventScroll: true });
+      }
     };
     const syncMobileListPinned = () => {
       const pinned = isPinnedMobileList();
@@ -844,6 +847,12 @@
         return;
       }
       const next = drawer === side ? "" : side;
+      if (next === "right" && typeof mountNativeWidgetsIntoApp === "function") {
+        const rightUserHost = document.getElementById("nsc-right-user");
+        if (rightUserHost && !rightUserHost.querySelector(".user-card")) {
+          mountNativeWidgetsIntoApp();
+        }
+      }
       setDrawer(next);
       if (drawer === side) drawers[side].pane.focus({ preventScroll: true });
       else triggerBtn?.focus({ preventScroll: true });

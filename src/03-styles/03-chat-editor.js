@@ -2,6 +2,7 @@
       .nsc-chat-messages {
         flex: 1; overflow-y: auto; padding: 14px 18px 18px;
         display: flex; flex-direction: column; gap: var(--nsc-chat-msg-gap, 12px); position: relative;
+        overscroll-behavior: contain;
         transition: opacity 0.12s ease;
       }
       .nsc-chat-messages.is-switching {
@@ -916,11 +917,16 @@
         white-space: nowrap; flex: 0 0 auto;
       }
       .nsc-msg:hover > .nsc-msg-main > .nsc-msg-meta > .nsc-hover-bar,
+      .nsc-msg:focus-within > .nsc-msg-main > .nsc-msg-meta > .nsc-hover-bar,
       .nsc-msg-meta:hover > .nsc-hover-bar,
       .nsc-thread-item:hover > .nsc-thread-body > .nsc-thread-meta > .nsc-hover-bar,
+      .nsc-thread-item:focus-within > .nsc-thread-body > .nsc-thread-meta > .nsc-hover-bar,
       .nsc-thread-meta:hover > .nsc-hover-bar {
         opacity: 1; visibility: visible; pointer-events: auto;
         transition: opacity 0.18s ease 0.5s, visibility 0s linear 0.5s;
+      }
+      @media (hover: none) {
+        .nsc-hover-bar { opacity: 0.92; visibility: visible; pointer-events: auto; transition: none; }
       }
       .nsc-hb-btn {
         border: none; background: transparent; color: var(--nsc-muted);
@@ -2025,11 +2031,9 @@
       }
 
 
-      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升 */
-      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-list:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]),
-      body.nsc-app-active .nsc-pane-right:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog, [role="dialog"], [class*="transfer"], [class*="stardust"][style*="fixed"], [class*="vote"][style*="fixed"], [class*="modal"][style*="fixed"], [class*="dialog"][style*="fixed"]) {
+      /* 原生弹框（如 Stardust 收款 / 发起投票 / mscDialog）macOS 视觉兼容与层级抬升（窄化 :has 防止列表重绘引发全树样式重算） */
+      body.nsc-app-active #nsc-app-shell:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog),
+      body.nsc-app-active .nsc-pane-chat:has(.msc-overlay, .msc-confirm, .msc-dialog, .el-dialog) {
         overflow: visible !important;
         backdrop-filter: none !important;
       }

@@ -137,7 +137,7 @@
     if (fetchRemote && typeof parsePostListFromDoc === "function") {
       for (const path of ["/categories/dev", "/categories/inside"]) {
         try {
-          const resp = await fetch(path, { credentials: "include" });
+          const resp = await fetchWithTimeout(path, { credentials: "include", timeoutMs: 12000 });
           if (resp.ok) {
             const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
             parsePostListFromDoc(doc).forEach(pushItem);
@@ -210,7 +210,7 @@
     let category = "";
     if (!title) {
       try {
-        const resp = await fetch(`/post-${pid}-1`, { credentials: "include" });
+        const resp = await fetchWithTimeout(`/post-${pid}-1`, { credentials: "include", timeoutMs: 12000 });
         if (resp.ok) {
           const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
           const h1 = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
@@ -430,7 +430,7 @@
         });
         return;
       }
-      fetch(url, { cache: "no-store", credentials: "omit" })
+      fetchWithTimeout(url, { cache: "no-store", credentials: "omit", timeoutMs: 10000 })
         .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
         .then(resolve, reject);
     });
