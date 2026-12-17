@@ -1436,6 +1436,291 @@
     };
   }
 
+  const TOPIC_VIRTUAL_THRESHOLD = 500;
+  const TOPIC_VIRTUAL_ESTIMATE_PX = 66;
+  const TOPIC_VIRTUAL_OVERSCAN = 10;
+
+  const CHAT_CV_FLOOR_THRESHOLD = 120;
+  const CHAT_PRUNE_FLOOR_THRESHOLD = 300;
+  const CHAT_HYDRATE_RADIUS = 4;
+  const CHAT_DEHYDRATE_RADIUS = 7;
+
+  function createVirtualWindowModel({
+    estimateHeight = TOPIC_VIRTUAL_ESTIMATE_PX,
+    overscan = TOPIC_VIRTUAL_OVERSCAN,
+  } = {}) {
+    const baseEst = Math.max(24, Number(estimateHeight) || TOPIC_VIRTUAL_ESTIMATE_PX);
+    const padCount = Math.max(2, Number(overscan) || TOPIC_VIRTUAL_OVERSCAN);
+    let items = [];
+    let keys = [];
+    let heights = new Float32Array(0);
+    let measured = new Uint8Array(0);
+    let prefix = new Float64Array(1);
+    let dirtyIdx = 0;
+    const heightByKey = new Map();
+
+    const ensurePrefix = () => {
+      const n = items.length;
+      if (dirtyIdx >= n) return;
+      for (let i = dirtyIdx; i < n; i++) {
+        prefix[i + 1] = prefix[i] + heights[i];
+      }
+      dirtyIdx = n;
+    };
+
+    const setItems = (nextItems, keyFn, estFn = null) => {
+      items = Array.isArray(nextItems) ? nextItems : [];
+      const n = items.length;
+      keys = new Array(n);
+      heights = new Float32Array(n);
+      measured = new Uint8Array(n);
+      prefix = new Float64Array(n + 1);
+      for (let i = 0; i < n; i++) {
+        const k = typeof keyFn === "function" ? String(keyFn(items[i], i)) : String(i);
+        keys[i] = k;
+        const cached = heightByKey.get(k);
+        if (cached && cached > 0) {
+          heights[i] = cached;
+          measured[i] = 1;
+        } else {
+          const est = typeof estFn === "function" ? Number(estFn(items[i], i)) : baseEst;
+          heights[i] = est > 0 ? est : baseEst;
+        }
+      }
+      dirtyIdx = 0;
+      ensurePrefix();
+    };
+
+    const appendItems = (extraItems, keyFn, estFn = null) => {
+      if (!Array.isArray(extraItems) || extraItems.length === 0) return;
+      const oldLen = items.length;
+      const newLen = oldLen + extraItems.length;
+      const nextItems = items.concat(extraItems);
+      const nextKeys = keys.concat(new Array(extraItems.length));
+      const nextHeights = new Float32Array(newLen);
+      nextHeights.set(heights, 0);
+      const nextMeasured = new Uint8Array(newLen);
+      nextMeasured.set(measured, 0);
+      const nextPrefix = new Float64Array(newLen + 1);
+      ensurePrefix();
+      nextPrefix.set(prefix, 0);
+      for (let j = 0; j < extraItems.length; j++) {
+        const idx = oldLen + j;
+        const it = extraItems[j];
+        const k = typeof keyFn === "function" ? String(keyFn(it, idx)) : String(idx);
+        nextKeys[idx] = k;
+        const cached = heightByKey.get(k);
+        if (cached && cached > 0) {
+          nextHeights[idx] = cached;
+          nextMeasured[idx] = 1;
+        } else {
+          const est = typeof estFn === "function" ? Number(estFn(it, idx)) : baseEst;
+          nextHeights[idx] = est > 0 ? est : baseEst;
+        }
+      }
+      items = nextItems;
+      keys = nextKeys;
+      heights = nextHeights;
+      measured = nextMeasured;
+      prefix = nextPrefix;
+      dirtyIdx = oldLen;
+      ensurePrefix();
+    };
+
+    const findIndexForOffset = (offsetPx) => {
+      const n = items.length;
+      if (n === 0) return 0;
+      ensurePrefix();
+      if (offsetPx <= 0) return 0;
+      if (offsetPx >= prefix[n]) return n - 1;
+      let lo = 0;
+      let hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (prefix[mid + 1] <= offsetPx) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+
+    const getRange = (scrollTop, viewportHeight) => {
+      const n = items.length;
+      if (n === 0) {
+        return { start: 0, end: -1, firstVisible: 0, topPad: 0, bottomPad: 0, totalHeight: 0 };
+      }
+      ensurePrefix();
+      const totalHeight = prefix[n];
+      const top = Math.max(0, Number(scrollTop) || 0);
+      const vh = Math.max(baseEst, Number(viewportHeight) || 600);
+      const firstVisible = findIndexForOffset(top);
+      const lastVisible = findIndexForOffset(top + vh);
+      const start = Math.max(0, firstVisible - padCount);
+      const end = Math.min(n - 1, lastVisible + padCount);
+      const topPad = prefix[start];
+      const bottomPad = Math.max(0, totalHeight - prefix[end + 1]);
+      return { start, end, firstVisible, topPad, bottomPad, totalHeight };
+    };
+
+    const recordHeight = (index, measuredPx) => {
+      if (index < 0 || index >= items.length) return 0;
+      const h = Number(measuredPx);
+      if (!Number.isFinite(h) || h < 16) return 0;
+      const prev = heights[index];
+      measured[index] = 1;
+      heightByKey.set(keys[index], h);
+      if (Math.abs(h - prev) <= 0.5) return 0;
+      heights[index] = h;
+      if (index < dirtyIdx) dirtyIdx = index;
+      return h - prev;
+    };
+
+    const isMeasured = (index) => (index >= 0 && index < measured.length ? measured[index] === 1 : false);
+
+    const getOffset = (index) => {
+      ensurePrefix();
+      const clamped = Math.max(0, Math.min(items.length, index));
+      return prefix[clamped] || 0;
+    };
+
+    const getTotalHeight = () => {
+      ensurePrefix();
+      return prefix[items.length] || 0;
+    };
+
+    const invalidateHeights = (estFn = null) => {
+      heightByKey.clear();
+      measured.fill(0);
+      for (let i = 0; i < items.length; i++) {
+        const est = typeof estFn === "function" ? Number(estFn(items[i], i)) : baseEst;
+        heights[i] = est > 0 ? est : baseEst;
+      }
+      dirtyIdx = 0;
+      ensurePrefix();
+    };
+
+    const reset = () => {
+      items = [];
+      keys = [];
+      heights = new Float32Array(0);
+      measured = new Uint8Array(0);
+      prefix = new Float64Array(1);
+      dirtyIdx = 0;
+      heightByKey.clear();
+    };
+
+    return {
+      setItems,
+      appendItems,
+      getRange,
+      recordHeight,
+      isMeasured,
+      getOffset,
+      getTotalHeight,
+      invalidateHeights,
+      reset,
+      getItems: () => items,
+      getKeys: () => keys,
+      getCount: () => items.length,
+    };
+  }
+
+  function computePageChunkPlan({
+    pages = [],
+    activePage = 1,
+    totalFloors = 0,
+    currentlyMounted = null,
+    cvThreshold = CHAT_CV_FLOOR_THRESHOLD,
+    pruneThreshold = CHAT_PRUNE_FLOOR_THRESHOLD,
+    hydrateRadius = CHAT_HYDRATE_RADIUS,
+    dehydrateRadius = CHAT_DEHYDRATE_RADIUS,
+  } = {}) {
+    const cleanPages = Array.from(
+      new Set(
+        (Array.isArray(pages) ? pages : [])
+          .map((p) => Number(p))
+          .filter((p) => Number.isFinite(p) && p > 0)
+      )
+    ).sort((a, b) => a - b);
+    const floors = Math.max(0, Number(totalFloors) || 0);
+    const useContentVisibility = floors > cvThreshold;
+    const usePruning = floors > pruneThreshold && cleanPages.length > 0;
+    const mountedSet = currentlyMounted instanceof Set
+      ? currentlyMounted
+      : new Set(Array.isArray(currentlyMounted) ? currentlyMounted.map((p) => Number(p)) : []);
+
+    if (!usePruning) {
+      const keepSet = new Set(cleanPages);
+      const toHydrate = cleanPages.filter((p) => !mountedSet.has(p));
+      return { useContentVisibility, usePruning: false, keepSet, toHydrate, toDehydrate: [] };
+    }
+
+    const focus = Number.isFinite(Number(activePage)) && Number(activePage) > 0
+      ? Number(activePage)
+      : cleanPages[0];
+    const effHydrateR = Math.max(1, Number(hydrateRadius) || CHAT_HYDRATE_RADIUS);
+    const effDehydrateR = Math.max(effHydrateR, Number(dehydrateRadius) || CHAT_DEHYDRATE_RADIUS);
+    const keepSet = new Set();
+    const toHydrate = [];
+    const toDehydrate = [];
+
+    for (const p of cleanPages) {
+      const dist = Math.abs(p - focus);
+      if (dist <= effHydrateR) {
+        keepSet.add(p);
+        if (!mountedSet.has(p)) toHydrate.push(p);
+      } else if (dist <= effDehydrateR && mountedSet.has(p)) {
+        keepSet.add(p);
+      } else if (mountedSet.has(p)) {
+        toDehydrate.push(p);
+      }
+    }
+    return { useContentVisibility, usePruning: true, keepSet, toHydrate, toDehydrate };
+  }
+
+  function binarySearchVisiblePage(nodes, thresholdTop) {
+    if (!nodes || !nodes.length) return 0;
+    const n = nodes.length;
+    const readTop = (el) => {
+      if (!el || typeof el.getBoundingClientRect !== "function") return NaN;
+      const r = el.getBoundingClientRect();
+      return r && Number.isFinite(r.top) ? r.top : NaN;
+    };
+    const firstTop = readTop(nodes[0]);
+    const lastTop = readTop(nodes[n - 1]);
+    if (!Number.isFinite(firstTop) || !Number.isFinite(lastTop)) return 0;
+    if (firstTop > thresholdTop) return 0;
+    // Fast O(log N) binary search when nodes are ordered top-to-bottom (standard chat layout)
+    if (n <= 4 || lastTop >= firstTop) {
+      let lo = 0;
+      let hi = n - 1;
+      let ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const top = readTop(nodes[mid]);
+        if (Number.isFinite(top) && top <= thresholdTop) {
+          ans = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (ans >= 0) {
+        const p = Number(nodes[ans]?.dataset?.page);
+        if (p > 0) return p;
+      }
+      return 0;
+    }
+    let best = 0;
+    for (let i = 0; i < n; i++) {
+      const top = readTop(nodes[i]);
+      if (Number.isFinite(top) && top <= thresholdTop) {
+        const p = Number(nodes[i]?.dataset?.page);
+        if (p > 0) best = p;
+      }
+    }
+    return best;
+  }
+
   const searchDispatcher = createSearchDispatcher();
   function getSearchDispatcher() {
     return searchDispatcher;

@@ -171,6 +171,8 @@
       .nsc-sn-card {
         display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 2px;
         border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+        contain: layout style; content-visibility: auto;
+        contain-intrinsic-height: auto 58px; contain-intrinsic-block-size: auto 58px;
         transition: background 0.12s ease, border-color 0.12s ease;
       }
       .nsc-sn-card:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
@@ -437,8 +439,15 @@
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; scrollbar-gutter: stable; }
       .nsc-topic-item {
         display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; margin-bottom: 2px;
-        border-radius: 9px; cursor: pointer; contain: layout style; transition: background-color 0.12s ease;
+        border-radius: 9px; cursor: pointer; contain: layout style;
+        content-visibility: auto;
+        contain-intrinsic-height: auto 66px; contain-intrinsic-block-size: auto 66px;
+        transition: background-color 0.12s ease;
       }
+      .nsc-vlist-host { position: relative; width: 100%; }
+      .nsc-vlist-spacer { width: 100%; pointer-events: none; contain: strict; }
+      .nsc-vlist-items { width: 100%; }
+      .nsc-vlist-items > .nsc-topic-item { content-visibility: visible; }
       .nsc-topic-item:hover { background: var(--nsc-hover); }
       .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
       .nsc-topic-item.is-read .nsc-topic-title { color: var(--nsc-muted); font-weight: 400; }

@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.30-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.31-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -90,8 +90,8 @@
     ├── 03-styles/                 # 按域拆分的 macOS CSS 变量令牌、三主题与组件样式
     ├── 04-nodeimage.js            # NodeImage 图床鉴权、剪贴板/拖拽直传与批量图库
     ├── 05-shell-composer/         # 四栏桌面骨架、统一编辑器、灯箱与正文增强管线
-    ├── 06-channels-messages.js    # 频道瀑布流、已读足迹、未读轮询与全通道消息中心
-    ├── 07-post-chat.js            # 帖子解析、楼中楼建树、智能楼层同色与悬停互动
+    ├── 06-channels-messages/      # 按域拆分的频道瀑布流、虚拟列表、已读足迹与全通道消息中心
+    ├── 07-post-chat/              # 按域拆分的帖子解析、高楼分页分块渲染、楼中楼与悬停互动
     ├── 08-profile-right/          # 名片空间、管理记录查询、右栏生态面板与个人中心
     ├── themes/                    # 主题插槽目录（支持 custom-*.js 后置无冲突加载）
     ├── plugins/                   # 功能插件插槽目录（支持 custom-*.js 与独立启停开关）

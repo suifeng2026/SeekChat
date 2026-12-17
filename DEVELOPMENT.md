@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.30`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.31`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -63,8 +63,8 @@
     ├── 03-styles/                 # 视觉令牌层（01 主题与分段控件令牌 / 02 壳体列表 / 03 阅读编辑器 / 04 右栏Hub移动端）
     ├── 04-nodeimage.js            # NodeImage 图床授权、上传、图库管理、粘贴/拖拽监听
     ├── 05-shell-composer/         # 工作台与增强层（01 顶栏导航 / 02 四栏骨架 / 03 统一与原生编辑器 / 04 灯箱与富媒体增强）
-    ├── 06-channels-messages.js    # 左侧动态导航、版块瀑布流、@我/回复我/私信/系统通知(5230)
-    ├── 07-post-chat.js            # 帖子解析、双向瀑布流、楼中楼构建、楼层互动与编辑弹窗
+    ├── 06-channels-messages/      # 频道与消息层（01 导航壳体与搜索 / 02 通知与未读投影 / 03 私信与5230系统通知 / 04 帖子流与超500条虚拟窗口）
+    ├── 07-post-chat/              # 群聊阅读核心层（01 解析建树与引用同色 / 02 分块渲染与高楼去水合 / 03 双向瀑布流与定位导航 / 04 互动置顶与编辑弹窗）
     ├── 08-profile-right/          # 名片与右栏层（01 资料粉丝时间调度 / 02 空间与名片 / 03 右栏书签 / 04 个人中心与签到）
     ├── themes/                    # 主题插槽目录（build.mjs 自动扫描，custom-* 后置加载）
     │   └── mac-default.js         # 默认 macOS 浅色 / 黄昏护眼 / 分层暗黑主题包
@@ -111,8 +111,8 @@ node build.mjs --local
 | 视觉令牌层 | `03-styles/` | 通过 `injectStyles()` 汇总 `_STYLE_CHUNKS` 注入全局样式、三套主题变量（含 `--nsc-danger`/`--nsc-success`/`--nsc-seg-*`）、自适应布局及卡片/弹窗皮肤 | 不包含运行时逻辑或静态业务数据 |
 | 独立服务层 | `04-nodeimage.js` | 封装 `NodeImage` 上传、鉴权、图库弹窗及剪贴板/拖拽监听 | 不操作帖子楼层或频道列表状态 |
 | 工作台与增强层 | `05-shell-composer/` | 构建 `#nsc-app-shell`、主题开关、编辑器调度、发帖弹窗、缩放灯箱及气泡内容增强管线 | 不直接管理板块拉取或私信列表分页 |
-| 频道与消息流层 | `06-channels-messages.js` | 左侧导航、版块瀑布流、未读计数投影、按账号的通知本地读态、私信收发及 UID 5230 系统通知格式化 | 不解析帖子楼层树与楼中楼互动 |
-| 群聊阅读核心层 | `07-post-chat.js` | 帖子解析、楼中楼建树、双向瀑布流、楼层直达、悬停/胶囊互动与无刷新编辑弹窗 | 不负责左侧栏目切换或右侧社交面板 |
+| 频道与消息流层 | `06-channels-messages/` | 左侧导航、版块瀑布流与超 500 条虚拟列表、未读计数投影、按账号的通知本地读态、私信收发及 UID 5230 系统通知格式化 | 不解析帖子楼层树与楼中楼互动 |
+| 群聊阅读核心层 | `07-post-chat/` | 帖子解析、楼中楼建树、超 300 楼分块去水合、双向增量瀑布流、楼层直达、悬停/胶囊互动与无刷新编辑弹窗 | 不负责左侧栏目切换或右侧社交面板 |
 | 个人空间与右栏层 | `08-profile-right/` | 用户名片弹窗、右侧热榜/好友/粉丝/黑名单、眼睛查发言、悬浮个人中心（`#nsc-hub-backdrop`）及每日签到 | 不修改帖子楼层数据模型 |
 | 生命周期入口层 | `09-main.js` | 劫持 `history.pushState` / `replaceState` 与 `popstate`，监听 DOM 变化并调度 `toggleAppMode` | 不承担具体视图渲染实现 |
 
@@ -149,7 +149,8 @@ node build.mjs --local
 | 帖子 HTML 白名单与 MD 预览 | `sanitizePostHtml` / `sanitizeSignatureHtml` / `_sanitizeHtmlWithWhitelist` / `renderSimpleMarkdown` | `02-utils-api/` | 在预览或正文路径绕开白名单或另写净化器；剥离 `nsc-*` 注入类名 |
 | 账号重置 | `registerAuthResetHook` / `registerAuthLoginHook` | `02-utils-api/` & `09-main.js` | `09-main.js` 硬编码直接操作插件内部私有变量 |
 | 官方屏蔽 | `fetchServerBlockList` / `isOfficiallyBlocked` / `setOfficialBlock(member, desired)` | `02-utils-api/` | 名片、空间和右栏只传目标与期望状态；不按缓存反转写入，不复用写前读取核验写后状态 |
-| 通知读态与角标 | `fetchUnreadCounts` / `markCategoryNotificationsRead` / `markNotificationViewed` / `sortNotificationRows` / `projectMessageUnread` / `markMessageRowsRead` | `06-channels-messages.js` | 列表与个人中心共用未读优先排序（`sortNotificationRows`）与同一投影；点击/全清调用官方分类 `markViewed` 并回读验证（`message?all=true` 触发私信与 5230 双向回读），确认 `serverViewed === true` 后清理遗留 `readNotifs` |
+| 长列表与高楼虚拟化原语 | `createVirtualWindowModel` / `computePageChunkPlan` / `binarySearchVisiblePage`（阈值 `TOPIC_VIRTUAL_THRESHOLD=500`、`CHAT_CV_FLOOR_THRESHOLD=120`、`CHAT_PRUNE_FLOOR_THRESHOLD=300`） | `02-utils-api/` | 在 `06`/`07` 重复手写高度前缀和、二分定位或无防裁切地直接对 `.nsc-msg` 套用 `content-visibility: auto` |
+| 通知读态与角标 | `fetchUnreadCounts` / `markCategoryNotificationsRead` / `markNotificationViewed` / `sortNotificationRows` / `projectMessageUnread` / `markMessageRowsRead` | `06-channels-messages/` | 列表与个人中心共用未读优先排序（`sortNotificationRows`）与同一投影；点击/全清调用官方分类 `markViewed` 并回读验证（`message?all=true` 触发私信与 5230 双向回读），确认 `serverViewed === true` 后清理遗留 `readNotifs` |
 | 名片赠送星辰 | `ensureCurrentUserId` / `bindProfileStardustGift` → `prepareStardustGift` / `sendStardustGift` | `08-profile-right/`（确认状态与空间触发）→ `02-utils-api/`（身份识别与请求协议） | 单次显式确认；不能冻结首屏 `0` UID、把准备当扣款或把超时当失败重试，本人/未登录禁用原因清晰可见，收款卡保持独立 |
 | 紧凑工具栏 | `setChromeIcon` / `chromeIconLabel` / `createToolbarIconButton` | `05-shell-composer/` | 可信 SVG 用图标库；不省略可访问名称、提示和焦点反馈，不把门与外链箭头混为一谈 |
 
@@ -413,6 +414,11 @@ body.nsc-app-active [.nsc-head-collapsed]
   3. **回复定位与尾页实时刷新增强**：`05.submitUnifiedComposerContent` 发评前补全 `ensureCurrentUserId()` 且容忍 `0 -> uid` 水合不中断回读；`07.preparePostedCommentRefresh` 放宽非严格空白/表情/60s 时钟偏差匹配、支持无引用新回复直跳高亮与双轮渐进重试及跨页父楼不丢失；`07.navigateToRoomPage` / `renderChatPagerInto` / `syncPageRailUi` / `syncActivePageFromScroll` 补齐单页刷新按钮、可点击底部 `#nsc-waterfall-status`、短尾页触底判当前、刷新同步已有楼层编辑/赞数与置顶、`:not([data-promoted])` 及 `document.title` 同步；
   4. **管理记录双源并行校准与全库审计 P0 修复**：`02.fetchUserRulingRecords` 升级为 `api.xxboxx.de` 与 `nodeseek-rulings.898252.xyz` 并行 `Promise.all` 去重融合校准（`mergeCalibratedRulingRows`）并在名片标注「双源校准」/「单源降级」（官方 `/ruling` 仍为只读外链，未猜测未核实接口）；顺手修复 `fetchFromRulingsWeb` 固定 `anonymous: true`、Hub/Space/NodeImage 关闭路径资源泄漏、悬停条点赞高亮（`.nsc-hb-btn[data-act]`）、StockPing 滚动容器与 `since=lastSeq` 增量拉取、频道瀑布流不回弹与 `fetchWithTimeout` 全覆盖。
 
+- `v7.29.31` 落地 `06`/`07` 域目录瘦身拆分与超 500 条列表 / 超 300 楼高楼两级虚拟化渲染优化：
+  1. **模块化瘦身拆分**：将 `src/06-channels-messages.js` 无损拆分为 `src/06-channels-messages/` 4 个域文件（`01-nav-shell-search.js`、`02-notifications-unread.js`、`03-pm-sysnotice.js`、`04-topic-feed-render.js`），将 `src/07-post-chat.js` 无损拆分为 `src/07-post-chat/` 4 个域文件（`01-parse-thread-model.js`、`02-room-render-bubbles.js`、`03-pagination-waterfall-nav.js`、`04-interactions-pin-edit.js`），由 `build.mjs` 自动按词法序拼接，核心子模块数增至 27 个且零 TDZ 依赖；
+  2. **超 500 条频道与足迹列表虚拟化**：在 `02-utils-api/05-feed-search-rulings.js` 下沉共享原语 `createVirtualWindowModel`（$O(\log N)$ 前缀和窗口、按 `postId` 缓存实测行高与上滚锚点补偿）；全量 `.nsc-topic-item` / `.nsc-sn-card` 基线启用防裁切 `content-visibility: auto; contain-intrinsic-block-size: auto 66px/58px`；超过 `500` 条自动切换间隔虚拟窗口（仅挂载 ~30–45 个 DOM 节点，含瀑布流增量追加、`#nsc-topic-wf-footer` 原地刷新、`O(1)` 选中态更新及 `ResizeObserver` 生命周期清理）；
+  3. **超 300 楼高楼帖两级分块去水合与算法加速**：常规楼层按页聚合为 `.nsc-page-chunk[data-page]`（保留主楼 `#0`、置顶与 Top-5 Hot 常驻顶部，并通过上下防溢出留白与 `overflow-clip-margin: 16px` 避免 `contain: paint` 裁切气泡阴影与高亮环）；超过 `120` 楼启用 `.is-tall-thread` 分块 `content-visibility: auto`，超过 `300` 楼经 `computePageChunkPlan` 启用迟滞去水合（当前页 `±4` 水合、`±7` 外卸载为实测等高占位）；`jumpToFloor` / `navigateToRoomPage` 优先同步水合目标分块（零额外网络请求、不清空 `flatComments`），`applyMessageFilters` 同步隐藏无匹配去水合分块；同步新增 `prependRoomCommentsIncrementally` 消除向上翻页全量重绘、`binarySearchVisiblePage` 实现 $O(\log P)$ 页码定位及 `collectFloorRefsFromHtml` 按 HTML 记忆化缓存（离线 197 项测试与 6 项 Lint 已覆盖，浏览器长会话真实滚动体感待覆盖更新后实机复核）。
+
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。
 - **名片关注**：`08.toggleNativeFollow` 直接调用已登记的官方写接口 `POST /api/fans/add` / `POST /api/fans/del`（载荷 `{ followed_member_id: number }`，响应 `{ success: boolean }`），提交成功后经独立 `GET /api/fans/follow` 回读确认并同步 `state.followData`，不弹出原版界面、不混用本地好友写入；首屏读取未完成时单次点击直接串联等待后发起关注/取关，同步提示 `正在同步官方关注状态...` 仅走无障碍区与按钮 `title`/`aria-label`，关窗/切号干净中止且写前失败保留既有关注态。名片七项核心操作统一在用户名上方 `.nsc-profile-actions`，等宽 macOS 线性图标，悬停/无障碍标签、选中与忙碌状态完整；插件扩展仍使用 `.nsc-profile-btns`。`.nsc-role-pill` 仅从原生 `.nsk-badge` / `.role-tag` 提取并过滤第三方 `.nsx-*` 与等级/楼主标签。
@@ -435,7 +441,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - [x] **名片赠送星辰**：在名片确认收款人、金额后调用官方赠送接口；不依赖官方弹窗，也不动收款码付款。用户样本提供准备与发送参数；脚本覆盖离线替身的确认、成功、拒绝、不明结果和切号，不代做登录态扣款。
 
 - [x] **纯函数回归测试套件（`node:test`）基础落地（`tests/core.test.mjs`）**
-  - **已实现**：通过 `node:test` + `node:vm` 沙箱直接对 `src/02-utils-api/`、`05-shell-composer/`、`07-post-chat.js`、`08-profile-right/` 等模块运行回归测试（`npm test`），已覆盖分页窗口、索引锚点、名片赠礼与身份识别、安全净化等纯函数逻辑。
+  - **已实现**：通过 `node:test` + `node:vm` 沙箱直接对 `src/02-utils-api/`、`05-shell-composer/`、`06-channels-messages/`、`07-post-chat/`、`08-profile-right/` 等模块运行回归测试（`npm test`），已覆盖分页窗口、索引锚点、虚拟窗口与高楼去水合、名片赠礼与身份识别、安全净化等核心逻辑。
 
 <!--
 新增待办模板（复制后填入 6.2 节）：

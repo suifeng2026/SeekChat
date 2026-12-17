@@ -16,6 +16,24 @@
         margin: 6px 0; font-size: 11px; color: var(--nsc-muted);
       }
       .nsc-page-divider::before, .nsc-page-divider::after { content: ""; flex: 1; height: 1px; background: var(--nsc-border); }
+      .nsc-page-chunk {
+        display: flex; flex-direction: column;
+        gap: var(--nsc-chat-msg-gap, 12px);
+        width: 100%; box-sizing: border-box;
+        padding-top: 4px; margin-top: -4px;
+        padding-bottom: 10px; margin-bottom: -10px;
+      }
+      .nsc-page-chunk.is-hidden-filter { display: none !important; }
+      .nsc-page-chunk.is-dehydrated {
+        display: block; padding-top: 0; margin-top: 0; padding-bottom: 0; margin-bottom: 0;
+        contain: strict; pointer-events: none;
+      }
+      .nsc-chat-messages.is-tall-thread .nsc-page-chunk:not(.is-dehydrated) {
+        content-visibility: auto;
+        contain-intrinsic-height: auto var(--nsc-chunk-est-h, 1200px);
+        contain-intrinsic-block-size: auto var(--nsc-chunk-est-h, 1200px);
+        overflow-clip-margin: 16px;
+      }
 
       .nsc-msg { display: flex; align-items: flex-start; gap: 10px; max-width: 100%; position: relative; }
       .nsc-msg.is-right,

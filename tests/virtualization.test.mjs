@@ -1,0 +1,805 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+import { readCoreModule } from "../build.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+
+function makeMiniEl(tag = "div", id = "") {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  const styles = {};
+  styles.setProperty = (k, v) => { styles[k] = String(v); };
+  const el = {
+    tagName: String(tag || "div").toUpperCase(),
+    id,
+    dataset: {},
+    style: styles,
+    children: [],
+    parentNode: null,
+    isConnected: true,
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    clientWidth: 0,
+    offsetWidth: 0,
+    offsetHeight: 64,
+    offsetTop: 0,
+    _text: "",
+    _innerHTML: "",
+    get className() {
+      return Array.from(classes).join(" ");
+    },
+    set className(v) {
+      classes.clear();
+      String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+    },
+    classList: {
+      add: (...cs) => cs.forEach((c) => classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      contains: (c) => classes.has(c),
+      toggle: (c, force) => {
+        const next = force === undefined ? !classes.has(c) : Boolean(force);
+        if (next) classes.add(c);
+        else classes.delete(c);
+        return next;
+      },
+    },
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = String(v ?? ""); },
+    get innerHTML() { return this._innerHTML; },
+    set innerHTML(v) {
+      this._innerHTML = String(v ?? "");
+      if (this._innerHTML === "") {
+        for (const c of this.children) c.parentNode = null;
+        this.children.length = 0;
+      }
+    },
+    get firstChild() { return this.children[0] || null; },
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.children.indexOf(this);
+      return idx >= 0 ? (this.parentNode.children[idx + 1] || null) : null;
+    },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k === "id") this.id = String(v);
+    },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    appendChild(child) {
+      if (!child) return child;
+      if (child._isFragment) {
+        const list = child.children.slice();
+        child.children.length = 0;
+        for (const c of list) this.appendChild(c);
+        return child;
+      }
+      if (child.parentNode && child.parentNode !== this) {
+        const p = child.parentNode;
+        const i = p.children.indexOf(child);
+        if (i >= 0) p.children.splice(i, 1);
+      }
+      const existing = this.children.indexOf(child);
+      if (existing >= 0) this.children.splice(existing, 1);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    append(...nodes) {
+      for (const n of nodes) this.appendChild(n);
+    },
+    insertBefore(child, ref) {
+      if (!child) return child;
+      if (child._isFragment) {
+        const list = child.children.slice();
+        child.children.length = 0;
+        for (const c of list) this.insertBefore(c, ref);
+        return child;
+      }
+      if (child.parentNode) {
+        const p = child.parentNode;
+        const oi = p.children.indexOf(child);
+        if (oi >= 0) p.children.splice(oi, 1);
+      }
+      child.parentNode = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, child);
+      else this.children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const i = this.children.indexOf(child);
+      if (i >= 0) {
+        this.children.splice(i, 1);
+        child.parentNode = null;
+      }
+      return child;
+    },
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this);
+      this.isConnected = false;
+    },
+    replaceChildren(...nodes) {
+      for (const c of this.children) c.parentNode = null;
+      this.children.length = 0;
+      for (const n of nodes) this.appendChild(n);
+    },
+    replaceWith(next) {
+      if (!this.parentNode) return;
+      const p = this.parentNode;
+      const i = p.children.indexOf(this);
+      if (i >= 0) {
+        p.children[i] = next;
+        next.parentNode = p;
+        this.parentNode = null;
+      }
+    },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    dispatch(ev, payload = {}) {
+      for (const fn of listeners.get(ev) || []) fn(payload);
+    },
+    getBoundingClientRect() {
+      const h = parseFloat(this.style.height) || this.offsetHeight || 100;
+      return { top: this._rectTop || 0, bottom: (this._rectTop || 0) + h, height: h, width: this.clientWidth || 300 };
+    },
+    scrollTo({ top = 0 } = {}) {
+      this.scrollTop = top;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (matchesSimpleSelector(cur, sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.children || []) {
+          if (matchesSimpleSelector(c, sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+  };
+  return el;
+}
+
+function matchesPart(el, part) {
+  const s = part.trim();
+  if (!s) return false;
+  if (s === ".nsc-topic-title" || s === ".nsc-topic-meta span:first-child") {
+    return false;
+  }
+  const notMatches = [...s.matchAll(/:not\(([^)]+)\)/g)].map((m) => m[1]);
+  const clean = s.replace(/:not\([^)]+\)/g, "");
+  for (const neg of notMatches) {
+    if (matchesPart(el, neg)) return false;
+  }
+  const idMatch = clean.match(/#([A-Za-z0-9_-]+)/);
+  if (idMatch && el.id !== idMatch[1]) return false;
+  for (const cm of clean.matchAll(/\.([A-Za-z0-9_-]+)/g)) {
+    if (!el.classList.contains(cm[1])) return false;
+  }
+  for (const am of clean.matchAll(/\[([A-Za-z0-9_-]+)(?:="([^"]*)")?\]/g)) {
+    const attrName = am[1];
+    const attrVal = am[2];
+    const dsKey = attrName.startsWith("data-")
+      ? attrName.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())
+      : null;
+    const actual = dsKey ? el.dataset?.[dsKey] : el.getAttribute(attrName);
+    if (attrVal === undefined) {
+      if (actual === undefined || actual === null || actual === "") return false;
+    } else if (String(actual ?? "") !== attrVal) {
+      return false;
+    }
+  }
+  return Boolean(idMatch || clean.includes(".") || clean.includes("["));
+}
+
+function matchesSimpleSelector(el, sel) {
+  return String(sel || "").split(",").some((part) => matchesPart(el, part));
+}
+
+test("06-channels-messages and 07-post-chat are cleanly split into 4-file domain directories", () => {
+  assert.equal(fs.existsSync(path.join(ROOT, "src", "06-channels-messages.js")), false);
+  assert.equal(fs.existsSync(path.join(ROOT, "src", "07-post-chat.js")), false);
+  const files06 = fs.readdirSync(path.join(ROOT, "src", "06-channels-messages")).sort();
+  const files07 = fs.readdirSync(path.join(ROOT, "src", "07-post-chat")).sort();
+  assert.deepEqual(files06, [
+    "01-nav-shell-search.js",
+    "02-notifications-unread.js",
+    "03-pm-sysnotice.js",
+    "04-topic-feed-render.js",
+  ]);
+  assert.deepEqual(files07, [
+    "01-parse-thread-model.js",
+    "02-room-render-bubbles.js",
+    "03-pagination-waterfall-nav.js",
+    "04-interactions-pin-edit.js",
+  ]);
+  assert.equal(readCoreModule("06-channels-messages"), readCoreModule("06-channels-messages.js"));
+  assert.equal(readCoreModule("07-post-chat"), readCoreModule("07-post-chat.js"));
+});
+
+test("createVirtualWindowModel computes accurate O(log N) ranges, keyed height cache, append, and reset", () => {
+  const ctx = vm.createContext({
+    console,
+    Date,
+    Math,
+    URL,
+    Set,
+    Map,
+    Float32Array,
+    Float64Array,
+    Uint8Array,
+    LS: {},
+    CHANNELS: [],
+    state: {
+      readMap: {},
+      userCache: {},
+      rulingCache: {},
+      lastSpeakCache: {},
+      collectedSet: new Set(),
+      collectionsLoaded: false,
+      hubData: { collections: {} },
+      blockListState: {},
+      blacklist: [],
+      friends: [],
+      removedFriends: new Set(),
+      removedFans: new Set(),
+      seekViewerCache: {},
+      searchHistory: [],
+      searchSession: { active: false, kind: "post", scope: "all", query: "", sortBy: "reply", items: [], userItems: [], page: 0, loading: false, noMore: false, error: null },
+    },
+    safeGetLs: () => "",
+    safeSetLs: () => {},
+    safeRemoveLs: () => {},
+    loadJson: (_k, d) => d,
+    saveJson: () => {},
+    scheduleSaveJson: () => {},
+    window: { dispatchEvent() {} },
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    document: { createElement: () => ({ innerHTML: "", content: { querySelectorAll: () => [], textContent: "" } }) },
+    location: { origin: "https://www.nodeseek.com", pathname: "/" },
+    DOMParser: class { parseFromString() { return { querySelectorAll: () => [], querySelector: () => null }; } },
+    fetch: async () => ({ ok: false, status: 500, text: async () => "" }),
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(readCoreModule("02-utils-api"), ctx);
+
+  assert.equal(vm.runInContext("TOPIC_VIRTUAL_THRESHOLD", ctx), 500);
+  assert.equal(vm.runInContext("CHAT_CV_FLOOR_THRESHOLD", ctx), 120);
+  assert.equal(vm.runInContext("CHAT_PRUNE_FLOOR_THRESHOLD", ctx), 300);
+
+  const model = ctx.createVirtualWindowModel({ estimateHeight: 66, overscan: 10 });
+  const items = Array.from({ length: 1000 }, (_, i) => ({ postId: `p-${i}`, title: `Topic ${i}` }));
+  model.setItems(items, (it) => it.postId);
+
+  const topRange = model.getRange(0, 600);
+  assert.equal(topRange.start, 0);
+  assert.equal(topRange.firstVisible, 0);
+  assert.ok(topRange.end <= 22 && topRange.end >= 18);
+  assert.equal(topRange.topPad, 0);
+  assert.equal(topRange.totalHeight, 66000);
+
+  const midRange = model.getRange(33000, 600);
+  assert.equal(midRange.firstVisible, 500);
+  assert.equal(midRange.start, 490);
+  assert.ok(midRange.end >= 518 && midRange.end <= 522);
+  assert.equal(midRange.topPad, 490 * 66);
+
+  // Measure row 495 as 80px (+14px delta) and confirm offset shifts cleanly
+  const delta = model.recordHeight(495, 80);
+  assert.equal(delta, 14);
+  assert.equal(model.isMeasured(495), true);
+  assert.equal(model.getOffset(496), 495 * 66 + 80);
+  assert.equal(model.getTotalHeight(), 66014);
+
+  // Reordering preserves keyed height cache
+  const reversed = [...items].reverse();
+  model.setItems(reversed, (it) => it.postId);
+  const newIdx = reversed.findIndex((x) => x.postId === "p-495");
+  assert.equal(model.isMeasured(newIdx), true);
+  assert.equal(model.getOffset(newIdx + 1) - model.getOffset(newIdx), 80);
+
+  // Append extends prefix seamlessly
+  model.appendItems([{ postId: "p-1000", title: "Extra" }], (it) => it.postId);
+  assert.equal(model.getCount(), 1001);
+  assert.equal(model.getTotalHeight(), 66014 + 66);
+
+  // Invalidate resets heights
+  model.invalidateHeights();
+  assert.equal(model.isMeasured(newIdx), false);
+  assert.equal(model.getTotalHeight(), 1001 * 66);
+
+  // computePageChunkPlan hysteresis & tiers
+  const pages40 = Array.from({ length: 40 }, (_, i) => i + 1);
+  const smallPlan = ctx.computePageChunkPlan({ pages: [1, 2, 3], activePage: 1, totalFloors: 30, currentlyMounted: new Set([1, 2, 3]) });
+  assert.equal(smallPlan.useContentVisibility, false);
+  assert.equal(smallPlan.usePruning, false);
+
+  const cvOnlyPlan = ctx.computePageChunkPlan({ pages: pages40.slice(0, 15), activePage: 5, totalFloors: 150, currentlyMounted: new Set([1, 2, 3]) });
+  assert.equal(cvOnlyPlan.useContentVisibility, true);
+  assert.equal(cvOnlyPlan.usePruning, false);
+
+  const mountedBefore = new Set([1, 2, 13, 14, 15, 16, 17, 18, 19, 20, 26, 27, 28, 35]);
+  const prunePlan = ctx.computePageChunkPlan({
+    pages: pages40,
+    activePage: 20,
+    totalFloors: 400,
+    currentlyMounted: mountedBefore,
+    hydrateRadius: 4,
+    dehydrateRadius: 7,
+  });
+  assert.equal(prunePlan.useContentVisibility, true);
+  assert.equal(prunePlan.usePruning, true);
+  // Pages 16..24 must be kept (21..24 hydrated since not mounted)
+  assert.deepEqual([...prunePlan.toHydrate], [21, 22, 23, 24]);
+  // Pages 13..15 and 26..27 stay mounted due to hysteresis (dist <= 7)
+  assert.equal(prunePlan.keepSet.has(13), true);
+  assert.equal(prunePlan.keepSet.has(27), true);
+  // Pages outside dist > 7 are dehydrated
+  assert.deepEqual([...prunePlan.toDehydrate], [1, 2, 28, 35]);
+
+  // binarySearchVisiblePage matches linear scan across 60 chunks
+  const chunkNodes = Array.from({ length: 60 }, (_, i) => ({
+    dataset: { page: String(i + 1) },
+    getBoundingClientRect: () => ({ top: -1500 + i * 100 }),
+  }));
+  assert.equal(ctx.binarySearchVisiblePage(chunkNodes, 56), 16);
+  assert.equal(ctx.binarySearchVisiblePage(chunkNodes, -2000), 0);
+});
+
+test("06-channels-messages mounts spacer virtual list for >500 topics, preserves flat DOM <=500, and cleans up ResizeObserver", () => {
+  let resizeDisconnects = 0;
+  let resizeCb = null;
+  class FakeResizeObserver {
+    constructor(cb) { resizeCb = cb; }
+    observe() {}
+    disconnect() { resizeDisconnects++; }
+  }
+
+  const scrollEl = makeMiniEl("div", "nsc-topic-scroll");
+  scrollEl.clientHeight = 600;
+  scrollEl.clientWidth = 280;
+  scrollEl.offsetWidth = 280;
+  const subEl = makeMiniEl("span", "nsc-channel-sub");
+
+  const opened = [];
+  const makeItems = (n) => Array.from({ length: n }, (_, i) => ({
+    postId: String(10000 + i),
+    url: `/post-${10000 + i}-1`,
+    title: i % 2 === 0 ? `短标题 ${i}` : `这是一个比较长的帖子标题用于测试双行高度估算与虚拟列表滚动锚点 ${i}`,
+    author: `User${i % 10}`,
+    category: "日常",
+    replies: i % 20,
+    timeText: "1分钟前",
+    ts: Date.now() - i * 1000,
+  }));
+
+  const createRowDoc = {
+    getElementById: (id) => (id === "nsc-topic-scroll" ? scrollEl : id === "nsc-channel-sub" ? subEl : id === "nsc-topic-wf-footer" ? scrollEl.querySelector("#nsc-topic-wf-footer") : null),
+    createElement: (tag) => {
+      const el = makeMiniEl(tag);
+      const titleNode = makeMiniEl("div");
+      titleNode.className = "nsc-topic-title";
+      const metaAuthor = makeMiniEl("span");
+      const origQs = el.querySelector.bind(el);
+      el.querySelector = (s) => {
+        if (s === ".nsc-topic-title") return titleNode;
+        if (s === ".nsc-topic-meta span:first-child") return metaAuthor;
+        return origQs(s);
+      };
+      return el;
+    },
+    createDocumentFragment: () => ({ _isFragment: true, children: [], appendChild(c) { this.children.push(c); return c; } }),
+  };
+
+  const state = {
+    activeChannel: "home",
+    sortMode: "reply",
+    readFilterMode: "all",
+    boardUnreadTopChannel: "",
+    searchKeyword: "",
+    listSearchMode: "post",
+    searchScope: "all",
+    ruleBannerOpen: false,
+    currentPostId: "",
+    readMap: {},
+    blacklist: [],
+    blacklistSet: new Set(),
+    registry: { bubbleEnhancers: [], themes: [], hubTabs: [], navItems: [], userActions: [] },
+    channelData: {
+      home: { items: makeItems(40), page: 1, loading: false, error: null, noMore: false },
+    },
+    notifData: { "at-me": { items: [] }, "reply-me": { items: [] } },
+    pmList: { items: [] },
+    sysNoticeList: { items: [] },
+    searchSession: { active: false, kind: "post", scope: "all", query: "", items: [] },
+  };
+
+  const ctx = vm.createContext({
+    console,
+    Date,
+    Math,
+    Set,
+    Map,
+    WeakSet,
+    Float32Array,
+    Float64Array,
+    Uint8Array,
+    ResizeObserver: FakeResizeObserver,
+    window: { innerHeight: 800, dispatchEvent() {} },
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    document: createRowDoc,
+    location: { origin: "https://www.nodeseek.com", pathname: "/" },
+    LS: { HOME_SWR: "nsc_v7_home_swr" },
+    CHANNELS: [{ id: "home", name: "首页", path: "/" }],
+    ICONS: { ruling: "", arrowLeft: "", like: "", leg: "" },
+    state,
+    isMemberHidden: () => false,
+    getReadStatus: () => ({ status: "unread", delta: 0 }),
+    formatRelativeFromMs: () => "刚刚",
+    openPostInChat: (it) => opened.push(it.postId),
+    safeGetLs: () => "",
+    safeSetLs: () => {},
+    safeRemoveLs: () => {},
+    loadJson: (_k, d) => d,
+    saveJson: () => {},
+    scheduleSaveJson: () => {},
+    setTimeout,
+    clearTimeout,
+  });
+
+  vm.runInContext(readCoreModule("02-utils-api"), ctx);
+  vm.runInContext(readCoreModule("06-channels-messages"), ctx);
+  ctx.isMemberHidden = () => false;
+
+  // 1) <= 500 items renders flat DOM directly (no virtual host)
+  ctx.renderTopicList();
+  assert.equal(scrollEl.querySelector(".nsc-vlist-host"), null);
+  assert.equal(scrollEl.querySelectorAll(".nsc-topic-item").length, 40);
+
+  // 2) > 500 items activates spacer virtual windowing (~25-35 mounted DOM nodes instead of 600!)
+  state.channelData.home.items = makeItems(600);
+  state.channelData.home.page = 20;
+  ctx.renderTopicList({ resetScroll: true });
+  const vhost = scrollEl.querySelector(".nsc-vlist-host");
+  assert.ok(vhost, "virtual list host must mount when items > 500");
+  const initialRows = scrollEl.querySelectorAll(".nsc-topic-item");
+  assert.ok(initialRows.length >= 15 && initialRows.length <= 45, `expected ~25-35 mounted rows, got ${initialRows.length}`);
+
+  // 3) Scrolling down to middle mounts middle indices & removes old top rows
+  scrollEl.scrollTop = 18000;
+  ctx.syncTopicVirtualListOnScroll(scrollEl);
+  const midRows = scrollEl.querySelectorAll(".nsc-topic-item");
+  assert.ok(midRows.length >= 15 && midRows.length <= 45);
+  assert.ok(Number(midRows[0].dataset.vidx) > 200, "window must advance to mid indices");
+  assert.ok(parseInt(scrollEl._nscVList.topSpacer.style.height, 10) > 10000);
+
+  // 4) Incremental waterfall append (600 -> 630) reuses the same vhost without teardown
+  const extra = Array.from({ length: 30 }, (_, j) => ({
+    postId: String(10600 + j),
+    url: `/post-${10600 + j}-1`,
+    title: `新页帖子 ${j}`,
+    author: "Tester",
+    category: "日常",
+    replies: 1,
+    timeText: "刚刚",
+  }));
+  state.channelData.home.items = state.channelData.home.items.concat(extra);
+  state.channelData.home.page = 21;
+  ctx.renderTopicList();
+  assert.equal(scrollEl.querySelector(".nsc-vlist-host"), vhost, "incremental append must reuse existing vhost");
+  assert.equal(scrollEl._nscVList.model.getCount(), 630);
+
+  // 5) In-place waterfall footer update works without re-rendering list
+  state.channelData.home.loading = true;
+  assert.equal(ctx.updateTopicWaterfallFooter("home"), true);
+  assert.match(scrollEl.querySelector("#nsc-topic-wf-footer").textContent, /正在瀑布流加载第 22 页/);
+
+  // 6) ResizeObserver width change invalidates cached heights cleanly; destroy cleans up observer
+  assert.ok(typeof resizeCb === "function");
+  scrollEl.clientWidth = 340;
+  resizeCb();
+  assert.equal(scrollEl._nscVList.lastWidth, 340);
+
+  // 7) History channel with 700 items virtualizes without 100-item truncation button
+  state.activeChannel = "history";
+  state.readMap = {};
+  for (let i = 0; i < 700; i++) {
+    state.readMap[String(20000 + i)] = {
+      postId: String(20000 + i),
+      url: `/post-${20000 + i}-1`,
+      title: `历史足迹 ${i}`,
+      author: "Reader",
+      category: "日常",
+      replies: 2,
+      ts: Date.now() - i * 1000,
+    };
+  }
+  ctx.renderTopicList({ resetScroll: true });
+  assert.equal(state._readListHasMore, false);
+  assert.equal(scrollEl._nscVList.model.getCount(), 700);
+  assert.ok(scrollEl.querySelectorAll(".nsc-topic-item").length <= 45);
+
+  ctx.destroyTopicVirtualList(scrollEl);
+  assert.equal(scrollEl._nscVList, null);
+  assert.ok(resizeDisconnects >= 1);
+});
+
+test("07-post-chat >300-floor tall thread applies .is-tall-thread, dehydrates far chunks, hydrates synchronously on jumpToFloor without network fetch, and filters dehydrated chunks", async () => {
+  const msgsEl = makeMiniEl("div", "nsc-chat-messages");
+  msgsEl.clientHeight = 700;
+  msgsEl.clientWidth = 820;
+  const titleEl = makeMiniEl("div", "nsc-chat-title");
+  const actionsEl = makeMiniEl("div", "nsc-chat-actions");
+  const subEl = makeMiniEl("div", "nsc-chat-subtitle");
+  let templateCreations = 0;
+  let fetchPageCalls = 0;
+
+  const doc = {
+    getElementById: (id) => {
+      if (id === "nsc-chat-messages") return msgsEl;
+      if (id === "nsc-chat-title") return titleEl;
+      if (id === "nsc-chat-actions") return actionsEl;
+      if (id === "nsc-chat-subtitle") return subEl;
+      return msgsEl.querySelector(`#${id}`);
+    },
+    querySelector: (sel) => (sel === ".nsc-pane-chat" ? null : msgsEl.querySelector(sel)),
+    querySelectorAll: (sel) => msgsEl.querySelectorAll(sel),
+    createElement: (tag) => {
+      if (tag === "template") {
+        templateCreations++;
+        let html = "";
+        return {
+          set innerHTML(v) { html = String(v || ""); },
+          content: {
+            querySelectorAll: () => [],
+            get textContent() { return html.replace(/<[^>]+>/g, " "); },
+          },
+        };
+      }
+      const el = makeMiniEl(tag);
+      const origQs = el.querySelector.bind(el);
+      const stubInput = makeMiniEl("input");
+      const stubBtn = makeMiniEl("button");
+      el.querySelector = (s) => {
+        const hit = origQs(s);
+        if (hit) return hit;
+        if (s === "input" || s.includes("input")) return stubInput;
+        if (s === "button" || s === "span") return stubBtn;
+        return null;
+      };
+      return el;
+    },
+    createDocumentFragment: () => ({ _isFragment: true, children: [], appendChild(c) { this.children.push(c); return c; } }),
+  };
+
+  const state = {
+    activePmPeer: null,
+    currentRoom: null,
+    currentPostId: "999",
+    currentUser: "Alice",
+    currentUserId: 100,
+    chatViewSeq: 1,
+    loadedPages: new Set(),
+    collectedSet: new Set(),
+    onlyOp: false,
+    onlyMember: "",
+    threadsCollapsed: false,
+    blacklist: [],
+    blacklistSet: new Set(),
+    registry: { bubbleEnhancers: [], themes: [], hubTabs: [], navItems: [], userActions: [] },
+    members: [],
+    userCache: {},
+    rulingCache: {},
+    lastSpeakCache: {},
+    hubData: { collections: {} },
+    blockListState: {},
+    friends: [],
+    removedFriends: new Set(),
+    removedFans: new Set(),
+    seekViewerCache: {},
+    searchHistory: [],
+    searchSession: { active: false, kind: "post", scope: "all", query: "", items: [] },
+  };
+
+  const ctx = vm.createContext({
+    console,
+    Date,
+    Math,
+    Set,
+    Map,
+    CSS: { escape: (s) => String(s) },
+    window: { dispatchEvent() {} },
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    document: doc,
+    location: { origin: "https://www.nodeseek.com", pathname: "/post-999-20" },
+    LS: { THREADS_COLLAPSED: "nsc_v7_threads_collapsed" },
+    ICONS: { edit: "", opOnly: "", layers: "", bookmark: "", share: "", check: "", external: "", pin: "", like: "", leg: "", dislike: "", quote: "", reply: "", trash: "", arrowLeft: "" },
+    state,
+    isMemberHidden: () => false,
+    syncComposerMode: () => {},
+    runBubbleEnhancers: () => {},
+    saveBool: () => {},
+    safeGetLs: () => "",
+    safeSetLs: () => {},
+    safeRemoveLs: () => {},
+    loadJson: (_k, d) => d,
+    saveJson: () => {},
+    scheduleSaveJson: () => {},
+    fetchPostPageDoc: async () => { fetchPageCalls++; throw new Error("unexpected network fetch"); },
+    setTimeout,
+    clearTimeout,
+  });
+
+  vm.runInContext(readCoreModule("02-utils-api"), ctx);
+  vm.runInContext(readCoreModule("07-post-chat"), ctx);
+  ctx.isMemberHidden = () => false;
+
+  // Stub createMessageNode to return realistic DOM tree without needing full HTML parser
+  ctx.createMessageNode = (obj, isOpCard) => {
+    const node = makeMiniEl("div", `nsc-floor-${obj.floorId}`);
+    node.className = "nsc-msg" + (isOpCard ? " is-op-card nsc-has-op" : (obj.isOp ? " nsc-has-op" : ""));
+    node.dataset.floor = String(obj.floorId);
+    node.dataset.commentId = String(obj.commentId || "");
+    node.dataset.page = String(obj.pageNum || 1);
+    node.dataset.author = obj.author || "";
+    node.offsetHeight = 120;
+    if (Array.isArray(obj.children) && obj.children.length > 0) {
+      const wrap = makeMiniEl("div");
+      wrap.className = "nsc-thread-wrap is-collapsed";
+      for (const ch of obj.children) {
+        if (ch.isOp) node.classList.add("nsc-has-op");
+        const cNode = makeMiniEl("div", `nsc-floor-${ch.floorId}`);
+        cNode.className = "nsc-thread-item";
+        cNode.dataset.floor = String(ch.floorId);
+        cNode.dataset.commentId = String(ch.commentId || "");
+        cNode.dataset.page = String(ch.pageNum || obj.pageNum || 1);
+        cNode.dataset.author = ch.author || "";
+        wrap.appendChild(cNode);
+      }
+      node.appendChild(wrap);
+    }
+    return node;
+  };
+
+  // Build a 35-page, 350-floor thread with reply #248 targeting #15 (on page 2) and OP comments only on page 1 & page 30
+  const flatComments = [];
+  const pages = [];
+  for (let p = 1; p <= 35; p++) {
+    pages.push({ num: p, label: String(p), href: `/post-999-${p}`, cur: p === 20 });
+    state.loadedPages.add(p);
+    for (let k = 1; k <= 10; k++) {
+      const fid = (p - 1) * 10 + k;
+      const isReplyTo15 = fid === 248;
+      const isOpReply = p === 30 && k === 1;
+      flatComments.push({
+        floorId: String(fid),
+        commentId: String(50000 + fid),
+        pageNum: p,
+        author: isOpReply ? "OPUser" : `Member${fid}`,
+        uid: String(1000 + fid),
+        isOp: isOpReply,
+        bodyHtml: isReplyTo15 ? `<p>@Member15 #15 跨页回复</p>` : `<p>楼层 ${fid}</p>`,
+        replyToFloor: isReplyTo15 ? "15" : "",
+        likes: 0,
+        legs: 0,
+        dislikes: 0,
+        pinned: false,
+      });
+    }
+  }
+  const room = {
+    pid: "999",
+    title: "350楼高楼测试帖",
+    category: "日常",
+    opObj: { floorId: "0", commentId: "50000", pageNum: 1, author: "OPUser", uid: "1", isOp: true, bodyHtml: "<p>主楼</p>", likes: 0, legs: 0, dislikes: 0, pinned: false },
+    flatComments,
+    pages,
+    currentPageNum: 20,
+    isNativePage: false,
+  };
+  state.currentRoom = room;
+
+  ctx.renderChatRoom(room, false);
+
+  // 1) Tier 1 (.is-tall-thread) & Tier 2 (chunk dehydration) both active
+  assert.equal(msgsEl.classList.contains("is-tall-thread"), true);
+  const chunks = msgsEl.querySelectorAll(".nsc-page-chunk[data-page]");
+  assert.equal(chunks.length, 35);
+  const hydratedChunks = chunks.filter((c) => !c.classList.contains("is-dehydrated"));
+  const dehydratedChunks = chunks.filter((c) => c.classList.contains("is-dehydrated"));
+  assert.equal(hydratedChunks.length, 9, "only activePage(20) ± 4 pages should mount initially");
+  assert.equal(dehydratedChunks.length, 26);
+  // OP card #0 stays mounted at top
+  assert.ok(msgsEl.querySelector("#nsc-floor-0"));
+  // Page 2 chunk is initially dehydrated with preserved height
+  const chunk2 = msgsEl.querySelector('.nsc-page-chunk[data-page="2"]');
+  assert.equal(chunk2.classList.contains("is-dehydrated"), true);
+  assert.ok(parseInt(chunk2.style.height, 10) > 100);
+
+  // 2) Floor-ref memoization skips re-parsing unchanged HTML on second pass
+  const countAfterFirst = templateCreations;
+  ctx.computeRoomFloorColorMap(room, ctx.buildThreadedComments(room.flatComments));
+  assert.equal(templateCreations, countAfterFirst, "collectFloorRefsFromHtml must memoize refs per comment");
+
+  // 3) applyMessageFilters hides dehydrated chunks with 0 OP replies (e.g. page 2), keeps page 30 visible
+  state.onlyOp = true;
+  ctx.applyMessageFilters();
+  assert.equal(chunk2.classList.contains("is-hidden-filter"), true);
+  const chunk30 = msgsEl.querySelector('.nsc-page-chunk[data-page="30"]');
+  assert.equal(chunk30.classList.contains("is-hidden-filter"), false);
+  state.onlyOp = false;
+  ctx.applyMessageFilters();
+  assert.equal(chunk2.classList.contains("is-hidden-filter"), false);
+
+  // 4) jumpToFloor("248") (threaded child of #15 in dehydrated page 2) synchronously hydrates page 2 with ZERO network fetch!
+  const jumped = await ctx.jumpToFloor("248", { instant: true });
+  assert.equal(jumped, true);
+  assert.equal(fetchPageCalls, 0, "must NOT hit network when floor exists in dehydrated page chunk");
+  assert.equal(room.flatComments.length, 350, "must NOT wipe flatComments");
+  assert.equal(chunk2.classList.contains("is-dehydrated"), false, "page 2 chunk must hydrate synchronously");
+  const floor248 = msgsEl.querySelector("#nsc-floor-248");
+  assert.ok(floor248, "threaded child #248 must exist after synchronous hydration");
+  assert.equal(floor248.classList.contains("nsc-flash"), true);
+  assert.equal(floor248.closest(".nsc-thread-wrap").classList.contains("is-collapsed"), false, "collapsed thread around #248 must expand");
+
+  // 5) prependRoomCommentsIncrementally prepends previous page chunk without full renderChatRoom rebuild and preserves anchor
+  const room2 = {
+    pid: "998",
+    title: "向上增量加载测试",
+    category: "日常",
+    opObj: null,
+    flatComments: [
+      { floorId: "11", commentId: "60011", pageNum: 2, author: "B", uid: "2", isOp: false, bodyHtml: "<p>11</p>", likes: 0, legs: 0, dislikes: 0, pinned: false },
+    ],
+    pages: [
+      { num: 1, label: "1", href: "/post-998-1", cur: false },
+      { num: 2, label: "2", href: "/post-998-2", cur: true },
+    ],
+    currentPageNum: 2,
+    isNativePage: false,
+  };
+  state.currentRoom = room2;
+  state.currentPostId = "998";
+  state.loadedPages = new Set([2]);
+  ctx.renderChatRoom(room2, false);
+  const existingChunk2 = msgsEl.querySelector('.nsc-page-chunk[data-page="2"]');
+  assert.ok(existingChunk2);
+  let fullRenderCalls = 0;
+  const origRender = ctx.renderChatRoom;
+  ctx.renderChatRoom = (...args) => { fullRenderCalls++; return origRender(...args); };
+  ctx.mergePostPageComments = (r, _doc, pNum, outAdded) => {
+    const op = { floorId: "0", commentId: "60000", pageNum: 1, author: "OP", uid: "1", isOp: true, bodyHtml: "<p>OP</p>", likes: 0, legs: 0, dislikes: 0, pinned: false };
+    const c1 = { floorId: "1", commentId: "60001", pageNum: 1, author: "A", uid: "3", isOp: false, bodyHtml: "<p>1</p>", likes: 0, legs: 0, dislikes: 0, pinned: false };
+    r.opObj = op;
+    r.flatComments.push(c1);
+    state.loadedPages.add(pNum);
+    if (Array.isArray(outAdded)) outAdded.push(c1);
+    return 1;
+  };
+  const prepended = ctx.prependRoomCommentsIncrementally(room2, {}, 1);
+  assert.equal(prepended, 1);
+  assert.equal(fullRenderCalls, 0, "prependRoomCommentsIncrementally must not trigger full renderChatRoom when promoted list is unchanged");
+  assert.equal(msgsEl.querySelector('.nsc-page-chunk[data-page="2"]'), existingChunk2, "existing page 2 chunk must be preserved in DOM");
+  assert.ok(msgsEl.querySelector("#nsc-floor-0"), "OP card must be inserted when prepending page 1");
+  assert.ok(msgsEl.querySelector('.nsc-page-chunk[data-page="1"]'), "page 1 chunk must be inserted before page 2");
+  assert.equal(msgsEl.querySelector("#nsc-prev-waterfall-status"), null, "prev waterfall button must be removed once page 1 is loaded");
+});

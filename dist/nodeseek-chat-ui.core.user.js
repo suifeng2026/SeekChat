@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.30
+// @version      7.29.31
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -532,7 +532,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.30",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.31",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -6514,6 +6514,291 @@
     };
   }
 
+  const TOPIC_VIRTUAL_THRESHOLD = 500;
+  const TOPIC_VIRTUAL_ESTIMATE_PX = 66;
+  const TOPIC_VIRTUAL_OVERSCAN = 10;
+
+  const CHAT_CV_FLOOR_THRESHOLD = 120;
+  const CHAT_PRUNE_FLOOR_THRESHOLD = 300;
+  const CHAT_HYDRATE_RADIUS = 4;
+  const CHAT_DEHYDRATE_RADIUS = 7;
+
+  function createVirtualWindowModel({
+    estimateHeight = TOPIC_VIRTUAL_ESTIMATE_PX,
+    overscan = TOPIC_VIRTUAL_OVERSCAN,
+  } = {}) {
+    const baseEst = Math.max(24, Number(estimateHeight) || TOPIC_VIRTUAL_ESTIMATE_PX);
+    const padCount = Math.max(2, Number(overscan) || TOPIC_VIRTUAL_OVERSCAN);
+    let items = [];
+    let keys = [];
+    let heights = new Float32Array(0);
+    let measured = new Uint8Array(0);
+    let prefix = new Float64Array(1);
+    let dirtyIdx = 0;
+    const heightByKey = new Map();
+
+    const ensurePrefix = () => {
+      const n = items.length;
+      if (dirtyIdx >= n) return;
+      for (let i = dirtyIdx; i < n; i++) {
+        prefix[i + 1] = prefix[i] + heights[i];
+      }
+      dirtyIdx = n;
+    };
+
+    const setItems = (nextItems, keyFn, estFn = null) => {
+      items = Array.isArray(nextItems) ? nextItems : [];
+      const n = items.length;
+      keys = new Array(n);
+      heights = new Float32Array(n);
+      measured = new Uint8Array(n);
+      prefix = new Float64Array(n + 1);
+      for (let i = 0; i < n; i++) {
+        const k = typeof keyFn === "function" ? String(keyFn(items[i], i)) : String(i);
+        keys[i] = k;
+        const cached = heightByKey.get(k);
+        if (cached && cached > 0) {
+          heights[i] = cached;
+          measured[i] = 1;
+        } else {
+          const est = typeof estFn === "function" ? Number(estFn(items[i], i)) : baseEst;
+          heights[i] = est > 0 ? est : baseEst;
+        }
+      }
+      dirtyIdx = 0;
+      ensurePrefix();
+    };
+
+    const appendItems = (extraItems, keyFn, estFn = null) => {
+      if (!Array.isArray(extraItems) || extraItems.length === 0) return;
+      const oldLen = items.length;
+      const newLen = oldLen + extraItems.length;
+      const nextItems = items.concat(extraItems);
+      const nextKeys = keys.concat(new Array(extraItems.length));
+      const nextHeights = new Float32Array(newLen);
+      nextHeights.set(heights, 0);
+      const nextMeasured = new Uint8Array(newLen);
+      nextMeasured.set(measured, 0);
+      const nextPrefix = new Float64Array(newLen + 1);
+      ensurePrefix();
+      nextPrefix.set(prefix, 0);
+      for (let j = 0; j < extraItems.length; j++) {
+        const idx = oldLen + j;
+        const it = extraItems[j];
+        const k = typeof keyFn === "function" ? String(keyFn(it, idx)) : String(idx);
+        nextKeys[idx] = k;
+        const cached = heightByKey.get(k);
+        if (cached && cached > 0) {
+          nextHeights[idx] = cached;
+          nextMeasured[idx] = 1;
+        } else {
+          const est = typeof estFn === "function" ? Number(estFn(it, idx)) : baseEst;
+          nextHeights[idx] = est > 0 ? est : baseEst;
+        }
+      }
+      items = nextItems;
+      keys = nextKeys;
+      heights = nextHeights;
+      measured = nextMeasured;
+      prefix = nextPrefix;
+      dirtyIdx = oldLen;
+      ensurePrefix();
+    };
+
+    const findIndexForOffset = (offsetPx) => {
+      const n = items.length;
+      if (n === 0) return 0;
+      ensurePrefix();
+      if (offsetPx <= 0) return 0;
+      if (offsetPx >= prefix[n]) return n - 1;
+      let lo = 0;
+      let hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (prefix[mid + 1] <= offsetPx) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+
+    const getRange = (scrollTop, viewportHeight) => {
+      const n = items.length;
+      if (n === 0) {
+        return { start: 0, end: -1, firstVisible: 0, topPad: 0, bottomPad: 0, totalHeight: 0 };
+      }
+      ensurePrefix();
+      const totalHeight = prefix[n];
+      const top = Math.max(0, Number(scrollTop) || 0);
+      const vh = Math.max(baseEst, Number(viewportHeight) || 600);
+      const firstVisible = findIndexForOffset(top);
+      const lastVisible = findIndexForOffset(top + vh);
+      const start = Math.max(0, firstVisible - padCount);
+      const end = Math.min(n - 1, lastVisible + padCount);
+      const topPad = prefix[start];
+      const bottomPad = Math.max(0, totalHeight - prefix[end + 1]);
+      return { start, end, firstVisible, topPad, bottomPad, totalHeight };
+    };
+
+    const recordHeight = (index, measuredPx) => {
+      if (index < 0 || index >= items.length) return 0;
+      const h = Number(measuredPx);
+      if (!Number.isFinite(h) || h < 16) return 0;
+      const prev = heights[index];
+      measured[index] = 1;
+      heightByKey.set(keys[index], h);
+      if (Math.abs(h - prev) <= 0.5) return 0;
+      heights[index] = h;
+      if (index < dirtyIdx) dirtyIdx = index;
+      return h - prev;
+    };
+
+    const isMeasured = (index) => (index >= 0 && index < measured.length ? measured[index] === 1 : false);
+
+    const getOffset = (index) => {
+      ensurePrefix();
+      const clamped = Math.max(0, Math.min(items.length, index));
+      return prefix[clamped] || 0;
+    };
+
+    const getTotalHeight = () => {
+      ensurePrefix();
+      return prefix[items.length] || 0;
+    };
+
+    const invalidateHeights = (estFn = null) => {
+      heightByKey.clear();
+      measured.fill(0);
+      for (let i = 0; i < items.length; i++) {
+        const est = typeof estFn === "function" ? Number(estFn(items[i], i)) : baseEst;
+        heights[i] = est > 0 ? est : baseEst;
+      }
+      dirtyIdx = 0;
+      ensurePrefix();
+    };
+
+    const reset = () => {
+      items = [];
+      keys = [];
+      heights = new Float32Array(0);
+      measured = new Uint8Array(0);
+      prefix = new Float64Array(1);
+      dirtyIdx = 0;
+      heightByKey.clear();
+    };
+
+    return {
+      setItems,
+      appendItems,
+      getRange,
+      recordHeight,
+      isMeasured,
+      getOffset,
+      getTotalHeight,
+      invalidateHeights,
+      reset,
+      getItems: () => items,
+      getKeys: () => keys,
+      getCount: () => items.length,
+    };
+  }
+
+  function computePageChunkPlan({
+    pages = [],
+    activePage = 1,
+    totalFloors = 0,
+    currentlyMounted = null,
+    cvThreshold = CHAT_CV_FLOOR_THRESHOLD,
+    pruneThreshold = CHAT_PRUNE_FLOOR_THRESHOLD,
+    hydrateRadius = CHAT_HYDRATE_RADIUS,
+    dehydrateRadius = CHAT_DEHYDRATE_RADIUS,
+  } = {}) {
+    const cleanPages = Array.from(
+      new Set(
+        (Array.isArray(pages) ? pages : [])
+          .map((p) => Number(p))
+          .filter((p) => Number.isFinite(p) && p > 0)
+      )
+    ).sort((a, b) => a - b);
+    const floors = Math.max(0, Number(totalFloors) || 0);
+    const useContentVisibility = floors > cvThreshold;
+    const usePruning = floors > pruneThreshold && cleanPages.length > 0;
+    const mountedSet = currentlyMounted instanceof Set
+      ? currentlyMounted
+      : new Set(Array.isArray(currentlyMounted) ? currentlyMounted.map((p) => Number(p)) : []);
+
+    if (!usePruning) {
+      const keepSet = new Set(cleanPages);
+      const toHydrate = cleanPages.filter((p) => !mountedSet.has(p));
+      return { useContentVisibility, usePruning: false, keepSet, toHydrate, toDehydrate: [] };
+    }
+
+    const focus = Number.isFinite(Number(activePage)) && Number(activePage) > 0
+      ? Number(activePage)
+      : cleanPages[0];
+    const effHydrateR = Math.max(1, Number(hydrateRadius) || CHAT_HYDRATE_RADIUS);
+    const effDehydrateR = Math.max(effHydrateR, Number(dehydrateRadius) || CHAT_DEHYDRATE_RADIUS);
+    const keepSet = new Set();
+    const toHydrate = [];
+    const toDehydrate = [];
+
+    for (const p of cleanPages) {
+      const dist = Math.abs(p - focus);
+      if (dist <= effHydrateR) {
+        keepSet.add(p);
+        if (!mountedSet.has(p)) toHydrate.push(p);
+      } else if (dist <= effDehydrateR && mountedSet.has(p)) {
+        keepSet.add(p);
+      } else if (mountedSet.has(p)) {
+        toDehydrate.push(p);
+      }
+    }
+    return { useContentVisibility, usePruning: true, keepSet, toHydrate, toDehydrate };
+  }
+
+  function binarySearchVisiblePage(nodes, thresholdTop) {
+    if (!nodes || !nodes.length) return 0;
+    const n = nodes.length;
+    const readTop = (el) => {
+      if (!el || typeof el.getBoundingClientRect !== "function") return NaN;
+      const r = el.getBoundingClientRect();
+      return r && Number.isFinite(r.top) ? r.top : NaN;
+    };
+    const firstTop = readTop(nodes[0]);
+    const lastTop = readTop(nodes[n - 1]);
+    if (!Number.isFinite(firstTop) || !Number.isFinite(lastTop)) return 0;
+    if (firstTop > thresholdTop) return 0;
+    // Fast O(log N) binary search when nodes are ordered top-to-bottom (standard chat layout)
+    if (n <= 4 || lastTop >= firstTop) {
+      let lo = 0;
+      let hi = n - 1;
+      let ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const top = readTop(nodes[mid]);
+        if (Number.isFinite(top) && top <= thresholdTop) {
+          ans = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (ans >= 0) {
+        const p = Number(nodes[ans]?.dataset?.page);
+        if (p > 0) return p;
+      }
+      return 0;
+    }
+    let best = 0;
+    for (let i = 0; i < n; i++) {
+      const top = readTop(nodes[i]);
+      if (Number.isFinite(top) && top <= thresholdTop) {
+        const p = Number(nodes[i]?.dataset?.page);
+        if (p > 0) best = p;
+      }
+    }
+    return best;
+  }
+
   const searchDispatcher = createSearchDispatcher();
   function getSearchDispatcher() {
     return searchDispatcher;
@@ -7022,6 +7307,8 @@
       .nsc-sn-card {
         display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 2px;
         border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+        contain: layout style; content-visibility: auto;
+        contain-intrinsic-height: auto 58px; contain-intrinsic-block-size: auto 58px;
         transition: background 0.12s ease, border-color 0.12s ease;
       }
       .nsc-sn-card:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
@@ -7288,8 +7575,15 @@
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; scrollbar-gutter: stable; }
       .nsc-topic-item {
         display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; margin-bottom: 2px;
-        border-radius: 9px; cursor: pointer; contain: layout style; transition: background-color 0.12s ease;
+        border-radius: 9px; cursor: pointer; contain: layout style;
+        content-visibility: auto;
+        contain-intrinsic-height: auto 66px; contain-intrinsic-block-size: auto 66px;
+        transition: background-color 0.12s ease;
       }
+      .nsc-vlist-host { position: relative; width: 100%; }
+      .nsc-vlist-spacer { width: 100%; pointer-events: none; contain: strict; }
+      .nsc-vlist-items { width: 100%; }
+      .nsc-vlist-items > .nsc-topic-item { content-visibility: visible; }
       .nsc-topic-item:hover { background: var(--nsc-hover); }
       .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
       .nsc-topic-item.is-read .nsc-topic-title { color: var(--nsc-muted); font-weight: 400; }
@@ -7599,6 +7893,24 @@
         margin: 6px 0; font-size: 11px; color: var(--nsc-muted);
       }
       .nsc-page-divider::before, .nsc-page-divider::after { content: ""; flex: 1; height: 1px; background: var(--nsc-border); }
+      .nsc-page-chunk {
+        display: flex; flex-direction: column;
+        gap: var(--nsc-chat-msg-gap, 12px);
+        width: 100%; box-sizing: border-box;
+        padding-top: 4px; margin-top: -4px;
+        padding-bottom: 10px; margin-bottom: -10px;
+      }
+      .nsc-page-chunk.is-hidden-filter { display: none !important; }
+      .nsc-page-chunk.is-dehydrated {
+        display: block; padding-top: 0; margin-top: 0; padding-bottom: 0; margin-bottom: 0;
+        contain: strict; pointer-events: none;
+      }
+      .nsc-chat-messages.is-tall-thread .nsc-page-chunk:not(.is-dehydrated) {
+        content-visibility: auto;
+        contain-intrinsic-height: auto var(--nsc-chunk-est-h, 1200px);
+        contain-intrinsic-block-size: auto var(--nsc-chunk-est-h, 1200px);
+        overflow-clip-margin: 16px;
+      }
 
       .nsc-msg { display: flex; align-items: flex-start; gap: 10px; max-width: 100%; position: relative; }
       .nsc-msg.is-right,
@@ -14921,6 +15233,7 @@
       if (topicScrollRaf) return;
       topicScrollRaf = requestAnimationFrame(() => {
         topicScrollRaf = 0;
+        if (typeof syncTopicVirtualListOnScroll === "function") syncTopicVirtualListOnScroll(topicScroll);
         if (topicScroll.scrollHeight - topicScroll.scrollTop - topicScroll.clientHeight < 240) {
           tryAutoLoadNextTopicPage();
         }
@@ -18342,7 +18655,7 @@
   registerBubbleEnhancer({ id: "images", priority: 50, preview: true, run: processBubbleImages });
 
   // ==========================================================================
-  // Module: 06-channels-messages.js
+  // Module: 06-channels-messages/01-nav-shell-search.js
   // ==========================================================================
   function renderLeftNav() {
     const nav = document.getElementById("nsc-pane-nav");
@@ -18408,118 +18721,6 @@
       });
       nav.appendChild(btn);
     });
-  }
-
-  const _unreadCountGuard = createLatestGuard();
-  let _unreadPollerStarted = false;
-  let _lastUnreadTriggerAt = 0;
-
-  function startUnreadPoller() {
-    if (_unreadPollerStarted) return;
-    _unreadPollerStarted = true;
-    const triggerPoll = (minGapMs) => {
-      if (!state.enabled || !(state.currentUserId > 0)) return;
-      if (!document.body.classList.contains("nsc-app-active")) return;
-      if (document.visibilityState !== "visible") return;
-      const now = Date.now();
-      if (now - _lastUnreadTriggerAt < minGapMs) return;
-      _lastUnreadTriggerAt = now;
-      fetchUnreadCounts();
-    };
-    setInterval(() => {
-      if (!document.body.classList.contains("nsc-app-active")) return;
-      if (state.enabled && state.currentUserId > 0 && document.visibilityState === "visible") {
-        _lastUnreadTriggerAt = Date.now();
-        fetchUnreadCounts();
-      }
-    }, 45000);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") triggerPoll(15000);
-    });
-    window.addEventListener("focus", () => {
-      triggerPoll(15000);
-    });
-  }
-
-  async function fetchUnreadCounts(skipKind, { allowDuringMark = false, skipMessageRefresh = false, forceMessageRefresh = false } = {}) {
-    detectCurrentUser();
-    const uid = notificationAccountId();
-    if (!uid) return;
-    _lastUnreadTriggerAt = Date.now();
-    const tok = _unreadCountGuard.next();
-    try {
-      const counts = await loadUnreadCounts(tok.signal);
-      if (!counts || !_unreadCountGuard.isCurrent(tok.seq) || uid !== notificationAccountId()) return;
-      const refreshes = [];
-      const msgRefreshes = [];
-      const visible = document.visibilityState === "visible";
-      for (const [kind, { countKey }] of Object.entries(_notificationChannels)) {
-        const store = state.notifData[kind];
-        const count = parseUnreadCount(counts, countKey);
-        if (count === null) continue;
-        const previous = notificationRemoteCount(kind, store);
-        const history = count > 0 && hasNotificationReadHistory(uid, kind);
-        const calibrate = skipKind !== kind && (history || store.loading || (visible && store.loaded && (store.error || count !== previous)));
-        store.remoteUnreadCount = count;
-        store.countGeneration = tok.seq;
-        store.canDeductLocal = false;
-        state.unreadCounts[countKey] = count;
-        if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
-      }
-      const prevTotal = state.totalMessageUnread;
-      const total = parseUnreadCount(counts, "message");
-      if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
-        state.totalMessageUnread = total;
-        state.messageCountGeneration = tok.seq;
-        const passiveUnchanged = !forceMessageRefresh && !skipKind && state.unreadLoaded &&
-          prevTotal === total &&
-          state.pmList.loaded && state.sysNoticeList.loaded &&
-          !state.pmList.error && !state.sysNoticeList.error &&
-          !state.pmList.loading && !state.sysNoticeList.loading;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
-        const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
-        if (activeSettling) {
-          state._messageSettlingGeneration = tok.seq;
-          if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
-          if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
-          projectMessageUnread();
-          if (msgRefreshes.length) {
-            const msgAll = Promise.all(msgRefreshes).finally(() => {
-              if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
-              if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
-                projectMessageUnread();
-                updateNotificationViews();
-              }
-            });
-            refreshes.push(msgAll);
-          }
-        } else {
-          if (!skipMessageRefresh) state._messageSettlingGeneration = null;
-          if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
-            // Hidden-tab background poll intentionally skips message list refreshes: keep
-            // previously settled channel badges unless they exceed the new total.
-            projectSettledMessageFallback(total);
-          } else {
-            projectMessageUnread();
-          }
-        }
-      }
-      state.unreadLoaded = true;
-      const skipListPaint = skipKind && state.activeChannel === skipKind && (
-        state.notifData[skipKind]?.loading ||
-        (skipKind === "pm" && state.pmList.loading) ||
-        (skipKind === "sys-notice" && state.sysNoticeList.loading)
-      );
-      if (skipListPaint) {
-        renderLeftNav();
-        syncNotificationUserBadge();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      } else {
-        updateNotificationViews();
-      }
-      if (!skipKind) await Promise.all(refreshes);
-    } catch (_) {}
   }
 
   function bindUserCardStatLinks(userCard) {
@@ -18826,6 +19027,7 @@
       rightPanel.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
     }
 
+    if (typeof destroyTopicVirtualList === "function") destroyTopicVirtualList();
     const npBd = document.getElementById("nsc-newpost-backdrop");
     if (npBd && typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
 
@@ -19360,6 +19562,13 @@
     }
   }
 
+  // ==========================================================================
+  // Module: 06-channels-messages/02-notifications-unread.js
+  // ==========================================================================
+  const _unreadCountGuard = createLatestGuard();
+  let _unreadPollerStarted = false;
+  let _lastUnreadTriggerAt = 0;
+
   const _notifGuards = {
     "at-me": createLatestGuard(),
     "reply-me": createLatestGuard(),
@@ -19372,12 +19581,119 @@
     "pm": createLatestGuard(),
     "sys-notice": createLatestGuard(),
   };
-  const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
 
   const _notificationChannels = {
     "at-me": { path: "at-me", countKey: "atMe" },
     "reply-me": { path: "reply-to-me", countKey: "reply" },
   };
+
+  function startUnreadPoller() {
+    if (_unreadPollerStarted) return;
+    _unreadPollerStarted = true;
+    const triggerPoll = (minGapMs) => {
+      if (!state.enabled || !(state.currentUserId > 0)) return;
+      if (!document.body.classList.contains("nsc-app-active")) return;
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - _lastUnreadTriggerAt < minGapMs) return;
+      _lastUnreadTriggerAt = now;
+      fetchUnreadCounts();
+    };
+    setInterval(() => {
+      if (!document.body.classList.contains("nsc-app-active")) return;
+      if (state.enabled && state.currentUserId > 0 && document.visibilityState === "visible") {
+        _lastUnreadTriggerAt = Date.now();
+        fetchUnreadCounts();
+      }
+    }, 45000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") triggerPoll(15000);
+    });
+    window.addEventListener("focus", () => {
+      triggerPoll(15000);
+    });
+  }
+
+  async function fetchUnreadCounts(skipKind, { allowDuringMark = false, skipMessageRefresh = false, forceMessageRefresh = false } = {}) {
+    detectCurrentUser();
+    const uid = notificationAccountId();
+    if (!uid) return;
+    _lastUnreadTriggerAt = Date.now();
+    const tok = _unreadCountGuard.next();
+    try {
+      const counts = await loadUnreadCounts(tok.signal);
+      if (!counts || !_unreadCountGuard.isCurrent(tok.seq) || uid !== notificationAccountId()) return;
+      const refreshes = [];
+      const msgRefreshes = [];
+      const visible = document.visibilityState === "visible";
+      for (const [kind, { countKey }] of Object.entries(_notificationChannels)) {
+        const store = state.notifData[kind];
+        const count = parseUnreadCount(counts, countKey);
+        if (count === null) continue;
+        const previous = notificationRemoteCount(kind, store);
+        const history = count > 0 && hasNotificationReadHistory(uid, kind);
+        const calibrate = skipKind !== kind && (history || store.loading || (visible && store.loaded && (store.error || count !== previous)));
+        store.remoteUnreadCount = count;
+        store.countGeneration = tok.seq;
+        store.canDeductLocal = false;
+        state.unreadCounts[countKey] = count;
+        if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
+      }
+      const prevTotal = state.totalMessageUnread;
+      const total = parseUnreadCount(counts, "message");
+      if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
+        state.totalMessageUnread = total;
+        state.messageCountGeneration = tok.seq;
+        const passiveUnchanged = !forceMessageRefresh && !skipKind && state.unreadLoaded &&
+          prevTotal === total &&
+          state.pmList.loaded && state.sysNoticeList.loaded &&
+          !state.pmList.error && !state.sysNoticeList.error &&
+          !state.pmList.loading && !state.sysNoticeList.loading;
+        const needPm = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
+        const needSys = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
+        const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
+        if (activeSettling) {
+          state._messageSettlingGeneration = tok.seq;
+          if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
+          if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
+          projectMessageUnread();
+          if (msgRefreshes.length) {
+            const msgAll = Promise.all(msgRefreshes).finally(() => {
+              if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
+              if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
+                projectMessageUnread();
+                updateNotificationViews();
+              }
+            });
+            refreshes.push(msgAll);
+          }
+        } else {
+          if (!skipMessageRefresh) state._messageSettlingGeneration = null;
+          if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
+            // Hidden-tab background poll intentionally skips message list refreshes: keep
+            // previously settled channel badges unless they exceed the new total.
+            projectSettledMessageFallback(total);
+          } else {
+            projectMessageUnread();
+          }
+        }
+      }
+      state.unreadLoaded = true;
+      const skipListPaint = skipKind && state.activeChannel === skipKind && (
+        state.notifData[skipKind]?.loading ||
+        (skipKind === "pm" && state.pmList.loading) ||
+        (skipKind === "sys-notice" && state.sysNoticeList.loading)
+      );
+      if (skipListPaint) {
+        renderLeftNav();
+        syncNotificationUserBadge();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      } else {
+        updateNotificationViews();
+      }
+      if (!skipKind) await Promise.all(refreshes);
+    } catch (_) {}
+  }
 
   function notificationAccountId() {
     const uid = Number(state.currentUserId);
@@ -19866,6 +20182,43 @@
     return button;
   }
 
+  function notificationReadBadgeHtml(row) {
+    return row.viewed ? `<span class="nsc-badge-read">已读</span>` :
+      `<span class="nsc-badge-dot" title="未读" aria-label="未读"></span>`;
+  }
+
+  function appendNotificationStatus(container, kind, list = []) {
+    const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
+    const countKey = _notificationChannels[kind]?.countKey;
+    const messages = [];
+    if (store.markError || ((countKey || store.items.length) && store.error)) messages.push(store.markError || store.error);
+    const unknown = !countKey && unassignedMessageNotice();
+    if (unknown) messages.push(unknown);
+    const localOnly = countKey && store.items.some((row) => row.localViewed);
+    if (localOnly) messages.push("仅本机标读，未更改官方读态");
+    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
+      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
+    }
+    if (!messages.length) return;
+    const status = document.createElement("div");
+    status.className = "nsc-notification-status";
+    status.setAttribute("role", "status");
+    status.textContent = messages.join("；");
+    if (localOnly) {
+      status.textContent += " · ";
+      const link = document.createElement("a");
+      link.href = "/notification";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "官方通知";
+      status.appendChild(link);
+    }
+    container.appendChild(status);
+  }
+
+  // ==========================================================================
+  // Module: 06-channels-messages/03-pm-sysnotice.js
+  // ==========================================================================
   async function loadMessageRows(peer, uid, signal, targetUnread = state.totalMessageUnread, requiredIds = null) {
     const rows = [];
     const seen = new Set();
@@ -19983,6 +20336,10 @@
   function clearPostRoomState() {
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
+    const msgsEl = typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-chat-messages")
+      : null;
+    if (msgsEl && msgsEl.classList) msgsEl.classList.remove("is-tall-thread");
     state.currentRoom = null;
     state.loadedPages.clear();
     state.loadingNextPage = false;
@@ -19993,27 +20350,6 @@
     state.members = [];
     if (typeof hideChatPager === "function") hideChatPager();
     if (typeof hidePageRail === "function") hidePageRail();
-  }
-
-  function updateTopicListSelection(postId) {
-    const scrollEl = document.getElementById("nsc-topic-scroll");
-    if (!scrollEl) return;
-    const pid = String(postId || "");
-    for (const row of scrollEl.querySelectorAll(".nsc-topic-item")) {
-      const rpid = row.dataset.postId || "";
-      const isSel = Boolean(pid && rpid === pid);
-      row.classList.toggle("is-selected", isSel);
-      if (isSel) {
-        row.classList.add("is-read");
-        const dot = row.querySelector(".nsc-badge-dot, .nsc-badge-delta");
-        if (dot) {
-          const readSpan = document.createElement("span");
-          readSpan.className = "nsc-badge-read";
-          readSpan.textContent = "已读";
-          dot.replaceWith(readSpan);
-        }
-      }
-    }
   }
 
   async function openPmConversation(peer, { silent = false } = {}) {
@@ -20700,6 +21036,58 @@
     }, _busyPmToolbarStores.has(store) || Boolean(store.marking));
   }
 
+  // ==========================================================================
+  // Module: 06-channels-messages/04-topic-feed-render.js
+  // ==========================================================================
+  function updateTopicListSelection(postId) {
+    const scrollEl = document.getElementById("nsc-topic-scroll");
+    if (!scrollEl) return;
+    const pid = String(postId || "");
+    const applySelectedRow = (row) => {
+      if (!row) return;
+      row.classList.add("is-selected", "is-read");
+      const dot = typeof row.querySelector === "function" ? row.querySelector(".nsc-badge-dot, .nsc-badge-delta") : null;
+      if (dot && typeof dot.replaceWith === "function") {
+        const readSpan = document.createElement("span");
+        readSpan.className = "nsc-badge-read";
+        readSpan.textContent = "已读";
+        dot.replaceWith(readSpan);
+      }
+    };
+    if (typeof scrollEl.querySelectorAll === "function") {
+      const prevSelected = scrollEl.querySelectorAll(".nsc-topic-item.is-selected");
+      let matched = false;
+      for (const row of prevSelected) {
+        const rpid = row.dataset?.postId || "";
+        if (pid && rpid === pid) {
+          matched = true;
+          applySelectedRow(row);
+        } else {
+          row.classList.remove("is-selected");
+        }
+      }
+      if (!pid || matched) return;
+      let target = null;
+      if (typeof scrollEl.querySelector === "function") {
+        const safePid = pid.replace(/["\\]/g, "");
+        try { target = scrollEl.querySelector(`.nsc-topic-item[data-post-id="${safePid}"]`); } catch (_) { target = null; }
+      }
+      if (target) {
+        applySelectedRow(target);
+        return;
+      }
+      // Fallback for minimal DOM mocks lacking attribute selector support
+      for (const row of scrollEl.querySelectorAll(".nsc-topic-item")) {
+        const rpid = row.dataset?.postId || "";
+        const isSel = Boolean(pid && rpid === pid);
+        row.classList.toggle("is-selected", isSel);
+        if (isSel) applySelectedRow(row);
+      }
+    }
+  }
+
+  const _ruleScanLock = typeof createActionLock === "function" ? createActionLock() : null;
+
   function renderListToolbar() {
     const bar = document.getElementById("nsc-list-toolbar");
     if (!bar) return;
@@ -21118,10 +21506,13 @@
     cur.error = null;
     if (reset || page === 1) cur.noMore = false;
     state.channelData[channelId] = cur;
-    if (!silent && state.activeChannel === channelId) renderTopicList();
-
-    const topicScroll = document.getElementById("nsc-topic-scroll");
-    const prevTop = topicScroll && page > 1 ? topicScroll.scrollTop : 0;
+    if (!silent && state.activeChannel === channelId) {
+      if (!reset && page > 1 && updateTopicWaterfallFooter(channelId)) {
+        // In-place footer update avoids tearing down 500+ rows before page data arrives
+      } else {
+        renderTopicList();
+      }
+    }
 
     try {
       const base = ch.path === "/" ? "" : ch.path;
@@ -21276,50 +21667,6 @@
     }
   }
 
-  if (typeof registerAuthResetHook === "function") {
-    registerAuthResetHook("channels-messages", () => {
-      if (_hotPostsGuard) _hotPostsGuard.abort();
-      if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();
-      if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
-      if (_pmListGuard) _pmListGuard.abort();
-      if (_sysNoticeGuard) _sysNoticeGuard.abort();
-      for (const mg of Object.values(_markGuards)) { if (mg) mg.abort(); }
-      _unreadCountGuard.abort();
-      state.totalMessageUnread = null;
-      state.messageCountGeneration = null;
-      state._messageSettlingGeneration = null;
-      state.unassignedMessageUnread = 0;
-      state.unreadLoaded = false;
-      state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
-      state.notifData = {
-        "at-me": { items: [], loading: false, loaded: false, error: null },
-        "reply-me": { items: [], loading: false, loaded: false, error: null },
-      };
-      state.pmList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
-      state.sysNoticeList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
-      state.activePmPeer = null;
-      state.pmMessages = [];
-      state.selectedNotifKey = "";
-      try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
-      renderLeftNav();
-      syncNotificationUserBadge();
-      if (["at-me", "reply-me", "pm", "sys-notice"].includes(state.activeChannel)) {
-        renderTopicList();
-      }
-    });
-  }
-  if (typeof registerAuthLoginHook === "function") {
-    registerAuthLoginHook("channels-messages", () => {
-      if (typeof mountNativeWidgetsIntoApp === "function") mountNativeWidgetsIntoApp();
-      startUnreadPoller();
-      fetchUnreadCounts();
-      if (typeof fetchServerBlockList === "function") fetchServerBlockList(true, true);
-      renderLeftNav();
-      if (typeof renderRightBody === "function") renderRightBody();
-    });
-  }
-
-
   function buildTopicRulesPanel() {
     if (typeof ensurePresetRulePostsInit === "function") ensurePresetRulePostsInit();
     const rules = Array.isArray(state.rulePosts) ? state.rulePosts : [];
@@ -21390,6 +21737,354 @@
     return panel;
   }
 
+  let _topicListResizeObs = null;
+
+  function destroyTopicVirtualList(scrollEl = null) {
+    const el = scrollEl || (typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-topic-scroll")
+      : null);
+    if (el && el._nscVList) {
+      if (el._nscVList.model) el._nscVList.model.reset();
+      if (el._nscVList.mounted) el._nscVList.mounted.clear();
+      el._nscVList = null;
+    }
+    if (_topicListResizeObs) {
+      try { _topicListResizeObs.disconnect(); } catch (_) {}
+      _topicListResizeObs = null;
+    }
+  }
+
+  function estimateTopicRowHeight(it, paneWidth = 280) {
+    const title = String((it && it.title) || "");
+    const availPx = Math.max(120, (Number(paneWidth) || 280) - 78);
+    let visualPx = 0;
+    for (let i = 0; i < title.length; i++) {
+      visualPx += title.charCodeAt(i) > 255 ? 12.6 : 6.8;
+    }
+    return visualPx > availPx ? 72 : 54;
+  }
+
+  function canUseTopicVirtualList(scrollEl, count) {
+    const threshold = typeof TOPIC_VIRTUAL_THRESHOLD === "number" ? TOPIC_VIRTUAL_THRESHOLD : 500;
+    return Boolean(
+      scrollEl &&
+      count > threshold &&
+      typeof createVirtualWindowModel === "function" &&
+      typeof scrollEl.getBoundingClientRect === "function" &&
+      typeof scrollEl.addEventListener === "function"
+    );
+  }
+
+  function createTopicRowElement(it, ctx) {
+    const { isHistoryChannel, isBoardReadView, kw, terms, bindClick = true, vidx = -1 } = ctx;
+    const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
+    const row = document.createElement("div");
+    if (row.dataset) {
+      row.dataset.postId = it.postId;
+      if (vidx >= 0) row.dataset.vidx = String(vidx);
+    }
+    row.className =
+      "nsc-topic-item" +
+      (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
+      (state.currentPostId === it.postId ? " is-selected" : "");
+
+    const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
+    const avatarHtml = safeAv
+      ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
+      : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
+
+    let badgeHtml = "";
+    if (isHistoryChannel || isBoardReadView) {
+      badgeHtml = `<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span>`;
+    } else if (rs.status === "unread") {
+      badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
+    } else if (rs.status === "updated") {
+      badgeHtml = `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`;
+    } else {
+      badgeHtml = `<span class="nsc-badge-read">已读</span>`;
+    }
+
+    const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+
+    row.innerHTML = `
+      ${avatarHtml}
+      <div class="nsc-topic-body">
+        <div class="nsc-topic-top">
+          <div class="nsc-topic-title"></div>
+          ${badgeHtml}
+        </div>
+        <div class="nsc-topic-meta">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
+          <span>${escHtml(rightMetaText)}</span>
+        </div>
+      </div>
+    `;
+    const titleNode = row.querySelector(".nsc-topic-title");
+    const metaAuthorNode = row.querySelector(".nsc-topic-meta span:first-child");
+    if (kw && typeof highlightSearchMatch === "function") {
+      titleNode.innerHTML = highlightSearchMatch(it.title, terms);
+      metaAuthorNode.innerHTML = `${highlightSearchMatch(it.author || "Seeker", terms)}${it.category ? " · " + escHtml(it.category) : ""}`;
+    } else {
+      titleNode.textContent = it.title;
+      metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
+    }
+    if (bindClick) row.addEventListener("click", () => openPostInChat(it));
+    return row;
+  }
+
+  function createPostSearchRowElement(it, ctx) {
+    const { sess, terms, bindClick = true, vidx = -1 } = ctx;
+    const rs = getReadStatus(it.postId, it.replies);
+    const row = document.createElement("div");
+    if (row.dataset) {
+      row.dataset.postId = it.postId;
+      if (vidx >= 0) row.dataset.vidx = String(vidx);
+    }
+    row.className = "nsc-topic-item" + (rs.status === "read" ? " is-read" : "") + (state.currentPostId === it.postId ? " is-selected" : "");
+    const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
+    const avatarHtml = safeAv
+      ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
+      : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
+    const srcBadge = it._source === "remote"
+      ? `<span class="nsc-search-source-badge">${escHtml(it.category || (sess.scope === "all" ? "全站" : "分区"))}</span>`
+      : `<span class="nsc-search-source-badge is-local">本地</span>`;
+    const titleHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.title, terms) : escHtml(it.title);
+    const authorHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.author || "Seeker", terms) : escHtml(it.author || "Seeker");
+    row.innerHTML = `
+      ${avatarHtml}
+      <div class="nsc-topic-body">
+        <div class="nsc-topic-top">
+          <div class="nsc-topic-title">${titleHtml}</div>
+          ${srcBadge}
+        </div>
+        <div class="nsc-topic-meta">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;">${authorHtml}${it.category ? " · " + escHtml(it.category) : ""}</span>
+          <span>${escHtml(`回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`)}</span>
+        </div>
+      </div>
+    `;
+    if (bindClick) row.addEventListener("click", () => openPostInChat(it));
+    return row;
+  }
+
+  function syncTopicVirtualListOnScroll(targetEl = null) {
+    const scrollEl = targetEl || (typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-topic-scroll")
+      : null);
+    const v = scrollEl && scrollEl._nscVList;
+    if (!v || !v.hostEl || !v.itemsEl || !v.model) return;
+    if (v.hostEl.isConnected === false) return;
+
+    const hostOffsetTop = Number(v.hostEl.offsetTop) || 0;
+    const rawScrollTop = Number(scrollEl.scrollTop) || 0;
+    const localScrollTop = Math.max(0, rawScrollTop - hostOffsetTop);
+    const clientH = Number(scrollEl.clientHeight) || 0;
+    const viewportH = clientH > 0 ? clientH : (typeof window !== "undefined" && Number(window.innerHeight) > 0 ? Number(window.innerHeight) : 720);
+    const range = v.model.getRange(localScrollTop, viewportH);
+    const items = v.model.getItems();
+    const { start, end, firstVisible } = range;
+
+    // Remove exited rows
+    for (const [idx, node] of Array.from(v.mounted.entries())) {
+      if (idx < start || idx > end) {
+        if (typeof node.remove === "function") node.remove();
+        else if (node.parentNode && typeof node.parentNode.removeChild === "function") node.parentNode.removeChild(node);
+        v.mounted.delete(idx);
+      }
+    }
+
+    // Mount missing rows in strict ascending order, keeping existing rows untouched
+    const renderItems = [];
+    for (let i = start; i <= end; i++) {
+      let row = v.mounted.get(i);
+      if (!row) {
+        row = v.renderRow(items[i], i);
+        v.mounted.set(i, row);
+      }
+      renderItems.push({ idx: i, row });
+    }
+
+    if (typeof v.itemsEl.insertBefore === "function") {
+      let cursor = v.itemsEl.firstChild || null;
+      for (let k = 0; k < renderItems.length; k++) {
+        const node = renderItems[k].row;
+        if (node === cursor) {
+          cursor = cursor.nextSibling || null;
+        } else {
+          v.itemsEl.insertBefore(node, cursor);
+        }
+      }
+    } else {
+      const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const target = frag || v.itemsEl;
+      v.itemsEl.innerHTML = "";
+      for (let k = 0; k < renderItems.length; k++) target.appendChild(renderItems[k].row);
+      if (frag) v.itemsEl.appendChild(frag);
+    }
+
+    // Batched post-mount height measurement only when visibly laid out
+    const curW = Number(scrollEl.clientWidth || scrollEl.offsetWidth) || 0;
+    if (clientH > 0 && curW > 0) {
+      let deltaAbove = 0;
+      let anyChanged = false;
+      for (let k = 0; k < renderItems.length; k++) {
+        const { idx, row } = renderItems[k];
+        if (v.model.isMeasured(idx)) continue;
+        let measuredH = Number(row.offsetHeight) || 0;
+        if (measuredH <= 0 && typeof row.getBoundingClientRect === "function") {
+          measuredH = Number(row.getBoundingClientRect()?.height) || 0;
+        }
+        if (measuredH > 0) {
+          const d = v.model.recordHeight(idx, Math.round(measuredH) + 2);
+          if (d !== 0) {
+            anyChanged = true;
+            if (idx < firstVisible) deltaAbove += d;
+          }
+        }
+      }
+      if (anyChanged && deltaAbove !== 0 && rawScrollTop > 0) {
+        scrollEl.scrollTop = Math.max(0, rawScrollTop + deltaAbove);
+      }
+    }
+
+    const finalTop = v.model.getOffset(start);
+    const finalTotal = v.model.getTotalHeight();
+    const endBottom = end >= start ? v.model.getOffset(end + 1) : finalTop;
+    const finalBottom = Math.max(0, finalTotal - endBottom);
+    if (v.topSpacer && v.topSpacer.style) v.topSpacer.style.height = `${Math.round(finalTop)}px`;
+    if (v.bottomSpacer && v.bottomSpacer.style) v.bottomSpacer.style.height = `${Math.round(finalBottom)}px`;
+  }
+
+  function ensureTopicVirtualObservers(scrollEl) {
+    if (!scrollEl._nscVScrollFallbackBound && typeof scrollEl.addEventListener === "function") {
+      scrollEl._nscVScrollFallbackBound = true;
+      let fallbackRaf = 0;
+      scrollEl.addEventListener("scroll", () => {
+        if (!scrollEl._nscVList) return;
+        if (typeof requestAnimationFrame === "function") {
+          if (fallbackRaf) return;
+          fallbackRaf = requestAnimationFrame(() => {
+            fallbackRaf = 0;
+            syncTopicVirtualListOnScroll(scrollEl);
+          });
+        } else {
+          syncTopicVirtualListOnScroll(scrollEl);
+        }
+      }, { passive: true });
+    }
+    if (!_topicListResizeObs && typeof ResizeObserver === "function") {
+      _topicListResizeObs = new ResizeObserver(() => {
+        const v = scrollEl._nscVList;
+        if (!v || !v.model) return;
+        const w = Number(scrollEl.clientWidth || scrollEl.offsetWidth) || 0;
+        const h = Number(scrollEl.clientHeight) || 0;
+        if (w > 0 && Math.abs(w - v.lastWidth) > 4) {
+          v.lastWidth = w;
+          v.model.invalidateHeights((it) => estimateTopicRowHeight(it, w));
+          syncTopicVirtualListOnScroll(scrollEl);
+        } else if (h > 0 && v.lastHeight === 0) {
+          v.lastHeight = h;
+          syncTopicVirtualListOnScroll(scrollEl);
+        } else {
+          v.lastHeight = h;
+        }
+      });
+      try { _topicListResizeObs.observe(scrollEl); } catch (_) {}
+    }
+  }
+
+  function tryAppendTopicVirtualList(scrollEl, sessionKey, nextItems, renderRow) {
+    const v = scrollEl && scrollEl._nscVList;
+    if (!v || v.sessionKey !== sessionKey || !v.hostEl || v.hostEl.isConnected === false) return false;
+    const curItems = v.model.getItems();
+    const oldLen = curItems.length;
+    if (nextItems.length < oldLen || oldLen === 0) return false;
+    const checkIndices = [0, Math.floor(oldLen / 2), oldLen - 1];
+    for (const ci of checkIndices) {
+      if (String(curItems[ci]?.postId || "") !== String(nextItems[ci]?.postId || "")) return false;
+    }
+    v.renderRow = renderRow;
+    if (nextItems.length > oldLen) {
+      const paneW = Number(scrollEl.clientWidth || scrollEl.offsetWidth) || 280;
+      const slice = nextItems.slice(oldLen);
+      v.model.appendItems(slice, (it, idx) => String(it?.postId || idx), (it) => estimateTopicRowHeight(it, paneW));
+    }
+    syncTopicVirtualListOnScroll(scrollEl);
+    return true;
+  }
+
+  function mountTopicVirtualList(scrollEl, { sessionKey, items, renderRow }) {
+    destroyTopicVirtualList(scrollEl);
+    const paneW = Number(scrollEl.clientWidth || scrollEl.offsetWidth) || 280;
+    const model = createVirtualWindowModel({
+      estimateHeight: typeof TOPIC_VIRTUAL_ESTIMATE_PX === "number" ? TOPIC_VIRTUAL_ESTIMATE_PX : 66,
+      overscan: typeof TOPIC_VIRTUAL_OVERSCAN === "number" ? TOPIC_VIRTUAL_OVERSCAN : 10,
+    });
+    model.setItems(items, (it, idx) => String(it?.postId || idx), (it) => estimateTopicRowHeight(it, paneW));
+
+    const hostEl = document.createElement("div");
+    hostEl.className = "nsc-vlist-host";
+    if (hostEl.dataset) hostEl.dataset.nscVlist = "1";
+
+    const topSpacer = document.createElement("div");
+    topSpacer.className = "nsc-vlist-spacer";
+    topSpacer.setAttribute("aria-hidden", "true");
+
+    const itemsEl = document.createElement("div");
+    itemsEl.className = "nsc-vlist-items";
+
+    const bottomSpacer = document.createElement("div");
+    bottomSpacer.className = "nsc-vlist-spacer";
+    bottomSpacer.setAttribute("aria-hidden", "true");
+
+    itemsEl.addEventListener("click", (e) => {
+      const row = e.target && typeof e.target.closest === "function" ? e.target.closest(".nsc-topic-item") : null;
+      if (!row || !row.dataset) return;
+      const idx = Number(row.dataset.vidx);
+      const list = model.getItems();
+      if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
+        openPostInChat(list[idx]);
+      }
+    });
+
+    hostEl.appendChild(topSpacer);
+    hostEl.appendChild(itemsEl);
+    hostEl.appendChild(bottomSpacer);
+    scrollEl.appendChild(hostEl);
+
+    scrollEl._nscVList = {
+      sessionKey,
+      model,
+      hostEl,
+      topSpacer,
+      itemsEl,
+      bottomSpacer,
+      mounted: new Map(),
+      renderRow,
+      lastWidth: paneW,
+      lastHeight: Number(scrollEl.clientHeight) || 0,
+    };
+    ensureTopicVirtualObservers(scrollEl);
+    syncTopicVirtualListOnScroll(scrollEl);
+  }
+
+  function updateTopicWaterfallFooter(channelId = state.activeChannel, footer = null) {
+    const el = footer || (typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-topic-wf-footer")
+      : null);
+    if (!el) return false;
+    const chData = state.channelData[channelId];
+    const page = (chData && chData.page) || 1;
+    if (chData && chData.noMore) {
+      el.textContent = "已加载全部帖子";
+    } else if (chData && chData.loading) {
+      el.textContent = `正在瀑布流加载第 ${page + 1} 页...`;
+    } else {
+      el.textContent = `下滑自动加载第 ${page + 1} 页`;
+    }
+    return true;
+  }
+
   function renderTopicList({ resetScroll = false } = {}) {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
@@ -21405,11 +22100,17 @@
     // Search results may add a rules banner above the rows; clamp only after it is inserted.
     renderTopicListInner(scrollEl, subEl, activeSearch ? () => {} : restoreScroll);
 
+    const existingRules = typeof scrollEl.querySelector === "function" ? scrollEl.querySelector("#nsc-topic-rules-panel") : null;
     if (state.ruleBannerOpen) {
-      const panel = buildTopicRulesPanel();
-      if (panel) scrollEl.insertBefore(panel, scrollEl.firstChild);
+      if (!existingRules) {
+        const panel = buildTopicRulesPanel();
+        if (panel) scrollEl.insertBefore(panel, scrollEl.firstChild);
+      }
+    } else if (existingRules && typeof existingRules.remove === "function") {
+      existingRules.remove();
     }
     if (activeSearch) restoreScroll();
+    if (scrollEl._nscVList) syncTopicVirtualListOnScroll(scrollEl);
     if (typeof state._syncRulesToggleBtn === "function") state._syncRulesToggleBtn();
   }
 
@@ -21434,44 +22135,11 @@
     return true;
   }
 
-  function notificationReadBadgeHtml(row) {
-    return row.viewed ? `<span class="nsc-badge-read">已读</span>` :
-      `<span class="nsc-badge-dot" title="未读" aria-label="未读"></span>`;
-  }
-
-  function appendNotificationStatus(container, kind, list = []) {
-    const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
-    const countKey = _notificationChannels[kind]?.countKey;
-    const messages = [];
-    if (store.markError || ((countKey || store.items.length) && store.error)) messages.push(store.markError || store.error);
-    const unknown = !countKey && unassignedMessageNotice();
-    if (unknown) messages.push(unknown);
-    const localOnly = countKey && store.items.some((row) => row.localViewed);
-    if (localOnly) messages.push("仅本机标读，未更改官方读态");
-    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
-      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
-    }
-    if (!messages.length) return;
-    const status = document.createElement("div");
-    status.className = "nsc-notification-status";
-    status.setAttribute("role", "status");
-    status.textContent = messages.join("；");
-    if (localOnly) {
-      status.textContent += " · ";
-      const link = document.createElement("a");
-      link.href = "/notification";
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "官方通知";
-      status.appendChild(link);
-    }
-    container.appendChild(status);
-  }
-
   function renderTopicListInner(scrollEl, subEl, restoreScroll) {
     const kw = state.searchKeyword;
 
     if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
+      destroyTopicVirtualList(scrollEl);
       const kind = state.activeChannel;
       const st = state.notifData[kind];
       if (st.loading && st.items.length === 0) {
@@ -21549,6 +22217,7 @@
     }
 
     if (state.activeChannel === "pm") {
+      destroyTopicVirtualList(scrollEl);
       const st = state.pmList;
       if (st.loading && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在读取私信会话...</div>`;
@@ -21574,6 +22243,8 @@
         return;
       }
       scrollEl.innerHTML = "";
+      const pmFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const pmHost = pmFrag || scrollEl;
       list.forEach((it) => {
         const row = document.createElement("div");
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
@@ -21592,14 +22263,16 @@
         row.querySelector(".nsc-topic-title").textContent = it.name;
         row.querySelector(".nsc-pm-preview").textContent = it.content || "(无正文)";
         row.addEventListener("click", () => openPmConversation(it));
-        scrollEl.appendChild(row);
+        pmHost.appendChild(row);
       });
+      if (pmFrag) scrollEl.appendChild(pmFrag);
       appendNotificationStatus(scrollEl, "pm");
       restoreScroll();
       return;
     }
 
     if (state.activeChannel === "sys-notice") {
+      destroyTopicVirtualList(scrollEl);
       const st = state.sysNoticeList;
       if (st.loading && st.items.length === 0) {
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在读取系统通知...</div>`;
@@ -21629,6 +22302,8 @@
         return;
       }
       scrollEl.innerHTML = "";
+      const snFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const snHost = snFrag || scrollEl;
       list.forEach((it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         const rowKey = `sys:${ids.join(",") || it.id}`;
@@ -21738,8 +22413,9 @@
             }
           }
         });
-        scrollEl.appendChild(card);
+        snHost.appendChild(card);
       });
+      if (snFrag) scrollEl.appendChild(snFrag);
       appendNotificationStatus(scrollEl, "sys-notice");
       restoreScroll();
       return;
@@ -21748,6 +22424,7 @@
     const terms = typeof parseSearchTerms === "function" ? parseSearchTerms(kw) : (kw ? [kw] : []);
 
     if (!isMessageChannelId(state.activeChannel) && state.listSearchMode === "user") {
+      destroyTopicVirtualList(scrollEl);
       const sess = getListSearchSession();
       const remoteActive = Boolean(sess);
       const localUsers = kw && typeof collectLocalSearchHits === "function"
@@ -21798,6 +22475,8 @@
         return;
       }
 
+      const userFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const userHost = userFrag || scrollEl;
       userList.forEach((u) => {
         const row = document.createElement("div");
         row.className = "nsc-topic-item";
@@ -21828,8 +22507,9 @@
             openUserProfileModal({ uid: u.uid, name: u.name, avatar: safeAv });
           }
         });
-        scrollEl.appendChild(row);
+        userHost.appendChild(row);
       });
+      if (userFrag) scrollEl.appendChild(userFrag);
       restoreScroll();
       return;
     }
@@ -21851,50 +22531,41 @@
         if (!mergedMap.has(pid)) mergedMap.set(pid, { ...it, _source: "remote" });
       }
       const list = Array.from(mergedMap.values());
-      scrollEl.innerHTML = "";
       if (sess.loading && list.length === 0) {
+        destroyTopicVirtualList(scrollEl);
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在搜索官方站点...</div>`;
         return;
       }
       if (sess.error && list.length === 0) {
+        destroyTopicVirtualList(scrollEl);
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">搜索失败: ${escHtml(sess.error)}</div>`;
         return;
       }
       if (list.length === 0) {
+        destroyTopicVirtualList(scrollEl);
         scrollEl.innerHTML = `<div class="nsc-empty-state">未找到「${escHtml(sess.query)}」相关帖子</div>`;
         return;
       }
 
-      list.forEach((it) => {
-        const rs = getReadStatus(it.postId, it.replies);
-        const row = document.createElement("div");
-        row.dataset.postId = it.postId;
-        row.className = "nsc-topic-item" + (rs.status === "read" ? " is-read" : "") + (state.currentPostId === it.postId ? " is-selected" : "");
-        const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
-        const avatarHtml = safeAv
-          ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
-          : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
-        const srcBadge = it._source === "remote"
-          ? `<span class="nsc-search-source-badge">${escHtml(it.category || (sess.scope === "all" ? "全站" : "分区"))}</span>`
-          : `<span class="nsc-search-source-badge is-local">本地</span>`;
-        const titleHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.title, terms) : escHtml(it.title);
-        const authorHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.author || "Seeker", terms) : escHtml(it.author || "Seeker");
-        row.innerHTML = `
-          ${avatarHtml}
-          <div class="nsc-topic-body">
-            <div class="nsc-topic-top">
-              <div class="nsc-topic-title">${titleHtml}</div>
-              ${srcBadge}
-            </div>
-            <div class="nsc-topic-meta">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;">${authorHtml}${it.category ? " · " + escHtml(it.category) : ""}</span>
-              <span>${escHtml(`回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`)}</span>
-            </div>
-          </div>
-        `;
-        row.addEventListener("click", () => openPostInChat(it));
-        scrollEl.appendChild(row);
-      });
+      const searchSessionKey = `post-search:${sess.scope}:${sess.sortBy}:${sess.query}`;
+      const renderSearchRow = (it, vidx) => createPostSearchRowElement(it, { sess, terms, bindClick: false, vidx });
+      if (canUseTopicVirtualList(scrollEl, list.length) && tryAppendTopicVirtualList(scrollEl, searchSessionKey, list, renderSearchRow)) {
+        updatePostSearchFooter(sess);
+        return;
+      }
+
+      scrollEl.innerHTML = "";
+      if (canUseTopicVirtualList(scrollEl, list.length)) {
+        mountTopicVirtualList(scrollEl, { sessionKey: searchSessionKey, items: list, renderRow: renderSearchRow });
+      } else {
+        destroyTopicVirtualList(scrollEl);
+        const psFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+        const psHost = psFrag || scrollEl;
+        list.forEach((it) => {
+          psHost.appendChild(createPostSearchRowElement(it, { sess, terms, bindClick: true }));
+        });
+        if (psFrag) scrollEl.appendChild(psFrag);
+      }
 
       const wf = document.createElement("div");
       wf.id = "nsc-post-search-footer";
@@ -21967,10 +22638,12 @@
     }
 
     if (isLoading && items.length === 0) {
+      destroyTopicVirtualList(scrollEl);
       scrollEl.innerHTML = `<div class="nsc-empty-state">正在加载列表...</div>`;
       return;
     }
     if (error && items.length === 0) {
+      destroyTopicVirtualList(scrollEl);
       scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(error)}</div>`;
       return;
     }
@@ -21995,6 +22668,7 @@
     if (subEl) subEl.textContent = `${items.length} 条`;
 
     if (items.length === 0) {
+      destroyTopicVirtualList(scrollEl);
       scrollEl.innerHTML = "";
       const emptyEl = document.createElement("div");
       emptyEl.className = "nsc-empty-state";
@@ -22025,67 +22699,49 @@
 
     const readLimit = Math.max(100, Number(state._readListLimit) || 100);
     const totalItemsCount = items.length;
-    const isReadPaginated = (isHistoryChannel || isBoardReadView) && totalItemsCount > readLimit;
+    const useVirtual = canUseTopicVirtualList(scrollEl, totalItemsCount);
+    const isReadPaginated = !useVirtual && (isHistoryChannel || isBoardReadView) && totalItemsCount > readLimit;
     state._readListHasMore = isReadPaginated;
     const visibleItems = isReadPaginated ? items.slice(0, readLimit) : items;
+    const topicSessionKey = `topic:${state.activeChannel}:${state.sortMode}:${state.readFilterMode}:${state.boardUnreadTopChannel}:${kw}`;
+    const renderVirtualTopicRow = (it, vidx) => createTopicRowElement(it, {
+      isHistoryChannel,
+      isBoardReadView,
+      kw,
+      terms,
+      bindClick: false,
+      vidx,
+    });
+
+    if (useVirtual && tryAppendTopicVirtualList(scrollEl, topicSessionKey, visibleItems, renderVirtualTopicRow)) {
+      if (!isHistoryChannel && !isBoardReadView) {
+        updateTopicWaterfallFooter(state.activeChannel);
+      }
+      return;
+    }
 
     scrollEl.innerHTML = "";
-    const topicFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-    const topicHost = topicFrag || scrollEl;
-    visibleItems.forEach((it) => {
-      const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
-      const row = document.createElement("div");
-      row.dataset.postId = it.postId;
-      row.className =
-        "nsc-topic-item" +
-        (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
-        (state.currentPostId === it.postId ? " is-selected" : "");
-
-      const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
-      const avatarHtml = safeAv
-        ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
-        : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
-
-      let badgeHtml = "";
-      if (isHistoryChannel || isBoardReadView) {
-        badgeHtml = `<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span>`;
-      } else if (rs.status === "unread") {
-        badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
-      } else if (rs.status === "updated") {
-        badgeHtml = `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`;
-      } else {
-        badgeHtml = `<span class="nsc-badge-read">已读</span>`;
-      }
-
-      const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
-
-      row.innerHTML = `
-        ${avatarHtml}
-        <div class="nsc-topic-body">
-          <div class="nsc-topic-top">
-            <div class="nsc-topic-title"></div>
-            ${badgeHtml}
-          </div>
-          <div class="nsc-topic-meta">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
-            <span>${escHtml(rightMetaText)}</span>
-          </div>
-        </div>
-      `;
-      const titleNode = row.querySelector(".nsc-topic-title");
-      const metaAuthorNode = row.querySelector(".nsc-topic-meta span:first-child");
-      if (kw && typeof highlightSearchMatch === "function") {
-        titleNode.innerHTML = highlightSearchMatch(it.title, terms);
-        metaAuthorNode.innerHTML = `${highlightSearchMatch(it.author || "Seeker", terms)}${it.category ? " · " + escHtml(it.category) : ""}`;
-      } else {
-        titleNode.textContent = it.title;
-        metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
-      }
-
-      row.addEventListener("click", () => openPostInChat(it));
-      topicHost.appendChild(row);
-    });
-    if (topicFrag) scrollEl.appendChild(topicFrag);
+    if (useVirtual) {
+      mountTopicVirtualList(scrollEl, {
+        sessionKey: topicSessionKey,
+        items: visibleItems,
+        renderRow: renderVirtualTopicRow,
+      });
+    } else {
+      destroyTopicVirtualList(scrollEl);
+      const topicFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const topicHost = topicFrag || scrollEl;
+      visibleItems.forEach((it) => {
+        topicHost.appendChild(createTopicRowElement(it, {
+          isHistoryChannel,
+          isBoardReadView,
+          kw,
+          terms,
+          bindClick: true,
+        }));
+      });
+      if (topicFrag) scrollEl.appendChild(topicFrag);
+    }
 
     if (isReadPaginated) {
       const moreBtn = document.createElement("button");
@@ -22119,14 +22775,9 @@
     if (!isHistoryChannel && !isBoardReadView) {
       const chData = state.channelData[state.activeChannel];
       const wf = document.createElement("div");
+      wf.id = "nsc-topic-wf-footer";
       wf.style.cssText = "text-align:center;font-size:11px;color:var(--nsc-muted);padding:8px 4px;";
-      if (chData && chData.noMore) {
-        wf.textContent = "已加载全部帖子";
-      } else if (isLoading) {
-        wf.textContent = `正在瀑布流加载第 ${page + 1} 页...`;
-      } else {
-        wf.textContent = `下滑自动加载第 ${page + 1} 页`;
-      }
+      updateTopicWaterfallFooter(state.activeChannel, wf);
       scrollEl.appendChild(wf);
 
       // 搜索过滤结果较少时自动向下瀑布流预拉（首页最多至第 10 页，分类版块最多至第 6 页）
@@ -22138,195 +22789,104 @@
     restoreScroll();
   }
 
-  // ==========================================================================
-  // Module: 07-post-chat.js
-  // ==========================================================================
-  function preparePostedCommentRefresh(room, content, uid, current) {
-    // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
-    const normCompact = (s) => String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
-    const refAt = content.match(/(?:^|\n)(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|[,，。！？!?:：;；]|$)/)?.[1];
-    const refDirect = !refAt ? content.match(/^(?:>[ \t]*)?(?:#(\d+)|(\d+)#)(?=\s|[,，。！？!?:：;；]|$)/)?.slice(1).find(Boolean) : undefined;
-    const ref = refAt || refDirect;
-    const existingList = getRoomThreadComments(room);
-    const knownFloors = new Set(existingList.map((c) => String(c.floorId)));
-    let maxKnownFloor = 0;
-    for (const f of knownFloors) {
-      const n = Number(f);
-      if (Number.isFinite(n) && n > maxKnownFloor) maxKnownFloor = n;
-    }
-    const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
-    const normContent = normCompact(content);
-    const firstTail = getRoomTotalPages(room);
-    const startedAt = Date.now();
-    const minCreatedAt = Math.floor((startedAt - 60000) / 1000) * 1000;
-    const submittedFrom = _activeJumpTarget;
-    const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
-    const matches = new Map();
-    const unthreadedMatches = new Map();
-    const scrollMsgsToBottom = () => {
-      const doScroll = () => {
-        if (!canRefresh()) return;
-        const msgsEl = document.getElementById("nsc-chat-messages");
-        if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("channels-messages", () => {
+      destroyTopicVirtualList();
+      if (_hotPostsGuard) _hotPostsGuard.abort();
+      if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();
+      if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
+      if (_pmListGuard) _pmListGuard.abort();
+      if (_sysNoticeGuard) _sysNoticeGuard.abort();
+      for (const mg of Object.values(_markGuards)) { if (mg) mg.abort(); }
+      _unreadCountGuard.abort();
+      state.totalMessageUnread = null;
+      state.messageCountGeneration = null;
+      state._messageSettlingGeneration = null;
+      state.unassignedMessageUnread = 0;
+      state.unreadLoaded = false;
+      state.unreadCounts = { atMe: 0, reply: 0, message: 0, sysNotice: 0 };
+      state.notifData = {
+        "at-me": { items: [], loading: false, loaded: false, error: null },
+        "reply-me": { items: [], loading: false, loaded: false, error: null },
       };
-      doScroll();
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(doScroll);
-      if (typeof setTimeout === "function") setTimeout(doScroll, 180);
-    };
-    const fetchPage = async (page) => {
-      const doc = await fetchPostPageDoc(`/post-${room.pid}-${page}`, { cache: "no-store" });
-      if (!canRefresh()) return null;
-      // 登录页不代表刷新成功。
-      if (!doc.querySelector(".nsk-post .content-item")) throw new Error("帖子刷新无效");
-      const effUid = String(uid || state.currentUserId || "").trim();
-      const hasUid = /^[1-9]\d*$/.test(effUid);
-      const effUser = String(state.currentUser || "").trim().toLowerCase();
-      if (hasUid || effUser) {
-        const meta = extractPostMetaFromTempScript(doc);
-        for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
-          if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
-          const time = el.querySelector(".date-created time");
-          const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
-          const floorNum = Number(el.id);
-          if (Number.isFinite(createdAt) && createdAt > 0) {
-            if (createdAt < minCreatedAt) continue;
-          } else if (!(floorNum > maxKnownFloor)) {
-            continue;
-          }
-          const md = meta.get(el.id)?.rawMarkdown;
-          let contentMatched = true;
-          if (md) {
-            contentMatched = normCompact(md) === normContent;
-          } else if (ref && plainReply) {
-            const p = el.querySelector("article.post-content > p:only-child");
-            const hasSticker = Boolean(p && p.querySelector && p.querySelector("img"));
-            if (!p) {
-              contentMatched = false;
-            } else if (!hasSticker) {
-              if (p.querySelector && p.querySelector(":not(a)")) {
-                contentMatched = false;
-              } else {
-                contentMatched = normCompact(p.textContent) === normContent;
-              }
-            }
-          }
-          if (ref && !contentMatched) continue;
-          const obj = extractCommentObject(el, false, page, meta);
-          const authorOk = hasUid
-            ? obj.uid === effUid
-            : (effUser && String(obj.author || "").trim().toLowerCase() === effUser);
-          if (!authorOk) continue;
-          if (ref) {
-            if (obj.replyToFloor === ref) matches.set(obj.floorId, obj);
-          } else if (contentMatched) {
-            unthreadedMatches.set(obj.floorId, obj);
-          }
-        }
+      state.pmList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
+      state.sysNoticeList = { items: [], loading: false, loaded: false, error: null, unreadMsgIds: [] };
+      state.activePmPeer = null;
+      state.pmMessages = [];
+      state.selectedNotifKey = "";
+      try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
+      renderLeftNav();
+      syncNotificationUserBadge();
+      if (["at-me", "reply-me", "pm", "sys-notice"].includes(state.activeChannel)) {
+        renderTopicList();
       }
-      return doc;
-    };
-    return async () => {
-      if (!canRefresh()) return;
-      let refreshError;
-      let tail = firstTail;
-      let tailDoc = null;
-      try {
-        const doc = await fetchPage(firstTail);
-        if (!doc || !canRefresh()) return;
-        tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
-        tailDoc = tail === firstTail ? doc : await fetchPage(tail);
-        if (!tailDoc || !canRefresh()) return;
-        let added = Number(appendRoomCommentsIncrementally(room, doc, firstTail)) || 0;
-        if (tail !== firstTail) added += Number(appendRoomCommentsIncrementally(room, tailDoc, tail)) || 0;
-        const retryDelays = [360, 750];
-        for (const delayMs of retryDelays) {
-          const needRetry = ref
-            ? matches.size === 0
-            : (added === 0 && unthreadedMatches.size === 0 && state.loadedPages.has(tail));
-          if (!needRetry || typeof setTimeout !== "function") break;
-          await new Promise((r) => setTimeout(r, delayMs));
-          if (!canRefresh()) return;
-          const prevTail = tail;
-          const retryDoc = await fetchPage(prevTail);
-          if (!retryDoc || !canRefresh()) return;
-          const nextTail = Math.max(prevTail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
-          const nextTailDoc = nextTail === prevTail ? retryDoc : await fetchPage(nextTail);
-          if (!nextTailDoc || !canRefresh()) return;
-          added += Number(appendRoomCommentsIncrementally(room, retryDoc, prevTail)) || 0;
-          if (nextTail !== prevTail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
-          tail = nextTail;
-          tailDoc = nextTailDoc;
-        }
-        if (!ref) {
-          if (added > 0 && typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
-          const newSelfFloor = unthreadedMatches.size === 1 ? unthreadedMatches.values().next().value : null;
-          if (!state.loadedPages.has(tail)) {
-            await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
-            if (newSelfFloor && canRefresh() && document.getElementById(`nsc-floor-${newSelfFloor.floorId}`)) {
-              await jumpToFloor(newSelfFloor.floorId, { instant: true, current, expandThread: true });
-            }
-          } else if (current()) {
-            if (newSelfFloor && await jumpToFloor(newSelfFloor.floorId, { instant: true, current, expandThread: true })) {
-              return;
-            }
-            scrollMsgsToBottom();
-          }
-          return;
-        }
-      } catch (err) {
-        refreshError = err;
-      }
-      if (ref && canRefresh()) {
-        const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
-        const parentInRoom = getRoomThreadComments(room).some((c) => String(c.floorId) === String(ref));
-        if (match) {
-          if (ref === "0") {
-            if (!state.loadedPages.has(tail) && tailDoc) {
-              await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
-              if (canRefresh() && document.getElementById(`nsc-floor-${match.floorId}`)) {
-                await jumpToFloor(match.floorId, { instant: true, current, expandThread: true });
-              }
-              return;
-            }
-            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
-            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
-          } else if (parentInRoom) {
-            // A verified remote reply can appear in its thread without claiming its page is loaded.
-            if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
-              room.threadReplyCache ??= new Map();
-              match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
-              room.threadReplyCache.set(match.floorId, match);
-              renderChatRoom(room, true);
-            }
-            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
-            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
-          } else {
-            // 父楼位于未加载远页：若新回复就在当前已加载页，直接跳转并高亮新回复；否则跳到父楼后挂载缓存
-            if (room.flatComments.some((c) => c.floorId === match.floorId)) {
-              if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
-              if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
-            }
-            if (await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
-              const activeRoom = state.currentRoom;
-              if (activeRoom && String(activeRoom.pid) === String(room.pid) && !activeRoom.flatComments.some((c) => c.floorId === match.floorId)) {
-                activeRoom.threadReplyCache ??= new Map();
-                match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
-                activeRoom.threadReplyCache.set(match.floorId, match);
-                renderChatRoom(activeRoom, true);
-                if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
-                await jumpToFloor(match.floorId, { instant: true, current, expandThread: true });
-              }
-              return;
-            }
-          }
-        }
-        if (current() && !await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
-          refreshError ||= new Error("引用楼层未找到");
-        }
-      }
-      if (refreshError) throw refreshError;
-    };
+    });
   }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("channels-messages", () => {
+      if (typeof mountNativeWidgetsIntoApp === "function") mountNativeWidgetsIntoApp();
+      startUnreadPoller();
+      fetchUnreadCounts();
+      if (typeof fetchServerBlockList === "function") fetchServerBlockList(true, true);
+      renderLeftNav();
+      if (typeof renderRightBody === "function") renderRightBody();
+    });
+  }
+
+  // ==========================================================================
+  // Module: 07-post-chat/01-parse-thread-model.js
+  // ==========================================================================
+  const _postRoomCache = new Map();
+  const MAX_POST_ROOM_CACHE = 10;
+  const _expandedThreadFloors = new Set();
+  const _roleBadgeCache = new Map();
+  let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+
+  function getCachedRoleBadges(uid) {
+    const key = String(uid || "").trim();
+    return key ? (_roleBadgeCache.get(key) || []) : [];
+  }
+
+  function renderRoleBadgesHtml(badges) {
+    if (!Array.isArray(badges) || badges.length === 0) return "";
+    return badges
+      .filter((b) => b && b.text)
+      .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
+      .join("");
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("post-chat", () => {
+      if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+      _postRoomCache.clear();
+      _expandedThreadFloors.clear();
+      _roleBadgeCache.clear();
+      _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+      state.currentRoom = null;
+      state.currentPostId = null;
+      state.currentPostUrl = null;
+      document.getElementById("nsc-chat-actions")?.replaceChildren();
+      state.loadedPages.clear();
+      state.opAuthor = "";
+      state.members = [];
+      state.signatureCache = {};
+    });
+  }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("post-chat", () => {
+      if (state.currentRoom && !state.activePmPeer) {
+        renderChatRoom(state.currentRoom, true);
+      }
+    });
+  }
+
+  function isThreadCollapsedForFloor(floorId) {
+    return Boolean(state.threadsCollapsed && !_expandedThreadFloors.has(String(floorId)));
+  }
+
+  const MAX_HOT_COMMENTS = 5;
+
+  let _nativeFloorMap = null;
 
   function getRoomThreadComments(room) {
     if (!room.threadReplyCache?.size) return room.flatComments;
@@ -22412,846 +22972,6 @@
       }
     }
     return added;
-  }
-
-  function appendRoomCommentsIncrementally(room, doc, pageNum, opts = {}) {
-    if (!room || !doc || state.activePmPeer || state.currentRoom !== room) return 0;
-    const loadedArr = Array.from(state.loadedPages);
-    const isContiguous =
-      loadedArr.length === 0 ||
-      state.loadedPages.has(pageNum) ||
-      pageNum === Math.max(...loadedArr) + 1 ||
-      pageNum === Math.min(...loadedArr) - 1;
-    if (!isContiguous) {
-      // 后台刷新若落在未连续加载的远端尾页，仅更新总页数元数据，避免 {1, 10} 断层锁死中间页瀑布流
-      for (const np of parsePagesFromDoc(doc, room.pid)) {
-        if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
-      }
-      room.pages.sort((a, b) => a.num - b.num);
-      syncChatSubtitleStats(room);
-      syncChatPagerUi(room);
-      syncPageRailUi(room);
-      return 0;
-    }
-    const refreshExisting = Boolean(opts && opts.refreshExisting);
-    const newObjs = [];
-    const added = mergePostPageComments(room, doc, pageNum, newObjs, { updateExisting: refreshExisting });
-    const updated = Number(room._lastMergeUpdated) || 0;
-    if (added <= 0 && updated <= 0) {
-      syncChatSubtitleStats(room);
-      syncChatPagerUi(room);
-      syncPageRailUi(room);
-      return 0;
-    }
-
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!msgsEl || !msgsEl.querySelector(".nsc-msg")) {
-      renderChatRoom(room, true);
-      return added;
-    }
-
-    if (updated > 0) {
-      renderChatRoom(room, true);
-      return added;
-    }
-
-    room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-    const roots = buildThreadedComments(getRoomThreadComments(room));
-    // 仅当置顶或 Top-5 Hot 提升列表实际发生变化时才全量重排，避免常规翻页退化为整页重绘
-    const curPromotedSig = Array.from(msgsEl.querySelectorAll(".nsc-msg[data-promoted]"))
-      .map((el) => `${el.dataset.promoted}:${el.dataset.floor}`)
-      .join(",");
-    const { pinnedRoots, hotRoots } = partitionPromotedRootComments(roots);
-    const nextPromotedSig = [
-      ...pinnedRoots.map((r) => `pinned:${r.floorId}`),
-      ...hotRoots.map((r) => `hot:${r.floorId}`),
-    ].join(",");
-    if (curPromotedSig !== nextPromotedSig) {
-      renderChatRoom(room, true);
-      return added;
-    }
-
-    room.floorColorMap = computeRoomFloorColorMap(room, roots);
-    const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
-    const insertBeforeEl = msgsEl.querySelector("#nsc-waterfall-status") || null;
-
-    const existingDividers = new Set(
-      Array.from(msgsEl.querySelectorAll(".nsc-page-divider")).map((d) => String(d.dataset.page || d.textContent.trim()))
-    );
-
-    const totalPages = getRoomTotalPages(room);
-    const updatedRoots = new Set();
-    for (const obj of newObjs) {
-      if (rootByFloor.has(String(obj.floorId))) {
-        if (totalPages > 1 && obj.pageNum) {
-          const pageKey = String(obj.pageNum);
-          if (!existingDividers.has(pageKey)) {
-            existingDividers.add(pageKey);
-            const div = document.createElement("div");
-            div.className = "nsc-page-divider";
-            div.dataset.page = pageKey;
-            div.textContent = `第 ${obj.pageNum} 页`;
-            msgsEl.insertBefore(div, insertBeforeEl);
-          }
-        }
-        if (!document.getElementById(`nsc-floor-${obj.floorId}`)) {
-          msgsEl.insertBefore(createMessageNode(obj, false, room.isNativePage), insertBeforeEl);
-        }
-      } else {
-        const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
-        if (parentRoot && !updatedRoots.has(parentRoot.floorId)) {
-          updatedRoots.add(parentRoot.floorId);
-          const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
-          if (oldEl) {
-            const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
-            if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
-              nextEl.dataset.promoted = oldEl.dataset.promoted;
-            }
-            oldEl.replaceWith(nextEl);
-          }
-        }
-      }
-    }
-
-    syncChatSubtitleStats(room);
-    const wfTip = document.getElementById("nsc-waterfall-status");
-    if (wfTip) {
-      const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
-      wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层 · 点击刷新";
-    }
-    applyMessageFilters();
-    syncChatPagerUi(room);
-    syncPageRailUi(room);
-    enrichVisibleMemberBadges();
-    return added;
-  }
-
-  function syncChatSubtitleStats(room) {
-    const subEl = document.getElementById("nsc-chat-subtitle");
-    if (!subEl || !room) return;
-    const totalPages = getRoomTotalPages(room);
-    subEl.innerHTML = `
-      ${room.catName ? `<span>${escHtml(room.catName)}</span>` : ""}
-      <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
-      <span>${room.flatComments.length} 回复${totalPages <= 1 ? " (1/1页)" : ""}</span>
-    `;
-  }
-
-  function hideChatPager() {
-    const host = document.getElementById("nsc-header-pager-host");
-    if (host) {
-      host.style.display = "none";
-      host.innerHTML = "";
-    }
-  }
-
-  function hidePageRail() {
-    const stage = document.getElementById("nsc-chat-stage");
-    const rail = document.getElementById("nsc-page-rail");
-    if (stage) stage.classList.remove("has-page-rail");
-    if (rail) {
-      rail.style.display = "none";
-      rail.classList.remove("is-scrubbing");
-      delete rail.dataset.railSig;
-      rail.innerHTML = "";
-    }
-  }
-
-  function renderChatPagerInto(wrapEl, room) {
-    if (!wrapEl || !room) return;
-    const totalPages = getRoomTotalPages(room);
-    if (totalPages <= 1) {
-      const pager = document.createElement("div");
-      pager.className = "nsc-chat-pager";
-      pager.setAttribute("role", "navigation");
-      pager.setAttribute("aria-label", "刷新帖子");
-      const pb = document.createElement("button");
-      pb.type = "button";
-      pb.dataset.page = "1";
-      pb.className = "nsc-pager-btn is-current is-loaded";
-      pb.textContent = "1";
-      pb.title = "点击刷新第 1 页最新回复";
-      pb.setAttribute("aria-label", "刷新第 1 页最新回复");
-      pb.addEventListener("click", () => navigateToRoomPage(room, 1, { refreshLoaded: true, toBottom: true }));
-      pager.appendChild(pb);
-      const lbl = document.createElement("span");
-      lbl.className = "nsc-header-pager-lbl";
-      lbl.textContent = "页:";
-      wrapEl.innerHTML = "";
-      wrapEl.appendChild(lbl);
-      wrapEl.appendChild(pager);
-      return;
-    }
-    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
-    const winItems = typeof computePagerWindow === "function"
-      ? computePagerWindow(curPage, totalPages)
-      : Array.from({ length: totalPages }, (_, i) => ({ type: "page", page: i + 1 }));
-
-    const pager = document.createElement("div");
-    pager.className = "nsc-chat-pager";
-    pager.setAttribute("role", "navigation");
-    pager.setAttribute("aria-label", "帖子分页");
-
-    const mkNavBtn = (label, target, cls, disabled, title, navOpts = {}) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `nsc-pager-btn ${cls}`;
-      btn.textContent = label;
-      btn.title = title;
-      btn.disabled = Boolean(disabled);
-      btn.addEventListener("click", () => navigateToRoomPage(room, target, navOpts));
-      return btn;
-    };
-
-    pager.appendChild(mkNavBtn("‹", Math.max(1, curPage - 1), "is-step", curPage <= 1, "上一页"));
-
-    for (const it of winItems) {
-      if (it.type === "ellipsis") {
-        const sp = document.createElement("span");
-        sp.className = "nsc-pager-ellipsis";
-        sp.textContent = "...";
-        pager.appendChild(sp);
-        continue;
-      }
-      const pNum = it.page;
-      const pb = document.createElement("button");
-      pb.type = "button";
-      pb.dataset.page = String(pNum);
-      const isLoaded = state.loadedPages.has(pNum);
-      const isCurrent = pNum === curPage;
-      const shouldRefreshLoaded = isCurrent || pNum === totalPages;
-      pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
-      pb.textContent = String(pNum);
-      const edgeHint = pNum === 1 ? "首页 · " : (pNum === totalPages ? "尾页 · " : "");
-      pb.title = isCurrent
-        ? `${edgeHint}刷新当前第 ${pNum} 页`
-        : (isLoaded
-            ? (pNum === totalPages ? `${edgeHint}刷新第 ${pNum} 页最新内容` : `${edgeHint}定位到第 ${pNum} 页`)
-            : `${edgeHint}加载第 ${pNum} 页`);
-      pb.addEventListener("click", () => navigateToRoomPage(room, pNum, {
-        refreshLoaded: shouldRefreshLoaded,
-        toBottom: pNum === totalPages,
-      }));
-      pager.appendChild(pb);
-    }
-
-    const nextTarget = Math.min(totalPages, curPage + 1);
-    pager.appendChild(mkNavBtn(
-      "›",
-      nextTarget,
-      "is-step",
-      curPage >= totalPages,
-      "下一页",
-      nextTarget === totalPages ? { refreshLoaded: true, toBottom: true } : {}
-    ));
-
-    const lbl = document.createElement("span");
-    lbl.className = "nsc-header-pager-lbl";
-    lbl.textContent = "页:";
-
-    wrapEl.innerHTML = "";
-    wrapEl.appendChild(lbl);
-    wrapEl.appendChild(pager);
-  }
-
-  function syncChatPagerUi(room) {
-    const host = document.getElementById("nsc-header-pager-host");
-    if (!host) return;
-    if (!room || state.activePmPeer) {
-      hideChatPager();
-      return;
-    }
-    host.style.display = "inline-flex";
-    renderChatPagerInto(host, room);
-  }
-
-  function syncPageRailUi(room) {
-    const stage = document.getElementById("nsc-chat-stage");
-    const rail = document.getElementById("nsc-page-rail");
-    if (!stage || !rail) return;
-    const totalPages = getRoomTotalPages(room);
-    if (!room || state.activePmPeer || totalPages <= 5) {
-      hidePageRail();
-      return;
-    }
-
-    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
-    stage.classList.add("has-page-rail");
-    rail.style.display = "flex";
-
-    const sig = `${room.pid}:${totalPages}`;
-    if (rail.dataset.railSig !== sig) {
-      rail.dataset.railSig = sig;
-      const anchors = typeof computeRailAnchors === "function"
-        ? computeRailAnchors(totalPages, 11)
-        : Array.from({ length: totalPages }, (_, i) => i + 1);
-
-      rail.innerHTML = "";
-      for (const pNum of anchors) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "nsc-rail-item";
-        btn.dataset.page = String(pNum);
-        btn.textContent = String(pNum);
-        btn.setAttribute("aria-label", `第 ${pNum} 页`);
-        btn.addEventListener("click", (e) => {
-          if (rail.dataset.justScrubbed === "1") {
-            delete rail.dataset.justScrubbed;
-            e.preventDefault();
-            return;
-          }
-          const activeRoom = state.currentRoom || room;
-          const activeTotal = getRoomTotalPages(activeRoom);
-          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
-          navigateToRoomPage(activeRoom, pNum, {
-            refreshLoaded: pNum === activeCur || pNum === activeTotal,
-            toBottom: pNum === activeTotal,
-          });
-        });
-        rail.appendChild(btn);
-      }
-
-      let scrubbing = false;
-      let startY = 0;
-      let moved = false;
-      let scrubPage = curPage;
-      let capturedPid = null;
-
-      const calcPageFromY = (clientY) => {
-        const rRect = rail.getBoundingClientRect();
-        const pad = 6;
-        const usable = Math.max(1, rRect.height - pad * 2);
-        const ratio = Math.max(0, Math.min(1, (clientY - rRect.top - pad) / usable));
-        return Math.min(totalPages, Math.max(1, Math.round(1 + ratio * (totalPages - 1))));
-      };
-
-      const highlightRailPage = (targetP) => {
-        let bestBtn = null;
-        let bestD = Infinity;
-        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
-          const d = Math.abs(Number(btn.dataset.page) - targetP);
-          if (d < bestD) {
-            bestD = d;
-            bestBtn = btn;
-          }
-        });
-        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
-          btn.classList.toggle("is-current", btn === bestBtn);
-        });
-      };
-
-      rail.onpointerdown = (e) => {
-        if (e.button !== 0) return;
-        scrubbing = true;
-        moved = false;
-        startY = e.clientY;
-        capturedPid = null;
-        scrubPage = calcPageFromY(e.clientY);
-      };
-      rail.onpointermove = (e) => {
-        if (!scrubbing) return;
-        if (!moved && Math.abs(e.clientY - startY) > 4) {
-          moved = true;
-          rail.classList.add("is-scrubbing");
-          try {
-            rail.setPointerCapture(e.pointerId);
-            capturedPid = e.pointerId;
-          } catch (_) {}
-        }
-        if (moved) {
-          scrubPage = calcPageFromY(e.clientY);
-          highlightRailPage(scrubPage);
-        }
-      };
-      const finishScrub = () => {
-        if (!scrubbing) return;
-        scrubbing = false;
-        rail.classList.remove("is-scrubbing");
-        if (capturedPid !== null) {
-          try {
-            if (rail.hasPointerCapture && rail.hasPointerCapture(capturedPid)) {
-              rail.releasePointerCapture(capturedPid);
-            }
-          } catch (_) {}
-          capturedPid = null;
-        }
-        if (moved) {
-          rail.dataset.justScrubbed = "1";
-          setTimeout(() => { delete rail.dataset.justScrubbed; }, 60);
-          const activeRoom = state.currentRoom || room;
-          const activeTotal = getRoomTotalPages(activeRoom);
-          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
-          navigateToRoomPage(activeRoom, scrubPage, {
-            refreshLoaded: scrubPage === activeCur || scrubPage === activeTotal,
-            toBottom: scrubPage === activeTotal,
-          });
-        }
-      };
-      rail.onpointerup = finishScrub;
-      rail.onpointercancel = finishScrub;
-    }
-
-    let nearestAnchor = curPage;
-    let bestDist = Infinity;
-    rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
-      const p = Number(btn.dataset.page);
-      const d = Math.abs(p - curPage);
-      if (d < bestDist) {
-        bestDist = d;
-        nearestAnchor = p;
-      }
-    });
-    rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
-      const p = Number(btn.dataset.page);
-      btn.classList.toggle("is-loaded", state.loadedPages.has(p));
-      btn.classList.toggle("is-current", p === nearestAnchor);
-    });
-  }
-
-  function syncActivePageFromScroll() {
-    const room = state.currentRoom;
-    if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
-    if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
-    const totalPages = getRoomTotalPages(room);
-    if (totalPages <= 1) return;
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!msgsEl) return;
-
-    const cTop = msgsEl.getBoundingClientRect().top + 56;
-    let activePage = room.currentPageNum || 1;
-    const loadedArr = Array.from(state.loadedPages);
-    const nodes = msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
-    if (msgsEl.scrollTop <= 12 && loadedArr.length > 0) {
-      activePage = Math.min(...loadedArr);
-    } else if (loadedArr.length > 0 && msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight <= 24) {
-      activePage = Math.max(...loadedArr);
-    } else {
-      for (const el of nodes) {
-        const p = Number(el.dataset.page);
-        if (!p) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.top <= cTop) {
-          activePage = p;
-        } else {
-          break;
-        }
-      }
-    }
-
-    if (activePage !== room.currentPageNum) {
-      room.currentPageNum = activePage;
-      syncChatPagerUi(room);
-      syncPageRailUi(room);
-    }
-  }
-
-  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false, refreshLoaded = false } = {}) {
-    if (!room || state.activePmPeer) return;
-    const totalPages = getRoomTotalPages(room);
-    const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!msgsEl) return;
-
-    const abortInFlightPageLoads = () => {
-      if (state._nextPageAbortCtrl) {
-        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
-        state._nextPageAbortCtrl = null;
-      }
-      if (state._prevPageAbortCtrl) {
-        try { state._prevPageAbortCtrl.abort(); } catch (_) {}
-        state._prevPageAbortCtrl = null;
-      }
-      if (state._crossPageAbortCtrl) {
-        try { state._crossPageAbortCtrl.abort(); } catch (_) {}
-        state._crossPageAbortCtrl = null;
-      }
-      state.loadingNextPage = false;
-      state.loadingPrevPage = false;
-    };
-
-    const scrollToLoadedPage = (pageNum) => {
-      ++state.chatViewSeq;
-      abortInFlightPageLoads();
-      state._suppressWaterfallUntil = Date.now() + 900;
-      room.currentPageNum = pageNum;
-      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
-        syncBrowserUrl(`/post-${room.pid}-${pageNum}`, { replace: true });
-      }
-      syncChatPagerUi(room);
-      syncPageRailUi(room);
-      if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
-        msgsEl.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
-      const escP = CSS.escape(String(pageNum));
-      const div = msgsEl.querySelector(`.nsc-page-divider[data-page="${escP}"]`);
-      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"]:not([data-promoted]), .nsc-thread-item[data-page="${escP}"]`);
-      const anchor = div || firstMsg;
-      if (anchor) {
-        const mRect = msgsEl.getBoundingClientRect();
-        const aRect = anchor.getBoundingClientRect();
-        const nextTop = Math.max(0, msgsEl.scrollTop + (aRect.top - mRect.top) - 10);
-        msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
-        if (firstMsg) {
-          firstMsg.classList.remove("nsc-flash");
-          void firstMsg.offsetWidth;
-          firstMsg.classList.add("nsc-flash");
-        }
-      }
-    };
-
-    const pageObj = (room.pages || []).find((p) => p.num === target);
-    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
-
-    if (state.loadedPages.has(target)) {
-      if (!refreshLoaded) {
-        scrollToLoadedPage(target);
-        return;
-      }
-      const refSeq = ++state.chatViewSeq;
-      abortInFlightPageLoads();
-      const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
-      state._crossPageAbortCtrl = crossCtrl;
-      const wfTip = document.getElementById("nsc-waterfall-status");
-      if (wfTip) wfTip.textContent = `正在刷新第 ${target} 页最新内容...`;
-      try {
-        const doc = pageDoc || await fetchPostPageDoc(targetUrl, {
-          cache: "no-store",
-          ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
-        });
-        if (refSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-        const parsedPages = parsePagesFromDoc(doc, room.pid);
-        for (const np of parsedPages) {
-          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
-        }
-        room.pages.sort((a, b) => a.num - b.num);
-        const nextTotal = Math.max(totalPages, ...parsedPages.map((p) => p.num));
-        const added = Number(appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: true })) || 0;
-        const updated = Number(room._lastMergeUpdated) || 0;
-        if (target === totalPages && nextTotal > target) {
-          await navigateToRoomPage(room, nextTotal, { toBottom: true, refreshLoaded: true });
-          return;
-        }
-        const liveWfTip = document.getElementById("nsc-waterfall-status");
-        if (liveWfTip) {
-          liveWfTip.textContent = added > 0
-            ? `已刷新 · 新增 ${added} 条回复`
-            : (updated > 0 ? `已刷新 · 已同步 ${updated} 条改动` : "已是最新 · 点击再次刷新");
-        }
-        if (toBottom) {
-          state._suppressWaterfallUntil = Date.now() + 900;
-          room.currentPageNum = target;
-          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
-            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
-          }
-          syncChatPagerUi(room);
-          syncPageRailUi(room);
-          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
-          else msgsEl.scrollTop = msgsEl.scrollHeight;
-        } else {
-          scrollToLoadedPage(target);
-        }
-        saveCurrentRoomToCache();
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-        if (wfTip && refSeq === state.chatViewSeq) wfTip.textContent = `刷新第 ${target} 页失败，请重试`;
-      } finally {
-        if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
-      }
-      return;
-    }
-
-    const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
-
-    if (target === maxLoaded + 1 && maxLoaded > 0) {
-      const reqSeq = ++state.chatViewSeq;
-      abortInFlightPageLoads();
-      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-      state._nextPageAbortCtrl = ctrl;
-      state.loadingNextPage = true;
-      let completedSelf = false;
-      const wfTip = document.getElementById("nsc-waterfall-status");
-      if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
-      try {
-        const fetchOpts = {
-          ...(ctrl ? { signal: ctrl.signal } : {}),
-          ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
-        };
-        const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
-        if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-        appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: refreshLoaded });
-        completedSelf = true;
-        if (toBottom) {
-          ++state.chatViewSeq;
-          state._suppressWaterfallUntil = Date.now() + 900;
-          room.currentPageNum = target;
-          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
-            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
-          }
-          syncChatPagerUi(room);
-          syncPageRailUi(room);
-          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
-          else msgsEl.scrollTop = msgsEl.scrollHeight;
-        } else {
-          scrollToLoadedPage(target);
-        }
-        saveCurrentRoomToCache();
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-        if (wfTip && reqSeq === state.chatViewSeq) wfTip.textContent = `加载第 ${target} 页失败`;
-      } finally {
-        if (state._nextPageAbortCtrl === ctrl) state._nextPageAbortCtrl = null;
-        if (state.currentRoom === room && (reqSeq === state.chatViewSeq || completedSelf)) {
-          state.loadingNextPage = false;
-        }
-      }
-      return;
-    }
-
-    const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
-    const navSeq = ++state.chatViewSeq;
-    abortInFlightPageLoads();
-    const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
-    state._crossPageAbortCtrl = crossCtrl;
-    msgsEl.classList.add("is-switching");
-    try {
-      const fetchOpts = {
-        ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
-        ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
-      };
-      const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
-      if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
-      msgsEl.classList.remove("is-switching");
-      renderPostDocument(
-        doc,
-        targetUrl,
-        room.isNativePage,
-        { title: room.title, category: room.catName, author: state.opAuthor },
-        { bumpSeq: false, preservePages: preservedPages }
-      );
-      if (state.currentRoom && String(state.currentRoom.pid) === String(room.pid) && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
-        syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
-      }
-      if (toBottom) {
-        state._suppressWaterfallUntil = Date.now() + 900;
-        msgsEl.scrollTop = msgsEl.scrollHeight;
-      }
-      saveCurrentRoomToCache();
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (navSeq === state.chatViewSeq) {
-        msgsEl.classList.remove("is-switching");
-        if (!state.activePmPeer && state.currentPostId === room.pid) {
-          const errMsg = `加载第 ${target} 页失败，请重试`;
-          const wfTip = document.getElementById("nsc-waterfall-status");
-          if (wfTip) {
-            wfTip.textContent = errMsg;
-          } else {
-            const subEl = document.getElementById("nsc-chat-subtitle");
-            if (subEl) subEl.textContent = errMsg;
-          }
-        }
-      }
-    } finally {
-      if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
-    }
-  }
-
-  const _postRoomCache = new Map();
-  const MAX_POST_ROOM_CACHE = 10;
-  const _expandedThreadFloors = new Set();
-  const _roleBadgeCache = new Map();
-  let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
-
-  function getCachedRoleBadges(uid) {
-    const key = String(uid || "").trim();
-    return key ? (_roleBadgeCache.get(key) || []) : [];
-  }
-
-  function renderRoleBadgesHtml(badges) {
-    if (!Array.isArray(badges) || badges.length === 0) return "";
-    return badges
-      .filter((b) => b && b.text)
-      .map((b) => `<span class="nsc-role-pill" data-role-tone="${escHtml(b.tone || "role")}">${escHtml(b.text)}</span>`)
-      .join("");
-  }
-
-  if (typeof registerAuthResetHook === "function") {
-    registerAuthResetHook("post-chat", () => {
-      if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
-      _postRoomCache.clear();
-      _expandedThreadFloors.clear();
-      _roleBadgeCache.clear();
-      _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
-      state.currentRoom = null;
-      state.currentPostId = null;
-      state.currentPostUrl = null;
-      document.getElementById("nsc-chat-actions")?.replaceChildren();
-      state.loadedPages.clear();
-      state.opAuthor = "";
-      state.members = [];
-      state.signatureCache = {};
-    });
-  }
-  if (typeof registerAuthLoginHook === "function") {
-    registerAuthLoginHook("post-chat", () => {
-      if (state.currentRoom && !state.activePmPeer) {
-        renderChatRoom(state.currentRoom, true);
-      }
-    });
-  }
-
-  function isThreadCollapsedForFloor(floorId) {
-    return Boolean(state.threadsCollapsed && !_expandedThreadFloors.has(String(floorId)));
-  }
-
-  async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq, current = () => true) {
-    if (!room || !targetFloorId) return;
-    let curId = String(targetFloorId);
-    for (let hop = 0; hop < 3; hop++) {
-      const targetId = curId;
-      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId);
-      if (!curObj || !curObj.replyToFloor || curObj.replyToFloor === "0") break;
-      const parentId = String(curObj.replyToFloor);
-      const parentLoaded = room.flatComments.some((c) => String(c.floorId) === parentId);
-      if (parentLoaded) {
-        curId = parentId;
-        continue;
-      }
-      const pPage = Math.max(1, Math.ceil(Number(parentId) / 10));
-      if (state.loadedPages.has(pPage)) break;
-      try {
-        const pDoc = await fetchPostPageDoc(`/post-${room.pid}-${pPage}`);
-        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
-        mergePostPageComments(room, pDoc, pPage);
-        room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-        curId = parentId;
-      } catch (_) {
-        break;
-      }
-    }
-  }
-
-  function saveCurrentRoomToCache() {
-    if (state.activePmPeer || !state.currentRoom || !state.currentRoom.pid) return;
-    const pid = String(state.currentRoom.pid);
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    const scrollTop = msgsEl ? msgsEl.scrollTop : 0;
-    if (_postRoomCache.has(pid)) _postRoomCache.delete(pid);
-    _postRoomCache.set(pid, {
-      room: state.currentRoom,
-      loadedPages: Array.from(state.loadedPages),
-      opAuthor: state.opAuthor,
-      scrollTop,
-      ts: Date.now(),
-    });
-    while (_postRoomCache.size > MAX_POST_ROOM_CACHE) {
-      const oldestKey = _postRoomCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      _postRoomCache.delete(oldestKey);
-    }
-  }
-
-  async function openPostInChat(itemMeta) {
-    saveCurrentRoomToCache();
-    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
-    const prevPid = state.currentPostId;
-    const reqSeq = ++state.chatViewSeq;
-    state.activePmPeer = null;
-    const url = itemMeta.url || `/post-${itemMeta.postId}-1`;
-    const pid = String(itemMeta.postId || getPostIdFromPath(url) || "");
-    if (pid !== prevPid) _expandedThreadFloors.clear();
-    const reqPage = parsePageNumFromUrl(url);
-    state.currentRoom = null;
-    state.loadedPages.clear();
-    state.loadingNextPage = false;
-    state.loadingPrevPage = false;
-    state.currentPostId = pid;
-    state.currentPostUrl = url;
-    state.onlyOp = false;
-    state.onlyMember = "";
-    if (!itemMeta?.skipUrlSync && pid && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
-      syncBrowserUrl(`/post-${pid}-${reqPage}`, { replace: false });
-    }
-
-    markPostOpenedAsRead({
-      postId: pid,
-      url,
-      title: itemMeta.title,
-      author: itemMeta.author,
-      avatar: itemMeta.avatar,
-      category: itemMeta.category,
-      replies: itemMeta.replies || 0,
-    });
-    if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
-
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    const subEl = document.getElementById("nsc-chat-subtitle");
-
-    const cached = !itemMeta.forceRefresh && !itemMeta.targetFloor && pid ? _postRoomCache.get(pid) : null;
-    if (cached && cached.room && cached.loadedPages.includes(reqPage)) {
-      _postRoomCache.delete(pid);
-      _postRoomCache.set(pid, cached);
-      cached.room.isNativePage = (pid === state.nativePostId);
-      cached.room.currentPageNum = reqPage;
-      state.currentRoom = cached.room;
-      state.loadedPages = new Set(cached.loadedPages);
-      state.opAuthor = cached.opAuthor || "";
-      if (msgsEl) msgsEl.classList.remove("is-switching");
-      renderChatRoom(cached.room, true);
-      if (cached.room.title && typeof document !== "undefined") {
-        try { document.title = `${cached.room.title} - NodeSeek`; } catch (_) {}
-      }
-      if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
-      if (Date.now() - cached.ts > 20000) {
-        const lastPage = getRoomTotalPages(cached.room);
-        fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
-          if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
-          const prevTop = msgsEl ? msgsEl.scrollTop : 0;
-          const added = appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
-          cached.ts = Date.now();
-          cached.loadedPages = Array.from(state.loadedPages);
-          if (added > 0 && msgsEl) msgsEl.scrollTop = prevTop;
-        }).catch(() => {});
-      }
-      return;
-    }
-
-    document.getElementById("nsc-chat-actions")?.replaceChildren();
-    if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
-    hideChatPager();
-    hidePageRail();
-    if (msgsEl) {
-      if (msgsEl.children.length > 0 && !msgsEl.querySelector(".nsc-empty-state")) {
-        msgsEl.classList.add("is-switching");
-      } else {
-        msgsEl.innerHTML = `<div class="nsc-empty-state">正在载入帖子群聊内容...</div>`;
-      }
-    }
-
-    try {
-      const doc = await fetchPostPageDoc(url);
-      if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
-      if (msgsEl) msgsEl.classList.remove("is-switching");
-      renderPostDocument(doc, url, pid === state.nativePostId, itemMeta, { bumpSeq: false });
-      if (itemMeta.targetFloor && state.currentRoom) {
-        state._suppressWaterfallUntil = Date.now() + 900;
-        const beforePages = state.loadedPages.size;
-        await ensureThreadParentLoadedForFloor(state.currentRoom, itemMeta.targetFloor, reqSeq);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
-        if (state.loadedPages.size > beforePages) {
-          renderChatRoom(state.currentRoom, true);
-        }
-        await jumpToFloor(itemMeta.targetFloor, { instant: true });
-      }
-      saveCurrentRoomToCache();
-    } catch (err) {
-      if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
-      if (msgsEl) {
-        msgsEl.classList.remove("is-switching");
-        msgsEl.innerHTML = `<div class="nsc-empty-state">加载失败：${escHtml(err.message)}</div>`;
-      }
-    }
   }
 
   // triggerNativePostView 统一由 05-shell-composer.js 定义并挂载 window.nscTriggerNativePostView
@@ -23595,6 +23315,2544 @@
     return pages;
   }
 
+  function collectFloorRefsFromHtml(html, ownerObj = null) {
+    if (!html) return [];
+    if (ownerObj && ownerObj._floorRefsHtml === html && Array.isArray(ownerObj._floorRefs)) {
+      return ownerObj._floorRefs;
+    }
+    const refs = [];
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    for (const a of tpl.content.querySelectorAll('a[href*="#"]')) {
+      const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
+      if (m) refs.push(m[1]);
+    }
+    const text = tpl.content.textContent || "";
+    const re = /(?:^|[^\d#])(\d{1,4})#|#(\d{1,4})(?!\d)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const num = m[1] || m[2];
+      if (num) refs.push(num);
+    }
+    if (ownerObj && typeof ownerObj === "object") {
+      ownerObj._floorRefsHtml = html;
+      ownerObj._floorRefs = refs;
+    }
+    return refs;
+  }
+
+  function computeRoomFloorColorMap(room, roots) {
+    const map = new Map();
+    map.set("0", "op");
+    if (!room) return map;
+
+    const refTargets = new Set();
+    const scanObj = (o) => {
+      if (!o) return;
+      if (o.replyToFloor && o.replyToFloor !== "0") refTargets.add(String(o.replyToFloor));
+      for (const r of collectFloorRefsFromHtml(o.bodyHtml, o)) {
+        if (r !== String(o.floorId)) refTargets.add(String(r));
+      }
+    };
+    if (room.opObj) scanObj(room.opObj);
+    for (const c of room.flatComments || []) scanObj(c);
+
+    let globalCursor = 0;
+    for (const root of roots || []) {
+      const children = Array.isArray(root.children) ? root.children : [];
+      const rootId = String(root.floorId || "");
+      const hasThread = children.length > 0;
+      const participants = [];
+      const seenP = new Set();
+      const pushP = (fid) => {
+        const s = String(fid || "");
+        if (!s || s === "0" || seenP.has(s)) return;
+        seenP.add(s);
+        participants.push(s);
+      };
+
+      if (hasThread || refTargets.has(rootId)) pushP(rootId);
+      if (root.replyToFloor && root.replyToFloor !== "0") pushP(root.replyToFloor);
+      for (const r of collectFloorRefsFromHtml(root.bodyHtml, root)) {
+        if (r !== rootId) pushP(r);
+      }
+      for (const ch of children) {
+        const chId = String(ch.floorId || "");
+        pushP(chId);
+        if (ch.replyToFloor && ch.replyToFloor !== "0") pushP(ch.replyToFloor);
+        for (const r of collectFloorRefsFromHtml(ch.bodyHtml, ch)) {
+          if (r !== chId) pushP(r);
+        }
+      }
+
+      if (participants.length === 0) continue;
+      let threadSlot = globalCursor % 8;
+      globalCursor = (globalCursor + 3) % 8;
+      const usedInThread = new Set();
+      for (const fid of participants) {
+        if (map.has(fid)) {
+          usedInThread.add(map.get(fid));
+        }
+      }
+      for (const fid of participants) {
+        if (map.has(fid)) continue;
+        let guard = 0;
+        while (usedInThread.has(threadSlot) && guard < 8) {
+          threadSlot = (threadSlot + 1) % 8;
+          guard++;
+        }
+        map.set(fid, threadSlot);
+        usedInThread.add(threadSlot);
+        threadSlot = (threadSlot + 1) % 8;
+      }
+    }
+
+    for (const r of refTargets) {
+      if (!map.has(r) && r !== "0") {
+        map.set(r, Number(r) % 8);
+      }
+    }
+    return map;
+  }
+
+  function getFloorColorSlot(floorNumStr, floorColorMap = null) {
+    const num = String(floorNumStr || "").replace(/[^\d]/g, "");
+    if (!num) return "";
+    if (num === "0") return "op";
+    const map = floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
+    if (map && map.has(num)) return String(map.get(num));
+    return String(Number(num) % 8);
+  }
+
+  function applyFloorRefMeta(linkEl, num, floorColorMap) {
+    if (!linkEl || !num) return;
+    linkEl.querySelectorAll(".nsc-floor-ref-dot").forEach((dot) => dot.remove());
+    if (linkEl.querySelector("img, video, svg")) {
+      return;
+    }
+    const rawTxt = (linkEl.textContent || "").trim();
+    if (!rawTxt) {
+      linkEl.appendChild(document.createTextNode("#" + num));
+    }
+    linkEl.classList.add("nsc-floor-ref");
+    linkEl.dataset.floorTarget = String(num);
+    const slot = getFloorColorSlot(num, floorColorMap);
+    if (slot) linkEl.dataset.floorColor = slot;
+    // Skip O(N) live DOM scan during batch room rendering when floorColorMap already stamped floor tags
+    if (!floorColorMap) {
+      const tagEl = document.querySelector(`#nsc-chat-messages .nsc-floor-tag[data-floor-tag="${CSS.escape(String(num))}"]`);
+      if (tagEl && !tagEl.dataset.floorColor && slot) {
+        tagEl.dataset.floorColor = slot;
+      }
+    }
+  }
+
+  function linkifyFloorReferences(containerEl, ctx = {}) {
+    if (!containerEl) return;
+    const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
+    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"]')) {
+      const txt = (a.textContent || "").trim();
+      if (!txt.startsWith("@")) continue;
+      const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(a.getAttribute("href")) : null;
+      if (!parsed || (!parsed.spaceUid && !parsed.memberName)) continue;
+      a.classList.add("nsc-mention-link");
+      if (a.dataset.nscMentionBound !== "1") {
+        a.dataset.nscMentionBound = "1";
+        a.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
+          const uname = txt.replace(/^@+/, "").trim() || parsed.memberName;
+          if (typeof openUserProfileModal === "function" && (parsed.spaceUid || uname)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const uid = parsed.spaceUid || (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
+            openUserProfileModal({ uid: uid || "", name: uname });
+          }
+        });
+      }
+    }
+    for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
+      const rawHref = (a.getAttribute("href") || "").trim();
+      let floorNum = "";
+      if (rawHref.startsWith("#")) {
+        const m = rawHref.match(/^#(\d+)$/);
+        if (m) floorNum = m[1];
+      } else if (rawHref) {
+        const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(rawHref) : null;
+        if (parsed && parsed.postId === String(state.currentPostId || "") && /^\d+$/.test(parsed.floorRef)) {
+          const targetPage = parsed.targetPage;
+          if (!targetPage || !state.loadedPages || state.loadedPages.has(targetPage)) {
+            floorNum = parsed.floorRef;
+          }
+        }
+      }
+      if (floorNum) {
+        applyFloorRefMeta(a, floorNum, floorColorMap);
+        if (a.dataset.nscFloorBound !== "1") {
+          a.dataset.nscFloorBound = "1";
+          a.addEventListener("click", (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
+            e.preventDefault();
+            jumpToFloor(floorNum);
+          });
+        }
+      }
+    }
+    const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !/(\d{1,4}#|#\d{1,4})/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
+        if (node.parentElement && node.parentElement.closest("a, pre, code, script, style, .nsc-sd-card, .nsc-vote-card")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+    for (const tn of textNodes) {
+      const text = tn.nodeValue;
+      const frag = document.createDocumentFragment();
+      let lastIdx = 0;
+      const re = /(^|[^\d#])(\d{1,4}#|#\d{1,4})(?!\d)/g;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const prefix = m[1];
+        const token = m[2];
+        const num = token.replace("#", "");
+        const start = m.index + prefix.length;
+        if (start > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, start)));
+        const link = document.createElement("a");
+        link.href = `#${num}`;
+        link.textContent = token;
+        link.title = `直达 #${num}`;
+        applyFloorRefMeta(link, num, floorColorMap);
+        link.dataset.nscFloorBound = "1";
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          jumpToFloor(num);
+        });
+        frag.appendChild(link);
+        lastIdx = start + token.length;
+      }
+      if (lastIdx > 0) {
+        if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+        tn.parentNode.replaceChild(frag, tn);
+      }
+    }
+  }
+
+  function buildThreadedComments(flatComments) {
+    const byFloor = new Map();
+    for (const c of flatComments) {
+      c.children = [];
+      if (c.floorId) byFloor.set(c.floorId, c);
+    }
+    const roots = [];
+    for (const c of flatComments) {
+      if (!c.pinned && c.replyToFloor && c.replyToFloor !== "0" && byFloor.has(c.replyToFloor)) {
+        let parent = byFloor.get(c.replyToFloor);
+        let guard = 0;
+        while (parent.replyToFloor && parent.replyToFloor !== "0" && byFloor.has(parent.replyToFloor) && guard < 10) {
+          parent = byFloor.get(parent.replyToFloor);
+          guard++;
+        }
+        if (parent !== c) {
+          parent.children.push(c);
+          continue;
+        }
+      }
+      roots.push(c);
+    }
+    return roots;
+  }
+
+  function partitionPromotedRootComments(roots) {
+    const list = Array.isArray(roots) ? roots : [];
+    const pinnedRoots = [];
+    const hotCandidates = [];
+    for (const r of list) {
+      if (!r) continue;
+      r._isHot = false;
+      if (r.pinned) {
+        pinnedRoots.push(r);
+      } else {
+        const hotScore = (Number(r.likes) || 0) + (Number(r.legs) || 0);
+        if (hotScore > 0) hotCandidates.push({ root: r, score: hotScore, legs: Number(r.legs) || 0, floorNum: Number(r.floorId) || 0 });
+      }
+    }
+    hotCandidates.sort((a, b) => (b.score - a.score) || (b.legs - a.legs) || (a.floorNum - b.floorNum));
+    const hotRoots = hotCandidates.slice(0, MAX_HOT_COMMENTS).map((x) => {
+      x.root._isHot = true;
+      return x.root;
+    });
+    const hotSet = new Set(hotRoots);
+    const normalRoots = list.filter((r) => r && !r.pinned && !hotSet.has(r));
+    return { pinnedRoots, hotRoots, normalRoots };
+  }
+
+  registerBubbleEnhancer({ id: "floor-ref", priority: 20, preview: true, run: linkifyFloorReferences });
+
+  // ==========================================================================
+  // Module: 07-post-chat/02-room-render-bubbles.js
+  // ==========================================================================
+  function syncChatSubtitleStats(room) {
+    const subEl = document.getElementById("nsc-chat-subtitle");
+    if (!subEl || !room) return;
+    const totalPages = getRoomTotalPages(room);
+    subEl.innerHTML = `
+      ${room.catName ? `<span>${escHtml(room.catName)}</span>` : ""}
+      <span>楼主: ${escHtml(state.opAuthor || "查看首楼")}</span>
+      <span>${room.flatComments.length} 回复${totalPages <= 1 ? " (1/1页)" : ""}</span>
+    `;
+  }
+
+  function buildNativeFloorIndex() {
+    const map = new Map();
+    for (const el of document.querySelectorAll("#nsk-frame ul.comments li.content-item[id]")) {
+      map.set(String(el.id), el);
+    }
+    const opEl = document.querySelector("#nsk-frame .nsk-post .content-item");
+    if (opEl) map.set("0", opEl);
+    return map;
+  }
+
+  function isRootVisibleByFilter(root) {
+    if (!root) return false;
+    if (typeof isMemberHidden === "function" && isMemberHidden(root.author)) return false;
+    if (state.onlyOp) {
+      const hasOp = Boolean(root.isOp) || (Array.isArray(root.children) && root.children.some((ch) => Boolean(ch && ch.isOp)));
+      if (!hasOp) return false;
+    }
+    if (state.onlyMember) {
+      const target = state.onlyMember;
+      const hasMember = root.author === target || (Array.isArray(root.children) && root.children.some((ch) => ch && ch.author === target));
+      if (!hasMember) return false;
+    }
+    return true;
+  }
+
+  function countRoomTotalFloors(room) {
+    if (!room) return 0;
+    return (room.opObj ? 1 : 0) + (Array.isArray(room.flatComments) ? room.flatComments.length : 0);
+  }
+
+  function estimatePageChunkHeight(pageRoots) {
+    if (!Array.isArray(pageRoots) || pageRoots.length === 0) return 160;
+    let total = 36;
+    for (const r of pageRoots) {
+      total += 124;
+      if (Array.isArray(r.children) && r.children.length > 0 && !isThreadCollapsedForFloor(r.floorId)) {
+        total += r.children.length * 76;
+      }
+    }
+    return Math.max(160, Math.round(total));
+  }
+
+  function canPruneChatChunks(msgsEl, totalFloors) {
+    const pruneThreshold = typeof CHAT_PRUNE_FLOOR_THRESHOLD === "number" ? CHAT_PRUNE_FLOOR_THRESHOLD : 300;
+    return Boolean(
+      typeof computePageChunkPlan === "function" &&
+      totalFloors > pruneThreshold &&
+      msgsEl &&
+      typeof msgsEl.clientHeight === "number" &&
+      msgsEl.clientHeight > 0 &&
+      typeof msgsEl.getBoundingClientRect === "function"
+    );
+  }
+
+  function indexRoomChunks(room, normalRoots, msgsEl = null) {
+    if (!room) return [];
+    const chunkMap = new Map();
+    const floorToPage = new Map();
+    for (const r of normalRoots || []) {
+      const p = Number(r.pageNum) > 0 ? Number(r.pageNum) : 1;
+      let arr = chunkMap.get(p);
+      if (!arr) {
+        arr = [];
+        chunkMap.set(p, arr);
+      }
+      arr.push(r);
+      if (r.floorId !== undefined && r.floorId !== null && r.floorId !== "") {
+        floorToPage.set(String(r.floorId), p);
+      }
+      if (r.commentId) floorToPage.set(String(r.commentId), p);
+      if (Array.isArray(r.children)) {
+        for (const ch of r.children) {
+          if (!ch) continue;
+          if (ch.floorId !== undefined && ch.floorId !== null && ch.floorId !== "") {
+            floorToPage.set(String(ch.floorId), p);
+          }
+          if (ch.commentId) floorToPage.set(String(ch.commentId), p);
+        }
+      }
+    }
+    if (!(room._pageChunkHeights instanceof Map)) {
+      room._pageChunkHeights = new Map();
+    }
+    const curW = msgsEl ? Number(msgsEl.clientWidth || msgsEl.offsetWidth) || 0 : 0;
+    if (curW > 0 && room._chunkLayoutWidth && Math.abs(curW - room._chunkLayoutWidth) > 8) {
+      room._pageChunkHeights.clear();
+    }
+    if (curW > 0) room._chunkLayoutWidth = curW;
+    if (room._chunkThreadsCollapsed !== undefined && room._chunkThreadsCollapsed !== state.threadsCollapsed) {
+      room._pageChunkHeights.clear();
+    }
+    room._chunkThreadsCollapsed = Boolean(state.threadsCollapsed);
+    room._chunkRootsMap = chunkMap;
+    room._floorToChunkPage = floorToPage;
+    return Array.from(chunkMap.keys()).sort((a, b) => a - b);
+  }
+
+  function populatePageChunkDom(chunkEl, pageNum, pageRoots, room, showDivider) {
+    const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const host = frag || chunkEl;
+    if (typeof chunkEl.replaceChildren === "function") chunkEl.replaceChildren();
+    else chunkEl.innerHTML = "";
+    if (showDivider) {
+      const div = document.createElement("div");
+      div.className = "nsc-page-divider";
+      if (div.dataset) div.dataset.page = String(pageNum);
+      div.textContent = `第 ${pageNum} 页`;
+      host.appendChild(div);
+    }
+    for (const r of pageRoots || []) {
+      host.appendChild(createMessageNode(r, false, room.isNativePage));
+    }
+    if (frag) chunkEl.appendChild(frag);
+    if (chunkEl.style) chunkEl.style.height = "";
+    if (chunkEl.classList) chunkEl.classList.remove("is-dehydrated");
+    if (chunkEl.dataset) chunkEl.dataset.mounted = "1";
+  }
+
+  function buildPageChunkElement(pageNum, pageRoots, room, { totalPages = 1, hydrated = true } = {}) {
+    const chunkEl = document.createElement("div");
+    chunkEl.className = "nsc-page-chunk";
+    if (chunkEl.dataset) chunkEl.dataset.page = String(pageNum);
+    const estH = (room._pageChunkHeights instanceof Map && room._pageChunkHeights.get(pageNum)) || estimatePageChunkHeight(pageRoots);
+    if (chunkEl.style && typeof chunkEl.style.setProperty === "function") {
+      chunkEl.style.setProperty("--nsc-chunk-est-h", `${estH}px`);
+    }
+    const showDivider = totalPages > 1 && !(room.opObj && pageNum === 1);
+    if (hydrated) {
+      populatePageChunkDom(chunkEl, pageNum, pageRoots, room, showDivider);
+    } else {
+      if (chunkEl.classList) chunkEl.classList.add("is-dehydrated");
+      if (chunkEl.dataset) chunkEl.dataset.mounted = "0";
+      if (chunkEl.style) chunkEl.style.height = `${estH}px`;
+    }
+    return chunkEl;
+  }
+
+  function dehydratePageChunk(room, chunkEl) {
+    if (!room || !chunkEl || (chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) return false;
+    const pageNum = Number(chunkEl.dataset?.page);
+    if (!pageNum) return false;
+    const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pageNum) || [] : [];
+    const fallbackH = estimatePageChunkHeight(pageRoots);
+    let measuredH = 0;
+    if (typeof chunkEl.getBoundingClientRect === "function") {
+      measuredH = Math.round(Number(chunkEl.getBoundingClientRect()?.height) || 0);
+    }
+    if (measuredH <= 0) measuredH = Math.round(Number(chunkEl.offsetHeight) || 0);
+    const finalH = measuredH > 24 ? measuredH : fallbackH;
+    if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
+    room._pageChunkHeights.set(pageNum, finalH);
+    unobserveMemberBadgesIn(chunkEl);
+    if (typeof chunkEl.replaceChildren === "function") chunkEl.replaceChildren();
+    else chunkEl.innerHTML = "";
+    if (chunkEl.style) {
+      chunkEl.style.height = `${finalH}px`;
+      if (typeof chunkEl.style.setProperty === "function") {
+        chunkEl.style.setProperty("--nsc-chunk-est-h", `${finalH}px`);
+      }
+    }
+    if (chunkEl.classList) {
+      chunkEl.classList.add("is-dehydrated");
+      const hasFilter = Boolean(state.onlyOp || state.onlyMember || (state.blacklist && state.blacklist.length > 0));
+      const anyVisible = !hasFilter || pageRoots.some((r) => isRootVisibleByFilter(r));
+      chunkEl.classList.toggle("is-hidden-filter", !anyVisible);
+    }
+    if (chunkEl.dataset) chunkEl.dataset.mounted = "0";
+    return true;
+  }
+
+  function hydratePageChunk(room, chunkEl, msgsEl, { preserveScrollAnchor = true } = {}) {
+    if (!room || !chunkEl || !(chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) return false;
+    const pageNum = Number(chunkEl.dataset?.page);
+    if (!pageNum) return false;
+    const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pageNum) || [] : [];
+    const totalPages = getRoomTotalPages(room);
+    const showDivider = totalPages > 1 && !(room.opObj && pageNum === 1);
+
+    let oldH = 0;
+    let wasAbove = false;
+    if (preserveScrollAnchor && msgsEl && typeof chunkEl.getBoundingClientRect === "function" && typeof msgsEl.getBoundingClientRect === "function") {
+      const cRect = msgsEl.getBoundingClientRect();
+      const chRect = chunkEl.getBoundingClientRect();
+      oldH = Number(chRect?.height) || 0;
+      wasAbove = chRect && cRect && chRect.top < cRect.top;
+    }
+
+    if (chunkEl.classList) chunkEl.classList.remove("is-hidden-filter");
+    populatePageChunkDom(chunkEl, pageNum, pageRoots, room, showDivider);
+    applyMessageFilters(chunkEl);
+    observeMemberBadgesIn(chunkEl, room, state.chatViewSeq);
+
+    if (preserveScrollAnchor && wasAbove && msgsEl && msgsEl.scrollTop > 0 && typeof chunkEl.getBoundingClientRect === "function") {
+      const newH = Number(chunkEl.getBoundingClientRect()?.height) || 0;
+      if (newH > 0 && oldH > 0 && Math.abs(newH - oldH) > 1) {
+        msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (newH - oldH));
+      }
+    }
+    return true;
+  }
+
+  function ensurePageChunkHydrated(room, pageNum, msgsEl = null, opts = {}) {
+    if (!room || !pageNum) return false;
+    const host = msgsEl || (typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-chat-messages")
+      : null);
+    if (!host || typeof host.querySelector !== "function") return false;
+    const escP = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(pageNum)) : String(pageNum);
+    const chunkEl = host.querySelector(`.nsc-page-chunk[data-page="${escP}"]`);
+    if (!chunkEl) return false;
+    return hydratePageChunk(room, chunkEl, host, opts);
+  }
+
+  function ensurePageChunkHydratedForTarget(room, targetId, msgsEl = null) {
+    if (!room || !targetId || !(room._floorToChunkPage instanceof Map)) return false;
+    const pageNum = room._floorToChunkPage.get(String(targetId));
+    if (!pageNum) return false;
+    return ensurePageChunkHydrated(room, pageNum, msgsEl, { preserveScrollAnchor: false });
+  }
+
+  function reconcileChatPageChunks(room, msgsEl = null, focusPage = 0) {
+    if (!room || state.activePmPeer || state.currentRoom !== room) return;
+    const host = msgsEl || (typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-chat-messages")
+      : null);
+    if (!host) return;
+    const totalFloors = countRoomTotalFloors(room);
+    const cvThreshold = typeof CHAT_CV_FLOOR_THRESHOLD === "number" ? CHAT_CV_FLOOR_THRESHOLD : 120;
+    if (host.classList) host.classList.toggle("is-tall-thread", totalFloors > cvThreshold);
+    if (typeof host.querySelectorAll !== "function") return;
+    const chunkEls = Array.from(host.querySelectorAll(".nsc-page-chunk[data-page]"));
+    if (chunkEls.length === 0) return;
+
+    const byPage = new Map();
+    const mountedSet = new Set();
+    const pages = [];
+    for (const el of chunkEls) {
+      const p = Number(el.dataset?.page);
+      if (!p) continue;
+      byPage.set(p, el);
+      pages.push(p);
+      if (!(el.classList && el.classList.contains("is-dehydrated"))) {
+        mountedSet.add(p);
+      }
+    }
+
+    if (!canPruneChatChunks(host, totalFloors)) {
+      for (const p of pages) {
+        if (!mountedSet.has(p)) {
+          hydratePageChunk(room, byPage.get(p), host, { preserveScrollAnchor: true });
+        }
+      }
+      return;
+    }
+
+    const plan = computePageChunkPlan({
+      pages,
+      activePage: focusPage || room.currentPageNum || pages[0] || 1,
+      totalFloors,
+      currentlyMounted: mountedSet,
+    });
+    for (const p of plan.toHydrate) {
+      const el = byPage.get(p);
+      if (el) hydratePageChunk(room, el, host, { preserveScrollAnchor: true });
+    }
+    for (const p of plan.toDehydrate) {
+      const el = byPage.get(p);
+      if (el) dehydratePageChunk(room, el);
+    }
+  }
+
+  function renderChatRoom(room, preserveScroll = false) {
+    if (!room || state.activePmPeer) return;
+    const paneChat = document.querySelector(".nsc-pane-chat");
+    if (paneChat && paneChat.scrollTop) paneChat.scrollTop = 0;
+    const appShell = document.getElementById("nsc-app-shell");
+    if (appShell && appShell.scrollTop) appShell.scrollTop = 0;
+    _nativeFloorMap = room.isNativePage ? buildNativeFloorIndex() : null;
+    const titleEl = document.getElementById("nsc-chat-title");
+    const actionsEl = document.getElementById("nsc-chat-actions");
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!titleEl || !actionsEl || !msgsEl) return;
+
+    titleEl.textContent = room.title;
+    titleEl.classList.add("is-copyable");
+    titleEl.title = `复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
+    const copyTipEl = document.getElementById("nsc-chat-copy-tip");
+    if (copyTipEl) copyTipEl.classList.remove("is-show");
+    const totalPages = getRoomTotalPages(room);
+    syncChatSubtitleStats(room);
+
+    actionsEl.innerHTML = "";
+
+    const jumpBox = document.createElement("div");
+    jumpBox.className = "nsc-floor-jump-box";
+    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层，回车直达（留空到主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达楼层（留空到主楼）">直达</button>`;
+    const jInput = jumpBox.querySelector("input");
+    const jBtn = jumpBox.querySelector("button");
+    const runJump = () => {
+      const raw = jInput.value.trim();
+      jumpToFloor(raw === "" ? "0" : raw);
+    };
+    jBtn.addEventListener("click", runJump);
+    jInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runJump();
+    });
+    actionsEl.appendChild(jumpBox);
+
+    const actionGroup = document.createElement("div");
+    actionGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
+    actionsEl.appendChild(actionGroup);
+
+    const addBtn = (text, active, onClick, iconHtml = "") => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "nsc-chat-action-btn" + (active ? " is-active" : "");
+      b.innerHTML = `${iconHtml}<span>${escHtml(text)}</span>`;
+      b.addEventListener("click", () => onClick(b));
+      actionGroup.appendChild(b);
+      return b;
+    };
+
+    if (!room.opObj && room.pages.length > 0 && room.pages[0].href) {
+      addBtn("展开首楼", false, async (b) => {
+        b.disabled = true;
+        b.textContent = "加载中...";
+        try {
+          const doc = await fetchPostPageDoc(room.pages[0].href);
+          if (state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+          const tempMetaMap = extractPostMetaFromTempScript(doc);
+          const opNode = doc.querySelector(".nsk-post .content-item");
+          if (opNode) {
+            room.opObj = extractCommentObject(opNode, true, 1, tempMetaMap);
+            state.opAuthor = room.opObj.author;
+            renderChatRoom(room, true);
+          } else {
+            b.disabled = false;
+            b.textContent = "展开首楼";
+          }
+        } catch (_) {
+          b.disabled = false;
+          b.textContent = "加载失败，重试";
+        }
+      });
+    }
+
+    if (room.opObj && state.currentUser && room.opObj.author === state.currentUser) {
+      addBtn("编辑主题", false, () => openEditModal(room.opObj, true), ICONS.edit);
+    }
+
+    addBtn("只看楼主", state.onlyOp, (b) => {
+      state.onlyOp = !state.onlyOp;
+      state.onlyMember = "";
+      b.classList.toggle("is-active", state.onlyOp);
+      applyMessageFilters();
+    }, ICONS.opOnly);
+
+    addBtn(state.threadsCollapsed ? "展开楼中楼" : "收起楼中楼", state.threadsCollapsed, (b) => {
+      state.threadsCollapsed = !state.threadsCollapsed;
+      _expandedThreadFloors.clear();
+      if (room._pageChunkHeights instanceof Map) room._pageChunkHeights.clear();
+      room._chunkThreadsCollapsed = state.threadsCollapsed;
+      const lbl = b.querySelector("span");
+      if (lbl) lbl.textContent = state.threadsCollapsed ? "展开楼中楼" : "收起楼中楼";
+      b.classList.toggle("is-active", state.threadsCollapsed);
+      for (const w of msgsEl.querySelectorAll(".nsc-thread-wrap")) {
+        w.classList.toggle("is-collapsed", state.threadsCollapsed);
+      }
+      for (const t of msgsEl.querySelectorAll(".nsc-react-pill.is-reply[data-thread-toggle='1']")) {
+        const sp = t.querySelector("span");
+        if (sp) sp.textContent = `${t.dataset.count} 条回复 ${state.threadsCollapsed ? "▸" : "▾"}`;
+      }
+    }, ICONS.layers);
+
+    const isCollected = state.collectedSet.has(String(room.pid));
+    const colBtn = document.createElement("button");
+    colBtn.type = "button";
+    colBtn.id = "nsc-collect-post-btn";
+    colBtn.className = "nsc-chat-action-btn is-collect" + (isCollected ? " is-active" : "");
+    colBtn.innerHTML = `${ICONS.bookmark}<span>${isCollected ? "已收藏" : "收藏"}</span>`;
+    colBtn.title = isCollected ? "取消收藏" : "收藏帖子";
+    colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
+    actionGroup.appendChild(colBtn);
+
+    const shareIcon = ICONS.share;
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.id = "nsc-share-post-btn";
+    shareBtn.className = "nsc-chat-action-btn";
+    shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+    shareBtn.title = "复制帖子 Markdown 链接";
+    let shareTimer = 0;
+    shareBtn.addEventListener("click", async () => {
+      const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
+      const mdLink = `[${mdTitle}](${location.origin}/post-${room.pid}-1)`;
+      const ok = await copyTextToClipboard(mdLink);
+      if (ok) {
+        shareBtn.classList.add("is-active");
+        shareBtn.innerHTML = `${ICONS.check}<span>已复制</span>`;
+        clearTimeout(shareTimer);
+        shareTimer = setTimeout(() => {
+          shareBtn.classList.remove("is-active");
+          shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+        }, 1500);
+      }
+    });
+    // Keep the two link actions together even when the reading toolbar wraps.
+    const linkGroup = document.createElement("div");
+    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
+    linkGroup.appendChild(shareBtn);
+    if (room.pid) {
+      const originalBtn = document.createElement("button");
+      originalBtn.type = "button";
+      originalBtn.id = "nsc-open-original-post-btn";
+      originalBtn.className = "nsc-chat-action-btn";
+      originalBtn.innerHTML = `${ICONS.external}<span>原帖</span>`;
+      originalBtn.title = "打开原帖";
+      originalBtn.addEventListener("click", () => {
+        if (state.currentRoom === room) openCurrentPostInNative();
+      });
+      linkGroup.appendChild(originalBtn);
+    }
+    actionsEl.appendChild(linkGroup);
+
+    syncComposerMode("post");
+
+    const memberMap = new Map();
+    const recordMember = (obj) => {
+      if (!obj || !obj.author) return;
+      const cur = memberMap.get(obj.author) || {
+        name: obj.author,
+        uid: obj.uid,
+        avatar: obj.avatar,
+        level: obj.level,
+        isOp: obj.isOp,
+        count: 0,
+      };
+      cur.count += 1;
+      if (obj.isOp) cur.isOp = true;
+      if (!cur.level && obj.level) cur.level = obj.level;
+      memberMap.set(obj.author, cur);
+    };
+    if (room.opObj) recordMember(room.opObj);
+    for (const c of room.flatComments) recordMember(c);
+    state.members = Array.from(memberMap.values()).sort((a, b) => (b.isOp - a.isOp) || (b.count - a.count));
+
+    msgsEl.innerHTML = "";
+    const roomFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const roomHost = roomFrag || msgsEl;
+    const minLoaded = state.loadedPages.size > 0 ? Math.min(...Array.from(state.loadedPages)) : 1;
+    if (room.pages.length > 1 && minLoaded > 1) {
+      const prevTip = document.createElement("button");
+      prevTip.type = "button";
+      prevTip.id = "nsc-prev-waterfall-status";
+      prevTip.className = "nsc-load-more-btn";
+      prevTip.style.marginTop = "0";
+      prevTip.textContent = `↑ 向上滚动或点击加载第 ${minLoaded - 1} 页`;
+      prevTip.addEventListener("click", () => tryAutoLoadPrevPage());
+      roomHost.appendChild(prevTip);
+    }
+    if (room.opObj) {
+      roomHost.appendChild(createMessageNode(room.opObj, true, room.isNativePage));
+    }
+
+    room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
+    const roots = buildThreadedComments(getRoomThreadComments(room));
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
+    const { pinnedRoots, hotRoots, normalRoots } = partitionPromotedRootComments(roots);
+    const appendPromotedRoots = (items, kind) => {
+      for (const r of items) {
+        const node = createMessageNode(r, false, room.isNativePage);
+        if (node && node.dataset) node.dataset.promoted = kind;
+        roomHost.appendChild(node);
+      }
+    };
+    appendPromotedRoots(pinnedRoots, "pinned");
+    appendPromotedRoots(hotRoots, "hot");
+
+    const totalFloors = countRoomTotalFloors(room);
+    const cvThreshold = typeof CHAT_CV_FLOOR_THRESHOLD === "number" ? CHAT_CV_FLOOR_THRESHOLD : 120;
+    if (msgsEl.classList) msgsEl.classList.toggle("is-tall-thread", totalFloors > cvThreshold);
+
+    const chunkPages = indexRoomChunks(room, normalRoots, msgsEl);
+    const chunkPlan = canPruneChatChunks(msgsEl, totalFloors)
+      ? computePageChunkPlan({
+          pages: chunkPages,
+          activePage: room.currentPageNum || chunkPages[0] || 1,
+          totalFloors,
+          currentlyMounted: new Set(),
+        })
+      : null;
+
+    for (const p of chunkPages) {
+      const pageRoots = room._chunkRootsMap.get(p) || [];
+      const hydrated = !chunkPlan || !chunkPlan.usePruning || chunkPlan.keepSet.has(p);
+      roomHost.appendChild(buildPageChunkElement(p, pageRoots, room, { totalPages, hydrated }));
+    }
+
+    const wfTip = document.createElement("button");
+    wfTip.type = "button";
+    wfTip.id = "nsc-waterfall-status";
+    wfTip.className = "nsc-wf-refresh-btn";
+    if (wfTip.style) wfTip.style.cssText = "display:block;margin:6px auto 4px;";
+    const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
+    wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层 · 点击刷新";
+    wfTip.title = "点击刷新尾页最新回复";
+    wfTip.addEventListener("click", () => {
+      const latestTotal = getRoomTotalPages(room);
+      const curMax = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
+      if (curMax < latestTotal) tryAutoLoadNextPage();
+      else navigateToRoomPage(room, latestTotal, { refreshLoaded: true, toBottom: true });
+    });
+    roomHost.appendChild(wfTip);
+    if (roomFrag) msgsEl.appendChild(roomFrag);
+    syncChatPagerUi(room);
+    syncPageRailUi(room);
+
+    applyMessageFilters();
+    if (!preserveScroll) msgsEl.scrollTop = 0;
+    enrichVisibleMemberBadges();
+  }
+
+  let _badgeIo = null;
+  let _badgeQueue = [];
+  let _badgeActive = 0;
+  const _badgeQueuedSet = new Set();
+
+  function pumpBadgeQueue(room, seq) {
+    if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
+      _badgeQueue = [];
+      _badgeQueuedSet.clear();
+      return;
+    }
+    const onBadgeDone = () => {
+      _badgeActive = Math.max(0, _badgeActive - 1);
+      setTimeout(() => pumpBadgeQueue(room, seq), 120);
+    };
+    while (_badgeActive < 2 && _badgeQueue.length > 0) {
+      const uid = _badgeQueue.shift();
+      _badgeQueuedSet.delete(uid);
+      if (!uid) continue;
+      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
+        syncUserBadgeToChatDom(uid, state.userCache[uid]);
+        continue;
+      }
+      _badgeActive++;
+      fetchUserProfile(uid, "").then((info) => {
+        if (!state.activePmPeer && state.currentRoom === room && seq === state.chatViewSeq && info) {
+          syncUserBadgeToChatDom(info.uid || uid, info);
+        }
+      }).catch(() => {}).finally(onBadgeDone);
+    }
+  }
+
+  function disconnectBadgeObserver() {
+    if (_badgeIo) {
+      try { _badgeIo.disconnect(); } catch (_) {}
+      _badgeIo = null;
+    }
+    _badgeQueue = [];
+    _badgeQueuedSet.clear();
+  }
+
+  function unobserveMemberBadgesIn(scopeEl) {
+    if (!_badgeIo || !scopeEl || typeof scopeEl.querySelectorAll !== "function") return;
+    for (const node of scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]")) {
+      try { _badgeIo.unobserve(node); } catch (_) {}
+    }
+  }
+
+  function observeMemberBadgesIn(scopeEl, room, seq) {
+    if (!scopeEl || !room || typeof scopeEl.querySelectorAll !== "function") return;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!msgsEl) return;
+    const nodes = Array.from(scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]"));
+    const pendingNodes = [];
+    const seenCached = new Set();
+    for (const node of nodes) {
+      const uid = node.dataset?.uid;
+      if (!uid) continue;
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+      if (uc && Date.now() - uc.ts < 12 * 3600000) {
+        if (!seenCached.has(uid)) {
+          seenCached.add(uid);
+          syncUserBadgeToChatDom(uid, uc);
+        }
+        continue;
+      }
+      if (!node.querySelector(".nsc-lv-pill")) {
+        pendingNodes.push(node);
+      }
+    }
+    if (pendingNodes.length === 0) return;
+
+    const enqueueUid = (uid) => {
+      if (!uid || _badgeQueuedSet.has(uid)) return;
+      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
+        syncUserBadgeToChatDom(uid, state.userCache[uid]);
+        return;
+      }
+      _badgeQueuedSet.add(uid);
+      _badgeQueue.push(uid);
+      pumpBadgeQueue(room, seq);
+    };
+
+    if (typeof IntersectionObserver !== "function") {
+      for (const n of pendingNodes.slice(0, 8)) enqueueUid(n.dataset.uid);
+      return;
+    }
+
+    if (!_badgeIo) {
+      _badgeIo = new IntersectionObserver((entries) => {
+        if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
+          if (_badgeIo) { _badgeIo.disconnect(); _badgeIo = null; }
+          return;
+        }
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const uid = entry.target.dataset.uid;
+          if (_badgeIo) _badgeIo.unobserve(entry.target);
+          enqueueUid(uid);
+        }
+      }, { root: msgsEl, rootMargin: "120px 0px" });
+    }
+
+    for (const node of pendingNodes) {
+      _badgeIo.observe(node);
+    }
+  }
+
+  function enrichVisibleMemberBadges() {
+    disconnectBadgeObserver();
+    const room = state.currentRoom;
+    const seq = state.chatViewSeq;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!room || !msgsEl) return;
+    observeMemberBadgesIn(msgsEl, room, seq);
+  }
+
+  function syncUserBadgeToChatDom(uid, info) {
+    if (!uid || !info || !info.level || info.level === "--") return;
+    const text = info.days && info.days !== "--" ? `${info.level} · ${info.days}` : info.level;
+    const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${CSS.escape(String(uid))}"], .nsc-thread-item[data-uid="${CSS.escape(String(uid))}"]`)) {
+      const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
+      if (!meta) continue;
+      let pill = meta.querySelector(".nsc-lv-pill");
+      if (!pill) {
+        pill = document.createElement("span");
+        pill.className = "nsc-lv-pill";
+        const authorBtn = meta.querySelector(".nsc-msg-author");
+        if (authorBtn && authorBtn.nextSibling) meta.insertBefore(pill, authorBtn.nextSibling);
+        else meta.appendChild(pill);
+      }
+      pill.textContent = text;
+      if (lvNum > 0) pill.dataset.lv = String(lvNum);
+      else delete pill.dataset.lv;
+    }
+  }
+
+  function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
+    if (!reactionsEl) return;
+    reactionsEl.innerHTML = "";
+    if (obj.likes > 0) {
+      const p = document.createElement("button");
+      p.type = "button";
+      p.className = "nsc-react-pill is-like" + (obj.upvoted ? " is-voted" : "");
+      p.title = "点赞";
+      p.innerHTML = `${ICONS.like}<span>${obj.likes}</span>`;
+      p.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerReplyOrVote(obj, "点赞", isNativePage, reactionsEl);
+      });
+      reactionsEl.appendChild(p);
+    }
+    if (obj.legs > 0) {
+      const p = document.createElement("button");
+      p.type = "button";
+      p.className = "nsc-react-pill is-leg" + (obj.liked ? " is-voted" : "");
+      p.title = "加鸡腿";
+      p.innerHTML = `${ICONS.leg}<span>${obj.legs}</span>`;
+      p.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerReplyOrVote(obj, "加鸡腿", isNativePage, reactionsEl);
+      });
+      reactionsEl.appendChild(p);
+    }
+    if (obj.dislikes > 0) {
+      const p = document.createElement("button");
+      p.type = "button";
+      p.className = "nsc-react-pill is-dislike" + (obj.disliked ? " is-voted" : "");
+      p.title = "反对";
+      p.innerHTML = `${ICONS.dislike}<span>${obj.dislikes}</span>`;
+      p.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl);
+      });
+      reactionsEl.appendChild(p);
+    }
+    const replyCnt = isOpCard
+      ? (state.currentRoom && state.currentRoom.flatComments ? state.currentRoom.flatComments.length : 0)
+      : (obj.children ? obj.children.length : 0);
+    if (replyCnt > 0) {
+      const p = document.createElement("button");
+      p.type = "button";
+      p.className = "nsc-react-pill is-reply";
+      if (!isOpCard) {
+        p.dataset.threadToggle = "1";
+        p.dataset.count = String(replyCnt);
+      }
+      p.title = isOpCard ? `跳到已加载的首条评论（${replyCnt} 条）` : `展开 / 收起楼中楼（${replyCnt} 条）`;
+      p.innerHTML = isOpCard
+        ? `${ICONS.reply}<span>${replyCnt}</span>`
+        : `${ICONS.reply}<span>${replyCnt} 条回复 ${isThreadCollapsedForFloor(obj.floorId) ? "▸" : "▾"}</span>`;
+      p.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (isOpCard) {
+          const firstReply = document.querySelector("#nsc-chat-messages .nsc-msg:not(.is-op-card)");
+          const msgsEl = document.getElementById("nsc-chat-messages");
+          if (firstReply && msgsEl) {
+            const mRect = msgsEl.getBoundingClientRect();
+            const rRect = firstReply.getBoundingClientRect();
+            const nextTop = Math.max(0, msgsEl.scrollTop + (rRect.top - mRect.top) - 10);
+            msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
+          }
+          return;
+        }
+        const msgWrap = reactionsEl.closest(".nsc-msg");
+        const threadWrap = msgWrap && msgWrap.querySelector(".nsc-thread-wrap");
+        if (threadWrap) {
+          const collapsed = threadWrap.classList.toggle("is-collapsed");
+          if (collapsed) _expandedThreadFloors.delete(String(obj.floorId));
+          else _expandedThreadFloors.add(String(obj.floorId));
+          const sp = p.querySelector("span");
+          if (sp) sp.textContent = `${replyCnt} 条回复 ${collapsed ? "▸" : "▾"}`;
+        }
+      });
+      reactionsEl.appendChild(p);
+    }
+  }
+
+  function buildHoverBar(obj, isNativePage, reactionsEl, isThread = false, isOpCard = false) {
+    const bar = document.createElement("div");
+    bar.className = "nsc-hover-bar" + (isThread ? " is-thread-bar" : "");
+
+    const btnLike = document.createElement("button");
+    btnLike.type = "button";
+    if (btnLike.dataset) btnLike.dataset.act = "like";
+    btnLike.className = "nsc-hb-btn" + (obj.upvoted ? " is-active" : "");
+    btnLike.title = "点赞";
+    if (typeof btnLike.setAttribute === "function") btnLike.setAttribute("aria-label", "点赞");
+    btnLike.innerHTML = ICONS.like;
+    btnLike.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerReplyOrVote(obj, "点赞", isNativePage, reactionsEl, bar);
+    });
+
+    const btnLeg = document.createElement("button");
+    btnLeg.type = "button";
+    if (btnLeg.dataset) btnLeg.dataset.act = "leg";
+    btnLeg.className = "nsc-hb-btn is-leg" + (obj.liked ? " is-active" : "");
+    btnLeg.title = "加鸡腿";
+    if (typeof btnLeg.setAttribute === "function") btnLeg.setAttribute("aria-label", "加鸡腿");
+    btnLeg.innerHTML = ICONS.leg;
+    btnLeg.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerReplyOrVote(obj, "加鸡腿", isNativePage, reactionsEl, bar);
+    });
+
+    const btnDislike = document.createElement("button");
+    btnDislike.type = "button";
+    if (btnDislike.dataset) btnDislike.dataset.act = "dislike";
+    btnDislike.className = "nsc-hb-btn is-dislike" + (obj.disliked ? " is-active" : "");
+    btnDislike.title = "反对";
+    if (typeof btnDislike.setAttribute === "function") btnDislike.setAttribute("aria-label", "反对");
+    btnDislike.innerHTML = ICONS.dislike;
+    btnDislike.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl, bar);
+    });
+
+    if ((!state.currentUser || !state.currentUserId) && typeof detectCurrentUser === "function") detectCurrentUser();
+    const curRoom = state.currentRoom;
+    const effectiveOpAuthor = String(state.opAuthor || curRoom?.opAuthor || curRoom?.opObj?.author || "").trim().toLowerCase();
+    const effectiveOpUid = String(curRoom?.opUid || curRoom?.opObj?.uid || "").trim();
+    const curUid = state.currentUserId ? String(state.currentUserId).trim() : "";
+    const curUserName = String(state.currentUser || "").trim().toLowerCase();
+    const isPostOwner = Boolean(
+      (curUid && effectiveOpUid && curUid === effectiveOpUid) ||
+      (curUserName && effectiveOpAuthor && curUserName === effectiveOpAuthor)
+    );
+    const isMyPost = Boolean(isPostOwner && !isOpCard && obj.floorId !== "0");
+    let hasNativePin = false;
+    if (isNativePage && !isOpCard && obj.floorId !== "0") {
+      const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
+      hasNativePin = Boolean(findNativePinMenuItem(nativeLi));
+    }
+
+    const btnQuote = document.createElement("button");
+    btnQuote.type = "button";
+    btnQuote.className = "nsc-hb-btn";
+    btnQuote.title = `引用 #${obj.floorId}`;
+    btnQuote.innerHTML = ICONS.quote;
+    btnQuote.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerReplyOrVote(obj, "引用", isNativePage, reactionsEl, bar);
+    });
+
+    const btnReply = document.createElement("button");
+    btnReply.type = "button";
+    btnReply.className = "nsc-hb-btn";
+    btnReply.title = `回复 #${obj.floorId}`;
+    btnReply.innerHTML = ICONS.reply;
+    btnReply.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerReplyOrVote(obj, "回复", isNativePage, reactionsEl, bar);
+    });
+
+    bar.appendChild(btnLike);
+    bar.appendChild(btnLeg);
+    bar.appendChild(btnDislike);
+    if (hasNativePin || isMyPost) {
+      const btnPin = document.createElement("button");
+      btnPin.type = "button";
+      btnPin.className = "nsc-hb-btn is-pin";
+      syncPinButton(btnPin, obj.floorId, obj.pinned);
+      btnPin.innerHTML = ICONS.pin;
+      btnPin.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleCommentPin(obj, btnPin);
+      });
+      bar.appendChild(btnPin);
+    }
+    bar.appendChild(btnQuote);
+    bar.appendChild(btnReply);
+
+    const isMine = state.currentUser && obj.author === state.currentUser;
+    if (isMine) {
+      const btnEdit = document.createElement("button");
+      btnEdit.type = "button";
+      btnEdit.className = "nsc-hb-btn";
+      btnEdit.title = isOpCard || obj.floorId === "0" ? "编辑主题" : `编辑 #${obj.floorId}`;
+      btnEdit.innerHTML = ICONS.edit;
+      btnEdit.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openEditModal(obj, isOpCard || obj.floorId === "0");
+      });
+      bar.appendChild(btnEdit);
+    }
+
+    return bar;
+  }
+
+  function createMessageNode(obj, isOpCard, isNativePage) {
+    const wrap = document.createElement("div");
+    const isSelf = state.currentUser && obj.author === state.currentUser;
+    const isOpSide = isOpCard || obj.isOp;
+    const hasOpInThread = obj.isOp || (obj.children && obj.children.some((c) => c.isOp));
+    wrap.className =
+      "nsc-msg" +
+      (isSelf && !isOpCard ? " is-self" : "") +
+      (isOpCard ? " is-op-card" : "") +
+      (isOpSide && !isOpCard ? " is-op-bubble" : "") +
+      (hasOpInThread ? " nsc-has-op" : "");
+    wrap.id = `nsc-floor-${obj.floorId}`;
+    wrap.dataset.floor = obj.floorId;
+    wrap.dataset.page = String(obj.pageNum || 1);
+    if (obj.commentId) wrap.dataset.commentId = String(obj.commentId);
+    wrap.dataset.author = obj.author;
+    wrap.dataset.uid = obj.uid || "";
+
+    const avatarCol = document.createElement("div");
+    avatarCol.className = "nsc-avatar-col";
+    const avBtn = document.createElement("button");
+    avBtn.type = "button";
+    avBtn.className = "nsc-avatar-btn";
+    avBtn.title = `查看 ${obj.author} 的名片与签名`;
+    const safeAv = (obj.avatar && typeof safeUrl === "function" ? safeUrl(obj.avatar, true) : obj.avatar) || "/static/image/favicon/android-chrome-192x192.png";
+    avBtn.innerHTML = `<img src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="${escHtml(obj.author)}" />`;
+    avBtn.addEventListener("click", () => openUserProfileModal(obj));
+    avatarCol.appendChild(avBtn);
+
+    const mainCol = document.createElement("div");
+    mainCol.className = "nsc-msg-main";
+
+    const meta = document.createElement("div");
+    meta.className = "nsc-msg-meta";
+    const objLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(obj.level) : 0;
+    const fMap = state.currentRoom && state.currentRoom.floorColorMap;
+    const objFloorSlot = fMap && fMap.has(String(obj.floorId)) ? String(fMap.get(String(obj.floorId))) : "";
+    meta.innerHTML = `
+      <button type="button" class="nsc-msg-author"></button>
+      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${escHtml(String(objLvNum))}"` : ""}>${escHtml(obj.level)}</span>` : ""}
+      ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+      ${renderRoleBadgesHtml(obj.badges)}
+      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
+      ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : (obj._isHot && !isOpCard ? `<span class="nsc-hot-pill">${ICONS.flame || ""}<span>Hot</span></span>` : "")}
+      ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
+      ${obj.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(obj.editedTimeTitle || obj.editedTimeText)}">编辑于 ${escHtml(obj.editedTimeText)}</span>` : ""}
+    `;
+    const authorBtn = meta.querySelector(".nsc-msg-author");
+    authorBtn.textContent = obj.author;
+    authorBtn.addEventListener("click", () => openUserProfileModal(obj));
+    meta.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(obj.floorId));
+
+    const bubbleRow = document.createElement("div");
+    bubbleRow.className = "nsc-bubble-row";
+
+    const bubble = document.createElement("div");
+    bubble.className = "nsc-bubble";
+    bubble.innerHTML = obj.bodyHtml;
+    for (const bq of bubble.querySelectorAll("blockquote")) {
+      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
+      bq.title = "展开 / 收起引用";
+      bq.addEventListener("click", (e) => {
+        if (e.target && e.target.closest("a")) return;
+        bq.classList.toggle("is-expanded");
+      });
+    }
+    runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj, floorColorMap: fMap });
+
+    const reactionsEl = document.createElement("div");
+    reactionsEl.className = "nsc-reactions";
+    renderReactionPills(reactionsEl, obj, isNativePage, isOpCard);
+
+    const hoverBar = buildHoverBar(obj, isNativePage, reactionsEl, false, isOpCard);
+    meta.appendChild(hoverBar);
+    bubbleRow.appendChild(bubble);
+
+    mainCol.appendChild(meta);
+    mainCol.appendChild(bubbleRow);
+    mainCol.appendChild(reactionsEl);
+
+    if (obj.children && obj.children.length > 0) {
+      wrap.classList.add("has-thread");
+      const threadWrap = document.createElement("div");
+      threadWrap.className = "nsc-thread-wrap" + (isThreadCollapsedForFloor(obj.floorId) ? " is-collapsed" : "");
+
+      for (const ch of obj.children) {
+        const chIsSelf = state.currentUser && ch.author === state.currentUser;
+        const chIsRight = !ch.isOp;
+        const ti = document.createElement("div");
+        ti.className =
+          "nsc-thread-item" +
+          (chIsRight ? " is-right" : "") +
+          (ch.isOp ? " is-op-thread" : "") +
+          (chIsSelf && chIsRight ? " is-self-thread" : "");
+        ti.id = `nsc-floor-${ch.floorId}`;
+        ti.dataset.floor = ch.floorId;
+        ti.dataset.page = String(ch.pageNum || obj.pageNum || 1);
+        if (ch.commentId) ti.dataset.commentId = String(ch.commentId);
+        ti.dataset.author = ch.author;
+        ti.dataset.uid = ch.uid || "";
+        const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
+        const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
+        const safeChAv = (ch.avatar && typeof safeUrl === "function" ? safeUrl(ch.avatar, true) : ch.avatar) || "/static/image/favicon/android-chrome-192x192.png";
+        ti.innerHTML = `
+          <img class="nsc-t-avatar" src="${escHtml(safeChAv)}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
+          <div class="nsc-thread-body">
+            <div class="nsc-thread-meta">
+              <button type="button" class="nsc-msg-author"></button>
+              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
+              ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+              ${renderRoleBadgesHtml(ch.badges)}
+              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
+              ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
+              <span>${escHtml(ch.timeText || "")}</span>
+              ${ch.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(ch.editedTimeTitle || ch.editedTimeText)}">编辑于 ${escHtml(ch.editedTimeText)}</span>` : ""}
+            </div>
+            <div class="nsc-thread-content">${ch.bodyHtml}</div>
+            <div class="nsc-reactions" style="margin-top:3px;"></div>
+          </div>
+        `;
+        ti.querySelector(".nsc-msg-author").textContent = ch.author;
+        ti.querySelector(".nsc-t-avatar").addEventListener("click", () => openUserProfileModal(ch));
+        ti.querySelector(".nsc-msg-author").addEventListener("click", () => openUserProfileModal(ch));
+        ti.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(ch.floorId));
+        const tc = ti.querySelector(".nsc-thread-content");
+        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch, floorColorMap: fMap });
+        const chReactions = ti.querySelector(".nsc-reactions");
+        renderReactionPills(chReactions, ch, isNativePage);
+        const chBar = buildHoverBar(ch, isNativePage, chReactions, true);
+        const chMeta = ti.querySelector(".nsc-thread-meta");
+        if (chMeta) chMeta.appendChild(chBar);
+        threadWrap.appendChild(ti);
+      }
+
+      mainCol.appendChild(threadWrap);
+    }
+
+    wrap.appendChild(avatarCol);
+    wrap.appendChild(mainCol);
+    return wrap;
+  }
+
+  function refreshNativeFloorCountsIfNeeded() {
+    if (state.activePmPeer || !state.currentRoom || !state.currentPostId || state.currentPostId !== state.nativePostId) return;
+    const room = state.currentRoom;
+    const floorIdx = buildNativeFloorIndex();
+    _nativeFloorMap = floorIdx;
+    const syncObjFromEl = (obj, el) => {
+      if (!obj || !el) return;
+      const menu = el.querySelector(":scope > .comment-menu, .comment-menu");
+      if (!menu) return;
+      const likeMenu = menu.querySelector('.menu-item[title="点赞"]');
+      const legMenu = menu.querySelector('.menu-item[title="加鸡腿"]');
+      const dislikeMenu = menu.querySelector('.menu-item[title="反对"]');
+      const nextLikes = likeMenu && likeMenu.querySelector("span") ? Number(likeMenu.querySelector("span").textContent.trim()) || 0 : obj.likes;
+      const nextLegs = legMenu && legMenu.querySelector("span") ? Number(legMenu.querySelector("span").textContent.trim()) || 0 : obj.legs;
+      const nextDislikes = dislikeMenu && dislikeMenu.querySelector("span") ? Number(dislikeMenu.querySelector("span").textContent.trim()) || 0 : obj.dislikes;
+      const nextUpvoted = Boolean(likeMenu && likeMenu.classList.contains("clicked"));
+      const nextLiked = Boolean(legMenu && legMenu.classList.contains("clicked"));
+      const nextDisliked = Boolean(dislikeMenu && dislikeMenu.classList.contains("clicked"));
+      const nextPinned = readNativePinState(el);
+      if (
+        nextLikes !== obj.likes ||
+        nextLegs !== obj.legs ||
+        nextDislikes !== obj.dislikes ||
+        nextUpvoted !== obj.upvoted ||
+        nextLiked !== obj.liked ||
+        nextDisliked !== obj.disliked
+      ) {
+        obj.likes = Math.max(obj.likes, nextLikes);
+        obj.legs = Math.max(obj.legs, nextLegs);
+        obj.dislikes = Math.max(obj.dislikes, nextDislikes);
+        obj.upvoted = obj.upvoted || nextUpvoted;
+        obj.liked = obj.liked || nextLiked;
+        obj.disliked = obj.disliked || nextDisliked;
+        const floorNode = document.getElementById(`nsc-floor-${obj.floorId}`);
+        const reactEl = floorNode && floorNode.querySelector(":scope > .nsc-msg-main > .nsc-reactions, :scope > .nsc-thread-body > .nsc-reactions");
+        if (reactEl) renderReactionPills(reactEl, obj, room.isNativePage, obj.floorId === "0");
+      }
+      if (nextPinned !== null && nextPinned !== obj.pinned) {
+        obj.pinned = nextPinned;
+        syncPinBadgeInDom(obj.floorId, obj.pinned);
+      }
+    };
+    if (room.opObj) syncObjFromEl(room.opObj, floorIdx.get("0") || document.querySelector("#nsk-frame .nsk-post .content-item"));
+    for (const c of room.flatComments) {
+      syncObjFromEl(c, floorIdx.get(String(c.floorId)) || (c.floorId ? document.querySelector(`#nsk-frame ul.comments li.content-item[id="${CSS.escape(String(c.floorId))}"]`) : null));
+    }
+  }
+
+  function applyMessageFilters(scopeEl = null) {
+    const msgsEl = scopeEl || document.getElementById("nsc-chat-messages");
+    if (!msgsEl || typeof msgsEl.querySelectorAll !== "function") return;
+    for (const msg of msgsEl.querySelectorAll(".nsc-msg")) {
+      if (isMemberHidden(msg.dataset.author)) {
+        msg.classList.add("is-hidden-filter");
+        continue;
+      }
+      if (msg.classList.contains("is-op-card")) {
+        msg.classList.remove("is-hidden-filter");
+        continue;
+      }
+      let hide = false;
+      if (state.onlyOp && !msg.classList.contains("nsc-has-op")) hide = true;
+      if (state.onlyMember) {
+        const hasMember =
+          msg.dataset.author === state.onlyMember ||
+          Array.from(msg.querySelectorAll(".nsc-thread-item")).some((t) => t.dataset.author === state.onlyMember);
+        if (!hasMember) hide = true;
+      }
+      msg.classList.toggle("is-hidden-filter", hide);
+    }
+    if (!scopeEl && state.currentRoom && state.currentRoom._chunkRootsMap instanceof Map) {
+      const hasAnyFilter = Boolean(state.onlyOp || state.onlyMember || (state.blacklist && state.blacklist.length > 0));
+      for (const chunkEl of msgsEl.querySelectorAll(".nsc-page-chunk.is-dehydrated[data-page]")) {
+        const p = Number(chunkEl.dataset?.page);
+        const pageRoots = state.currentRoom._chunkRootsMap.get(p) || [];
+        const anyVisible = !hasAnyFilter || pageRoots.some((r) => isRootVisibleByFilter(r));
+        chunkEl.classList.toggle("is-hidden-filter", !anyVisible);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Module: 07-post-chat/03-pagination-waterfall-nav.js
+  // ==========================================================================
+  function preparePostedCommentRefresh(room, content, uid, current) {
+    // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
+    const normCompact = (s) => String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
+    const refAt = content.match(/(?:^|\n)(?:>[ \t]*)?@[^\n]+?[ \t]+#(\d+)(?=\s|[,，。！？!?:：;；]|$)/)?.[1];
+    const refDirect = !refAt ? content.match(/^(?:>[ \t]*)?(?:#(\d+)|(\d+)#)(?=\s|[,，。！？!?:：;；]|$)/)?.slice(1).find(Boolean) : undefined;
+    const ref = refAt || refDirect;
+    const existingList = getRoomThreadComments(room);
+    const knownFloors = new Set(existingList.map((c) => String(c.floorId)));
+    let maxKnownFloor = 0;
+    for (const f of knownFloors) {
+      const n = Number(f);
+      if (Number.isFinite(n) && n > maxKnownFloor) maxKnownFloor = n;
+    }
+    const plainReply = /^@[^\n]+?[ \t]+#\d+[ \t]+[^\n`*_~<>&\[\]\\]+$/.test(content);
+    const normContent = normCompact(content);
+    const firstTail = getRoomTotalPages(room);
+    const startedAt = Date.now();
+    const minCreatedAt = Math.floor((startedAt - 60000) / 1000) * 1000;
+    const submittedFrom = _activeJumpTarget;
+    const canRefresh = () => current() && submittedFrom === _activeJumpTarget;
+    const matches = new Map();
+    const unthreadedMatches = new Map();
+    const scrollMsgsToBottom = () => {
+      const doScroll = () => {
+        if (!canRefresh()) return;
+        const msgsEl = document.getElementById("nsc-chat-messages");
+        if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+      };
+      doScroll();
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(doScroll);
+      if (typeof setTimeout === "function") setTimeout(doScroll, 180);
+    };
+    const fetchPage = async (page) => {
+      const doc = await fetchPostPageDoc(`/post-${room.pid}-${page}`, { cache: "no-store" });
+      if (!canRefresh()) return null;
+      // 登录页不代表刷新成功。
+      if (!doc.querySelector(".nsk-post .content-item")) throw new Error("帖子刷新无效");
+      const effUid = String(uid || state.currentUserId || "").trim();
+      const hasUid = /^[1-9]\d*$/.test(effUid);
+      const effUser = String(state.currentUser || "").trim().toLowerCase();
+      if (hasUid || effUser) {
+        const meta = extractPostMetaFromTempScript(doc);
+        for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
+          if (!/^[1-9]\d*$/.test(el.id) || knownFloors.has(el.id)) continue;
+          const time = el.querySelector(".date-created time");
+          const createdAt = parseFlexibleDate(time?.getAttribute("datetime") || time?.getAttribute("title"));
+          const floorNum = Number(el.id);
+          if (Number.isFinite(createdAt) && createdAt > 0) {
+            if (createdAt < minCreatedAt) continue;
+          } else if (!(floorNum > maxKnownFloor)) {
+            continue;
+          }
+          const md = meta.get(el.id)?.rawMarkdown;
+          let contentMatched = true;
+          if (md) {
+            contentMatched = normCompact(md) === normContent;
+          } else if (ref && plainReply) {
+            const p = el.querySelector("article.post-content > p:only-child");
+            const hasSticker = Boolean(p && p.querySelector && p.querySelector("img"));
+            if (!p) {
+              contentMatched = false;
+            } else if (!hasSticker) {
+              if (p.querySelector && p.querySelector(":not(a)")) {
+                contentMatched = false;
+              } else {
+                contentMatched = normCompact(p.textContent) === normContent;
+              }
+            }
+          }
+          if (ref && !contentMatched) continue;
+          const obj = extractCommentObject(el, false, page, meta);
+          const authorOk = hasUid
+            ? obj.uid === effUid
+            : (effUser && String(obj.author || "").trim().toLowerCase() === effUser);
+          if (!authorOk) continue;
+          if (ref) {
+            if (obj.replyToFloor === ref) matches.set(obj.floorId, obj);
+          } else if (contentMatched) {
+            unthreadedMatches.set(obj.floorId, obj);
+          }
+        }
+      }
+      return doc;
+    };
+    return async () => {
+      if (!canRefresh()) return;
+      let refreshError;
+      let tail = firstTail;
+      let tailDoc = null;
+      try {
+        const doc = await fetchPage(firstTail);
+        if (!doc || !canRefresh()) return;
+        tail = Math.max(firstTail, ...parsePagesFromDoc(doc, room.pid).map((p) => p.num));
+        tailDoc = tail === firstTail ? doc : await fetchPage(tail);
+        if (!tailDoc || !canRefresh()) return;
+        let added = Number(appendRoomCommentsIncrementally(room, doc, firstTail)) || 0;
+        if (tail !== firstTail) added += Number(appendRoomCommentsIncrementally(room, tailDoc, tail)) || 0;
+        const retryDelays = [360, 750];
+        for (const delayMs of retryDelays) {
+          const needRetry = ref
+            ? matches.size === 0
+            : (added === 0 && unthreadedMatches.size === 0 && state.loadedPages.has(tail));
+          if (!needRetry || typeof setTimeout !== "function") break;
+          await new Promise((r) => setTimeout(r, delayMs));
+          if (!canRefresh()) return;
+          const prevTail = tail;
+          const retryDoc = await fetchPage(prevTail);
+          if (!retryDoc || !canRefresh()) return;
+          const nextTail = Math.max(prevTail, ...parsePagesFromDoc(retryDoc, room.pid).map((p) => p.num));
+          const nextTailDoc = nextTail === prevTail ? retryDoc : await fetchPage(nextTail);
+          if (!nextTailDoc || !canRefresh()) return;
+          added += Number(appendRoomCommentsIncrementally(room, retryDoc, prevTail)) || 0;
+          if (nextTail !== prevTail) added += Number(appendRoomCommentsIncrementally(room, nextTailDoc, nextTail)) || 0;
+          tail = nextTail;
+          tailDoc = nextTailDoc;
+        }
+        if (!ref) {
+          if (added > 0 && typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+          const newSelfFloor = unthreadedMatches.size === 1 ? unthreadedMatches.values().next().value : null;
+          if (!state.loadedPages.has(tail)) {
+            await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+            if (newSelfFloor && canRefresh() && document.getElementById(`nsc-floor-${newSelfFloor.floorId}`)) {
+              await jumpToFloor(newSelfFloor.floorId, { instant: true, current, expandThread: true });
+            }
+          } else if (current()) {
+            if (newSelfFloor && await jumpToFloor(newSelfFloor.floorId, { instant: true, current, expandThread: true })) {
+              return;
+            }
+            scrollMsgsToBottom();
+          }
+          return;
+        }
+      } catch (err) {
+        refreshError = err;
+      }
+      if (ref && canRefresh()) {
+        const match = !refreshError && matches.size === 1 ? matches.values().next().value : null;
+        const parentInRoom = getRoomThreadComments(room).some((c) => String(c.floorId) === String(ref));
+        if (match) {
+          if (ref === "0") {
+            if (!state.loadedPages.has(tail) && tailDoc) {
+              await navigateToRoomPage(room, tail, { pageDoc: tailDoc, toBottom: true });
+              if (canRefresh() && document.getElementById(`nsc-floor-${match.floorId}`)) {
+                await jumpToFloor(match.floorId, { instant: true, current, expandThread: true });
+              }
+              return;
+            }
+            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          } else if (parentInRoom) {
+            // A verified remote reply can appear in its thread without claiming its page is loaded.
+            if (!room.flatComments.some((c) => c.floorId === match.floorId)) {
+              room.threadReplyCache ??= new Map();
+              match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
+              room.threadReplyCache.set(match.floorId, match);
+              renderChatRoom(room, true);
+            }
+            if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+            if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+          } else {
+            // 父楼位于未加载远页：若新回复就在当前已加载页，直接跳转并高亮新回复；否则跳到父楼后挂载缓存
+            if (room.flatComments.some((c) => c.floorId === match.floorId)) {
+              if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+              if (await jumpToFloor(match.floorId, { instant: true, current, expandThread: true })) return;
+            }
+            if (await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
+              const activeRoom = state.currentRoom;
+              if (activeRoom && String(activeRoom.pid) === String(room.pid) && !activeRoom.flatComments.some((c) => c.floorId === match.floorId)) {
+                activeRoom.threadReplyCache ??= new Map();
+                match.isOp ||= Boolean(state.opAuthor && match.author === state.opAuthor);
+                activeRoom.threadReplyCache.set(match.floorId, match);
+                renderChatRoom(activeRoom, true);
+                if (typeof saveCurrentRoomToCache === "function") saveCurrentRoomToCache();
+                await jumpToFloor(match.floorId, { instant: true, current, expandThread: true });
+              }
+              return;
+            }
+          }
+        }
+        if (current() && !await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
+          refreshError ||= new Error("引用楼层未找到");
+        }
+      }
+      if (refreshError) throw refreshError;
+    };
+  }
+
+  function appendRoomCommentsIncrementally(room, doc, pageNum, opts = {}) {
+    if (!room || !doc || state.activePmPeer || state.currentRoom !== room) return 0;
+    const loadedArr = Array.from(state.loadedPages);
+    const isContiguous =
+      loadedArr.length === 0 ||
+      state.loadedPages.has(pageNum) ||
+      pageNum === Math.max(...loadedArr) + 1 ||
+      pageNum === Math.min(...loadedArr) - 1;
+    if (!isContiguous) {
+      // 后台刷新若落在未连续加载的远端尾页，仅更新总页数元数据，避免 {1, 10} 断层锁死中间页瀑布流
+      for (const np of parsePagesFromDoc(doc, room.pid)) {
+        if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+      }
+      room.pages.sort((a, b) => a.num - b.num);
+      syncChatSubtitleStats(room);
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      return 0;
+    }
+    const refreshExisting = Boolean(opts && opts.refreshExisting);
+    const newObjs = [];
+    const added = mergePostPageComments(room, doc, pageNum, newObjs, { updateExisting: refreshExisting });
+    const updated = Number(room._lastMergeUpdated) || 0;
+    if (added <= 0 && updated <= 0) {
+      syncChatSubtitleStats(room);
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      return 0;
+    }
+
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!msgsEl || !msgsEl.querySelector(".nsc-msg")) {
+      renderChatRoom(room, true);
+      return added;
+    }
+
+    if (updated > 0) {
+      renderChatRoom(room, true);
+      return added;
+    }
+
+    room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
+    const roots = buildThreadedComments(getRoomThreadComments(room));
+    // 仅当置顶或 Top-5 Hot 提升列表实际发生变化时才全量重排，避免常规翻页退化为整页重绘
+    const curPromotedSig = Array.from(msgsEl.querySelectorAll(".nsc-msg[data-promoted]"))
+      .map((el) => `${el.dataset.promoted}:${el.dataset.floor}`)
+      .join(",");
+    const { pinnedRoots, hotRoots, normalRoots } = partitionPromotedRootComments(roots);
+    const nextPromotedSig = [
+      ...pinnedRoots.map((r) => `pinned:${r.floorId}`),
+      ...hotRoots.map((r) => `hot:${r.floorId}`),
+    ].join(",");
+    if (curPromotedSig !== nextPromotedSig) {
+      renderChatRoom(room, true);
+      return added;
+    }
+
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
+    indexRoomChunks(room, normalRoots, msgsEl);
+    const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
+    const insertBeforeEl = msgsEl.querySelector("#nsc-waterfall-status") || null;
+
+    const totalPages = getRoomTotalPages(room);
+    const touchedChunks = new Set();
+    const updatedRoots = new Set();
+    const escAttr = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
+
+    const getOrCreateChunk = (pNum) => {
+      const safeP = escAttr(pNum);
+      let chunkEl = msgsEl.querySelector(`.nsc-page-chunk[data-page="${safeP}"]`);
+      if (!chunkEl) {
+        const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pNum) || [] : [];
+        chunkEl = buildPageChunkElement(pNum, [], room, { totalPages, hydrated: true });
+        const estH = estimatePageChunkHeight(pageRoots);
+        if (chunkEl.style && typeof chunkEl.style.setProperty === "function") {
+          chunkEl.style.setProperty("--nsc-chunk-est-h", `${estH}px`);
+        }
+        msgsEl.insertBefore(chunkEl, insertBeforeEl);
+      } else if (chunkEl.classList && chunkEl.classList.contains("is-dehydrated")) {
+        hydratePageChunk(room, chunkEl, msgsEl, { preserveScrollAnchor: true });
+      }
+      return chunkEl;
+    };
+
+    const groupedNewRoots = new Map();
+    for (const obj of newObjs) {
+      if (rootByFloor.has(String(obj.floorId))) {
+        const pNum = Number(obj.pageNum) > 0 ? Number(obj.pageNum) : (Number(pageNum) || 1);
+        let arr = groupedNewRoots.get(pNum);
+        if (!arr) {
+          arr = [];
+          groupedNewRoots.set(pNum, arr);
+        }
+        arr.push(rootByFloor.get(String(obj.floorId)));
+      } else {
+        const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
+        if (parentRoot && !updatedRoots.has(parentRoot.floorId)) {
+          updatedRoots.add(parentRoot.floorId);
+          const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
+          if (oldEl) {
+            const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+            if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+              nextEl.dataset.promoted = oldEl.dataset.promoted;
+            }
+            oldEl.replaceWith(nextEl);
+            touchedChunks.add(nextEl);
+          } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
+            // Parent lives in a dehydrated chunk: update cached estimate so re-hydration reflects the new reply
+            room._pageChunkHeights.delete(Number(parentRoot.pageNum));
+          }
+        }
+      }
+    }
+
+    for (const [pNum, rootObjs] of groupedNewRoots.entries()) {
+      const chunkEl = getOrCreateChunk(pNum);
+      const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const target = frag || chunkEl;
+      for (const rObj of rootObjs) {
+        if (!document.getElementById(`nsc-floor-${rObj.floorId}`)) {
+          target.appendChild(createMessageNode(rObj, false, room.isNativePage));
+        }
+      }
+      if (frag) chunkEl.appendChild(frag);
+      touchedChunks.add(chunkEl);
+    }
+
+    syncChatSubtitleStats(room);
+    const wfTip = document.getElementById("nsc-waterfall-status");
+    if (wfTip) {
+      const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
+      wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层 · 点击刷新";
+    }
+    if (touchedChunks.size > 0) {
+      for (const el of touchedChunks) {
+        applyMessageFilters(el);
+        observeMemberBadgesIn(el, room, state.chatViewSeq);
+      }
+    } else {
+      applyMessageFilters();
+    }
+    reconcileChatPageChunks(room, msgsEl, room.currentPageNum);
+    syncChatPagerUi(room);
+    syncPageRailUi(room);
+    return added;
+  }
+
+  function prependRoomCommentsIncrementally(room, doc, pageNum) {
+    if (!room || !doc || state.activePmPeer || state.currentRoom !== room) return 0;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    const hadOp = Boolean(room.opObj);
+    const newObjs = [];
+    const added = mergePostPageComments(room, doc, pageNum, newObjs);
+    const gainedOp = Boolean(pageNum === 1 && !hadOp && room.opObj);
+    if (added <= 0 && !gainedOp) {
+      syncChatSubtitleStats(room);
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      return 0;
+    }
+
+    room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
+    const roots = buildThreadedComments(getRoomThreadComments(room));
+    const curPromotedSig = msgsEl
+      ? Array.from(msgsEl.querySelectorAll(".nsc-msg[data-promoted]"))
+          .map((el) => `${el.dataset.promoted}:${el.dataset.floor}`)
+          .join(",")
+      : "";
+    const { pinnedRoots, hotRoots, normalRoots } = partitionPromotedRootComments(roots);
+    const nextPromotedSig = [
+      ...pinnedRoots.map((r) => `pinned:${r.floorId}`),
+      ...hotRoots.map((r) => `hot:${r.floorId}`),
+    ].join(",");
+
+    let anchorFloorId = "";
+    let anchorEl = null;
+    let anchorOffset = 0;
+    if (msgsEl && typeof msgsEl.getBoundingClientRect === "function") {
+      const cTop = msgsEl.getBoundingClientRect().top;
+      for (const node of msgsEl.querySelectorAll(".nsc-msg[data-floor]:not([data-promoted])")) {
+        const r = node.getBoundingClientRect();
+        if (r.bottom > cTop + 8) {
+          anchorFloorId = node.dataset.floor || "";
+          anchorEl = node;
+          anchorOffset = r.top - cTop;
+          break;
+        }
+      }
+    }
+    const prevH = msgsEl ? msgsEl.scrollHeight : 0;
+    const prevTop = msgsEl ? msgsEl.scrollTop : 0;
+
+    const firstChunk = msgsEl ? msgsEl.querySelector(".nsc-page-chunk[data-page]") : null;
+    if (!msgsEl || !firstChunk || curPromotedSig !== nextPromotedSig) {
+      renderChatRoom(room, true);
+      if (msgsEl) {
+        if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
+          jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
+        } else {
+          const restored = anchorFloorId ? document.getElementById(`nsc-floor-${anchorFloorId}`) : null;
+          if (restored && typeof restored.getBoundingClientRect === "function") {
+            const curOffset = restored.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
+            msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
+          } else {
+            msgsEl.scrollTop = Math.max(0, prevTop + (msgsEl.scrollHeight - prevH));
+          }
+        }
+      }
+      return added || (gainedOp ? 1 : 0);
+    }
+
+    room.floorColorMap = computeRoomFloorColorMap(room, roots);
+    indexRoomChunks(room, normalRoots, msgsEl);
+    const totalPages = getRoomTotalPages(room);
+    const touchedNodes = [];
+
+    const prevTip = document.getElementById("nsc-prev-waterfall-status");
+    const minLoaded = state.loadedPages.size > 0 ? Math.min(...Array.from(state.loadedPages)) : 1;
+    if (prevTip) {
+      if (minLoaded <= 1) prevTip.remove();
+      else prevTip.textContent = `↑ 向上滚动或点击加载第 ${minLoaded - 1} 页`;
+    }
+
+    if (gainedOp && room.opObj && !document.getElementById("nsc-floor-0")) {
+      const opNode = createMessageNode(room.opObj, true, room.isNativePage);
+      const firstPromoted = msgsEl.querySelector(".nsc-msg[data-promoted]");
+      const beforeOpTarget = firstPromoted || firstChunk;
+      msgsEl.insertBefore(opNode, beforeOpTarget);
+      touchedNodes.push(opNode);
+    }
+
+    const pNum = Number(pageNum) || 1;
+    const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pNum) || [] : [];
+    const escP = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(pNum)) : String(pNum);
+    let chunkEl = msgsEl.querySelector(`.nsc-page-chunk[data-page="${escP}"]`);
+    if (pageRoots.length > 0) {
+      if (!chunkEl) {
+        chunkEl = buildPageChunkElement(pNum, pageRoots, room, { totalPages, hydrated: true });
+        msgsEl.insertBefore(chunkEl, firstChunk);
+        touchedNodes.push(chunkEl);
+      } else {
+        populatePageChunkDom(chunkEl, pNum, pageRoots, room, totalPages > 1 && !(room.opObj && pNum === 1));
+        touchedNodes.push(chunkEl);
+      }
+    }
+
+    // Remove promoted/moved child nodes that were previously rendered as roots on a later page
+    const rootIdsInPage = new Set(pageRoots.map((r) => String(r.floorId)));
+    for (const r of pageRoots) {
+      if (!Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        const dup = document.getElementById(`nsc-floor-${ch.floorId}`);
+        if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
+          dup.remove();
+        }
+      }
+    }
+    for (const obj of newObjs) {
+      if (rootIdsInPage.has(String(obj.floorId))) continue;
+      const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
+      if (parentRoot && Number(parentRoot.pageNum) !== pNum) {
+        const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
+        if (oldEl) {
+          const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+          if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+            nextEl.dataset.promoted = oldEl.dataset.promoted;
+          }
+          oldEl.replaceWith(nextEl);
+          touchedNodes.push(nextEl);
+        }
+      }
+    }
+
+    for (const node of touchedNodes) {
+      applyMessageFilters(node);
+      observeMemberBadgesIn(node, room, state.chatViewSeq);
+    }
+
+    if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
+      jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
+    } else if (anchorEl && anchorEl.isConnected !== false && typeof anchorEl.getBoundingClientRect === "function") {
+      const curOffset = anchorEl.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
+      msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
+    } else {
+      msgsEl.scrollTop = Math.max(0, prevTop + (msgsEl.scrollHeight - prevH));
+    }
+
+    syncChatSubtitleStats(room);
+    reconcileChatPageChunks(room, msgsEl, pNum);
+    syncChatPagerUi(room);
+    syncPageRailUi(room);
+    return added || (gainedOp ? 1 : 0);
+  }
+
+  function hideChatPager() {
+    const host = document.getElementById("nsc-header-pager-host");
+    if (host) {
+      host.style.display = "none";
+      host.innerHTML = "";
+    }
+  }
+
+  function hidePageRail() {
+    const stage = document.getElementById("nsc-chat-stage");
+    const rail = document.getElementById("nsc-page-rail");
+    if (stage) stage.classList.remove("has-page-rail");
+    if (rail) {
+      rail.style.display = "none";
+      rail.classList.remove("is-scrubbing");
+      delete rail.dataset.railSig;
+      rail.innerHTML = "";
+    }
+  }
+
+  function renderChatPagerInto(wrapEl, room) {
+    if (!wrapEl || !room) return;
+    const totalPages = getRoomTotalPages(room);
+    if (totalPages <= 1) {
+      const pager = document.createElement("div");
+      pager.className = "nsc-chat-pager";
+      pager.setAttribute("role", "navigation");
+      pager.setAttribute("aria-label", "刷新帖子");
+      const pb = document.createElement("button");
+      pb.type = "button";
+      pb.dataset.page = "1";
+      pb.className = "nsc-pager-btn is-current is-loaded";
+      pb.textContent = "1";
+      pb.title = "点击刷新第 1 页最新回复";
+      pb.setAttribute("aria-label", "刷新第 1 页最新回复");
+      pb.addEventListener("click", () => navigateToRoomPage(room, 1, { refreshLoaded: true, toBottom: true }));
+      pager.appendChild(pb);
+      const lbl = document.createElement("span");
+      lbl.className = "nsc-header-pager-lbl";
+      lbl.textContent = "页:";
+      wrapEl.innerHTML = "";
+      wrapEl.appendChild(lbl);
+      wrapEl.appendChild(pager);
+      return;
+    }
+    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
+    const winItems = typeof computePagerWindow === "function"
+      ? computePagerWindow(curPage, totalPages)
+      : Array.from({ length: totalPages }, (_, i) => ({ type: "page", page: i + 1 }));
+
+    const pager = document.createElement("div");
+    pager.className = "nsc-chat-pager";
+    pager.setAttribute("role", "navigation");
+    pager.setAttribute("aria-label", "帖子分页");
+
+    const mkNavBtn = (label, target, cls, disabled, title, navOpts = {}) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `nsc-pager-btn ${cls}`;
+      btn.textContent = label;
+      btn.title = title;
+      btn.disabled = Boolean(disabled);
+      btn.addEventListener("click", () => navigateToRoomPage(room, target, navOpts));
+      return btn;
+    };
+
+    pager.appendChild(mkNavBtn("‹", Math.max(1, curPage - 1), "is-step", curPage <= 1, "上一页"));
+
+    for (const it of winItems) {
+      if (it.type === "ellipsis") {
+        const sp = document.createElement("span");
+        sp.className = "nsc-pager-ellipsis";
+        sp.textContent = "...";
+        pager.appendChild(sp);
+        continue;
+      }
+      const pNum = it.page;
+      const pb = document.createElement("button");
+      pb.type = "button";
+      pb.dataset.page = String(pNum);
+      const isLoaded = state.loadedPages.has(pNum);
+      const isCurrent = pNum === curPage;
+      const shouldRefreshLoaded = isCurrent || pNum === totalPages;
+      pb.className = "nsc-pager-btn" + (isCurrent ? " is-current" : "") + (isLoaded ? " is-loaded" : "");
+      pb.textContent = String(pNum);
+      const edgeHint = pNum === 1 ? "首页 · " : (pNum === totalPages ? "尾页 · " : "");
+      pb.title = isCurrent
+        ? `${edgeHint}刷新当前第 ${pNum} 页`
+        : (isLoaded
+            ? (pNum === totalPages ? `${edgeHint}刷新第 ${pNum} 页最新内容` : `${edgeHint}定位到第 ${pNum} 页`)
+            : `${edgeHint}加载第 ${pNum} 页`);
+      pb.addEventListener("click", () => navigateToRoomPage(room, pNum, {
+        refreshLoaded: shouldRefreshLoaded,
+        toBottom: pNum === totalPages,
+      }));
+      pager.appendChild(pb);
+    }
+
+    const nextTarget = Math.min(totalPages, curPage + 1);
+    pager.appendChild(mkNavBtn(
+      "›",
+      nextTarget,
+      "is-step",
+      curPage >= totalPages,
+      "下一页",
+      nextTarget === totalPages ? { refreshLoaded: true, toBottom: true } : {}
+    ));
+
+    const lbl = document.createElement("span");
+    lbl.className = "nsc-header-pager-lbl";
+    lbl.textContent = "页:";
+
+    wrapEl.innerHTML = "";
+    wrapEl.appendChild(lbl);
+    wrapEl.appendChild(pager);
+  }
+
+  function syncChatPagerUi(room) {
+    const host = document.getElementById("nsc-header-pager-host");
+    if (!host) return;
+    if (!room || state.activePmPeer) {
+      hideChatPager();
+      return;
+    }
+    host.style.display = "inline-flex";
+    renderChatPagerInto(host, room);
+  }
+
+  function syncPageRailUi(room) {
+    const stage = document.getElementById("nsc-chat-stage");
+    const rail = document.getElementById("nsc-page-rail");
+    if (!stage || !rail) return;
+    const totalPages = getRoomTotalPages(room);
+    if (!room || state.activePmPeer || totalPages <= 5) {
+      hidePageRail();
+      return;
+    }
+
+    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
+    stage.classList.add("has-page-rail");
+    rail.style.display = "flex";
+
+    const sig = `${room.pid}:${totalPages}`;
+    if (rail.dataset.railSig !== sig) {
+      rail.dataset.railSig = sig;
+      const anchors = typeof computeRailAnchors === "function"
+        ? computeRailAnchors(totalPages, 11)
+        : Array.from({ length: totalPages }, (_, i) => i + 1);
+
+      rail.innerHTML = "";
+      for (const pNum of anchors) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-rail-item";
+        btn.dataset.page = String(pNum);
+        btn.textContent = String(pNum);
+        btn.setAttribute("aria-label", `第 ${pNum} 页`);
+        btn.addEventListener("click", (e) => {
+          if (rail.dataset.justScrubbed === "1") {
+            delete rail.dataset.justScrubbed;
+            e.preventDefault();
+            return;
+          }
+          const activeRoom = state.currentRoom || room;
+          const activeTotal = getRoomTotalPages(activeRoom);
+          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
+          navigateToRoomPage(activeRoom, pNum, {
+            refreshLoaded: pNum === activeCur || pNum === activeTotal,
+            toBottom: pNum === activeTotal,
+          });
+        });
+        rail.appendChild(btn);
+      }
+
+      let scrubbing = false;
+      let startY = 0;
+      let moved = false;
+      let scrubPage = curPage;
+      let capturedPid = null;
+
+      const calcPageFromY = (clientY) => {
+        const rRect = rail.getBoundingClientRect();
+        const pad = 6;
+        const usable = Math.max(1, rRect.height - pad * 2);
+        const ratio = Math.max(0, Math.min(1, (clientY - rRect.top - pad) / usable));
+        return Math.min(totalPages, Math.max(1, Math.round(1 + ratio * (totalPages - 1))));
+      };
+
+      const highlightRailPage = (targetP) => {
+        let bestBtn = null;
+        let bestD = Infinity;
+        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+          const d = Math.abs(Number(btn.dataset.page) - targetP);
+          if (d < bestD) {
+            bestD = d;
+            bestBtn = btn;
+          }
+        });
+        rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+          btn.classList.toggle("is-current", btn === bestBtn);
+        });
+      };
+
+      rail.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        scrubbing = true;
+        moved = false;
+        startY = e.clientY;
+        capturedPid = null;
+        scrubPage = calcPageFromY(e.clientY);
+      };
+      rail.onpointermove = (e) => {
+        if (!scrubbing) return;
+        if (!moved && Math.abs(e.clientY - startY) > 4) {
+          moved = true;
+          rail.classList.add("is-scrubbing");
+          try {
+            rail.setPointerCapture(e.pointerId);
+            capturedPid = e.pointerId;
+          } catch (_) {}
+        }
+        if (moved) {
+          scrubPage = calcPageFromY(e.clientY);
+          highlightRailPage(scrubPage);
+        }
+      };
+      const finishScrub = () => {
+        if (!scrubbing) return;
+        scrubbing = false;
+        rail.classList.remove("is-scrubbing");
+        if (capturedPid !== null) {
+          try {
+            if (rail.hasPointerCapture && rail.hasPointerCapture(capturedPid)) {
+              rail.releasePointerCapture(capturedPid);
+            }
+          } catch (_) {}
+          capturedPid = null;
+        }
+        if (moved) {
+          rail.dataset.justScrubbed = "1";
+          setTimeout(() => { delete rail.dataset.justScrubbed; }, 60);
+          const activeRoom = state.currentRoom || room;
+          const activeTotal = getRoomTotalPages(activeRoom);
+          const activeCur = Math.min(activeTotal, Math.max(1, activeRoom.currentPageNum || parsePageNumFromUrl(activeRoom.url) || 1));
+          navigateToRoomPage(activeRoom, scrubPage, {
+            refreshLoaded: scrubPage === activeCur || scrubPage === activeTotal,
+            toBottom: scrubPage === activeTotal,
+          });
+        }
+      };
+      rail.onpointerup = finishScrub;
+      rail.onpointercancel = finishScrub;
+    }
+
+    let nearestAnchor = curPage;
+    let bestDist = Infinity;
+    rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+      const p = Number(btn.dataset.page);
+      const d = Math.abs(p - curPage);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestAnchor = p;
+      }
+    });
+    rail.querySelectorAll(".nsc-rail-item[data-page]").forEach((btn) => {
+      const p = Number(btn.dataset.page);
+      btn.classList.toggle("is-loaded", state.loadedPages.has(p));
+      btn.classList.toggle("is-current", p === nearestAnchor);
+    });
+  }
+
+  function syncActivePageFromScroll() {
+    const room = state.currentRoom;
+    if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
+    if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
+    const totalPages = getRoomTotalPages(room);
+    if (totalPages <= 1) return;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!msgsEl) return;
+
+    const cTop = msgsEl.getBoundingClientRect().top + 56;
+    let activePage = room.currentPageNum || 1;
+    const loadedArr = Array.from(state.loadedPages);
+    const chunkNodes = typeof msgsEl.querySelectorAll === "function"
+      ? msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-hidden-filter)")
+      : [];
+    const nodes = chunkNodes && chunkNodes.length > 0
+      ? chunkNodes
+      : msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
+    if (msgsEl.scrollTop <= 12 && loadedArr.length > 0) {
+      activePage = Math.min(...loadedArr);
+    } else if (loadedArr.length > 0 && msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight <= 24) {
+      activePage = Math.max(...loadedArr);
+    } else if (typeof binarySearchVisiblePage === "function") {
+      const found = binarySearchVisiblePage(nodes, cTop);
+      if (found > 0) activePage = found;
+    } else {
+      for (const el of nodes) {
+        const p = Number(el.dataset.page);
+        if (!p) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= cTop) {
+          activePage = p;
+        } else {
+          break;
+        }
+      }
+    }
+
+    const pageChanged = activePage !== room.currentPageNum;
+    if (pageChanged) {
+      room.currentPageNum = activePage;
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+    }
+    if (typeof reconcileChatPageChunks === "function" && (pageChanged || countRoomTotalFloors(room) > (typeof CHAT_PRUNE_FLOOR_THRESHOLD === "number" ? CHAT_PRUNE_FLOOR_THRESHOLD : 300))) {
+      reconcileChatPageChunks(room, msgsEl, activePage);
+    }
+  }
+
+  async function navigateToRoomPage(room, targetPage, { pageDoc = null, toBottom = false, refreshLoaded = false } = {}) {
+    if (!room || state.activePmPeer) return;
+    const totalPages = getRoomTotalPages(room);
+    const target = Math.max(1, Math.min(totalPages, Math.floor(Number(targetPage) || 1)));
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (!msgsEl) return;
+
+    const abortInFlightPageLoads = () => {
+      if (state._nextPageAbortCtrl) {
+        try { state._nextPageAbortCtrl.abort(); } catch (_) {}
+        state._nextPageAbortCtrl = null;
+      }
+      if (state._prevPageAbortCtrl) {
+        try { state._prevPageAbortCtrl.abort(); } catch (_) {}
+        state._prevPageAbortCtrl = null;
+      }
+      if (state._crossPageAbortCtrl) {
+        try { state._crossPageAbortCtrl.abort(); } catch (_) {}
+        state._crossPageAbortCtrl = null;
+      }
+      state.loadingNextPage = false;
+      state.loadingPrevPage = false;
+    };
+
+    const scrollToLoadedPage = (pageNum) => {
+      ++state.chatViewSeq;
+      abortInFlightPageLoads();
+      state._suppressWaterfallUntil = Date.now() + 900;
+      room.currentPageNum = pageNum;
+      if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+        syncBrowserUrl(`/post-${room.pid}-${pageNum}`, { replace: true });
+      }
+      syncChatPagerUi(room);
+      syncPageRailUi(room);
+      if (typeof ensurePageChunkHydrated === "function") {
+        ensurePageChunkHydrated(room, pageNum, msgsEl, { preserveScrollAnchor: false });
+      }
+      if (typeof reconcileChatPageChunks === "function") {
+        reconcileChatPageChunks(room, msgsEl, pageNum);
+      }
+      if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
+        msgsEl.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      const escP = CSS.escape(String(pageNum));
+      const div = msgsEl.querySelector(`.nsc-page-divider[data-page="${escP}"]`);
+      const firstMsg = msgsEl.querySelector(`.nsc-msg[data-page="${escP}"]:not([data-promoted]), .nsc-thread-item[data-page="${escP}"]`);
+      const anchor = div || firstMsg;
+      if (anchor) {
+        const mRect = msgsEl.getBoundingClientRect();
+        const aRect = anchor.getBoundingClientRect();
+        const nextTop = Math.max(0, msgsEl.scrollTop + (aRect.top - mRect.top) - 10);
+        msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
+        if (firstMsg) {
+          firstMsg.classList.remove("nsc-flash");
+          void firstMsg.offsetWidth;
+          firstMsg.classList.add("nsc-flash");
+        }
+      }
+    };
+
+    const pageObj = (room.pages || []).find((p) => p.num === target);
+    const targetUrl = (pageObj && pageObj.href) || `/post-${room.pid}-${target}`;
+
+    if (state.loadedPages.has(target)) {
+      if (!refreshLoaded) {
+        scrollToLoadedPage(target);
+        return;
+      }
+      const refSeq = ++state.chatViewSeq;
+      abortInFlightPageLoads();
+      const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._crossPageAbortCtrl = crossCtrl;
+      const wfTip = document.getElementById("nsc-waterfall-status");
+      if (wfTip) wfTip.textContent = `正在刷新第 ${target} 页最新内容...`;
+      try {
+        const doc = pageDoc || await fetchPostPageDoc(targetUrl, {
+          cache: "no-store",
+          ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
+        });
+        if (refSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+        const parsedPages = parsePagesFromDoc(doc, room.pid);
+        for (const np of parsedPages) {
+          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+        }
+        room.pages.sort((a, b) => a.num - b.num);
+        const nextTotal = Math.max(totalPages, ...parsedPages.map((p) => p.num));
+        const added = Number(appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: true })) || 0;
+        const updated = Number(room._lastMergeUpdated) || 0;
+        if (target === totalPages && nextTotal > target) {
+          await navigateToRoomPage(room, nextTotal, { toBottom: true, refreshLoaded: true });
+          return;
+        }
+        const liveWfTip = document.getElementById("nsc-waterfall-status");
+        if (liveWfTip) {
+          liveWfTip.textContent = added > 0
+            ? `已刷新 · 新增 ${added} 条回复`
+            : (updated > 0 ? `已刷新 · 已同步 ${updated} 条改动` : "已是最新 · 点击再次刷新");
+        }
+        if (toBottom) {
+          state._suppressWaterfallUntil = Date.now() + 900;
+          room.currentPageNum = target;
+          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+          }
+          syncChatPagerUi(room);
+          syncPageRailUi(room);
+          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
+          else msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else {
+          scrollToLoadedPage(target);
+        }
+        saveCurrentRoomToCache();
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (wfTip && refSeq === state.chatViewSeq) wfTip.textContent = `刷新第 ${target} 页失败，请重试`;
+      } finally {
+        if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
+      }
+      return;
+    }
+
+    const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 0;
+
+    if (target === maxLoaded + 1 && maxLoaded > 0) {
+      const reqSeq = ++state.chatViewSeq;
+      abortInFlightPageLoads();
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      state._nextPageAbortCtrl = ctrl;
+      state.loadingNextPage = true;
+      let completedSelf = false;
+      const wfTip = document.getElementById("nsc-waterfall-status");
+      if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
+      try {
+        const fetchOpts = {
+          ...(ctrl ? { signal: ctrl.signal } : {}),
+          ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+        };
+        const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
+        if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+        appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: refreshLoaded });
+        completedSelf = true;
+        if (toBottom) {
+          ++state.chatViewSeq;
+          state._suppressWaterfallUntil = Date.now() + 900;
+          room.currentPageNum = target;
+          if (room === state.currentRoom && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+          }
+          syncChatPagerUi(room);
+          syncPageRailUi(room);
+          if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
+          else msgsEl.scrollTop = msgsEl.scrollHeight;
+        } else {
+          scrollToLoadedPage(target);
+        }
+        saveCurrentRoomToCache();
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (wfTip && reqSeq === state.chatViewSeq) wfTip.textContent = `加载第 ${target} 页失败`;
+      } finally {
+        if (state._nextPageAbortCtrl === ctrl) state._nextPageAbortCtrl = null;
+        if (state.currentRoom === room && (reqSeq === state.chatViewSeq || completedSelf)) {
+          state.loadingNextPage = false;
+        }
+      }
+      return;
+    }
+
+    const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
+    const navSeq = ++state.chatViewSeq;
+    abortInFlightPageLoads();
+    const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._crossPageAbortCtrl = crossCtrl;
+    msgsEl.classList.add("is-switching");
+    try {
+      const fetchOpts = {
+        ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
+        ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+      };
+      const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
+      if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
+      msgsEl.classList.remove("is-switching");
+      renderPostDocument(
+        doc,
+        targetUrl,
+        room.isNativePage,
+        { title: room.title, category: room.catName, author: state.opAuthor },
+        { bumpSeq: false, preservePages: preservedPages }
+      );
+      if (state.currentRoom && String(state.currentRoom.pid) === String(room.pid) && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+        syncBrowserUrl(`/post-${room.pid}-${target}`, { replace: true });
+      }
+      if (toBottom) {
+        state._suppressWaterfallUntil = Date.now() + 900;
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
+      saveCurrentRoomToCache();
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (navSeq === state.chatViewSeq) {
+        msgsEl.classList.remove("is-switching");
+        if (!state.activePmPeer && state.currentPostId === room.pid) {
+          const errMsg = `加载第 ${target} 页失败，请重试`;
+          const wfTip = document.getElementById("nsc-waterfall-status");
+          if (wfTip) {
+            wfTip.textContent = errMsg;
+          } else {
+            const subEl = document.getElementById("nsc-chat-subtitle");
+            if (subEl) subEl.textContent = errMsg;
+          }
+        }
+      }
+    } finally {
+      if (state._crossPageAbortCtrl === crossCtrl) state._crossPageAbortCtrl = null;
+    }
+  }
+
+  async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq, current = () => true) {
+    if (!room || !targetFloorId) return;
+    let curId = String(targetFloorId);
+    for (let hop = 0; hop < 3; hop++) {
+      const targetId = curId;
+      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId);
+      if (!curObj || !curObj.replyToFloor || curObj.replyToFloor === "0") break;
+      const parentId = String(curObj.replyToFloor);
+      const parentLoaded = room.flatComments.some((c) => String(c.floorId) === parentId);
+      if (parentLoaded) {
+        curId = parentId;
+        continue;
+      }
+      const pPage = Math.max(1, Math.ceil(Number(parentId) / 10));
+      if (state.loadedPages.has(pPage)) break;
+      try {
+        const pDoc = await fetchPostPageDoc(`/post-${room.pid}-${pPage}`);
+        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
+        mergePostPageComments(room, pDoc, pPage);
+        room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
+        curId = parentId;
+      } catch (_) {
+        break;
+      }
+    }
+  }
+
+  function saveCurrentRoomToCache() {
+    if (state.activePmPeer || !state.currentRoom || !state.currentRoom.pid) return;
+    const pid = String(state.currentRoom.pid);
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    const scrollTop = msgsEl ? msgsEl.scrollTop : 0;
+    if (_postRoomCache.has(pid)) _postRoomCache.delete(pid);
+    _postRoomCache.set(pid, {
+      room: state.currentRoom,
+      loadedPages: Array.from(state.loadedPages),
+      opAuthor: state.opAuthor,
+      scrollTop,
+      ts: Date.now(),
+    });
+    while (_postRoomCache.size > MAX_POST_ROOM_CACHE) {
+      const oldestKey = _postRoomCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      _postRoomCache.delete(oldestKey);
+    }
+  }
+
+  async function openPostInChat(itemMeta) {
+    saveCurrentRoomToCache();
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+    const prevPid = state.currentPostId;
+    const reqSeq = ++state.chatViewSeq;
+    state.activePmPeer = null;
+    const url = itemMeta.url || `/post-${itemMeta.postId}-1`;
+    const pid = String(itemMeta.postId || getPostIdFromPath(url) || "");
+    if (pid !== prevPid) _expandedThreadFloors.clear();
+    const reqPage = parsePageNumFromUrl(url);
+    state.currentRoom = null;
+    state.loadedPages.clear();
+    state.loadingNextPage = false;
+    state.loadingPrevPage = false;
+    state.currentPostId = pid;
+    state.currentPostUrl = url;
+    state.onlyOp = false;
+    state.onlyMember = "";
+    if (!itemMeta?.skipUrlSync && pid && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+      syncBrowserUrl(`/post-${pid}-${reqPage}`, { replace: false });
+    }
+
+    markPostOpenedAsRead({
+      postId: pid,
+      url,
+      title: itemMeta.title,
+      author: itemMeta.author,
+      avatar: itemMeta.avatar,
+      category: itemMeta.category,
+      replies: itemMeta.replies || 0,
+    });
+    if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
+
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    const subEl = document.getElementById("nsc-chat-subtitle");
+
+    const cached = !itemMeta.forceRefresh && !itemMeta.targetFloor && pid ? _postRoomCache.get(pid) : null;
+    if (cached && cached.room && cached.loadedPages.includes(reqPage)) {
+      _postRoomCache.delete(pid);
+      _postRoomCache.set(pid, cached);
+      cached.room.isNativePage = (pid === state.nativePostId);
+      cached.room.currentPageNum = reqPage;
+      state.currentRoom = cached.room;
+      state.loadedPages = new Set(cached.loadedPages);
+      state.opAuthor = cached.opAuthor || "";
+      if (msgsEl) msgsEl.classList.remove("is-switching");
+      renderChatRoom(cached.room, true);
+      if (cached.room.title && typeof document !== "undefined") {
+        try { document.title = `${cached.room.title} - NodeSeek`; } catch (_) {}
+      }
+      if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
+      if (Date.now() - cached.ts > 20000) {
+        const lastPage = getRoomTotalPages(cached.room);
+        fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
+          if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
+          const prevTop = msgsEl ? msgsEl.scrollTop : 0;
+          const added = appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
+          cached.ts = Date.now();
+          cached.loadedPages = Array.from(state.loadedPages);
+          if (added > 0 && msgsEl) msgsEl.scrollTop = prevTop;
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    document.getElementById("nsc-chat-actions")?.replaceChildren();
+    if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
+    hideChatPager();
+    hidePageRail();
+    if (msgsEl) {
+      if (msgsEl.children.length > 0 && !msgsEl.querySelector(".nsc-empty-state")) {
+        msgsEl.classList.add("is-switching");
+      } else {
+        msgsEl.innerHTML = `<div class="nsc-empty-state">正在载入帖子群聊内容...</div>`;
+      }
+    }
+
+    try {
+      const doc = await fetchPostPageDoc(url);
+      if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      if (msgsEl) msgsEl.classList.remove("is-switching");
+      renderPostDocument(doc, url, pid === state.nativePostId, itemMeta, { bumpSeq: false });
+      if (itemMeta.targetFloor && state.currentRoom) {
+        state._suppressWaterfallUntil = Date.now() + 900;
+        const beforePages = state.loadedPages.size;
+        await ensureThreadParentLoadedForFloor(state.currentRoom, itemMeta.targetFloor, reqSeq);
+        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+        if (state.loadedPages.size > beforePages) {
+          renderChatRoom(state.currentRoom, true);
+        }
+        await jumpToFloor(itemMeta.targetFloor, { instant: true });
+      }
+      saveCurrentRoomToCache();
+    } catch (err) {
+      if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      if (msgsEl) {
+        msgsEl.classList.remove("is-switching");
+        msgsEl.innerHTML = `<div class="nsc-empty-state">加载失败：${escHtml(err.message)}</div>`;
+      }
+    }
+  }
+
   function renderPostDocument(doc, url, isNativePage, itemHint = null, opts = {}) {
     if (opts.bumpSeq !== false) {
       ++state.chatViewSeq;
@@ -23756,42 +26014,8 @@
     try {
       const doc = await fetchPostPageDoc(prevPageObj.href, ctrl ? { signal: ctrl.signal } : {});
       if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-      const hadOp = Boolean(room.opObj);
-      const added = mergePostPageComments(room, doc, prevPageObj.num);
-      room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-      if (added > 0 || (prevPageObj.num === 1 && !hadOp && room.opObj)) {
-        const msgsEl = document.getElementById("nsc-chat-messages");
-        let anchorFloorId = "";
-        let anchorOffset = 0;
-        if (msgsEl) {
-          const cTop = msgsEl.getBoundingClientRect().top;
-          for (const node of msgsEl.querySelectorAll(".nsc-msg[data-floor]")) {
-            const r = node.getBoundingClientRect();
-            if (r.bottom > cTop + 8) {
-              anchorFloorId = node.dataset.floor || "";
-              anchorOffset = r.top - cTop;
-              break;
-            }
-          }
-        }
-        const prevH = msgsEl ? msgsEl.scrollHeight : 0;
-        const prevTop = msgsEl ? msgsEl.scrollTop : 0;
-        renderChatRoom(room, true);
-        if (msgsEl) {
-          if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
-            jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
-          } else {
-            const anchorEl = anchorFloorId ? document.getElementById(`nsc-floor-${anchorFloorId}`) : null;
-            if (anchorEl) {
-              const curOffset = anchorEl.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
-              msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
-            } else {
-              const delta = msgsEl.scrollHeight - prevH;
-              msgsEl.scrollTop = Math.max(0, prevTop + delta);
-            }
-          }
-        }
-      } else if (prevTip) {
+      const prepended = prependRoomCommentsIncrementally(room, doc, prevPageObj.num);
+      if (prepended === 0 && prevTip) {
         prevTip.textContent = `已加载至第 ${prevPageObj.num} 页`;
       }
     } catch (err) {
@@ -23816,9 +26040,24 @@
 
     const msgsEl = document.getElementById("nsc-chat-messages");
     const escTargetId = CSS.escape(targetId);
-    let target =
+    const findFloorTarget = () =>
       (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
       document.getElementById(`nsc-floor-${targetId}`);
+    let target = findFloorTarget();
+
+    // If the target floor is already loaded in memory inside a dehydrated page chunk, hydrate synchronously with zero network roundtrip
+    if (!target && state.currentRoom && typeof ensurePageChunkHydratedForTarget === "function") {
+      if (ensurePageChunkHydratedForTarget(state.currentRoom, targetId, msgsEl)) {
+        const targetPage = state.currentRoom._floorToChunkPage?.get(targetId);
+        if (targetPage) {
+          state.currentRoom.currentPageNum = targetPage;
+          if (typeof reconcileChatPageChunks === "function") reconcileChatPageChunks(state.currentRoom, msgsEl, targetPage);
+          syncChatPagerUi(state.currentRoom);
+          syncPageRailUi(state.currentRoom);
+        }
+        target = findFloorTarget();
+      }
+    }
 
     if (!target && state.currentRoom) {
       const room = state.currentRoom;
@@ -23939,16 +26178,25 @@
       applyMessageFilters();
     }
     const scrollToTarget = (behaviorMode) => {
-      if (!isCurrent() || !msgsEl || !target.isConnected) return;
+      if (!isCurrent() || !msgsEl || !target.isConnected) return false;
       const cRect = msgsEl.getBoundingClientRect();
       const tRect = target.getBoundingClientRect();
-      const targetTop = msgsEl.scrollTop + (tRect.top - cRect.top) - Math.max(24, (msgsEl.clientHeight - tRect.height) / 2);
+      const idealOffset = Math.max(24, (msgsEl.clientHeight - tRect.height) / 2);
+      const targetTop = msgsEl.scrollTop + (tRect.top - cRect.top) - idealOffset;
+      const dist = Math.abs(tRect.top - cRect.top - idealOffset);
       msgsEl.scrollTo({ top: Math.max(0, targetTop), behavior: behaviorMode });
+      return dist > 6;
     };
+    const isTallThread = Boolean(msgsEl && msgsEl.classList && msgsEl.classList.contains("is-tall-thread"));
     state._suppressWaterfallUntil = Date.now() + 900;
-    scrollToTarget(instant ? "auto" : "smooth");
-    if (instant) {
-      requestAnimationFrame(() => scrollToTarget("auto"));
+    const useInstant = instant || isTallThread;
+    scrollToTarget(useInstant ? "auto" : "smooth");
+    if (useInstant && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (scrollToTarget("auto") && isTallThread) {
+          requestAnimationFrame(() => scrollToTarget("auto"));
+        }
+      });
     }
     target.classList.remove("nsc-flash");
     void target.offsetWidth;
@@ -23956,726 +26204,9 @@
     return true;
   }
 
-  function collectFloorRefsFromHtml(html) {
-    const refs = [];
-    if (!html) return refs;
-    const tpl = document.createElement("template");
-    tpl.innerHTML = html;
-    for (const a of tpl.content.querySelectorAll('a[href*="#"]')) {
-      const m = (a.getAttribute("href") || "").match(/#(\d+)$/);
-      if (m) refs.push(m[1]);
-    }
-    const text = tpl.content.textContent || "";
-    const re = /(?:^|[^\d#])(\d{1,4})#|#(\d{1,4})(?!\d)/g;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-      const num = m[1] || m[2];
-      if (num) refs.push(num);
-    }
-    return refs;
-  }
-
-  function computeRoomFloorColorMap(room, roots) {
-    const map = new Map();
-    map.set("0", "op");
-    if (!room) return map;
-
-    const refTargets = new Set();
-    const scanObj = (o) => {
-      if (!o) return;
-      if (o.replyToFloor && o.replyToFloor !== "0") refTargets.add(String(o.replyToFloor));
-      for (const r of collectFloorRefsFromHtml(o.bodyHtml)) {
-        if (r !== String(o.floorId)) refTargets.add(String(r));
-      }
-    };
-    if (room.opObj) scanObj(room.opObj);
-    for (const c of room.flatComments || []) scanObj(c);
-
-    let globalCursor = 0;
-    for (const root of roots || []) {
-      const children = Array.isArray(root.children) ? root.children : [];
-      const rootId = String(root.floorId || "");
-      const hasThread = children.length > 0;
-      const participants = [];
-      const seenP = new Set();
-      const pushP = (fid) => {
-        const s = String(fid || "");
-        if (!s || s === "0" || seenP.has(s)) return;
-        seenP.add(s);
-        participants.push(s);
-      };
-
-      if (hasThread || refTargets.has(rootId)) pushP(rootId);
-      if (root.replyToFloor && root.replyToFloor !== "0") pushP(root.replyToFloor);
-      for (const r of collectFloorRefsFromHtml(root.bodyHtml)) {
-        if (r !== rootId) pushP(r);
-      }
-      for (const ch of children) {
-        const chId = String(ch.floorId || "");
-        pushP(chId);
-        if (ch.replyToFloor && ch.replyToFloor !== "0") pushP(ch.replyToFloor);
-        for (const r of collectFloorRefsFromHtml(ch.bodyHtml)) {
-          if (r !== chId) pushP(r);
-        }
-      }
-
-      if (participants.length === 0) continue;
-      let threadSlot = globalCursor % 8;
-      globalCursor = (globalCursor + 3) % 8;
-      const usedInThread = new Set();
-      for (const fid of participants) {
-        if (map.has(fid)) {
-          usedInThread.add(map.get(fid));
-        }
-      }
-      for (const fid of participants) {
-        if (map.has(fid)) continue;
-        let guard = 0;
-        while (usedInThread.has(threadSlot) && guard < 8) {
-          threadSlot = (threadSlot + 1) % 8;
-          guard++;
-        }
-        map.set(fid, threadSlot);
-        usedInThread.add(threadSlot);
-        threadSlot = (threadSlot + 1) % 8;
-      }
-    }
-
-    for (const r of refTargets) {
-      if (!map.has(r) && r !== "0") {
-        map.set(r, Number(r) % 8);
-      }
-    }
-    return map;
-  }
-
-  function getFloorColorSlot(floorNumStr, floorColorMap = null) {
-    const num = String(floorNumStr || "").replace(/[^\d]/g, "");
-    if (!num) return "";
-    if (num === "0") return "op";
-    const map = floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
-    if (map && map.has(num)) return String(map.get(num));
-    return String(Number(num) % 8);
-  }
-
-  function applyFloorRefMeta(linkEl, num, floorColorMap) {
-    if (!linkEl || !num) return;
-    linkEl.querySelectorAll(".nsc-floor-ref-dot").forEach((dot) => dot.remove());
-    if (linkEl.querySelector("img, video, svg")) {
-      return;
-    }
-    const rawTxt = (linkEl.textContent || "").trim();
-    if (!rawTxt) {
-      linkEl.appendChild(document.createTextNode("#" + num));
-    }
-    linkEl.classList.add("nsc-floor-ref");
-    linkEl.dataset.floorTarget = String(num);
-    const slot = getFloorColorSlot(num, floorColorMap);
-    if (slot) linkEl.dataset.floorColor = slot;
-    const tagEl = document.querySelector(`#nsc-chat-messages .nsc-floor-tag[data-floor-tag="${CSS.escape(String(num))}"]`);
-    if (tagEl && !tagEl.dataset.floorColor && slot) {
-      tagEl.dataset.floorColor = slot;
-    }
-  }
-
-  function linkifyFloorReferences(containerEl, ctx = {}) {
-    if (!containerEl) return;
-    const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
-    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"]')) {
-      const txt = (a.textContent || "").trim();
-      if (!txt.startsWith("@")) continue;
-      const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(a.getAttribute("href")) : null;
-      if (!parsed || (!parsed.spaceUid && !parsed.memberName)) continue;
-      a.classList.add("nsc-mention-link");
-      if (a.dataset.nscMentionBound !== "1") {
-        a.dataset.nscMentionBound = "1";
-        a.addEventListener("click", (e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
-          const uname = txt.replace(/^@+/, "").trim() || parsed.memberName;
-          if (typeof openUserProfileModal === "function" && (parsed.spaceUid || uname)) {
-            e.preventDefault();
-            e.stopPropagation();
-            const uid = parsed.spaceUid || (typeof findCachedUidByName === "function" ? findCachedUidByName(uname) : "");
-            openUserProfileModal({ uid: uid || "", name: uname });
-          }
-        });
-      }
-    }
-    for (const a of containerEl.querySelectorAll('a[href*="#"]')) {
-      const rawHref = (a.getAttribute("href") || "").trim();
-      let floorNum = "";
-      if (rawHref.startsWith("#")) {
-        const m = rawHref.match(/^#(\d+)$/);
-        if (m) floorNum = m[1];
-      } else if (rawHref) {
-        const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(rawHref) : null;
-        if (parsed && parsed.postId === String(state.currentPostId || "") && /^\d+$/.test(parsed.floorRef)) {
-          const targetPage = parsed.targetPage;
-          if (!targetPage || !state.loadedPages || state.loadedPages.has(targetPage)) {
-            floorNum = parsed.floorRef;
-          }
-        }
-      }
-      if (floorNum) {
-        applyFloorRefMeta(a, floorNum, floorColorMap);
-        if (a.dataset.nscFloorBound !== "1") {
-          a.dataset.nscFloorBound = "1";
-          a.addEventListener("click", (e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
-            e.preventDefault();
-            jumpToFloor(floorNum);
-          });
-        }
-      }
-    }
-    const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (!node.nodeValue || !/(\d{1,4}#|#\d{1,4})/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
-        if (node.parentElement && node.parentElement.closest("a, pre, code, script, style, .nsc-sd-card, .nsc-vote-card")) {
-          return NodeFilter.FILTER_REJECT;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    const textNodes = [];
-    while (walker.nextNode()) textNodes.push(walker.currentNode);
-
-    for (const tn of textNodes) {
-      const text = tn.nodeValue;
-      const frag = document.createDocumentFragment();
-      let lastIdx = 0;
-      const re = /(^|[^\d#])(\d{1,4}#|#\d{1,4})(?!\d)/g;
-      let m;
-      while ((m = re.exec(text)) !== null) {
-        const prefix = m[1];
-        const token = m[2];
-        const num = token.replace("#", "");
-        const start = m.index + prefix.length;
-        if (start > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, start)));
-        const link = document.createElement("a");
-        link.href = `#${num}`;
-        link.textContent = token;
-        link.title = `直达 #${num}`;
-        applyFloorRefMeta(link, num, floorColorMap);
-        link.dataset.nscFloorBound = "1";
-        link.addEventListener("click", (e) => {
-          e.preventDefault();
-          jumpToFloor(num);
-        });
-        frag.appendChild(link);
-        lastIdx = start + token.length;
-      }
-      if (lastIdx > 0) {
-        if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
-        tn.parentNode.replaceChild(frag, tn);
-      }
-    }
-  }
-
-  function buildThreadedComments(flatComments) {
-    const byFloor = new Map();
-    for (const c of flatComments) {
-      c.children = [];
-      if (c.floorId) byFloor.set(c.floorId, c);
-    }
-    const roots = [];
-    for (const c of flatComments) {
-      if (!c.pinned && c.replyToFloor && c.replyToFloor !== "0" && byFloor.has(c.replyToFloor)) {
-        let parent = byFloor.get(c.replyToFloor);
-        let guard = 0;
-        while (parent.replyToFloor && parent.replyToFloor !== "0" && byFloor.has(parent.replyToFloor) && guard < 10) {
-          parent = byFloor.get(parent.replyToFloor);
-          guard++;
-        }
-        if (parent !== c) {
-          parent.children.push(c);
-          continue;
-        }
-      }
-      roots.push(c);
-    }
-    return roots;
-  }
-
-  const MAX_HOT_COMMENTS = 5;
-  function partitionPromotedRootComments(roots) {
-    const list = Array.isArray(roots) ? roots : [];
-    const pinnedRoots = [];
-    const hotCandidates = [];
-    for (const r of list) {
-      if (!r) continue;
-      r._isHot = false;
-      if (r.pinned) {
-        pinnedRoots.push(r);
-      } else {
-        const hotScore = (Number(r.likes) || 0) + (Number(r.legs) || 0);
-        if (hotScore > 0) hotCandidates.push({ root: r, score: hotScore, legs: Number(r.legs) || 0, floorNum: Number(r.floorId) || 0 });
-      }
-    }
-    hotCandidates.sort((a, b) => (b.score - a.score) || (b.legs - a.legs) || (a.floorNum - b.floorNum));
-    const hotRoots = hotCandidates.slice(0, MAX_HOT_COMMENTS).map((x) => {
-      x.root._isHot = true;
-      return x.root;
-    });
-    const hotSet = new Set(hotRoots);
-    const normalRoots = list.filter((r) => r && !r.pinned && !hotSet.has(r));
-    return { pinnedRoots, hotRoots, normalRoots };
-  }
-
-  let _nativeFloorMap = null;
-  function buildNativeFloorIndex() {
-    const map = new Map();
-    for (const el of document.querySelectorAll("#nsk-frame ul.comments li.content-item[id]")) {
-      map.set(String(el.id), el);
-    }
-    const opEl = document.querySelector("#nsk-frame .nsk-post .content-item");
-    if (opEl) map.set("0", opEl);
-    return map;
-  }
-
-  function renderChatRoom(room, preserveScroll = false) {
-    if (!room || state.activePmPeer) return;
-    const paneChat = document.querySelector(".nsc-pane-chat");
-    if (paneChat && paneChat.scrollTop) paneChat.scrollTop = 0;
-    const appShell = document.getElementById("nsc-app-shell");
-    if (appShell && appShell.scrollTop) appShell.scrollTop = 0;
-    _nativeFloorMap = room.isNativePage ? buildNativeFloorIndex() : null;
-    const titleEl = document.getElementById("nsc-chat-title");
-    const actionsEl = document.getElementById("nsc-chat-actions");
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!titleEl || !actionsEl || !msgsEl) return;
-
-    titleEl.textContent = room.title;
-    titleEl.classList.add("is-copyable");
-    titleEl.title = `复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
-    const copyTipEl = document.getElementById("nsc-chat-copy-tip");
-    if (copyTipEl) copyTipEl.classList.remove("is-show");
-    const totalPages = getRoomTotalPages(room);
-    syncChatSubtitleStats(room);
-
-    actionsEl.innerHTML = "";
-
-    const jumpBox = document.createElement("div");
-    jumpBox.className = "nsc-floor-jump-box";
-    jumpBox.innerHTML = `<input type="text" class="nsc-floor-jump-input" autocomplete="off" data-lpignore="true" placeholder="0#" title="输入楼层，回车直达（留空到主楼）" /><button type="button" class="nsc-floor-jump-btn" title="直达楼层（留空到主楼）">直达</button>`;
-    const jInput = jumpBox.querySelector("input");
-    const jBtn = jumpBox.querySelector("button");
-    const runJump = () => {
-      const raw = jInput.value.trim();
-      jumpToFloor(raw === "" ? "0" : raw);
-    };
-    jBtn.addEventListener("click", runJump);
-    jInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runJump();
-    });
-    actionsEl.appendChild(jumpBox);
-
-    const actionGroup = document.createElement("div");
-    actionGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
-    actionsEl.appendChild(actionGroup);
-
-    const addBtn = (text, active, onClick, iconHtml = "") => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "nsc-chat-action-btn" + (active ? " is-active" : "");
-      b.innerHTML = `${iconHtml}<span>${escHtml(text)}</span>`;
-      b.addEventListener("click", () => onClick(b));
-      actionGroup.appendChild(b);
-      return b;
-    };
-
-    if (!room.opObj && room.pages.length > 0 && room.pages[0].href) {
-      addBtn("展开首楼", false, async (b) => {
-        b.disabled = true;
-        b.textContent = "加载中...";
-        try {
-          const doc = await fetchPostPageDoc(room.pages[0].href);
-          if (state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
-          const tempMetaMap = extractPostMetaFromTempScript(doc);
-          const opNode = doc.querySelector(".nsk-post .content-item");
-          if (opNode) {
-            room.opObj = extractCommentObject(opNode, true, 1, tempMetaMap);
-            state.opAuthor = room.opObj.author;
-            renderChatRoom(room, true);
-          } else {
-            b.disabled = false;
-            b.textContent = "展开首楼";
-          }
-        } catch (_) {
-          b.disabled = false;
-          b.textContent = "加载失败，重试";
-        }
-      });
-    }
-
-    if (room.opObj && state.currentUser && room.opObj.author === state.currentUser) {
-      addBtn("编辑主题", false, () => openEditModal(room.opObj, true), ICONS.edit);
-    }
-
-    addBtn("只看楼主", state.onlyOp, (b) => {
-      state.onlyOp = !state.onlyOp;
-      state.onlyMember = "";
-      b.classList.toggle("is-active", state.onlyOp);
-      applyMessageFilters();
-    }, ICONS.opOnly);
-
-    addBtn(state.threadsCollapsed ? "展开楼中楼" : "收起楼中楼", state.threadsCollapsed, (b) => {
-      state.threadsCollapsed = !state.threadsCollapsed;
-      _expandedThreadFloors.clear();
-      const lbl = b.querySelector("span");
-      if (lbl) lbl.textContent = state.threadsCollapsed ? "展开楼中楼" : "收起楼中楼";
-      b.classList.toggle("is-active", state.threadsCollapsed);
-      for (const w of msgsEl.querySelectorAll(".nsc-thread-wrap")) {
-        w.classList.toggle("is-collapsed", state.threadsCollapsed);
-      }
-      for (const t of msgsEl.querySelectorAll(".nsc-react-pill.is-reply[data-thread-toggle='1']")) {
-        const sp = t.querySelector("span");
-        if (sp) sp.textContent = `${t.dataset.count} 条回复 ${state.threadsCollapsed ? "▸" : "▾"}`;
-      }
-    }, ICONS.layers);
-
-    const isCollected = state.collectedSet.has(String(room.pid));
-    const colBtn = document.createElement("button");
-    colBtn.type = "button";
-    colBtn.id = "nsc-collect-post-btn";
-    colBtn.className = "nsc-chat-action-btn is-collect" + (isCollected ? " is-active" : "");
-    colBtn.innerHTML = `${ICONS.bookmark}<span>${isCollected ? "已收藏" : "收藏"}</span>`;
-    colBtn.title = isCollected ? "取消收藏" : "收藏帖子";
-    colBtn.addEventListener("click", () => togglePostCollection(room.pid, colBtn));
-    actionGroup.appendChild(colBtn);
-
-    const shareIcon = ICONS.share;
-    const shareBtn = document.createElement("button");
-    shareBtn.type = "button";
-    shareBtn.id = "nsc-share-post-btn";
-    shareBtn.className = "nsc-chat-action-btn";
-    shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
-    shareBtn.title = "复制帖子 Markdown 链接";
-    let shareTimer = 0;
-    shareBtn.addEventListener("click", async () => {
-      const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
-      const mdLink = `[${mdTitle}](${location.origin}/post-${room.pid}-1)`;
-      const ok = await copyTextToClipboard(mdLink);
-      if (ok) {
-        shareBtn.classList.add("is-active");
-        shareBtn.innerHTML = `${ICONS.check}<span>已复制</span>`;
-        clearTimeout(shareTimer);
-        shareTimer = setTimeout(() => {
-          shareBtn.classList.remove("is-active");
-          shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
-        }, 1500);
-      }
-    });
-    // Keep the two link actions together even when the reading toolbar wraps.
-    const linkGroup = document.createElement("div");
-    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
-    linkGroup.appendChild(shareBtn);
-    if (room.pid) {
-      const originalBtn = document.createElement("button");
-      originalBtn.type = "button";
-      originalBtn.id = "nsc-open-original-post-btn";
-      originalBtn.className = "nsc-chat-action-btn";
-      originalBtn.innerHTML = `${ICONS.external}<span>原帖</span>`;
-      originalBtn.title = "打开原帖";
-      originalBtn.addEventListener("click", () => {
-        if (state.currentRoom === room) openCurrentPostInNative();
-      });
-      linkGroup.appendChild(originalBtn);
-    }
-    actionsEl.appendChild(linkGroup);
-
-    syncComposerMode("post");
-
-    const memberMap = new Map();
-    const recordMember = (obj) => {
-      if (!obj || !obj.author) return;
-      const cur = memberMap.get(obj.author) || {
-        name: obj.author,
-        uid: obj.uid,
-        avatar: obj.avatar,
-        level: obj.level,
-        isOp: obj.isOp,
-        count: 0,
-      };
-      cur.count += 1;
-      if (obj.isOp) cur.isOp = true;
-      if (!cur.level && obj.level) cur.level = obj.level;
-      memberMap.set(obj.author, cur);
-    };
-    if (room.opObj) recordMember(room.opObj);
-    for (const c of room.flatComments) recordMember(c);
-    state.members = Array.from(memberMap.values()).sort((a, b) => (b.isOp - a.isOp) || (b.count - a.count));
-
-    msgsEl.innerHTML = "";
-    const minLoaded = state.loadedPages.size > 0 ? Math.min(...Array.from(state.loadedPages)) : 1;
-    if (room.pages.length > 1 && minLoaded > 1) {
-      const prevTip = document.createElement("button");
-      prevTip.type = "button";
-      prevTip.id = "nsc-prev-waterfall-status";
-      prevTip.className = "nsc-load-more-btn";
-      prevTip.style.marginTop = "0";
-      prevTip.textContent = `↑ 向上滚动或点击加载第 ${minLoaded - 1} 页`;
-      prevTip.addEventListener("click", () => tryAutoLoadPrevPage());
-      msgsEl.appendChild(prevTip);
-    }
-    if (room.opObj) {
-      msgsEl.appendChild(createMessageNode(room.opObj, true, room.isNativePage));
-    }
-
-    room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-    const roots = buildThreadedComments(getRoomThreadComments(room));
-    room.floorColorMap = computeRoomFloorColorMap(room, roots);
-    const { pinnedRoots, hotRoots, normalRoots } = partitionPromotedRootComments(roots);
-    const appendPromotedRoots = (items, kind) => {
-      for (const r of items) {
-        const node = createMessageNode(r, false, room.isNativePage);
-        if (node && node.dataset) node.dataset.promoted = kind;
-        msgsEl.appendChild(node);
-      }
-    };
-    appendPromotedRoots(pinnedRoots, "pinned");
-    appendPromotedRoots(hotRoots, "hot");
-    let lastPageShown = room.opObj ? 1 : 0;
-    for (const r of normalRoots) {
-      if (r.pageNum && r.pageNum !== lastPageShown && totalPages > 1) {
-        const div = document.createElement("div");
-        div.className = "nsc-page-divider";
-        div.dataset.page = String(r.pageNum);
-        div.textContent = `第 ${r.pageNum} 页`;
-        msgsEl.appendChild(div);
-        lastPageShown = r.pageNum;
-      }
-      msgsEl.appendChild(createMessageNode(r, false, room.isNativePage));
-    }
-
-    const wfTip = document.createElement("button");
-    wfTip.type = "button";
-    wfTip.id = "nsc-waterfall-status";
-    wfTip.className = "nsc-wf-refresh-btn";
-    if (wfTip.style) wfTip.style.cssText = "display:block;margin:6px auto 4px;";
-    const maxLoaded = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
-    wfTip.textContent = maxLoaded < totalPages ? `继续下滑自动预加载第 ${maxLoaded + 1} 页` : "已加载全部楼层 · 点击刷新";
-    wfTip.title = "点击刷新尾页最新回复";
-    wfTip.addEventListener("click", () => {
-      const latestTotal = getRoomTotalPages(room);
-      const curMax = state.loadedPages.size > 0 ? Math.max(...Array.from(state.loadedPages)) : 1;
-      if (curMax < latestTotal) tryAutoLoadNextPage();
-      else navigateToRoomPage(room, latestTotal, { refreshLoaded: true, toBottom: true });
-    });
-    msgsEl.appendChild(wfTip);
-    syncChatPagerUi(room);
-    syncPageRailUi(room);
-
-    applyMessageFilters();
-    if (!preserveScroll) msgsEl.scrollTop = 0;
-    enrichVisibleMemberBadges();
-  }
-
-  let _badgeIo = null;
-  let _badgeQueue = [];
-  let _badgeActive = 0;
-  const _badgeQueuedSet = new Set();
-
-  function pumpBadgeQueue(room, seq) {
-    if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
-      _badgeQueue = [];
-      _badgeQueuedSet.clear();
-      return;
-    }
-    const onBadgeDone = () => {
-      _badgeActive = Math.max(0, _badgeActive - 1);
-      setTimeout(() => pumpBadgeQueue(room, seq), 120);
-    };
-    while (_badgeActive < 2 && _badgeQueue.length > 0) {
-      const uid = _badgeQueue.shift();
-      _badgeQueuedSet.delete(uid);
-      if (!uid) continue;
-      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
-        syncUserBadgeToChatDom(uid, state.userCache[uid]);
-        continue;
-      }
-      _badgeActive++;
-      fetchUserProfile(uid, "").then((info) => {
-        if (!state.activePmPeer && state.currentRoom === room && seq === state.chatViewSeq && info) {
-          syncUserBadgeToChatDom(info.uid || uid, info);
-        }
-      }).catch(() => {}).finally(onBadgeDone);
-    }
-  }
-
-  function disconnectBadgeObserver() {
-    if (_badgeIo) {
-      try { _badgeIo.disconnect(); } catch (_) {}
-      _badgeIo = null;
-    }
-    _badgeQueue = [];
-    _badgeQueuedSet.clear();
-  }
-
-  function enrichVisibleMemberBadges() {
-    disconnectBadgeObserver();
-
-    const room = state.currentRoom;
-    const seq = state.chatViewSeq;
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!room || !msgsEl) return;
-
-    const nodes = Array.from(msgsEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]"));
-    const pendingNodes = [];
-    const seenCached = new Set();
-    for (const node of nodes) {
-      const uid = node.dataset.uid;
-      if (!uid) continue;
-      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
-      if (uc && Date.now() - uc.ts < 12 * 3600000) {
-        if (!seenCached.has(uid)) {
-          seenCached.add(uid);
-          syncUserBadgeToChatDom(uid, uc);
-        }
-        continue;
-      }
-      if (!node.querySelector(".nsc-lv-pill")) {
-        pendingNodes.push(node);
-      }
-    }
-    if (pendingNodes.length === 0) return;
-
-    const enqueueUid = (uid) => {
-      if (!uid || _badgeQueuedSet.has(uid)) return;
-      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
-        syncUserBadgeToChatDom(uid, state.userCache[uid]);
-        return;
-      }
-      _badgeQueuedSet.add(uid);
-      _badgeQueue.push(uid);
-      pumpBadgeQueue(room, seq);
-    };
-
-    if (typeof IntersectionObserver !== "function") {
-      for (const n of pendingNodes.slice(0, 8)) enqueueUid(n.dataset.uid);
-      return;
-    }
-
-    _badgeIo = new IntersectionObserver((entries) => {
-      if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
-        if (_badgeIo) { _badgeIo.disconnect(); _badgeIo = null; }
-        return;
-      }
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const uid = entry.target.dataset.uid;
-        if (_badgeIo) _badgeIo.unobserve(entry.target);
-        enqueueUid(uid);
-      }
-    }, { root: msgsEl, rootMargin: "120px 0px" });
-
-    for (const node of pendingNodes) {
-      _badgeIo.observe(node);
-    }
-  }
-
-  function syncUserBadgeToChatDom(uid, info) {
-    if (!uid || !info || !info.level || info.level === "--") return;
-    const text = info.days && info.days !== "--" ? `${info.level} · ${info.days}` : info.level;
-    const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
-    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${CSS.escape(String(uid))}"], .nsc-thread-item[data-uid="${CSS.escape(String(uid))}"]`)) {
-      const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
-      if (!meta) continue;
-      let pill = meta.querySelector(".nsc-lv-pill");
-      if (!pill) {
-        pill = document.createElement("span");
-        pill.className = "nsc-lv-pill";
-        const authorBtn = meta.querySelector(".nsc-msg-author");
-        if (authorBtn && authorBtn.nextSibling) meta.insertBefore(pill, authorBtn.nextSibling);
-        else meta.appendChild(pill);
-      }
-      pill.textContent = text;
-      if (lvNum > 0) pill.dataset.lv = String(lvNum);
-      else delete pill.dataset.lv;
-    }
-  }
-
-  function renderReactionPills(reactionsEl, obj, isNativePage, isOpCard = false) {
-    if (!reactionsEl) return;
-    reactionsEl.innerHTML = "";
-    if (obj.likes > 0) {
-      const p = document.createElement("button");
-      p.type = "button";
-      p.className = "nsc-react-pill is-like" + (obj.upvoted ? " is-voted" : "");
-      p.title = "点赞";
-      p.innerHTML = `${ICONS.like}<span>${obj.likes}</span>`;
-      p.addEventListener("click", (e) => {
-        e.stopPropagation();
-        triggerReplyOrVote(obj, "点赞", isNativePage, reactionsEl);
-      });
-      reactionsEl.appendChild(p);
-    }
-    if (obj.legs > 0) {
-      const p = document.createElement("button");
-      p.type = "button";
-      p.className = "nsc-react-pill is-leg" + (obj.liked ? " is-voted" : "");
-      p.title = "加鸡腿";
-      p.innerHTML = `${ICONS.leg}<span>${obj.legs}</span>`;
-      p.addEventListener("click", (e) => {
-        e.stopPropagation();
-        triggerReplyOrVote(obj, "加鸡腿", isNativePage, reactionsEl);
-      });
-      reactionsEl.appendChild(p);
-    }
-    if (obj.dislikes > 0) {
-      const p = document.createElement("button");
-      p.type = "button";
-      p.className = "nsc-react-pill is-dislike" + (obj.disliked ? " is-voted" : "");
-      p.title = "反对";
-      p.innerHTML = `${ICONS.dislike}<span>${obj.dislikes}</span>`;
-      p.addEventListener("click", (e) => {
-        e.stopPropagation();
-        triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl);
-      });
-      reactionsEl.appendChild(p);
-    }
-    const replyCnt = isOpCard
-      ? (state.currentRoom && state.currentRoom.flatComments ? state.currentRoom.flatComments.length : 0)
-      : (obj.children ? obj.children.length : 0);
-    if (replyCnt > 0) {
-      const p = document.createElement("button");
-      p.type = "button";
-      p.className = "nsc-react-pill is-reply";
-      if (!isOpCard) {
-        p.dataset.threadToggle = "1";
-        p.dataset.count = String(replyCnt);
-      }
-      p.title = isOpCard ? `跳到已加载的首条评论（${replyCnt} 条）` : `展开 / 收起楼中楼（${replyCnt} 条）`;
-      p.innerHTML = isOpCard
-        ? `${ICONS.reply}<span>${replyCnt}</span>`
-        : `${ICONS.reply}<span>${replyCnt} 条回复 ${isThreadCollapsedForFloor(obj.floorId) ? "▸" : "▾"}</span>`;
-      p.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (isOpCard) {
-          const firstReply = document.querySelector("#nsc-chat-messages .nsc-msg:not(.is-op-card)");
-          const msgsEl = document.getElementById("nsc-chat-messages");
-          if (firstReply && msgsEl) {
-            const mRect = msgsEl.getBoundingClientRect();
-            const rRect = firstReply.getBoundingClientRect();
-            const nextTop = Math.max(0, msgsEl.scrollTop + (rRect.top - mRect.top) - 10);
-            msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
-          }
-          return;
-        }
-        const msgWrap = reactionsEl.closest(".nsc-msg");
-        const threadWrap = msgWrap && msgWrap.querySelector(".nsc-thread-wrap");
-        if (threadWrap) {
-          const collapsed = threadWrap.classList.toggle("is-collapsed");
-          if (collapsed) _expandedThreadFloors.delete(String(obj.floorId));
-          else _expandedThreadFloors.add(String(obj.floorId));
-          const sp = p.querySelector("span");
-          if (sp) sp.textContent = `${replyCnt} 条回复 ${collapsed ? "▸" : "▾"}`;
-        }
-      });
-      reactionsEl.appendChild(p);
-    }
-  }
-
+  // ==========================================================================
+  // Module: 07-post-chat/04-interactions-pin-edit.js
+  // ==========================================================================
   function htmlToMarkdown(html, { forQuote = false } = {}) {
     if (!html) return "";
     const tpl = html && typeof html === "object" && html.content
@@ -25524,308 +27055,6 @@
     }
   }
 
-  function buildHoverBar(obj, isNativePage, reactionsEl, isThread = false, isOpCard = false) {
-    const bar = document.createElement("div");
-    bar.className = "nsc-hover-bar" + (isThread ? " is-thread-bar" : "");
-
-    const btnLike = document.createElement("button");
-    btnLike.type = "button";
-    if (btnLike.dataset) btnLike.dataset.act = "like";
-    btnLike.className = "nsc-hb-btn" + (obj.upvoted ? " is-active" : "");
-    btnLike.title = "点赞";
-    if (typeof btnLike.setAttribute === "function") btnLike.setAttribute("aria-label", "点赞");
-    btnLike.innerHTML = ICONS.like;
-    btnLike.addEventListener("click", (e) => {
-      e.stopPropagation();
-      triggerReplyOrVote(obj, "点赞", isNativePage, reactionsEl, bar);
-    });
-
-    const btnLeg = document.createElement("button");
-    btnLeg.type = "button";
-    if (btnLeg.dataset) btnLeg.dataset.act = "leg";
-    btnLeg.className = "nsc-hb-btn is-leg" + (obj.liked ? " is-active" : "");
-    btnLeg.title = "加鸡腿";
-    if (typeof btnLeg.setAttribute === "function") btnLeg.setAttribute("aria-label", "加鸡腿");
-    btnLeg.innerHTML = ICONS.leg;
-    btnLeg.addEventListener("click", (e) => {
-      e.stopPropagation();
-      triggerReplyOrVote(obj, "加鸡腿", isNativePage, reactionsEl, bar);
-    });
-
-    const btnDislike = document.createElement("button");
-    btnDislike.type = "button";
-    if (btnDislike.dataset) btnDislike.dataset.act = "dislike";
-    btnDislike.className = "nsc-hb-btn is-dislike" + (obj.disliked ? " is-active" : "");
-    btnDislike.title = "反对";
-    if (typeof btnDislike.setAttribute === "function") btnDislike.setAttribute("aria-label", "反对");
-    btnDislike.innerHTML = ICONS.dislike;
-    btnDislike.addEventListener("click", (e) => {
-      e.stopPropagation();
-      triggerReplyOrVote(obj, "反对", isNativePage, reactionsEl, bar);
-    });
-
-    if ((!state.currentUser || !state.currentUserId) && typeof detectCurrentUser === "function") detectCurrentUser();
-    const curRoom = state.currentRoom;
-    const effectiveOpAuthor = String(state.opAuthor || curRoom?.opAuthor || curRoom?.opObj?.author || "").trim().toLowerCase();
-    const effectiveOpUid = String(curRoom?.opUid || curRoom?.opObj?.uid || "").trim();
-    const curUid = state.currentUserId ? String(state.currentUserId).trim() : "";
-    const curUserName = String(state.currentUser || "").trim().toLowerCase();
-    const isPostOwner = Boolean(
-      (curUid && effectiveOpUid && curUid === effectiveOpUid) ||
-      (curUserName && effectiveOpAuthor && curUserName === effectiveOpAuthor)
-    );
-    const isMyPost = Boolean(isPostOwner && !isOpCard && obj.floorId !== "0");
-    let hasNativePin = false;
-    if (isNativePage && !isOpCard && obj.floorId !== "0") {
-      const nativeLi = (_nativeFloorMap && _nativeFloorMap.get(String(obj.floorId))) || document.querySelector(`#nsk-frame [id="${CSS.escape(String(obj.floorId))}"].content-item`);
-      hasNativePin = Boolean(findNativePinMenuItem(nativeLi));
-    }
-
-    const btnQuote = document.createElement("button");
-    btnQuote.type = "button";
-    btnQuote.className = "nsc-hb-btn";
-    btnQuote.title = `引用 #${obj.floorId}`;
-    btnQuote.innerHTML = ICONS.quote;
-    btnQuote.addEventListener("click", (e) => {
-      e.stopPropagation();
-      triggerReplyOrVote(obj, "引用", isNativePage, reactionsEl, bar);
-    });
-
-    const btnReply = document.createElement("button");
-    btnReply.type = "button";
-    btnReply.className = "nsc-hb-btn";
-    btnReply.title = `回复 #${obj.floorId}`;
-    btnReply.innerHTML = ICONS.reply;
-    btnReply.addEventListener("click", (e) => {
-      e.stopPropagation();
-      triggerReplyOrVote(obj, "回复", isNativePage, reactionsEl, bar);
-    });
-
-    bar.appendChild(btnLike);
-    bar.appendChild(btnLeg);
-    bar.appendChild(btnDislike);
-    if (hasNativePin || isMyPost) {
-      const btnPin = document.createElement("button");
-      btnPin.type = "button";
-      btnPin.className = "nsc-hb-btn is-pin";
-      syncPinButton(btnPin, obj.floorId, obj.pinned);
-      btnPin.innerHTML = ICONS.pin;
-      btnPin.addEventListener("click", (e) => {
-        e.stopPropagation();
-        toggleCommentPin(obj, btnPin);
-      });
-      bar.appendChild(btnPin);
-    }
-    bar.appendChild(btnQuote);
-    bar.appendChild(btnReply);
-
-    const isMine = state.currentUser && obj.author === state.currentUser;
-    if (isMine) {
-      const btnEdit = document.createElement("button");
-      btnEdit.type = "button";
-      btnEdit.className = "nsc-hb-btn";
-      btnEdit.title = isOpCard || obj.floorId === "0" ? "编辑主题" : `编辑 #${obj.floorId}`;
-      btnEdit.innerHTML = ICONS.edit;
-      btnEdit.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openEditModal(obj, isOpCard || obj.floorId === "0");
-      });
-      bar.appendChild(btnEdit);
-    }
-
-    return bar;
-  }
-
-  function createMessageNode(obj, isOpCard, isNativePage) {
-    const wrap = document.createElement("div");
-    const isSelf = state.currentUser && obj.author === state.currentUser;
-    const isOpSide = isOpCard || obj.isOp;
-    const hasOpInThread = obj.isOp || (obj.children && obj.children.some((c) => c.isOp));
-    wrap.className =
-      "nsc-msg" +
-      (isSelf && !isOpCard ? " is-self" : "") +
-      (isOpCard ? " is-op-card" : "") +
-      (isOpSide && !isOpCard ? " is-op-bubble" : "") +
-      (hasOpInThread ? " nsc-has-op" : "");
-    wrap.id = `nsc-floor-${obj.floorId}`;
-    wrap.dataset.floor = obj.floorId;
-    wrap.dataset.page = String(obj.pageNum || 1);
-    if (obj.commentId) wrap.dataset.commentId = String(obj.commentId);
-    wrap.dataset.author = obj.author;
-    wrap.dataset.uid = obj.uid || "";
-
-    const avatarCol = document.createElement("div");
-    avatarCol.className = "nsc-avatar-col";
-    const avBtn = document.createElement("button");
-    avBtn.type = "button";
-    avBtn.className = "nsc-avatar-btn";
-    avBtn.title = `查看 ${obj.author} 的名片与签名`;
-    const safeAv = (obj.avatar && typeof safeUrl === "function" ? safeUrl(obj.avatar, true) : obj.avatar) || "/static/image/favicon/android-chrome-192x192.png";
-    avBtn.innerHTML = `<img src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="${escHtml(obj.author)}" />`;
-    avBtn.addEventListener("click", () => openUserProfileModal(obj));
-    avatarCol.appendChild(avBtn);
-
-    const mainCol = document.createElement("div");
-    mainCol.className = "nsc-msg-main";
-
-    const meta = document.createElement("div");
-    meta.className = "nsc-msg-meta";
-    const objLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(obj.level) : 0;
-    const fMap = state.currentRoom && state.currentRoom.floorColorMap;
-    const objFloorSlot = fMap && fMap.has(String(obj.floorId)) ? String(fMap.get(String(obj.floorId))) : "";
-    meta.innerHTML = `
-      <button type="button" class="nsc-msg-author"></button>
-      ${obj.level ? `<span class="nsc-lv-pill"${objLvNum > 0 ? ` data-lv="${escHtml(String(objLvNum))}"` : ""}>${escHtml(obj.level)}</span>` : ""}
-      ${obj.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-      ${renderRoleBadgesHtml(obj.badges)}
-      <span class="nsc-floor-tag ${obj.isOp ? "is-op-floor" : ""}" data-floor-tag="${escHtml(obj.floorId)}"${objFloorSlot ? ` data-floor-color="${escHtml(objFloorSlot)}"` : ""}>#${escHtml(obj.floorId)}</span>
-      ${obj.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : (obj._isHot && !isOpCard ? `<span class="nsc-hot-pill">${ICONS.flame || ""}<span>Hot</span></span>` : "")}
-      ${obj.timeText ? `<span title="${escHtml(obj.timeTitle)}">${escHtml(obj.timeText)}</span>` : ""}
-      ${obj.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(obj.editedTimeTitle || obj.editedTimeText)}">编辑于 ${escHtml(obj.editedTimeText)}</span>` : ""}
-    `;
-    const authorBtn = meta.querySelector(".nsc-msg-author");
-    authorBtn.textContent = obj.author;
-    authorBtn.addEventListener("click", () => openUserProfileModal(obj));
-    meta.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(obj.floorId));
-
-    const bubbleRow = document.createElement("div");
-    bubbleRow.className = "nsc-bubble-row";
-
-    const bubble = document.createElement("div");
-    bubble.className = "nsc-bubble";
-    bubble.innerHTML = obj.bodyHtml;
-    for (const bq of bubble.querySelectorAll("blockquote")) {
-      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
-      bq.title = "展开 / 收起引用";
-      bq.addEventListener("click", (e) => {
-        if (e.target && e.target.closest("a")) return;
-        bq.classList.toggle("is-expanded");
-      });
-    }
-    runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj, floorColorMap: fMap });
-
-    const reactionsEl = document.createElement("div");
-    reactionsEl.className = "nsc-reactions";
-    renderReactionPills(reactionsEl, obj, isNativePage, isOpCard);
-
-    const hoverBar = buildHoverBar(obj, isNativePage, reactionsEl, false, isOpCard);
-    meta.appendChild(hoverBar);
-    bubbleRow.appendChild(bubble);
-
-    mainCol.appendChild(meta);
-    mainCol.appendChild(bubbleRow);
-    mainCol.appendChild(reactionsEl);
-
-    if (obj.children && obj.children.length > 0) {
-      wrap.classList.add("has-thread");
-      const threadWrap = document.createElement("div");
-      threadWrap.className = "nsc-thread-wrap" + (isThreadCollapsedForFloor(obj.floorId) ? " is-collapsed" : "");
-
-      for (const ch of obj.children) {
-        const chIsSelf = state.currentUser && ch.author === state.currentUser;
-        const chIsRight = !ch.isOp;
-        const ti = document.createElement("div");
-        ti.className =
-          "nsc-thread-item" +
-          (chIsRight ? " is-right" : "") +
-          (ch.isOp ? " is-op-thread" : "") +
-          (chIsSelf && chIsRight ? " is-self-thread" : "");
-        ti.id = `nsc-floor-${ch.floorId}`;
-        ti.dataset.floor = ch.floorId;
-        ti.dataset.page = String(ch.pageNum || obj.pageNum || 1);
-        if (ch.commentId) ti.dataset.commentId = String(ch.commentId);
-        ti.dataset.author = ch.author;
-        ti.dataset.uid = ch.uid || "";
-        const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
-        const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
-        const safeChAv = (ch.avatar && typeof safeUrl === "function" ? safeUrl(ch.avatar, true) : ch.avatar) || "/static/image/favicon/android-chrome-192x192.png";
-        ti.innerHTML = `
-          <img class="nsc-t-avatar" src="${escHtml(safeChAv)}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
-          <div class="nsc-thread-body">
-            <div class="nsc-thread-meta">
-              <button type="button" class="nsc-msg-author"></button>
-              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
-              ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-              ${renderRoleBadgesHtml(ch.badges)}
-              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
-              ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
-              <span>${escHtml(ch.timeText || "")}</span>
-              ${ch.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(ch.editedTimeTitle || ch.editedTimeText)}">编辑于 ${escHtml(ch.editedTimeText)}</span>` : ""}
-            </div>
-            <div class="nsc-thread-content">${ch.bodyHtml}</div>
-            <div class="nsc-reactions" style="margin-top:3px;"></div>
-          </div>
-        `;
-        ti.querySelector(".nsc-msg-author").textContent = ch.author;
-        ti.querySelector(".nsc-t-avatar").addEventListener("click", () => openUserProfileModal(ch));
-        ti.querySelector(".nsc-msg-author").addEventListener("click", () => openUserProfileModal(ch));
-        ti.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(ch.floorId));
-        const tc = ti.querySelector(".nsc-thread-content");
-        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch, floorColorMap: fMap });
-        const chReactions = ti.querySelector(".nsc-reactions");
-        renderReactionPills(chReactions, ch, isNativePage);
-        const chBar = buildHoverBar(ch, isNativePage, chReactions, true);
-        const chMeta = ti.querySelector(".nsc-thread-meta");
-        if (chMeta) chMeta.appendChild(chBar);
-        threadWrap.appendChild(ti);
-      }
-
-      mainCol.appendChild(threadWrap);
-    }
-
-    wrap.appendChild(avatarCol);
-    wrap.appendChild(mainCol);
-    return wrap;
-  }
-
-  function refreshNativeFloorCountsIfNeeded() {
-    if (state.activePmPeer || !state.currentRoom || !state.currentPostId || state.currentPostId !== state.nativePostId) return;
-    const room = state.currentRoom;
-    const floorIdx = buildNativeFloorIndex();
-    _nativeFloorMap = floorIdx;
-    const syncObjFromEl = (obj, el) => {
-      if (!obj || !el) return;
-      const menu = el.querySelector(":scope > .comment-menu, .comment-menu");
-      if (!menu) return;
-      const likeMenu = menu.querySelector('.menu-item[title="点赞"]');
-      const legMenu = menu.querySelector('.menu-item[title="加鸡腿"]');
-      const dislikeMenu = menu.querySelector('.menu-item[title="反对"]');
-      const nextLikes = likeMenu && likeMenu.querySelector("span") ? Number(likeMenu.querySelector("span").textContent.trim()) || 0 : obj.likes;
-      const nextLegs = legMenu && legMenu.querySelector("span") ? Number(legMenu.querySelector("span").textContent.trim()) || 0 : obj.legs;
-      const nextDislikes = dislikeMenu && dislikeMenu.querySelector("span") ? Number(dislikeMenu.querySelector("span").textContent.trim()) || 0 : obj.dislikes;
-      const nextUpvoted = Boolean(likeMenu && likeMenu.classList.contains("clicked"));
-      const nextLiked = Boolean(legMenu && legMenu.classList.contains("clicked"));
-      const nextDisliked = Boolean(dislikeMenu && dislikeMenu.classList.contains("clicked"));
-      const nextPinned = readNativePinState(el);
-      if (
-        nextLikes !== obj.likes ||
-        nextLegs !== obj.legs ||
-        nextDislikes !== obj.dislikes ||
-        nextUpvoted !== obj.upvoted ||
-        nextLiked !== obj.liked ||
-        nextDisliked !== obj.disliked
-      ) {
-        obj.likes = Math.max(obj.likes, nextLikes);
-        obj.legs = Math.max(obj.legs, nextLegs);
-        obj.dislikes = Math.max(obj.dislikes, nextDislikes);
-        obj.upvoted = obj.upvoted || nextUpvoted;
-        obj.liked = obj.liked || nextLiked;
-        obj.disliked = obj.disliked || nextDisliked;
-        const floorNode = document.getElementById(`nsc-floor-${obj.floorId}`);
-        const reactEl = floorNode && floorNode.querySelector(":scope > .nsc-msg-main > .nsc-reactions, :scope > .nsc-thread-body > .nsc-reactions");
-        if (reactEl) renderReactionPills(reactEl, obj, room.isNativePage, obj.floorId === "0");
-      }
-      if (nextPinned !== null && nextPinned !== obj.pinned) {
-        obj.pinned = nextPinned;
-        syncPinBadgeInDom(obj.floorId, obj.pinned);
-      }
-    };
-    if (room.opObj) syncObjFromEl(room.opObj, floorIdx.get("0") || document.querySelector("#nsk-frame .nsk-post .content-item"));
-    for (const c of room.flatComments) {
-      syncObjFromEl(c, floorIdx.get(String(c.floorId)) || (c.floorId ? document.querySelector(`#nsk-frame ul.comments li.content-item[id="${CSS.escape(String(c.floorId))}"]`) : null));
-    }
-  }
-
   function buildQuoteSnippetForFloor(obj, actionTitle) {
     if (!obj) return "";
     if (actionTitle === "回复") {
@@ -26014,32 +27243,6 @@
       location.href = `${state.currentPostUrl}#${obj.floorId}`;
     }
   }
-
-  function applyMessageFilters() {
-    const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!msgsEl) return;
-    for (const msg of msgsEl.querySelectorAll(".nsc-msg")) {
-      if (isMemberHidden(msg.dataset.author)) {
-        msg.classList.add("is-hidden-filter");
-        continue;
-      }
-      if (msg.classList.contains("is-op-card")) {
-        msg.classList.remove("is-hidden-filter");
-        continue;
-      }
-      let hide = false;
-      if (state.onlyOp && !msg.classList.contains("nsc-has-op")) hide = true;
-      if (state.onlyMember) {
-        const hasMember =
-          msg.dataset.author === state.onlyMember ||
-          Array.from(msg.querySelectorAll(".nsc-thread-item")).some((t) => t.dataset.author === state.onlyMember);
-        if (!hasMember) hide = true;
-      }
-      msg.classList.toggle("is-hidden-filter", hide);
-    }
-  }
-
-  registerBubbleEnhancer({ id: "floor-ref", priority: 20, preview: true, run: linkifyFloorReferences });
 
   // ==========================================================================
   // Module: 08-profile-right/01-profile-fans-spacetime.js

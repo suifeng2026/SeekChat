@@ -1193,6 +1193,7 @@
       if (topicScrollRaf) return;
       topicScrollRaf = requestAnimationFrame(() => {
         topicScrollRaf = 0;
+        if (typeof syncTopicVirtualListOnScroll === "function") syncTopicVirtualListOnScroll(topicScroll);
         if (topicScroll.scrollHeight - topicScroll.scrollTop - topicScroll.clientHeight < 240) {
           tryAutoLoadNextTopicPage();
         }

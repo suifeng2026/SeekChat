@@ -1,0 +1,904 @@
+  function renderLeftNav() {
+    const nav = document.getElementById("nsc-pane-nav");
+    if (!nav) return;
+
+    const items = getOrderedChannels(false);
+    const sig = items.map((ch) => `${ch.id}:${ch.group || "board"}:${ch.name || ""}`).join("|");
+    const existingBtns = typeof nav.querySelectorAll === "function"
+      ? Array.from(nav.querySelectorAll(".nsc-nav-item"))
+      : [];
+    if (nav._nscNavSig === sig && existingBtns.length === items.length && items.length > 0) {
+      items.forEach((ch, idx) => {
+        const btn = existingBtns[idx];
+        const unread = getChannelUnreadCount(ch.id);
+        btn.classList.toggle("is-active", state.activeChannel === ch.id);
+        btn._nscChannelItem = ch;
+        let badge = btn.querySelector?.(".nsc-nav-badge");
+        if (unread > 0) {
+          const text = unread > 99 ? "99+" : String(unread);
+          if (!badge && typeof document.createElement === "function") {
+            badge = document.createElement("span");
+            badge.className = "nsc-nav-badge";
+            btn.appendChild?.(badge);
+          }
+          if (badge && badge.textContent !== text) badge.textContent = text;
+        } else if (badge) {
+          badge.remove?.();
+        }
+      });
+      return;
+    }
+
+    nav._nscNavSig = sig;
+    nav.innerHTML = "";
+
+    let lastGroup = null;
+    items.forEach((ch, idx) => {
+      const grp = ch.group || "board";
+      if (idx > 0 && grp !== lastGroup && (grp === "msg" || lastGroup === "msg")) {
+        const div = document.createElement("div");
+        div.className = "nsc-nav-divider";
+        nav.appendChild(div);
+      }
+      lastGroup = grp;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const grpCls = `group-${grp}`;
+      btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
+      if (btn.dataset) btn.dataset.channelId = ch.id;
+      const unread = getChannelUnreadCount(ch.id);
+      const navIconHtml = typeof sanitizeNavIconHtml === "function"
+        ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
+        : (ch.icon || ICONS.layers);
+      btn.innerHTML = `
+        <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
+        ${unread > 0 ? `<span class="nsc-nav-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
+      `;
+      btn._nscChannelItem = ch;
+      btn.addEventListener("click", () => {
+        const targetCh = btn._nscChannelItem || ch;
+        if (typeof targetCh.onClick === "function") targetCh.onClick();
+        else switchChannel(targetCh.id, isMessageChannelId(targetCh.id));
+      });
+      nav.appendChild(btn);
+    });
+  }
+
+  function bindUserCardStatLinks(userCard) {
+    if (!userCard) return;
+    for (const a of userCard.querySelectorAll(".user-stat a")) {
+      if (a.dataset.nscHubBound === "1") continue;
+      a.dataset.nscHubBound = "1";
+      a.addEventListener("click", (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        const href = a.getAttribute("href") || "";
+        let tab = "";
+        if (href.includes("/notification")) tab = "notif";
+        else if (href.includes("#discussions")) tab = "posts";
+        else if (href.includes("#comments")) tab = "comments";
+        else if (href.includes("#collections")) tab = "collections";
+        else if (href.includes("/credit")) tab = "credit";
+        else if (href.includes("/stardust")) tab = "stardust";
+        else if (href.includes("/fans")) tab = "fans";
+        else if (href.includes("/progress")) tab = "progress";
+        if (tab && typeof openUserHubModal === "function") {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          openUserHubModal(tab);
+        }
+      }, true);
+    }
+    const signBtn = userCard.querySelector('.menu span[title="签到"]');
+    if (signBtn && signBtn.dataset.nscHubBound !== "1") {
+      signBtn.dataset.nscHubBound = "1";
+      signBtn.addEventListener("click", (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (typeof openUserHubModal === "function") {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          openUserHubModal("attendance");
+        }
+      }, true);
+    }
+    const setBtn = userCard.querySelector('.menu a[title="设置"]');
+    if (setBtn && setBtn.dataset.nscHubBound !== "1") {
+      setBtn.dataset.nscHubBound = "1";
+      setBtn.addEventListener("click", (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (typeof openUserHubModal === "function") {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          openUserHubModal("setting");
+        }
+      }, true);
+    }
+  }
+
+  let _rightUserObserver = null;
+  let _synthCardHydratedUid = "";
+  let _synthCardHydratingUid = "";
+
+  function disconnectRightUserObserver() {
+    if (_rightUserObserver) {
+      try { _rightUserObserver.disconnect(); } catch (_) {}
+      _rightUserObserver = null;
+    }
+  }
+
+  function ensureRightUserObserver(rightUserHost) {
+    if (!rightUserHost || _rightUserObserver || typeof MutationObserver !== "function") return;
+    _rightUserObserver = new MutationObserver(() => {
+      if (!document.body.classList.contains("nsc-app-active")) return;
+      if (!rightUserHost.isConnected) {
+        disconnectRightUserObserver();
+        return;
+      }
+      if (!rightUserHost.querySelector(".user-card")) {
+        mountNativeWidgetsIntoApp();
+      }
+    });
+    _rightUserObserver.observe(rightUserHost, { childList: true });
+  }
+
+  function hydrateSyntheticRightUserCard(rightUserHost, uidStr) {
+    if (!rightUserHost || !uidStr || _synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
+    if (typeof fetchUserProfile !== "function") return;
+    _synthCardHydratingUid = uidStr;
+    fetchUserProfile(uidStr, state.currentUser || "", { forceRefresh: false })
+      .then((info) => {
+        if (_synthCardHydratingUid === uidStr) _synthCardHydratingUid = "";
+        if (!info || String(state.currentUserId || "") !== uidStr) return;
+        _synthCardHydratedUid = uidStr;
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
+        if (typeof renderFallbackRightUserCard === "function") {
+          renderFallbackRightUserCard(rightUserHost, info);
+        }
+      })
+      .catch(() => {
+        if (_synthCardHydratingUid === uidStr) _synthCardHydratingUid = "";
+      });
+  }
+
+  function mountNativeWidgetsIntoApp() {
+    const rightUserHost = document.getElementById("nsc-right-user");
+    const nativeUserCard = document.querySelector("#nsk-right-panel-container .user-card");
+    if (rightUserHost && nativeUserCard && !rightUserHost.contains(nativeUserCard)) {
+      rightUserHost.innerHTML = "";
+      rightUserHost.appendChild(nativeUserCard);
+      detectCurrentUser();
+    }
+    let mountedUserCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
+    if (!mountedUserCard && rightUserHost) {
+      detectCurrentUser();
+      const uidStr = state.currentUserId > 0 ? String(state.currentUserId) : "";
+      if (uidStr && typeof renderFallbackRightUserCard === "function") {
+        const cachedSnap = (typeof isSafeDictKey === "function" ? isSafeDictKey(uidStr) : true) && state.userCache && state.userCache[uidStr];
+        mountedUserCard = renderFallbackRightUserCard(rightUserHost, {
+          uid: uidStr,
+          name: (cachedSnap && cachedSnap.name) || state.currentUser || "",
+          avatar: (cachedSnap && cachedSnap.avatar) || `/avatar/${uidStr}.png`,
+          level: (cachedSnap && cachedSnap.level) || "--",
+          legs: (cachedSnap && cachedSnap.legs) || "--",
+          stars: (cachedSnap && cachedSnap.stars) || "--",
+          posts: (cachedSnap && cachedSnap.posts) || "--",
+          comments: (cachedSnap && cachedSnap.comments) || "--",
+          fans: (cachedSnap && cachedSnap.fans) || "--",
+        });
+        hydrateSyntheticRightUserCard(rightUserHost, uidStr);
+      } else if (!uidStr) {
+        const hasExplicitSignIn = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
+        if (!hasExplicitSignIn && typeof ensureCurrentUserId === "function" && !_synthCardHydratingUid) {
+          _synthCardHydratingUid = "pending";
+          ensureCurrentUserId()
+            .then((resolved) => {
+              if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
+              if (resolved && document.body.classList.contains("nsc-app-active")) {
+                mountNativeWidgetsIntoApp();
+                if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+              }
+            })
+            .catch(() => {
+              if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
+            });
+        }
+      }
+    }
+    if (rightUserHost) ensureRightUserObserver(rightUserHost);
+    const activeUserCard = mountedUserCard || document.querySelector("#nsc-right-user .user-card");
+    if (activeUserCard) {
+      bindUserCardStatLinks(activeUserCard);
+      const menuRow = activeUserCard.querySelector(".user-head .menu > div");
+      if (menuRow && !menuRow.querySelector(".nsc-menu-mail-btn")) {
+        const mailBtn = document.createElement("a");
+        mailBtn.className = "nsc-menu-mail-btn";
+        mailBtn.href = "https://seek.li/";
+        mailBtn.target = "_blank";
+        mailBtn.rel = "noopener noreferrer";
+        mailBtn.title = "Seek.li 邮箱";
+        mailBtn.setAttribute("aria-label", "Seek.li 邮箱");
+        mailBtn.innerHTML = ICONS.pm;
+        const signSpan = menuRow.querySelector('span[title="签到"]');
+        if (signSpan) menuRow.insertBefore(mailBtn, signSpan);
+        else menuRow.appendChild(mailBtn);
+      }
+    } else if (rightUserHost && !state.currentUserId) {
+      if (typeof renderUnloggedRightCard === "function") {
+        renderUnloggedRightCard(rightUserHost);
+      } else if (!rightUserHost.querySelector(".nsc-guest-card")) {
+        const signInSrc = document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]');
+        const regSrc = document.querySelector('#nsk-right-panel-container a[href*="register"], header a[href*="register"]');
+        const rawSignInHref = (signInSrc && signInSrc.getAttribute("href")) || "/signIn.html";
+        const rawRegHref = (regSrc && regSrc.getAttribute("href")) || "/register.html";
+        const signInHref = (typeof safeUrl === "function" ? safeUrl(rawSignInHref, true) : rawSignInHref) || "/signIn.html";
+        const regHref = (typeof safeUrl === "function" ? safeUrl(rawRegHref, true) : rawRegHref) || "/register.html";
+        rightUserHost.innerHTML = `
+          <div class="nsc-guest-card">
+            <div class="nsc-guest-head">
+              <div class="nsc-guest-avatar">${ICONS.opOnly}</div>
+              <div class="nsc-guest-info">
+                <div class="nsc-guest-title">未登录访客</div>
+                <div class="nsc-guest-desc">登录后可使用消息、好友、发帖与互动功能</div>
+              </div>
+            </div>
+            <div class="nsc-guest-actions">
+              <a class="nsc-guest-btn is-primary" href="${escHtml(signInHref)}">登录</a>
+              <a class="nsc-guest-btn" href="${escHtml(regHref)}">注册</a>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    const headThemeBtn = document.querySelector("#nsk-head .color-theme-switcher");
+    if (headThemeBtn && headThemeBtn.dataset.nscThemeObs !== "1") {
+      headThemeBtn.dataset.nscThemeObs = "1";
+      headThemeBtn.addEventListener("click", () => {
+        if (Date.now() < (state._suppressThemeObsUntil || 0)) return;
+        setTimeout(() => {
+          if (Date.now() < (state._suppressThemeObsUntil || 0)) return;
+          document.body.classList.remove("nsc-theme-dusk");
+          const nextMode = document.body.classList.contains("dark-layout") ? "dark" : "light";
+          state.themeMode = nextMode;
+          document.body.dataset.nscTheme = nextMode;
+          if (typeof safeSetLs === "function") safeSetLs(LS.THEME, nextMode);
+          else try { localStorage.setItem(LS.THEME, nextMode); } catch (_) {}
+          if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+          syncThemeButtons();
+        }, 40);
+      });
+    }
+
+    if ((state.themeMode && state.themeMode !== "auto") || (state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled)) {
+      applyThemeMode(state.themeMode || "auto");
+    } else {
+      if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
+      syncThemeButtons();
+    }
+    if (typeof applyPaneSkinsToDom === "function") applyPaneSkinsToDom();
+    applyChatPrefsToDom();
+    if (typeof state._syncOrbAppearance === "function") state._syncOrbAppearance();
+    if (typeof renderRightTabs === "function") renderRightTabs();
+    syncNotificationUserBadge();
+
+    const syncPanelLink = (panelSelector, targetId, fallbackHref) => {
+      const src = document.querySelector(panelSelector);
+      const dst = document.getElementById(targetId);
+      if (dst) {
+        const rawHref = (src && src.getAttribute("href")) || fallbackHref;
+        dst.href = (typeof safeUrl === "function" ? safeUrl(rawHref, true) : "") || fallbackHref;
+      }
+    };
+    syncPanelLink('#nsk-right-panel-container a[href*="ruling"]', "nsc-nf-ruling", "/ruling");
+    syncPanelLink('#nsk-right-panel-container a[href*="partner"], #nsk-right-panel-container a[href*="merchant"]', "nsc-nf-partner", "/categories/promotion");
+    syncPanelLink('#nsk-right-panel-container a[href*="friend"], #nsk-right-panel-container a[href*="link"]', "nsc-nf-links", "/award");
+    for (const a of document.querySelectorAll("#nsk-right-panel-container a")) {
+      const txt = (a.textContent || "").trim();
+      const rawHref = a.getAttribute("href") || "";
+      const href = typeof safeUrl === "function" ? safeUrl(rawHref, true) : "";
+      if (!href) continue;
+      if (txt.includes("管理记录") && document.getElementById("nsc-nf-ruling")) document.getElementById("nsc-nf-ruling").href = href;
+      if (txt.includes("合作商家") && document.getElementById("nsc-nf-partner")) document.getElementById("nsc-nf-partner").href = href;
+      if (txt.includes("友站链接") && document.getElementById("nsc-nf-links")) document.getElementById("nsc-nf-links").href = href;
+      if (txt.includes("幸运抽奖") && document.getElementById("nsc-qb-lucky")) document.getElementById("nsc-qb-lucky").href = href;
+      if (txt.includes("邀请好友") && document.getElementById("nsc-qb-invite")) document.getElementById("nsc-qb-invite").href = href;
+    }
+
+    if (state.activePmPeer) {
+      syncComposerMode("pm");
+    } else if (!state.currentPostId && !isPostPath(location.pathname)) {
+      syncComposerMode("none");
+    } else {
+      syncComposerMode("post");
+    }
+    if (typeof refreshNativeFloorCountsIfNeeded === "function") {
+      refreshNativeFloorCountsIfNeeded();
+    }
+
+    const rightScroll = document.getElementById("nsc-right-scroll");
+    const rightHasContent = Boolean(rightScroll && rightScroll.children.length > 0);
+    if (state.rightTab === "hot") {
+      const hc = state.hotCache[state.hotTab];
+      const hotFresh = Boolean(hc && hc.fetchedAt && Date.now() - hc.fetchedAt < 5 * 60 * 1000);
+      if (hc && hc.items && !rightHasContent) renderRightBody();
+      if (!hotFresh) fetchHotPosts(state.hotTab, false);
+    } else if (state.rightTab === "friends" && !state.followData.loaded) {
+      if (state.currentUserId > 0) fetchFansOrFollow("follow");
+      else if (!rightHasContent) renderRightBody();
+    } else if (state.rightTab === "fans" && !state.fansData.loaded) {
+      if (state.currentUserId > 0) fetchFansOrFollow("fans");
+      else if (!rightHasContent) renderRightBody();
+    } else if (state.rightTab === "blacklist" && !state.blockListState.loaded) {
+      if (state.currentUserId > 0) fetchServerBlockList(false, true);
+      else if (!rightHasContent) renderRightBody();
+    } else if (!rightHasContent) {
+      renderRightBody();
+    }
+  }
+
+  function restoreNativeWidgets() {
+    if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
+    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed");
+    delete document.body.dataset.nscTheme;
+    const ctStyle = document.getElementById("nsc-custom-theme-style");
+    if (ctStyle) ctStyle.remove();
+    if (typeof state._closeRestockStream === "function") state._closeRestockStream();
+    else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
+
+    disconnectRightUserObserver();
+    document.querySelectorAll("#nsc-right-user .nsc-synth-user-card").forEach((el) => el.remove());
+
+    const rightPanel = document.getElementById("nsk-right-panel-container");
+    const userCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
+    if (userCard) {
+      userCard.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
+    }
+    if (rightPanel && userCard) {
+      const legacyThemeBtn = userCard.querySelector('a[title="切换主题模式"][data-nsc-theme-fixed="1"]');
+      if (legacyThemeBtn) {
+        legacyThemeBtn.removeAttribute("data-nsc-theme-fixed");
+        legacyThemeBtn.innerHTML = "";
+      }
+      rightPanel.insertBefore(userCard, rightPanel.firstChild);
+    }
+    if (rightPanel) {
+      rightPanel.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
+    }
+
+    if (typeof destroyTopicVirtualList === "function") destroyTopicVirtualList();
+    const npBd = document.getElementById("nsc-newpost-backdrop");
+    if (npBd && typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
+
+    const commentContainer = document.querySelector("#nsk-frame .comment-container");
+    const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor), #nsc-np-editor-host .md-editor:not(.nsc-unified-editor)");
+    if (nativeEditor) {
+      if (typeof cleanupNativeEditor === "function") cleanupNativeEditor(nativeEditor);
+      if (commentContainer) {
+        const submitBtn = nativeEditor.querySelector("button.submit.btn");
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "发布评论";
+        }
+        nativeEditor.style.display = "block";
+        commentContainer.appendChild(nativeEditor);
+      }
+    }
+    document.querySelectorAll("#nsk-frame .md-editor:not(.nsc-unified-editor)").forEach((ed) => {
+      if (typeof cleanupNativeEditor === "function") cleanupNativeEditor(ed);
+    });
+  }
+
+  let _tempNativeSwitchHooked = false;
+  function ensureTempNativeModeSwitchHook() {
+    if (_tempNativeSwitchHooked) return;
+    _tempNativeSwitchHooked = true;
+    document.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest("#nsc-mode-switch-btn") : null;
+      if (!btn) return;
+      try {
+        if (sessionStorage.getItem(LS.TEMP_NATIVE_PID) && isPostPath(location.pathname)) {
+          sessionStorage.removeItem(LS.TEMP_NATIVE_PID);
+          if (state.enabled) state.enabled = false;
+        }
+      } catch (_) {}
+    }, true);
+  }
+
+  function resolveChannelIdFromPath(pathname) {
+    if (typeof CHANNELS === "undefined" || !Array.isArray(CHANNELS)) return null;
+    const clean = String(pathname || "/").replace(/\/+$/, "") || "/";
+    if (/^\/page-\d+$/.test(clean)) return "home";
+    const hit = CHANNELS.find((c) => !c.path.startsWith("__") && c.path === clean);
+    return hit ? hit.id : null;
+  }
+
+  function toggleAppMode(enable) {
+    ensureTempNativeModeSwitchHook();
+    let isTempNativePost = false;
+    try {
+      if (!isPostPath(location.pathname)) {
+        sessionStorage.removeItem(LS.TEMP_NATIVE_PID);
+      }
+      isTempNativePost = Boolean(sessionStorage.getItem(LS.TEMP_NATIVE_PID) && isPostPath(location.pathname));
+    } catch (_) {}
+    const canShowApp = enable && isForumBrowseRoute() && !isTempNativePost;
+    const wasActive = document.body.classList.contains("nsc-app-active");
+    document.body.classList.toggle("nsc-app-active", canShowApp);
+    document.documentElement.classList.remove("nsc-prehide");
+    if (typeof syncHeadCollapseUi === "function") syncHeadCollapseUi();
+
+    if (canShowApp) {
+      try {
+        window.scrollTo(0, 0);
+        if (document.documentElement) document.documentElement.scrollTop = 0;
+        if (document.body) document.body.scrollTop = 0;
+      } catch (_) {}
+      const firstInit = !state.shellBuilt;
+      if (firstInit) state.nativeDomPath = location.pathname;
+      buildShellIfNeeded();
+      detectCurrentUser();
+      if (typeof hydrateReadMapFromIdb === "function") {
+        Promise.resolve(hydrateReadMapFromIdb()).then(() => {
+          if (state._readMapLastHydrateMerged !== false && document.body.classList.contains("nsc-app-active") && (state.activeChannel === "history" || state.readFilterMode === "read" || state.channelData[state.activeChannel])) {
+            renderTopicList();
+          }
+        }).catch(() => {});
+      }
+      mountNativeWidgetsIntoApp();
+      startUnreadPoller();
+      const routeChannel = resolveChannelIdFromPath(location.pathname);
+      if (firstInit || !wasActive) {
+        switchChannel(routeChannel || "home", false);
+        if (state.currentUserId > 0) {
+          fetchUnreadCounts();
+          setTimeout(() => fetchServerBlockList(true, false), 900);
+          setTimeout(() => {
+            if (typeof maybeRunAutoCheckin === "function") maybeRunAutoCheckin();
+          }, 1600);
+        }
+        if (firstInit) {
+          setTimeout(() => {
+            if (typeof checkSeekChatUpdate === "function") checkSeekChatUpdate(false);
+          }, 5000);
+        }
+      } else if (routeChannel && routeChannel !== state.activeChannel) {
+        switchChannel(routeChannel, false);
+      }
+
+      const domPath = state.nativeDomPath || location.pathname;
+      if (isPostPath(domPath)) {
+        const pid = getPostIdFromPath(domPath);
+        state.nativePostId = pid;
+        if (!state.activePmPeer && (!state.currentPostId || (firstInit && state.currentPostId === pid))) {
+          renderPostDocument(document, domPath, true);
+        } else if (state.currentPostId === pid && typeof refreshNativeFloorCountsIfNeeded === "function") {
+          refreshNativeFloorCountsIfNeeded();
+        }
+      }
+    } else {
+      restoreNativeWidgets();
+    }
+  }
+
+  const HOME_SWR_KEY = LS.HOME_SWR;
+  function saveHomeSwrSnapshot(items) {
+    if (!Array.isArray(items) || items.length === 0 || state.sortMode !== "reply") return;
+    try {
+      sessionStorage.setItem(HOME_SWR_KEY, JSON.stringify({ ts: Date.now(), items: items.slice(0, 30) }));
+    } catch (_) {}
+  }
+
+  function loadHomeSwrSnapshot() {
+    if (state.sortMode !== "reply") return null;
+    try {
+      const raw = sessionStorage.getItem(HOME_SWR_KEY);
+      if (!raw) return null;
+      const obj = typeof safeJsonParse === "function" ? safeJsonParse(raw, null) : JSON.parse(raw);
+      if (obj && Array.isArray(obj.items) && obj.items.length > 0) return obj;
+    } catch (_) {}
+    return null;
+  }
+
+  function isMessageChannelId(chId) {
+    return ["at-me", "reply-me", "pm", "sys-notice"].includes(String(chId || ""));
+  }
+
+  function syncListSearchHeaderUi() {
+    const chId = state.activeChannel;
+    const isMsg = isMessageChannelId(chId);
+    const modeSw = document.getElementById("nsc-list-mode-switch");
+    const subEl = document.getElementById("nsc-channel-sub");
+    const inp = document.getElementById("nsc-feed-search");
+    if (modeSw) {
+      modeSw.style.display = isMsg ? "none" : "";
+      const curMode = state.listSearchMode === "user" ? "user" : "post";
+      modeSw.querySelectorAll("[data-lmode]").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.lmode === curMode);
+      });
+    }
+    if (subEl) {
+      subEl.style.display = isMsg ? "" : "none";
+    }
+    if (inp) {
+      syncListSearchScopeUi(inp);
+      if (isMsg) {
+        inp.placeholder = "过滤当前消息标题或发信人...";
+      } else if (state.listSearchMode === "user") {
+        inp.placeholder = "搜用户名或 UID（回车查全站用户）...";
+      } else {
+        const chObj = CHANNELS.find((c) => c.id === chId);
+        const effScope = typeof resolveSearchScope === "function" ? resolveSearchScope(chId, state.searchScope) : "all";
+        inp.placeholder = effScope === "all"
+          ? "过滤列表，回车搜全站帖子..."
+          : `过滤「${(chObj && chObj.name) || chId}」，回车搜本版...`;
+      }
+    }
+  }
+
+  function syncListSearchScopeUi(input) {
+    const wrap = input.parentElement;
+    if (!wrap) return;
+    let group = wrap.querySelector(".nsc-list-search-scope");
+    if (!group) {
+      group = document.createElement("div");
+      group.className = "nsc-ns-switch nsc-list-search-scope";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "帖子搜索作用域");
+      for (const [scope, label] of [["board", "本版"], ["all", "全站"]]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-ns-switch-item";
+        btn.style.paddingInline = "5px";
+        btn.textContent = label;
+        btn.addEventListener("click", () => {
+          if (state.searchScope === scope) return;
+          const active = getListSearchSession(input.value, "post");
+          state.searchScope = scope;
+          syncListSearchHeaderUi();
+          if (active) triggerListRemoteSearch(input.value, "post");
+          else applyListSearchInput(input.value, { resetScroll: true });
+        });
+        group.appendChild(btn);
+      }
+      wrap.insertBefore(group, input);
+    }
+    const showScope = state.listSearchMode !== "user" && resolveSearchScope(state.activeChannel) !== "all";
+    group.style.display = showScope ? "" : "none";
+    group.style.marginInlineEnd = "5px";
+    input.style.minWidth = "0";
+    Array.from(group.children).forEach((btn, i) => {
+      const selected = (state.searchScope === "all") === (i === 1);
+      btn.classList.toggle("is-active", selected);
+      btn.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
+  function bindListSearchHistory(input) {
+    const bar = document.getElementById("nsc-search-history-bar");
+    const wrap = input.parentElement;
+    if (!bar || !wrap || bar.dataset.bound) return;
+    bar.dataset.bound = "1";
+    bar.tabIndex = -1;
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "最近搜索");
+    const inGroup = (node) => node && (wrap.contains(node) || bar.contains(node));
+    const open = () => {
+      bar.dataset.engaged = "1";
+      renderSearchHistoryBar();
+    };
+    const close = () => {
+      delete bar.dataset.engaged;
+      renderSearchHistoryBar();
+    };
+    input.setAttribute("aria-controls", bar.id);
+    input.addEventListener("focus", () => {
+      if (bar.dataset.suppressFocusOpen === "1") {
+        delete bar.dataset.suppressFocusOpen;
+        return;
+      }
+      open();
+    });
+    input.addEventListener("click", open);
+    for (const el of [wrap, bar]) {
+      el.addEventListener("focusout", (e) => {
+        if (!inGroup(e.relatedTarget)) close();
+      });
+      el.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.isComposing || !bar.classList.contains("is-open")) return;
+        e.preventDefault();
+        input.focus({ preventScroll: true });
+        close();
+      });
+      // Keep native click/Tab behavior; Safari doesn't focus clicked buttons by default.
+      el.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        const target = e.target.closest("button") || (el === bar ? bar : null);
+        target?.focus({ preventScroll: true });
+      });
+    }
+    renderSearchHistoryBar();
+  }
+
+  function renderSearchHistoryBar() {
+    const bar = document.getElementById("nsc-search-history-bar");
+    if (!bar) return;
+    const input = document.getElementById("nsc-feed-search");
+    const shouldOpen = !isMessageChannelId(state.activeChannel) && bar.dataset.engaged === "1";
+    if (!shouldOpen) {
+      bar.classList.toggle("is-open", false);
+      return;
+    }
+
+    const entries = getSearchHistory();
+    const signature = JSON.stringify(entries.map(({ q, kind, scope }) => [q, kind, scope]));
+    if (bar._nscHistorySignature === signature) {
+      bar.classList.toggle("is-open", entries.length > 0);
+      return;
+    }
+    bar._nscHistorySignature = signature;
+    const oldButtons = Array.from(bar.querySelectorAll("button"));
+    const focused = document.activeElement;
+    const focusIndex = oldButtons.indexOf(focused);
+    const oldScroll = bar.querySelector(".nsc-search-hist-chips")?.scrollLeft || 0;
+    // Transfer focus before removing its node, so focusout does not close the panel.
+    if (focusIndex !== -1) input?.focus({ preventScroll: true });
+    bar.replaceChildren();
+    bar.classList.toggle("is-open", entries.length > 0);
+    if (!entries.length) return;
+
+    const makeButton = (className, key, name, click) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.dataset.historyAction = key;
+      button.title = name;
+      button.setAttribute("aria-label", name);
+      button.addEventListener("click", click);
+      return button;
+    };
+
+    const chips = document.createElement("div");
+    chips.className = "nsc-search-hist-chips";
+    for (const entry of entries) {
+      const key = searchHistoryKey(entry.q, entry.kind);
+      const wrap = document.createElement("div");
+      wrap.className = "nsc-search-hist-chip-wrap";
+      const tag = entry.kind === "user" ? "用户" : CHANNELS.find((c) => c.id === entry.scope)?.name || "全站";
+      const chip = makeButton("nsc-search-hist-chip", `search:${key}`, `搜索「${entry.q}」（${tag}）`, () => {
+        if (entry.kind === "post" && entry.scope !== "all" && entry.scope !== state.activeChannel) {
+          switchChannel(entry.scope);
+        }
+        state.listSearchMode = entry.kind;
+        if (entry.kind === "post") state.searchScope = entry.scope === "all" ? "all" : "board";
+        if (input) {
+          input.value = entry.q;
+          input.focus({ preventScroll: true });
+        }
+        delete bar.dataset.engaged;
+        syncListSearchHeaderUi();
+        renderSearchHistoryBar();
+        triggerListRemoteSearch(entry.q, entry.kind);
+      });
+      chip.textContent = entry.q;
+      const del = makeButton("nsc-search-hist-act", `delete:${key}`, `删除「${entry.q}」`, () => {
+        removeSearchHistoryEntry(entry.q, entry.kind);
+        renderSearchHistoryBar();
+      });
+      del.innerHTML = typeof ICONS !== "undefined" && ICONS.close ? ICONS.close : "✕";
+      del.setAttribute("aria-label", `删除历史：${entry.q}`);
+      wrap.append(chip, del);
+      chips.appendChild(wrap);
+    }
+    bar.appendChild(chips);
+    const foot = document.createElement("div");
+    foot.className = "nsc-search-hist-foot";
+    const clearAllBtn = makeButton("nsc-search-hist-clear", "clear-all", "清空搜索历史", () => {
+      clearSearchHistory();
+      delete bar.dataset.engaged;
+      bar._nscHistorySignature = "[]";
+      bar.replaceChildren();
+      bar.classList.toggle("is-open", false);
+      if (input) {
+        bar.dataset.suppressFocusOpen = "1";
+        input.focus({ preventScroll: true });
+        delete bar.dataset.suppressFocusOpen;
+      }
+    });
+    clearAllBtn.id = "nsc-search-hist-clear-all";
+    clearAllBtn.textContent = "清空";
+    foot.appendChild(clearAllBtn);
+    bar.appendChild(foot);
+    chips.scrollLeft = oldScroll;
+    if (focusIndex !== -1) {
+      const buttons = Array.from(bar.querySelectorAll("button"));
+      const next = buttons.find((btn) => btn.dataset.historyAction === focused.dataset.historyAction)
+        || buttons[Math.min(focusIndex, buttons.length - 1)];
+      // Scroll only the chips, never the results list or its containing pane.
+      if (next && chips.contains(next)) {
+        const bounds = next.getBoundingClientRect();
+        const viewport = chips.getBoundingClientRect();
+        if (bounds.left < viewport.left) chips.scrollLeft += bounds.left - viewport.left;
+        else if (bounds.right > viewport.right) chips.scrollLeft += bounds.right - viewport.right;
+      }
+      next?.focus({ preventScroll: true });
+    }
+  }
+
+  function getListSearchSession(query = state.searchKeyword, kind = state.listSearchMode) {
+    const sess = state.searchSession;
+    if (!sess?.active || isMessageChannelId(state.activeChannel) || sess.kind !== kind) return null;
+    return normalizeSearchQuery(query, kind).toLowerCase() === sess.query.toLowerCase() ? sess : null;
+  }
+
+  function invalidateListSearchSession(rawQuery) {
+    if (state.searchSession?.active && !getListSearchSession(rawQuery)) getSearchDispatcher().resetSession();
+  }
+
+  function applyListSearchInput(rawQuery, { resetScroll = false } = {}) {
+    const kind = isMessageChannelId(state.activeChannel) ? "post" : state.listSearchMode;
+    const keyword = normalizeSearchQuery(rawQuery, kind).toLowerCase();
+    invalidateListSearchSession(rawQuery);
+    resetScroll ||= keyword !== state.searchKeyword;
+    state.searchKeyword = keyword;
+    renderSearchHistoryBar();
+    renderListToolbar();
+    renderTopicList({ resetScroll });
+  }
+
+  async function triggerListRemoteSearch(rawQuery, kind = state.listSearchMode, page = 1) {
+    const effKind = kind === "user" ? "user" : "post";
+    const cleanQ = normalizeSearchQuery(rawQuery, effKind);
+    if (!cleanQ || isMessageChannelId(state.activeChannel)) return;
+    const sd = getSearchDispatcher();
+    const sortBy = state.sortMode === "post" ? "post" : "reply";
+    const previous = getListSearchSession(undefined, effKind);
+    if (page > 1 && (!previous || effKind !== "post")) return;
+    const scope = page > 1 ? previous.scope : sd.resolveScope(state.activeChannel, state.searchScope);
+    let resetScroll = false;
+    if (page === 1) {
+      const input = document.getElementById("nsc-feed-search");
+      input?._nscCancelDebounce?.();
+      const histBar = document.getElementById("nsc-search-history-bar");
+      if (histBar) delete histBar.dataset.engaged;
+      renderSearchHistoryBar();
+      state.searchKeyword = cleanQ.toLowerCase();
+      document.getElementById("nsc-feed-search-clear")?.classList.add("is-visible");
+      resetScroll = !previous || previous.query.toLowerCase() !== state.searchKeyword ||
+        (effKind === "post" && (previous.scope !== scope || previous.sortBy !== sortBy));
+    }
+    const onUpdate = (sess) => {
+      if (page > 1 && sess.loading && updatePostSearchFooter(sess)) return;
+      renderSearchHistoryBar();
+      renderListToolbar();
+      renderTopicList({ resetScroll });
+      resetScroll = false;
+    };
+    if (effKind === "user") {
+      await sd.searchUsersRemote({ query: cleanQ, onUpdate });
+    } else {
+      await sd.searchPostsRemote({
+        query: cleanQ,
+        scope,
+        page,
+        sortBy: page > 1 ? previous.sortBy : sortBy,
+        parseDocFn: parsePostListFromDoc,
+        onUpdate,
+      });
+    }
+  }
+
+  function switchChannel(channelId, forceRefresh = false, opts = {}) {
+    if (channelId !== "history") {
+      state.lastBrowseChannel = channelId;
+    }
+    if (state.activeChannel !== channelId) {
+      state.readFilterMode = "all";
+      state.boardUnreadTopChannel = "";
+      state._unreadBtnRefreshing = "";
+      if (!opts.keepSearch && typeof getSearchDispatcher === "function" && state.searchSession.active) {
+        getSearchDispatcher().resetSession();
+      }
+      for (const [cid, data] of Object.entries(state.channelData || {})) {
+        if (cid !== channelId && data && data._abortCtrl) {
+          try { data._abortCtrl.abort(); } catch (_) {}
+          data._abortCtrl = null;
+          data.loading = false;
+        }
+      }
+    }
+    state.activeChannel = channelId;
+    state._readListLimit = 100;
+    if (typeof safeSetLs === "function") safeSetLs(LS.ACTIVE_CHANNEL, channelId);
+    else try { localStorage.setItem(LS.ACTIVE_CHANNEL, channelId); } catch (_) {}
+    syncListSearchHeaderUi();
+    renderSearchHistoryBar();
+    renderLeftNav();
+    renderListToolbar();
+
+    const topicScroll = document.getElementById("nsc-topic-scroll");
+    if (topicScroll) topicScroll.scrollTop = 0;
+
+    const ch = CHANNELS.find((c) => c.id === channelId) || CHANNELS[0];
+    const titleEl = document.getElementById("nsc-channel-title");
+    if (titleEl) titleEl.textContent = ch.name;
+
+    if (channelId === "history") {
+      renderTopicList();
+      return;
+    }
+
+    if (channelId === "at-me" || channelId === "reply-me") {
+      const st = state.notifData[channelId];
+      if (st.items.length > 0) renderTopicList();
+      if (forceRefresh || !st.loaded) {
+        fetchNotifications(channelId);
+      } else if (!st.marking) {
+        fetchUnreadCounts(channelId);
+      }
+      return;
+    }
+
+    if (channelId === "pm") {
+      if (state.pmList.items.length > 0 || (!forceRefresh && state.pmList.loaded)) renderTopicList();
+      if (forceRefresh || !state.pmList.loaded) {
+        fetchPmList();
+        fetchUnreadCounts("pm");
+      } else {
+        fetchUnreadCounts("pm");
+      }
+      return;
+    }
+
+    if (channelId === "sys-notice") {
+      if (state.sysNoticeList.items.length > 0 || (!forceRefresh && state.sysNoticeList.loaded)) renderTopicList();
+      if (forceRefresh || !state.sysNoticeList.loaded) {
+        fetchSysNotices(false);
+        fetchUnreadCounts("sys-notice");
+      } else {
+        fetchUnreadCounts("sys-notice");
+        setTimeout(() => enrichSysNoticeTitles(), 120);
+      }
+      return;
+    }
+
+    if (channelId === "home" && !forceRefresh && !state.channelData.home && !isPostPath(location.pathname) && document.querySelector(".post-list-item")) {
+      const parsed = parsePostListFromDoc(document);
+      state.channelData.home = {
+        items: parsed,
+        page: 1,
+        loading: false,
+        error: null,
+      };
+      saveHomeSwrSnapshot(parsed);
+      renderLeftNav();
+      renderTopicList();
+      return;
+    }
+
+    if (channelId === "home" && !forceRefresh && !state.channelData.home) {
+      const snap = loadHomeSwrSnapshot();
+      if (snap) {
+        state.channelData.home = {
+          items: snap.items,
+          page: 1,
+          loading: false,
+          error: null,
+        };
+        renderLeftNav();
+        renderTopicList();
+        if (Date.now() - snap.ts >= 60 * 1000) {
+          fetchChannelData("home", 1, true, true);
+        }
+        return;
+      }
+    }
+
+    if (forceRefresh || !state.channelData[channelId]) {
+      fetchChannelData(channelId, 1, true, false);
+    } else {
+      renderTopicList();
+    }
+  }
