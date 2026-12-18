@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.32`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.33`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -153,6 +153,7 @@ node build.mjs --local
 | 通知读态与角标 | `fetchUnreadCounts` / `markCategoryNotificationsRead` / `markNotificationViewed` / `sortNotificationRows` / `projectMessageUnread` / `markMessageRowsRead` | `06-channels-messages/` | 列表与个人中心共用未读优先排序（`sortNotificationRows`）与同一投影；点击/全清调用官方分类 `markViewed` 并回读验证（`message?all=true` 触发私信与 5230 双向回读），确认 `serverViewed === true` 后清理遗留 `readNotifs` |
 | 名片赠送星辰 | `ensureCurrentUserId` / `bindProfileStardustGift` → `prepareStardustGift` / `sendStardustGift` | `08-profile-right/`（确认状态与空间触发）→ `02-utils-api/`（身份识别与请求协议） | 单次显式确认；不能冻结首屏 `0` UID、把准备当扣款或把超时当失败重试，本人/未登录禁用原因清晰可见，收款卡保持独立 |
 | 紧凑工具栏 | `setChromeIcon` / `chromeIconLabel` / `createToolbarIconButton` | `05-shell-composer/` | 可信 SVG 用图标库；不省略可访问名称、提示和焦点反馈，不把门与外链箭头混为一谈 |
+| 原生编辑器排版与输入法保护 | `refreshNativeCodeMirrorLayout` / `hasNativeCodeMirrorGutterDrift` / `isNativeCodeMirrorComposing` / `cancelNativeCodeMirrorLayoutTimers` | `05-shell-composer/` | 禁止散写裸 `rAF(() => cm.refresh())`、在 IME 组字态强刷 CodeMirror、对 `.CodeMirror` 使用 `0.01ms` 过渡或 `subtree` 观测 |
 
 ### 3.4 四栏组件通信与状态管理契约（零依赖架构）
 
@@ -423,6 +424,10 @@ body.nsc-app-active [.nsc-head-collapsed]
   2. **空间与个人中心主题自动刷新 + 全量/增量逻辑修复**：修正 `08.runControlledContentIndex` 在 `st.page >= 1 && !fullIndexed` 时 `mode === "full"` 清空已有第 1 页却从第 2 页起扫导致漏掉最新帖的缺陷（改为一律从第 1 页重扫并保留缓存时间戳）；`mode === "sync"` 与 `readContentPage(..., refresh=true)` 强制 `cache: "no-store"` 并采用页尾连续 3 条已知重叠判定避免跨页偏移/乱序早停；新增共享 `syncContentHeadSilent` 让打开空间或个人中心主题/评论/收藏时自动在后台静默同步最新第 1 页而不破坏既有全量索引；
   3. **今日发帖可得鸡腿四格对齐**：`08.buildOfficialProgressBars` 将发帖奖励 `displayCells` 调整为 `POST_REWARD_MAX_POSTS`（`4` 格，1 格 = 1 帖 = 5 鸡腿，2 帖 = 10 鸡腿恰好占满 2 格无半格偏移）；
   4. **监控（StockPing）实时动态尾跳与全部商品零卡顿**：新增 `LS.RESTOCK_LAST_SEQ` 持久化游标与 `seekRestockEventsTail`（指数倍增 + 二分轻量 `limit=1` 探针），彻底解决原先 `since=0` 硬限制 12 页导致动态停留在 15 天前的问题，并按 `seq`/时间严格倒序且在刷新或大跨度跳转后自动重连 SSE 至最新游标；「全部商品 / 订阅」改为每批 60 款增量渲染 + 滚底自动追加、180ms 搜索防抖、原地星标切换、300ms SSE 合并刷新与卡片 `content-visibility: auto`，消除全量商品加载卡死（离线 199 项测试与 6 项 Lint 全部通过，实机移动端与在线 StockPing 联调待更新后复核）。
+- `v7.29.33` 修复阅读区 CodeMirror 编辑框刷新后行号右移遮挡文字与 Windows 输入法组字抖动问题：
+  1. **消除 `prefers-reduced-motion: reduce` 下的 `0.01ms` 隐性过渡回归**：`03-styles/04-right-hub-mobile.js` 将降动效规则由 `animation-duration/transition-duration: 0.01ms` 改为 `animation: none !important; transition: none !important;`（`transition-property: none; transition-duration: 0s`），根治 `v7.29.30` 起在 Windows 降动效环境下默认 `transition-property: all` 触发 `.CodeMirror-sizer` / `.CodeMirror-gutters` / IME 定位容器 `0.01ms` 过渡导致的 `compensateForHScroll` 误算（`gutters.left: 30px` 遮挡前 2 个汉字）与每次击键候选框抖动；
+  2. **编辑器渲染层与行高稳定性加固**：移除 `.nsc-pane-chat` 多余的 `backdrop-filter: blur(22px)`（分区背景模糊已由 `::before` 独立承载），将 `.CodeMirror` 与 `.CodeMirror-linenumber` 改为整数行高（阅读区 `20px`、发帖/编辑弹窗 `21px`），并对 `.CodeMirror textarea` 固定 `overflow: hidden !important` 避免 6px 全局滚动条样式压缩输入域宽度；
+  3. **单一权威 CodeMirror 排版自愈与 IME 保护**：在 `05-shell-composer/01-chrome-nav.js` 收敛 `isNativeCodeMirrorComposing` / `hasNativeCodeMirrorGutterDrift` / `cancelNativeCodeMirrorLayoutTimers` / `refreshNativeCodeMirrorLayout`，统一接管 `02-shell-build.js` 与 `03-composer-unified.js` 的编辑器刷新、侧栏折叠延迟补刷、`#cm-editor-wrapper` / `#code-mirror-editor` 仅限 `childList` 观测与 `ResizeObserver` 销毁、IME 组字态延迟刷新至 `compositionend`，并优化打字热路径跳过隐藏预览 `rAF` 与展开态重复 `getValue()`（离线 201 项测试与 6 项 Lint 全部通过，浏览器 `F5` 冷刷新及真实输入法打字待覆盖安装后复验）。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

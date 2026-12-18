@@ -1574,9 +1574,8 @@
         #nsc-hub-backdrop *,
         #nsc-profile-backdrop *,
         #nsc-ni-backdrop * {
-          animation-duration: 0.01ms !important;
-          animation-iteration-count: 1 !important;
-          transition-duration: 0.01ms !important;
+          animation: none !important;
+          transition: none !important;
         }
       }
   `);

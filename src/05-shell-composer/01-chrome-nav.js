@@ -104,22 +104,129 @@
     }
   }
 
-  function refreshNativeCodeMirrorLayout(editor) {
-    if (!editor) return;
-    if (editor.style && editor.style.height) editor.style.height = "";
-    if (typeof editor.querySelector === "function") {
-      for (const sel of ["#editor-body", ".content-area", ".split-view-container", "#cm-editor-wrapper", "#code-mirror-editor", ".CodeMirror"]) {
-        const node = editor.querySelector(sel);
-        if (node && node.style && node.style.height) node.style.height = "";
+  function isNativeCodeMirrorComposing(editor) {
+    if (!editor) return false;
+    if (editor._nscComposing) return true;
+    const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
+    return Boolean(cmEl && typeof cmEl.querySelector === "function" && cmEl.querySelector(".CodeMirror-composing"));
+  }
+
+  function hasNativeCodeMirrorGutterDrift(editor) {
+    if (!editor || typeof editor.querySelector !== "function") return false;
+    const cmEl = editor.querySelector(".CodeMirror");
+    if (!cmEl || typeof cmEl.querySelector !== "function") return false;
+    const gutters = cmEl.querySelector(".CodeMirror-gutters");
+    if (!gutters) return false;
+    const gutterW = Number(gutters.offsetWidth) || 0;
+    if (gutterW <= 0) return false;
+    const scroller = cmEl.querySelector(".CodeMirror-scroll");
+    if (scroller && Number(scroller.scrollLeft) > 0) return false;
+    const inlineLeft = gutters.style && gutters.style.left ? parseFloat(gutters.style.left) : 0;
+    if (Number.isFinite(inlineLeft) && Math.abs(inlineLeft) > 1) return true;
+    const gw = cmEl.querySelector(".CodeMirror-gutter-wrapper");
+    if (gw && gw.style && gw.style.left) {
+      const gwLeft = parseFloat(gw.style.left);
+      if (Number.isFinite(gwLeft) && Math.abs(gwLeft + gutterW) > 1.5) return true;
+    }
+    if (typeof cmEl.getBoundingClientRect === "function" && typeof gutters.getBoundingClientRect === "function") {
+      const cmRect = cmEl.getBoundingClientRect();
+      const gRect = gutters.getBoundingClientRect();
+      if (cmRect && gRect && cmRect.width > 0 && gRect.width > 0 && Math.abs(gRect.left - cmRect.left) > 2) {
+        return true;
       }
     }
-    const runRefresh = () => {
-      if (!editor.isConnected) return;
+    return false;
+  }
+
+  function cancelNativeCodeMirrorLayoutTimers(editor) {
+    if (!editor) return;
+    if (editor._nscCmRefreshRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(editor._nscCmRefreshRaf);
+    }
+    editor._nscCmRefreshRaf = 0;
+    if (Array.isArray(editor._nscCmSettleTimers)) {
+      if (typeof clearTimeout === "function") {
+        for (const id of editor._nscCmSettleTimers) clearTimeout(id);
+      }
+      editor._nscCmSettleTimers = [];
+    }
+  }
+
+  function refreshNativeCodeMirrorLayout(editor, opts = {}) {
+    if (!editor) return;
+    const { settle = false, skipHeightReset = false, onlyIfDrift = false } = opts || {};
+    if (!skipHeightReset) {
+      if (editor.style && editor.style.height) editor.style.height = "";
+      if (typeof editor.querySelector === "function") {
+        for (const sel of ["#editor-body", ".content-area", ".split-view-container", "#cm-editor-wrapper", "#code-mirror-editor", ".CodeMirror"]) {
+          const node = editor.querySelector(sel);
+          if (node && node.style && node.style.height) node.style.height = "";
+        }
+      }
+    }
+    const runRefresh = (checkDriftOnly) => {
+      if (!editor.isConnected) {
+        cancelNativeCodeMirrorLayoutTimers(editor);
+        return false;
+      }
+      if (isNativeCodeMirrorComposing(editor)) {
+        editor._nscCmRefreshPending = true;
+        return false;
+      }
+      const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
+      if (cmEl && typeof cmEl.offsetWidth === "number" && cmEl.offsetWidth <= 0) {
+        return false;
+      }
       const cm = typeof getNativeCodeMirror === "function" ? getNativeCodeMirror(editor) : null;
-      if (cm && typeof cm.refresh === "function") cm.refresh();
+      if (!cm || typeof cm.refresh !== "function") return false;
+      if (checkDriftOnly && !hasNativeCodeMirrorGutterDrift(editor)) return true;
+      editor._nscCmRefreshPending = false;
+      cm.refresh();
+      return true;
     };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(runRefresh);
-    else runRefresh();
+
+    if (editor._nscCmRefreshRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(editor._nscCmRefreshRaf);
+      editor._nscCmRefreshRaf = 0;
+    }
+
+    let didInitialRefresh = false;
+    const execInitial = () => {
+      editor._nscCmRefreshRaf = 0;
+      didInitialRefresh = runRefresh(onlyIfDrift);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      editor._nscCmRefreshRaf = requestAnimationFrame(execInitial);
+    } else {
+      execInitial();
+    }
+
+    if (settle && typeof setTimeout === "function") {
+      if (Array.isArray(editor._nscCmSettleTimers) && typeof clearTimeout === "function") {
+        for (const id of editor._nscCmSettleTimers) clearTimeout(id);
+      }
+      const timers = [];
+      editor._nscCmSettleTimers = timers;
+      const runSettle = () => {
+        if (!editor.isConnected) {
+          cancelNativeCodeMirrorLayoutTimers(editor);
+          return;
+        }
+        if (!didInitialRefresh || hasNativeCodeMirrorGutterDrift(editor)) {
+          if (runRefresh(false)) didInitialRefresh = true;
+        }
+      };
+      for (const delay of [120, 360]) {
+        timers.push(setTimeout(runSettle, delay));
+      }
+      if (typeof document !== "undefined" && document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+        document.fonts.ready.then(() => {
+          if (editor.isConnected && hasNativeCodeMirrorGutterDrift(editor)) {
+            runRefresh(false);
+          }
+        }).catch(() => {});
+      }
+    }
   }
 
   function insertSnippetIntoTextarea(ta, rawTpl) {

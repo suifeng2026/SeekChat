@@ -489,7 +489,7 @@
       .nsc-load-more-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); }
 
       .nsc-pane-chat {
-        flex: 1 1 auto; min-width: 0; background: var(--nsc-bg-chat); backdrop-filter: blur(22px);
+        flex: 1 1 auto; min-width: 0; background: var(--nsc-bg-chat);
         display: flex; flex-direction: column; min-height: 0; position: relative;
       }
       .nsc-pane-nav,

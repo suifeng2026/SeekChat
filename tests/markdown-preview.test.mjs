@@ -573,3 +573,214 @@ test("enhanceNativeEditor tracks independent bind flags for deferred Vue mount a
   );
   assert.match(shellSrc, /if \(state\.activePmPeer\) \{[\s\S]*const authSeq = _composerAuthSeq;[\s\S]*sameAccount\(\)/);
 });
+
+test("CodeMirror gutter-drift detection, settle healing, IME composition guard, ResizeObserver and cleanup", () => {
+  const timers = [];
+  let timerSeq = 1;
+  const cancelledTimers = new Set();
+  const observedMutations = [];
+  const resizeObservers = [];
+  const rafQueue = [];
+  let rafSeq = 1;
+  const cancelledRafs = new Set();
+
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; this.disconnected = false; }
+    observe(target, opts) { observedMutations.push({ target, opts }); }
+    disconnect() { this.disconnected = true; }
+  }
+  class FakeResizeObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; this.disconnected = false; resizeObservers.push(this); }
+    observe(target) { this.targets.push(target); }
+    disconnect() { this.disconnected = true; }
+  }
+
+  const { ctx } = loadFullPreviewEnv({
+    MutationObserver: FakeMutationObserver,
+    ResizeObserver: FakeResizeObserver,
+    requestAnimationFrame: (fn) => { const id = rafSeq++; rafQueue.push({ id, fn }); return id; },
+    cancelAnimationFrame: (id) => { cancelledRafs.add(id); },
+    setTimeout: (fn, delay) => { const id = timerSeq++; timers.push({ id, fn, delay }); return id; },
+    clearTimeout: (id) => { cancelledTimers.add(id); },
+    NodeImage: { bindPasteAndDrop() {}, syncDots() {} },
+    document: {
+      body: { classList: { contains: () => true } },
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: () => ({
+        className: "", title: "", innerHTML: "", style: {}, dataset: {},
+        addEventListener() {}, appendChild() {}, querySelectorAll: () => [], remove() {},
+      }),
+    },
+  });
+  ctx.renderUnifiedPreview = () => {};
+
+  const flushRafs = () => {
+    while (rafQueue.length > 0) {
+      const item = rafQueue.shift();
+      if (!cancelledRafs.has(item.id)) item.fn();
+    }
+  };
+  const flushTimers = () => {
+    const batch = timers.splice(0, timers.length);
+    for (const t of batch) {
+      if (!cancelledTimers.has(t.id)) t.fn();
+    }
+  };
+
+  let refreshCalls = 0;
+  let getValueCalls = 0;
+  const cmHandlers = new Map();
+  const cm = {
+    refresh() {
+      refreshCalls += 1;
+      gutters.style.left = "0px";
+      gutterWrapper.style.left = "-30px";
+      gutters.getBoundingClientRect = () => ({ left: 616, width: 30 });
+    },
+    getValue() { getValueCalls += 1; return "hello"; },
+    on(ev, fn) { cmHandlers.set(ev, fn); },
+    off(ev) { cmHandlers.delete(ev); },
+  };
+
+  const gutters = { offsetWidth: 30, style: { left: "30px" }, getBoundingClientRect: () => ({ left: 646, width: 30 }) };
+  const gutterWrapper = { style: { left: "0px" } };
+  const scroller = { scrollLeft: 0 };
+  const cmEl = {
+    CodeMirror: cm,
+    offsetWidth: 848,
+    getBoundingClientRect: () => ({ left: 616, width: 848 }),
+    querySelector: (sel) => {
+      if (sel === ".CodeMirror-gutters") return gutters;
+      if (sel === ".CodeMirror-gutter-wrapper") return gutterWrapper;
+      if (sel === ".CodeMirror-scroll") return scroller;
+      if (sel === ".CodeMirror-composing") return null;
+      return null;
+    },
+  };
+  const cmWrap = { id: "cm-editor-wrapper", offsetWidth: 848, offsetHeight: 56, style: {} };
+  const cmHost = { id: "code-mirror-editor", style: {} };
+  const nativePreview = { style: { display: "none" }, appendChild() {} };
+  const editorListeners = new Map();
+  const dock = {
+    classList: { contains: (c) => c === "is-compact" && dockCompact, toggle() {}, remove() {} },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    dataset: {},
+  };
+  let dockCompact = false;
+  const editor = {
+    isConnected: true,
+    dataset: {},
+    style: {},
+    classList: { remove() {} },
+    closest: (sel) => (sel === "#nsc-composer-dock" ? dock : null),
+    addEventListener: (ev, fn) => editorListeners.set(ev, fn),
+    removeEventListener: (ev) => editorListeners.delete(ev),
+    querySelectorAll: () => [],
+    querySelector: (sel) => {
+      if (sel === ".CodeMirror") return cmEl;
+      if (sel === "#cm-editor-wrapper") return cmWrap;
+      if (sel === "#code-mirror-editor") return cmHost;
+      if (sel === ".markHtml-wrapper") return nativePreview;
+      if (sel === ".exp-container") return { className: "", classList: { contains: () => false }, addEventListener() {}, removeEventListener() {} };
+      if (sel === "button.submit.btn") return { addEventListener() {}, removeEventListener() {} };
+      return null;
+    },
+  };
+
+  // 1) Gutter drift detection accurately flags +30px shift and ignores aligned or scrolled states
+  assert.equal(ctx.hasNativeCodeMirrorGutterDrift(editor), true);
+  scroller.scrollLeft = 24;
+  assert.equal(ctx.hasNativeCodeMirrorGutterDrift(editor), false);
+  scroller.scrollLeft = 0;
+  gutters.style.left = "0px";
+  gutterWrapper.style.left = "-30px";
+  gutters.getBoundingClientRect = () => ({ left: 616, width: 30 });
+  assert.equal(ctx.hasNativeCodeMirrorGutterDrift(editor), false);
+  // Wrapper-only drift is also detected
+  gutterWrapper.style.left = "0px";
+  assert.equal(ctx.hasNativeCodeMirrorGutterDrift(editor), true);
+  gutterWrapper.style.left = "-30px";
+
+  // 2) enhanceNativeEditor observes #cm-editor-wrapper & #code-mirror-editor with childList only (no subtree),
+  //    binds IME composition listeners and ResizeObserver, and triggers initial settle refresh
+  ctx.enhanceNativeEditor(editor);
+  assert.ok(observedMutations.some((o) => o.target === cmWrap && o.opts.childList === true && !o.opts.subtree));
+  assert.ok(observedMutations.some((o) => o.target === cmHost && o.opts.childList === true && !o.opts.subtree));
+  assert.equal(resizeObservers.length, 1);
+  assert.equal(resizeObservers[0].targets[0], cmWrap);
+  flushRafs();
+  assert.equal(refreshCalls, 1);
+
+  // Settle timers do NOT call redundant cm.refresh when gutters are aligned
+  flushTimers();
+  assert.equal(refreshCalls, 1);
+
+  // If gutter drift reappears during settle, settle heals it
+  ctx.refreshNativeCodeMirrorLayout(editor, { settle: true, onlyIfDrift: true });
+  flushRafs();
+  assert.equal(refreshCalls, 1);
+  gutters.style.left = "30px";
+  flushTimers();
+  assert.equal(refreshCalls, 2);
+  gutters.style.left = "0px";
+
+  // 3) Active IME composition defers cm.refresh() until compositionend
+  editorListeners.get("compositionstart")?.();
+  assert.equal(editor._nscComposing, true);
+  ctx.refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true });
+  flushRafs();
+  assert.equal(refreshCalls, 2, "must not call cm.refresh() mid-composition");
+  assert.equal(editor._nscCmRefreshPending, true);
+  editorListeners.get("compositionend")?.();
+  flushRafs();
+  assert.equal(editor._nscComposing, false);
+  assert.equal(refreshCalls, 3, "deferred refresh must flush on compositionend");
+
+  // 4) Hot-path typing in write-only expanded mode skips hidden preview rAF and getValue()
+  const prevRafCount = rafQueue.length;
+  cmHandlers.get("focus")?.();
+  getValueCalls = 0;
+  cmHandlers.get("change")?.();
+  assert.equal(rafQueue.length, prevRafCount, "hidden preview must not queue rAF per keystroke");
+  assert.equal(getValueCalls, 0, "expanded engaged composer must not call cm.getValue() per keystroke");
+
+  // 5) cleanupNativeEditor disconnects ResizeObserver, cancels timers, and resets IME flags
+  ctx.refreshNativeCodeMirrorLayout(editor, { settle: true });
+  ctx.cleanupNativeEditor(editor);
+  assert.equal(resizeObservers[0].disconnected, true);
+  assert.equal(editor._nscResizeObs, null);
+  assert.equal(editor.dataset.nscImeBound, undefined);
+  assert.equal(editor._nscComposing, false);
+  assert.equal(editor._nscCmRefreshPending, false);
+  const beforeFlush = refreshCalls;
+  flushRafs();
+  flushTimers();
+  assert.equal(refreshCalls, beforeFlush, "cancelled timers/rAF must not fire after cleanup");
+});
+
+test("CSS avoids 0.01ms reduced-motion transitions on CodeMirror and keeps integer line-height without chat backdrop-filter", () => {
+  const stylesSrc = readCoreModule("03-styles");
+  assert.doesNotMatch(
+    stylesSrc,
+    /transition-duration:\s*0\.01ms|animation-duration:\s*0\.01ms/,
+    "0.01ms duration activates transition-property:all on CodeMirror internals and breaks gutter & IME geometry"
+  );
+  assert.match(
+    stylesSrc,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*animation:\s*none\s*!important;[\s\S]*transition:\s*none\s*!important;/
+  );
+  assert.match(
+    stylesSrc,
+    /\.nsc-composer-dock\s+\.md-editor:not\(\.fullscreen\)\s+\.CodeMirror\s*\{[\s\S]*line-height:\s*20px\s*!important;/
+  );
+  assert.match(
+    stylesSrc,
+    /\.nsc-composer-dock\s+\.CodeMirror\s+textarea[\s\S]*overflow:\s*hidden\s*!important;/
+  );
+  const paneChatRule = stylesSrc.match(/\.nsc-pane-chat\s*\{[^}]*\}/)?.[0] || "";
+  assert.ok(paneChatRule, "expected .nsc-pane-chat CSS block");
+  assert.doesNotMatch(paneChatRule, /backdrop-filter:/);
+});

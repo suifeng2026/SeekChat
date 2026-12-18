@@ -1244,7 +1244,7 @@
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .CodeMirror {
         height: 132px !important; min-height: 132px !important; max-height: 132px !important;
-        font-size: 13px !important; line-height: 1.5 !important;
+        font-size: 13px !important; line-height: 20px !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .split-view-container {
@@ -1261,7 +1261,7 @@
       #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror,
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .CodeMirror {
         height: 220px !important; min-height: 200px !important; max-height: 44vh !important;
-        font-size: 13.5px !important; line-height: 1.55 !important;
+        font-size: 13.5px !important; line-height: 21px !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .split-view-container,
@@ -1286,6 +1286,12 @@
       .nsc-composer-dock .CodeMirror-lines,
       #nsc-np-editor-host .CodeMirror-lines,
       #nsc-edit-editor-host .CodeMirror-lines { padding: 4px 0 !important; }
+      .nsc-composer-dock .CodeMirror-linenumber { line-height: 20px !important; }
+      #nsc-np-editor-host .CodeMirror-linenumber,
+      #nsc-edit-editor-host .CodeMirror-linenumber { line-height: 21px !important; }
+      .nsc-composer-dock .CodeMirror textarea,
+      #nsc-np-editor-host .CodeMirror textarea,
+      #nsc-edit-editor-host .CodeMirror textarea { overflow: hidden !important; }
       #nsc-np-editor-host .nsc-fallback-textarea,
       #nsc-edit-editor-host .nsc-fallback-textarea {
         height: 220px; min-height: 200px; max-height: 44vh; resize: vertical; padding: 10px 12px; font-size: 13.5px; line-height: 1.55;

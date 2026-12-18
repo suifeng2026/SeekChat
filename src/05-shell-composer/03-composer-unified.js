@@ -62,8 +62,9 @@
         }
       });
       const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
-      const cm = nat ? getNativeCodeMirror(nat) : null;
-      if (cm && typeof cm.refresh === "function") requestAnimationFrame(() => cm.refresh());
+      if (nat && typeof refreshNativeCodeMirrorLayout === "function") {
+        refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true });
+      }
     }
     syncComposerCompactState(false);
   }
@@ -122,8 +123,9 @@
       dock.classList.remove("is-compact");
       if (prevCompact) {
         const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
-        const cm = nat ? getNativeCodeMirror(nat) : null;
-        if (cm && typeof cm.refresh === "function") requestAnimationFrame(() => cm.refresh());
+        if (nat && typeof refreshNativeCodeMirrorLayout === "function") {
+          refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true, settle: true });
+        }
       }
       return;
     }
@@ -174,9 +176,8 @@
 
     const nextCompact = !hasText && !focused && !isNonWrite;
     dock.classList.toggle("is-compact", nextCompact);
-    if (prevCompact !== nextCompact && nat) {
-      const cm = getNativeCodeMirror(nat);
-      if (cm && typeof cm.refresh === "function") requestAnimationFrame(() => cm.refresh());
+    if (prevCompact !== nextCompact && nat && typeof refreshNativeCodeMirrorLayout === "function") {
+      refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true, settle: !nextCompact });
     }
   }
 
@@ -1285,11 +1286,10 @@
       if (ctxChanged) {
         setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
       }
-      requestAnimationFrame(() => {
-        const cm = getNativeCodeMirror(nativeEditor);
-        if (cm && typeof cm.refresh === "function") cm.refresh();
-        syncComposerCompactState(false);
-      });
+      if (typeof refreshNativeCodeMirrorLayout === "function") {
+        refreshNativeCodeMirrorLayout(nativeEditor, { settle: true });
+      }
+      syncComposerCompactState(false);
       return;
     }
 
@@ -1440,7 +1440,7 @@
                 _composerEngaged = true;
                 syncComposerCompactState(mode !== "default");
               }
-              refreshNativeCodeMirrorLayout(editor);
+              refreshNativeCodeMirrorLayout(editor, { settle: true });
             },
           });
           mdeScreenSeg.classList.add("nsc-mde-screen-seg");
@@ -1679,6 +1679,15 @@
 
   function cleanupNativeEditor(ed) {
     if (!ed) return;
+    if (typeof cancelNativeCodeMirrorLayoutTimers === "function") {
+      cancelNativeCodeMirrorLayoutTimers(ed);
+    }
+    if (ed._nscResizeObs && typeof ed._nscResizeObs.disconnect === "function") {
+      try { ed._nscResizeObs.disconnect(); } catch (_) {}
+      ed._nscResizeObs = null;
+    }
+    ed._nscComposing = false;
+    ed._nscCmRefreshPending = false;
     if (ed._nscTbObs && typeof ed._nscTbObs.disconnect === "function") {
       try { ed._nscTbObs.disconnect(); } catch (_) {}
       ed._nscTbObs = null;
@@ -1707,6 +1716,7 @@
     delete ed.dataset.nscKeysBound;
     delete ed.dataset.nscSubmitBound;
     delete ed.dataset.nscPasteBound;
+    delete ed.dataset.nscImeBound;
     ed.classList.remove("fullscreen", "is-wide");
     delete ed.dataset.nscScreen;
     if (typeof positionDockWideEditor === "function") positionDockWideEditor(ed, false);
@@ -1761,9 +1771,13 @@
       const headerNode = editor.querySelector(".tab-select.window_header");
       const mdeTbNode = editor.querySelector(".mde-toolbar");
       const bodyNode = editor.querySelector("#editor-body");
+      const cmWrapNode = editor.querySelector("#cm-editor-wrapper");
+      const cmHostNode = editor.querySelector("#code-mirror-editor");
       if (headerNode) tbObs.observe(headerNode, { childList: true });
       if (mdeTbNode) tbObs.observe(mdeTbNode, { childList: true });
       if (bodyNode) tbObs.observe(bodyNode, { childList: true });
+      if (cmWrapNode) tbObs.observe(cmWrapNode, { childList: true });
+      if (cmHostNode) tbObs.observe(cmHostNode, { childList: true });
       if (!headerNode && !mdeTbNode) {
         tbObs.observe(editor, { childList: true });
       }
@@ -1771,6 +1785,50 @@
     }
 
     const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : (editor._nscCleanups = []);
+
+    if (editor.dataset.nscImeBound !== "1") {
+      editor.dataset.nscImeBound = "1";
+      const onCompStart = () => {
+        editor._nscComposing = true;
+      };
+      const onCompEnd = () => {
+        editor._nscComposing = false;
+        if (editor._nscCmRefreshPending && typeof refreshNativeCodeMirrorLayout === "function") {
+          editor._nscCmRefreshPending = false;
+          refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true });
+        }
+      };
+      editor.addEventListener("compositionstart", onCompStart, true);
+      editor.addEventListener("compositionend", onCompEnd, true);
+      cleanups.push(() => {
+        editor.removeEventListener("compositionstart", onCompStart, true);
+        editor.removeEventListener("compositionend", onCompEnd, true);
+        delete editor.dataset.nscImeBound;
+      });
+    }
+
+    const cmResizeTarget = editor.querySelector("#cm-editor-wrapper");
+    if (cmResizeTarget && !editor._nscResizeObs && typeof ResizeObserver === "function") {
+      let lastW = Number(cmResizeTarget.offsetWidth) || 0;
+      let lastH = Number(cmResizeTarget.offsetHeight) || 0;
+      const resizeObs = new ResizeObserver((entries) => {
+        if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        const entry = entries && entries[entries.length - 1];
+        const rect = entry && entry.contentRect;
+        const w = rect ? Math.round(rect.width) : (Number(cmResizeTarget.offsetWidth) || 0);
+        const h = rect ? Math.round(rect.height) : (Number(cmResizeTarget.offsetHeight) || 0);
+        if (w <= 0 || h <= 0) return;
+        if (Math.abs(w - lastW) < 1 && Math.abs(h - lastH) < 1) return;
+        lastW = w;
+        lastH = h;
+        if (typeof refreshNativeCodeMirrorLayout === "function") {
+          refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true });
+        }
+      });
+      resizeObs.observe(cmResizeTarget);
+      editor._nscResizeObs = resizeObs;
+    }
 
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer && editor.dataset.nscExpBound !== "1") {
@@ -1971,6 +2029,7 @@
       let frame = 0;
       let delayedTimer = 0;
       const refreshPreview = () => {
+        if (nativePreview.style && nativePreview.style.display === "none") return;
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -2021,7 +2080,8 @@
       };
       const onCmChange = () => {
         if (typeof editor._nscRefreshPreview === "function") editor._nscRefreshPreview();
-        if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
+        const curDock = editor.closest && editor.closest("#nsc-composer-dock");
+        if (curDock && (curDock.classList.contains("is-compact") || !_composerEngaged) && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
         }
@@ -2031,6 +2091,9 @@
       if (typeof cmInst.off === "function") {
         cleanups.push(() => cmInst.off("focus", onCmFocus));
         cleanups.push(() => cmInst.off("change", onCmChange));
+      }
+      if (typeof refreshNativeCodeMirrorLayout === "function") {
+        refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true, settle: true });
       }
     }
     editor._nscCleanups = cleanups;

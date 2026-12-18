@@ -134,11 +134,16 @@
     const frame = document.getElementById("nsk-frame");
     document.body.insertBefore(shell, frame);
 
+    let paneResizeCmTimer = 0;
     const applyPaneCollapsedToDom = (triggerAutoNative = false) => {
       const pc = state.paneCollapsed || {};
       const navCol = Boolean(pc.nav);
       const listCol = Boolean(pc.list);
       const rightCol = Boolean(pc.right);
+      const layoutChanged =
+        shell.classList.contains("is-nav-collapsed") !== navCol ||
+        shell.classList.contains("is-list-collapsed") !== listCol ||
+        shell.classList.contains("is-right-collapsed") !== rightCol;
       shell.classList.toggle("is-nav-collapsed", navCol);
       shell.classList.toggle("is-list-collapsed", listCol);
       shell.classList.toggle("is-right-collapsed", rightCol);
@@ -166,6 +171,17 @@
         rightBtn.title = rightCol ? "展开右侧信息区" : "收缩右侧信息区";
       }
       shell._nscSyncMobileReading?.();
+      if (layoutChanged) {
+        if (paneResizeCmTimer) clearTimeout(paneResizeCmTimer);
+        paneResizeCmTimer = setTimeout(() => {
+          paneResizeCmTimer = 0;
+          if (!shell.isConnected || !document.body.classList.contains("nsc-app-active")) return;
+          const nat = shell.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)");
+          if (nat && nat.style.display !== "none" && typeof refreshNativeCodeMirrorLayout === "function") {
+            refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true });
+          }
+        }, 190);
+      }
       if (
         triggerAutoNative &&
         navCol &&
@@ -799,7 +815,7 @@
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
           if (typeof s.syncMode === "function") s.syncMode("default");
         });
-        refreshNativeCodeMirrorLayout(nat);
+        refreshNativeCodeMirrorLayout(nat, { settle: true });
         return;
       }
       if (!npUni) {
@@ -847,7 +863,7 @@
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
           if (typeof s.syncMode === "function") s.syncMode(mode);
         });
-        refreshNativeCodeMirrorLayout(nat);
+        refreshNativeCodeMirrorLayout(nat, { settle: true });
       }
       const uBox = npHost.querySelector(".nsc-composer-box");
       if (uBox && typeof uBox._applyScreenMode === "function") {

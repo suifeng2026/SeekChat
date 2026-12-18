@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.32
+// @version      7.29.33
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -534,7 +534,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.32",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.33",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -7637,7 +7637,7 @@
       .nsc-load-more-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-accent); }
 
       .nsc-pane-chat {
-        flex: 1 1 auto; min-width: 0; background: var(--nsc-bg-chat); backdrop-filter: blur(22px);
+        flex: 1 1 auto; min-width: 0; background: var(--nsc-bg-chat);
         display: flex; flex-direction: column; min-height: 0; position: relative;
       }
       .nsc-pane-nav,
@@ -9133,7 +9133,7 @@
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .CodeMirror {
         height: 132px !important; min-height: 132px !important; max-height: 132px !important;
-        font-size: 13px !important; line-height: 1.5 !important;
+        font-size: 13px !important; line-height: 20px !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
       .nsc-composer-dock .md-editor:not(.fullscreen) .split-view-container {
@@ -9150,7 +9150,7 @@
       #nsc-np-editor-host .md-editor:not(.fullscreen) .CodeMirror,
       #nsc-edit-editor-host .md-editor:not(.fullscreen) .CodeMirror {
         height: 220px !important; min-height: 200px !important; max-height: 44vh !important;
-        font-size: 13.5px !important; line-height: 1.55 !important;
+        font-size: 13.5px !important; line-height: 21px !important;
         background: transparent !important; color: var(--nsc-text) !important;
       }
       #nsc-np-editor-host .md-editor:not(.fullscreen) .split-view-container,
@@ -9175,6 +9175,12 @@
       .nsc-composer-dock .CodeMirror-lines,
       #nsc-np-editor-host .CodeMirror-lines,
       #nsc-edit-editor-host .CodeMirror-lines { padding: 4px 0 !important; }
+      .nsc-composer-dock .CodeMirror-linenumber { line-height: 20px !important; }
+      #nsc-np-editor-host .CodeMirror-linenumber,
+      #nsc-edit-editor-host .CodeMirror-linenumber { line-height: 21px !important; }
+      .nsc-composer-dock .CodeMirror textarea,
+      #nsc-np-editor-host .CodeMirror textarea,
+      #nsc-edit-editor-host .CodeMirror textarea { overflow: hidden !important; }
       #nsc-np-editor-host .nsc-fallback-textarea,
       #nsc-edit-editor-host .nsc-fallback-textarea {
         height: 220px; min-height: 200px; max-height: 44vh; resize: vertical; padding: 10px 12px; font-size: 13.5px; line-height: 1.55;
@@ -11840,9 +11846,8 @@
         #nsc-hub-backdrop *,
         #nsc-profile-backdrop *,
         #nsc-ni-backdrop * {
-          animation-duration: 0.01ms !important;
-          animation-iteration-count: 1 !important;
-          transition-duration: 0.01ms !important;
+          animation: none !important;
+          transition: none !important;
         }
       }
   `);
@@ -13131,22 +13136,129 @@
     }
   }
 
-  function refreshNativeCodeMirrorLayout(editor) {
-    if (!editor) return;
-    if (editor.style && editor.style.height) editor.style.height = "";
-    if (typeof editor.querySelector === "function") {
-      for (const sel of ["#editor-body", ".content-area", ".split-view-container", "#cm-editor-wrapper", "#code-mirror-editor", ".CodeMirror"]) {
-        const node = editor.querySelector(sel);
-        if (node && node.style && node.style.height) node.style.height = "";
+  function isNativeCodeMirrorComposing(editor) {
+    if (!editor) return false;
+    if (editor._nscComposing) return true;
+    const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
+    return Boolean(cmEl && typeof cmEl.querySelector === "function" && cmEl.querySelector(".CodeMirror-composing"));
+  }
+
+  function hasNativeCodeMirrorGutterDrift(editor) {
+    if (!editor || typeof editor.querySelector !== "function") return false;
+    const cmEl = editor.querySelector(".CodeMirror");
+    if (!cmEl || typeof cmEl.querySelector !== "function") return false;
+    const gutters = cmEl.querySelector(".CodeMirror-gutters");
+    if (!gutters) return false;
+    const gutterW = Number(gutters.offsetWidth) || 0;
+    if (gutterW <= 0) return false;
+    const scroller = cmEl.querySelector(".CodeMirror-scroll");
+    if (scroller && Number(scroller.scrollLeft) > 0) return false;
+    const inlineLeft = gutters.style && gutters.style.left ? parseFloat(gutters.style.left) : 0;
+    if (Number.isFinite(inlineLeft) && Math.abs(inlineLeft) > 1) return true;
+    const gw = cmEl.querySelector(".CodeMirror-gutter-wrapper");
+    if (gw && gw.style && gw.style.left) {
+      const gwLeft = parseFloat(gw.style.left);
+      if (Number.isFinite(gwLeft) && Math.abs(gwLeft + gutterW) > 1.5) return true;
+    }
+    if (typeof cmEl.getBoundingClientRect === "function" && typeof gutters.getBoundingClientRect === "function") {
+      const cmRect = cmEl.getBoundingClientRect();
+      const gRect = gutters.getBoundingClientRect();
+      if (cmRect && gRect && cmRect.width > 0 && gRect.width > 0 && Math.abs(gRect.left - cmRect.left) > 2) {
+        return true;
       }
     }
-    const runRefresh = () => {
-      if (!editor.isConnected) return;
+    return false;
+  }
+
+  function cancelNativeCodeMirrorLayoutTimers(editor) {
+    if (!editor) return;
+    if (editor._nscCmRefreshRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(editor._nscCmRefreshRaf);
+    }
+    editor._nscCmRefreshRaf = 0;
+    if (Array.isArray(editor._nscCmSettleTimers)) {
+      if (typeof clearTimeout === "function") {
+        for (const id of editor._nscCmSettleTimers) clearTimeout(id);
+      }
+      editor._nscCmSettleTimers = [];
+    }
+  }
+
+  function refreshNativeCodeMirrorLayout(editor, opts = {}) {
+    if (!editor) return;
+    const { settle = false, skipHeightReset = false, onlyIfDrift = false } = opts || {};
+    if (!skipHeightReset) {
+      if (editor.style && editor.style.height) editor.style.height = "";
+      if (typeof editor.querySelector === "function") {
+        for (const sel of ["#editor-body", ".content-area", ".split-view-container", "#cm-editor-wrapper", "#code-mirror-editor", ".CodeMirror"]) {
+          const node = editor.querySelector(sel);
+          if (node && node.style && node.style.height) node.style.height = "";
+        }
+      }
+    }
+    const runRefresh = (checkDriftOnly) => {
+      if (!editor.isConnected) {
+        cancelNativeCodeMirrorLayoutTimers(editor);
+        return false;
+      }
+      if (isNativeCodeMirrorComposing(editor)) {
+        editor._nscCmRefreshPending = true;
+        return false;
+      }
+      const cmEl = typeof editor.querySelector === "function" ? editor.querySelector(".CodeMirror") : null;
+      if (cmEl && typeof cmEl.offsetWidth === "number" && cmEl.offsetWidth <= 0) {
+        return false;
+      }
       const cm = typeof getNativeCodeMirror === "function" ? getNativeCodeMirror(editor) : null;
-      if (cm && typeof cm.refresh === "function") cm.refresh();
+      if (!cm || typeof cm.refresh !== "function") return false;
+      if (checkDriftOnly && !hasNativeCodeMirrorGutterDrift(editor)) return true;
+      editor._nscCmRefreshPending = false;
+      cm.refresh();
+      return true;
     };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(runRefresh);
-    else runRefresh();
+
+    if (editor._nscCmRefreshRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(editor._nscCmRefreshRaf);
+      editor._nscCmRefreshRaf = 0;
+    }
+
+    let didInitialRefresh = false;
+    const execInitial = () => {
+      editor._nscCmRefreshRaf = 0;
+      didInitialRefresh = runRefresh(onlyIfDrift);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      editor._nscCmRefreshRaf = requestAnimationFrame(execInitial);
+    } else {
+      execInitial();
+    }
+
+    if (settle && typeof setTimeout === "function") {
+      if (Array.isArray(editor._nscCmSettleTimers) && typeof clearTimeout === "function") {
+        for (const id of editor._nscCmSettleTimers) clearTimeout(id);
+      }
+      const timers = [];
+      editor._nscCmSettleTimers = timers;
+      const runSettle = () => {
+        if (!editor.isConnected) {
+          cancelNativeCodeMirrorLayoutTimers(editor);
+          return;
+        }
+        if (!didInitialRefresh || hasNativeCodeMirrorGutterDrift(editor)) {
+          if (runRefresh(false)) didInitialRefresh = true;
+        }
+      };
+      for (const delay of [120, 360]) {
+        timers.push(setTimeout(runSettle, delay));
+      }
+      if (typeof document !== "undefined" && document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+        document.fonts.ready.then(() => {
+          if (editor.isConnected && hasNativeCodeMirrorGutterDrift(editor)) {
+            runRefresh(false);
+          }
+        }).catch(() => {});
+      }
+    }
   }
 
   function insertSnippetIntoTextarea(ta, rawTpl) {
@@ -14186,11 +14298,16 @@
     const frame = document.getElementById("nsk-frame");
     document.body.insertBefore(shell, frame);
 
+    let paneResizeCmTimer = 0;
     const applyPaneCollapsedToDom = (triggerAutoNative = false) => {
       const pc = state.paneCollapsed || {};
       const navCol = Boolean(pc.nav);
       const listCol = Boolean(pc.list);
       const rightCol = Boolean(pc.right);
+      const layoutChanged =
+        shell.classList.contains("is-nav-collapsed") !== navCol ||
+        shell.classList.contains("is-list-collapsed") !== listCol ||
+        shell.classList.contains("is-right-collapsed") !== rightCol;
       shell.classList.toggle("is-nav-collapsed", navCol);
       shell.classList.toggle("is-list-collapsed", listCol);
       shell.classList.toggle("is-right-collapsed", rightCol);
@@ -14218,6 +14335,17 @@
         rightBtn.title = rightCol ? "展开右侧信息区" : "收缩右侧信息区";
       }
       shell._nscSyncMobileReading?.();
+      if (layoutChanged) {
+        if (paneResizeCmTimer) clearTimeout(paneResizeCmTimer);
+        paneResizeCmTimer = setTimeout(() => {
+          paneResizeCmTimer = 0;
+          if (!shell.isConnected || !document.body.classList.contains("nsc-app-active")) return;
+          const nat = shell.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)");
+          if (nat && nat.style.display !== "none" && typeof refreshNativeCodeMirrorLayout === "function") {
+            refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true });
+          }
+        }, 190);
+      }
       if (
         triggerAutoNative &&
         navCol &&
@@ -14851,7 +14979,7 @@
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
           if (typeof s.syncMode === "function") s.syncMode("default");
         });
-        refreshNativeCodeMirrorLayout(nat);
+        refreshNativeCodeMirrorLayout(nat, { settle: true });
         return;
       }
       if (!npUni) {
@@ -14899,7 +15027,7 @@
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
           if (typeof s.syncMode === "function") s.syncMode(mode);
         });
-        refreshNativeCodeMirrorLayout(nat);
+        refreshNativeCodeMirrorLayout(nat, { settle: true });
       }
       const uBox = npHost.querySelector(".nsc-composer-box");
       if (uBox && typeof uBox._applyScreenMode === "function") {
@@ -15399,8 +15527,9 @@
         }
       });
       const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
-      const cm = nat ? getNativeCodeMirror(nat) : null;
-      if (cm && typeof cm.refresh === "function") requestAnimationFrame(() => cm.refresh());
+      if (nat && typeof refreshNativeCodeMirrorLayout === "function") {
+        refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true });
+      }
     }
     syncComposerCompactState(false);
   }
@@ -15459,8 +15588,9 @@
       dock.classList.remove("is-compact");
       if (prevCompact) {
         const nat = dock.querySelector(".md-editor:not(.nsc-unified-editor)");
-        const cm = nat ? getNativeCodeMirror(nat) : null;
-        if (cm && typeof cm.refresh === "function") requestAnimationFrame(() => cm.refresh());
+        if (nat && typeof refreshNativeCodeMirrorLayout === "function") {
+          refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true, settle: true });
+        }
       }
       return;
     }
@@ -15511,9 +15641,8 @@
 
     const nextCompact = !hasText && !focused && !isNonWrite;
     dock.classList.toggle("is-compact", nextCompact);
-    if (prevCompact !== nextCompact && nat) {
-      const cm = getNativeCodeMirror(nat);
-      if (cm && typeof cm.refresh === "function") requestAnimationFrame(() => cm.refresh());
+    if (prevCompact !== nextCompact && nat && typeof refreshNativeCodeMirrorLayout === "function") {
+      refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true, settle: !nextCompact });
     }
   }
 
@@ -16622,11 +16751,10 @@
       if (ctxChanged) {
         setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
       }
-      requestAnimationFrame(() => {
-        const cm = getNativeCodeMirror(nativeEditor);
-        if (cm && typeof cm.refresh === "function") cm.refresh();
-        syncComposerCompactState(false);
-      });
+      if (typeof refreshNativeCodeMirrorLayout === "function") {
+        refreshNativeCodeMirrorLayout(nativeEditor, { settle: true });
+      }
+      syncComposerCompactState(false);
       return;
     }
 
@@ -16777,7 +16905,7 @@
                 _composerEngaged = true;
                 syncComposerCompactState(mode !== "default");
               }
-              refreshNativeCodeMirrorLayout(editor);
+              refreshNativeCodeMirrorLayout(editor, { settle: true });
             },
           });
           mdeScreenSeg.classList.add("nsc-mde-screen-seg");
@@ -17016,6 +17144,15 @@
 
   function cleanupNativeEditor(ed) {
     if (!ed) return;
+    if (typeof cancelNativeCodeMirrorLayoutTimers === "function") {
+      cancelNativeCodeMirrorLayoutTimers(ed);
+    }
+    if (ed._nscResizeObs && typeof ed._nscResizeObs.disconnect === "function") {
+      try { ed._nscResizeObs.disconnect(); } catch (_) {}
+      ed._nscResizeObs = null;
+    }
+    ed._nscComposing = false;
+    ed._nscCmRefreshPending = false;
     if (ed._nscTbObs && typeof ed._nscTbObs.disconnect === "function") {
       try { ed._nscTbObs.disconnect(); } catch (_) {}
       ed._nscTbObs = null;
@@ -17044,6 +17181,7 @@
     delete ed.dataset.nscKeysBound;
     delete ed.dataset.nscSubmitBound;
     delete ed.dataset.nscPasteBound;
+    delete ed.dataset.nscImeBound;
     ed.classList.remove("fullscreen", "is-wide");
     delete ed.dataset.nscScreen;
     if (typeof positionDockWideEditor === "function") positionDockWideEditor(ed, false);
@@ -17098,9 +17236,13 @@
       const headerNode = editor.querySelector(".tab-select.window_header");
       const mdeTbNode = editor.querySelector(".mde-toolbar");
       const bodyNode = editor.querySelector("#editor-body");
+      const cmWrapNode = editor.querySelector("#cm-editor-wrapper");
+      const cmHostNode = editor.querySelector("#code-mirror-editor");
       if (headerNode) tbObs.observe(headerNode, { childList: true });
       if (mdeTbNode) tbObs.observe(mdeTbNode, { childList: true });
       if (bodyNode) tbObs.observe(bodyNode, { childList: true });
+      if (cmWrapNode) tbObs.observe(cmWrapNode, { childList: true });
+      if (cmHostNode) tbObs.observe(cmHostNode, { childList: true });
       if (!headerNode && !mdeTbNode) {
         tbObs.observe(editor, { childList: true });
       }
@@ -17108,6 +17250,50 @@
     }
 
     const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : (editor._nscCleanups = []);
+
+    if (editor.dataset.nscImeBound !== "1") {
+      editor.dataset.nscImeBound = "1";
+      const onCompStart = () => {
+        editor._nscComposing = true;
+      };
+      const onCompEnd = () => {
+        editor._nscComposing = false;
+        if (editor._nscCmRefreshPending && typeof refreshNativeCodeMirrorLayout === "function") {
+          editor._nscCmRefreshPending = false;
+          refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true });
+        }
+      };
+      editor.addEventListener("compositionstart", onCompStart, true);
+      editor.addEventListener("compositionend", onCompEnd, true);
+      cleanups.push(() => {
+        editor.removeEventListener("compositionstart", onCompStart, true);
+        editor.removeEventListener("compositionend", onCompEnd, true);
+        delete editor.dataset.nscImeBound;
+      });
+    }
+
+    const cmResizeTarget = editor.querySelector("#cm-editor-wrapper");
+    if (cmResizeTarget && !editor._nscResizeObs && typeof ResizeObserver === "function") {
+      let lastW = Number(cmResizeTarget.offsetWidth) || 0;
+      let lastH = Number(cmResizeTarget.offsetHeight) || 0;
+      const resizeObs = new ResizeObserver((entries) => {
+        if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        const entry = entries && entries[entries.length - 1];
+        const rect = entry && entry.contentRect;
+        const w = rect ? Math.round(rect.width) : (Number(cmResizeTarget.offsetWidth) || 0);
+        const h = rect ? Math.round(rect.height) : (Number(cmResizeTarget.offsetHeight) || 0);
+        if (w <= 0 || h <= 0) return;
+        if (Math.abs(w - lastW) < 1 && Math.abs(h - lastH) < 1) return;
+        lastW = w;
+        lastH = h;
+        if (typeof refreshNativeCodeMirrorLayout === "function") {
+          refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true });
+        }
+      });
+      resizeObs.observe(cmResizeTarget);
+      editor._nscResizeObs = resizeObs;
+    }
 
     const expContainer = editor.querySelector(".exp-container");
     if (expContainer && editor.dataset.nscExpBound !== "1") {
@@ -17308,6 +17494,7 @@
       let frame = 0;
       let delayedTimer = 0;
       const refreshPreview = () => {
+        if (nativePreview.style && nativePreview.style.display === "none") return;
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -17358,7 +17545,8 @@
       };
       const onCmChange = () => {
         if (typeof editor._nscRefreshPreview === "function") editor._nscRefreshPreview();
-        if (editor.closest("#nsc-composer-dock") && cmInst.getValue().trim()) {
+        const curDock = editor.closest && editor.closest("#nsc-composer-dock");
+        if (curDock && (curDock.classList.contains("is-compact") || !_composerEngaged) && cmInst.getValue().trim()) {
           _composerEngaged = true;
           syncComposerCompactState(true);
         }
@@ -17368,6 +17556,9 @@
       if (typeof cmInst.off === "function") {
         cleanups.push(() => cmInst.off("focus", onCmFocus));
         cleanups.push(() => cmInst.off("change", onCmChange));
+      }
+      if (typeof refreshNativeCodeMirrorLayout === "function") {
+        refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true, settle: true });
       }
     }
     editor._nscCleanups = cleanups;
