@@ -15,19 +15,27 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     st._pageAbortCtrl = ctrl;
     if (reset) {
+      if (st._headSyncAbortCtrl) {
+        try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+        st._headSyncAbortCtrl = null;
+      }
       st.items = [];
       st.page = 0;
       st.noMore = false;
       st.error = null;
       if ("fullIndexed" in st) st.fullIndexed = false;
       if ("fullProgress" in st) st.fullProgress = "";
+      st._lastHeadSyncTs = 0;
     }
     if (st.noMore) return;
     st.loading = true;
     renderUserHubIfOpen();
     try {
       const nextPage = st.page + 1;
-      const json = await apiGetJson(buildUrl(uid, nextPage), ctrl ? { signal: ctrl.signal } : undefined);
+      const reqOpts = {};
+      if (reset) reqOpts.cache = "no-store";
+      if (ctrl) reqOpts.signal = ctrl.signal;
+      const json = await apiGetJson(buildUrl(uid, nextPage), Object.keys(reqOpts).length > 0 ? reqOpts : undefined);
       if (reqSeq !== st._hubSeq || (Number(state.currentUserId) || 0) !== uid) return;
       const rows = extractRows(json);
       if (rows === null) {
@@ -66,6 +74,16 @@
       if (kind === "posts") loadHubPosts(true);
       else if (kind === "comments") loadHubComments(true);
       else if (kind === "collections") loadHubCollections(true);
+    } else if (!st.loading && !st.fullLoading && typeof syncContentHeadSilent === "function") {
+      syncContentHeadSilent({
+        st,
+        uid,
+        kind,
+        isCancelled: () => (Number(state.currentUserId) || 0) !== Number(uid),
+        onSynced: (newlyTotal) => {
+          if (newlyTotal > 0) renderUserHubIfOpen();
+        },
+      });
     }
   }
 
@@ -471,7 +489,7 @@
       max: POST_REWARD_MAX_LEGS,
       leftLabel: "鸡腿 × 0",
       rightLabel: `${POST_REWARD_MAX_POSTS} 帖 × ${POST_REWARD_LEGS_PER_POST} 鸡腿`,
-      displayCells: 5,
+      displayCells: POST_REWARD_MAX_POSTS,
     });
 
     // 3. 今日评论可得鸡腿 (from comment scope)

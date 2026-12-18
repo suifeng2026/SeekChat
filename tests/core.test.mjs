@@ -2324,3 +2324,196 @@ test("v7.29.30: dual-source ruling calibration merges parallel sources, degrades
   assert.equal(navRenders, 1, "rapid metadata backfill with unchanged replies should skip duplicate renderLeftNav");
   sbox.clearReadMapAll();
 });
+
+test("v7.29.32: StockPing events gallops/binary-searches to true 50k live tail and products render in 60-card incremental batches without freezing", async () => {
+  const pluginSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "plugins", "core-right-services.js"), "utf8");
+  const lsStore = new Map();
+  const reqUrls = [];
+  const TOTAL_EVENTS = 50000;
+  const fakeProducts = Array.from({ length: 1200 }, (_, i) => ({
+    id: `prod-${i + 1}`,
+    merchant: `m-${i % 10}`,
+    merchant_name: `Host${i % 10}`,
+    name: `VPS Plan ${i + 1}`,
+    in_stock: i < 400,
+    status: i < 400 ? "in_stock" : "sold_out",
+    price: "$5/mo",
+    url: `https://example.com/p/${i + 1}`,
+  }));
+
+  function makeStubNode(tag = "div") {
+    const classes = new Set();
+    const listeners = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      id: "",
+      dataset: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      isConnected: true,
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 600,
+      value: "",
+      textContent: "",
+      title: "",
+      _html: "",
+      get className() { return Array.from(classes).join(" "); },
+      set className(v) { classes.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c, f) => { const n = f === undefined ? !classes.has(c) : Boolean(f); if (n) classes.add(c); else classes.delete(c); return n; },
+      },
+      get innerHTML() { return this._html; },
+      set innerHTML(v) {
+        this._html = String(v || "");
+        if (this._html === "") this.children.length = 0;
+      },
+      setAttribute(k, v) { if (k === "id") this.id = String(v); },
+      appendChild(c) {
+        if (!c) return c;
+        if (c._isFrag) {
+          const list = c.children.slice();
+          c.children.length = 0;
+          for (const x of list) this.appendChild(x);
+          return c;
+        }
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+      },
+      remove() {
+        if (this.parentNode) {
+          const idx = this.parentNode.children.indexOf(this);
+          if (idx >= 0) this.parentNode.children.splice(idx, 1);
+        }
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      click() {
+        for (const fn of listeners.get("click") || []) fn({ stopPropagation() {} });
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (cur) => {
+          for (const c of cur.children || []) {
+            if (
+              (sel.startsWith("#") && c.id === sel.slice(1)) ||
+              (sel.startsWith(".") && c.classList.contains(sel.slice(1))) ||
+              (sel === "[data-rstab]" && c.dataset.rstab)
+            ) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+    };
+    return node;
+  }
+
+  let listHost = makeStubNode("div");
+  listHost.id = "nsc-rs-list-host";
+  const tabBtns = ["subs", "instock", "merchants", "events"].map((t) => {
+    const b = makeStubNode("button");
+    b.dataset.rstab = t;
+    return b;
+  });
+  const onlyInStockBtn = makeStubNode("button");
+  onlyInStockBtn.id = "nsc-rs-only-instock";
+  const refreshBtn = makeStubNode("button");
+  refreshBtn.id = "nsc-rs-refresh-btn";
+  const searchInp = makeStubNode("input");
+  searchInp.id = "nsc-rs-search";
+
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController, Math,
+    setTimeout, clearTimeout,
+    LS: { RESTOCK_WATCH: "nsc_v7_restock_watch", RESTOCK_LAST_SEQ: "nsc_v7_restock_last_seq", SEEK_MAIL_KEY: "nsc_v7_seek_mail_key" },
+    ICONS: { copy: "", plus: "", refresh: "", tools: "", check: "", external: "", award: "", chevronDown: "", chevronUp: "" },
+    escHtml: (s) => String(s ?? ""),
+    safeGetLs: (k, d = "") => (lsStore.has(k) ? lsStore.get(k) : d),
+    safeSetLs: (k, v) => lsStore.set(k, String(v)),
+    saveJson: () => {},
+    sanitizeExternalHttpUrl: (u) => u,
+    formatRelativeFromMs: () => "刚刚",
+    parseFlexibleDate: (v) => Number(v) * 1000,
+    window: {},
+    state: { rightPanelMode: "restock", restockWatch: { merchants: [], products: [], onlyInStock: false } },
+    document: {
+      visibilityState: "visible",
+      head: { appendChild() {} },
+      documentElement: { dataset: {} },
+      addEventListener() {},
+      getElementById: () => null,
+      querySelector: () => null,
+      createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(c) { this.children.push(c); return c; } }),
+      createElement: (tag) => {
+        const el = makeStubNode(tag);
+        const origQs = el.querySelector.bind(el);
+        const origQsa = el.querySelectorAll.bind(el);
+        el.querySelector = (sel) => {
+          if (sel === "#nsc-rs-list-host") return listHost;
+          if (sel === "#nsc-rs-search") return searchInp;
+          if (sel === "#nsc-rs-only-instock") return onlyInStockBtn;
+          if (sel === "#nsc-rs-refresh-btn") return refreshBtn;
+          return origQs(sel) || makeStubNode("button");
+        };
+        el.querySelectorAll = (sel) => {
+          if (sel === "[data-rstab]") return tabBtns;
+          return origQsa(sel);
+        };
+        return el;
+      },
+    },
+    fetchJsonWithTimeout: async (url) => {
+      reqUrls.push(url);
+      if (url.includes("/products")) return { products: fakeProducts };
+      if (url.includes("/events")) {
+        const u = new URL(url);
+        const since = Number(u.searchParams.get("since") || 0);
+        const limit = Number(u.searchParams.get("limit") || 1000);
+        if (since >= TOTAL_EVENTS) return { events: [], next: TOTAL_EVENTS };
+        const end = Math.min(TOTAL_EVENTS, since + limit);
+        const events = [];
+        for (let seq = since + 1; seq <= end; seq++) {
+          events.push({ seq, type: "restock", ts: 1766000000 + seq, product: { id: `p${seq}`, name: `Plan #${seq}`, merchant: "m1", in_stock: true } });
+        }
+        return { events, next: end };
+      }
+      return {};
+    },
+  };
+  sbox.window = sbox;
+  vm.runInNewContext(pluginSrc, sbox, { filename: "src/plugins/core-right-services.js" });
+
+  const host = makeStubNode("div");
+  host.querySelector = () => null;
+  sbox.window.nscRenderRestockMonitor(host);
+
+  // 1) Switch to events tab: must gallop + binary-search to seq 50000 (NOT stuck at seq 12000!)
+  tabBtns[3].click();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(lsStore.get("nsc_v7_restock_last_seq"), String(TOTAL_EVENTS), "lastSeq must jump to real live tail 50000");
+  assert.ok(reqUrls.filter((u) => u.includes("/events")).length < 25, "tail finder must reach 50k in O(log N) probes");
+  const eventCards = listHost.querySelectorAll(".nsc-rs-card");
+  assert.ok(eventCards.length > 0 && eventCards[0].innerHTML.includes("Plan #50000"), "top rendered event must be the latest seq #50000");
+
+  // 2) Switch to instock tab with onlyInStock=false (1200 total products): must render only 60 cards initially + load-more button
+  tabBtns[1].click();
+  await new Promise((r) => setTimeout(r, 40));
+  const initialCards = listHost.querySelectorAll(".nsc-rs-card");
+  assert.equal(initialCards.length, 60, "must render first 60 products instead of freezing DOM with 1200 cards");
+  const loadMoreBtn = listHost.querySelector("#nsc-rs-load-more");
+  assert.ok(loadMoreBtn && loadMoreBtn.textContent.includes("60 / 共 1200"));
+  loadMoreBtn.click();
+  assert.equal(listHost.querySelectorAll(".nsc-rs-card").length, 120, "clicking load-more appends next 60 cards incrementally");
+});

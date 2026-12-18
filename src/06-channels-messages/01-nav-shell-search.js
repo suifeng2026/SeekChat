@@ -143,8 +143,46 @@
     _rightUserObserver.observe(rightUserHost, { childList: true });
   }
 
+  function readNativeSlideUserCardStats() {
+    const out = {};
+    const slideCard = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#left-slide-panel .user-card, header .user-card")
+      : null;
+    if (!slideCard) return out;
+    const uname = slideCard.querySelector(".Username");
+    if (uname && uname.textContent.trim()) out.name = uname.textContent.trim();
+    const statLinks = slideCard.querySelectorAll(".user-stat a");
+    for (const a of statLinks) {
+      const href = a.getAttribute("href") || "";
+      const txt = (a.textContent || "").replace(/\s+/g, " ").trim();
+      const numMatch = txt.match(/(\d+)\s*$/);
+      const lvMatch = txt.match(/Lv\.?\s*\d+/i);
+      if (href.includes("/progress") && lvMatch) out.level = lvMatch[0].replace(/^Lv\.?\s*/i, "Lv ");
+      else if (href.includes("/credit") && numMatch) out.legs = numMatch[1];
+      else if (href.includes("/stardust") && numMatch) out.stars = numMatch[1];
+      else if (href.includes("#discussions") && numMatch) out.posts = numMatch[1];
+      else if (href.includes("#comments") && numMatch) out.comments = numMatch[1];
+      else if (href.includes("/fans") && numMatch) out.fans = numMatch[1];
+      else if (href.includes("#collections") && numMatch) out.collections = numMatch[1];
+    }
+    return out;
+  }
+
   function hydrateSyntheticRightUserCard(rightUserHost, uidStr) {
-    if (!rightUserHost || !uidStr || _synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
+    if (!rightUserHost || !uidStr) return;
+    if (!state.collectionsLoaded && typeof ensureCollectionsLoaded === "function") {
+      ensureCollectionsLoaded(false)
+        .then(() => {
+          if (String(state.currentUserId || "") !== uidStr) return;
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
+          if (typeof renderFallbackRightUserCard === "function" && state.collectionsLoaded && state.collectedSet) {
+            renderFallbackRightUserCard(rightUserHost, { uid: uidStr, collections: String(state.collectedSet.size) });
+          }
+        })
+        .catch(() => {});
+    }
+    if (_synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
     if (typeof fetchUserProfile !== "function") return;
     _synthCardHydratingUid = uidStr;
     fetchUserProfile(uidStr, state.currentUser || "", { forceRefresh: false })
@@ -155,7 +193,12 @@
         if (!document.body.classList.contains("nsc-app-active")) return;
         if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
         if (typeof renderFallbackRightUserCard === "function") {
-          renderFallbackRightUserCard(rightUserHost, info);
+          const slideStats = readNativeSlideUserCardStats();
+          renderFallbackRightUserCard(rightUserHost, {
+            ...slideStats,
+            ...info,
+            collections: info.collections || slideStats.collections || (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : ""),
+          });
         }
       })
       .catch(() => {
@@ -177,16 +220,18 @@
       const uidStr = state.currentUserId > 0 ? String(state.currentUserId) : "";
       if (uidStr && typeof renderFallbackRightUserCard === "function") {
         const cachedSnap = (typeof isSafeDictKey === "function" ? isSafeDictKey(uidStr) : true) && state.userCache && state.userCache[uidStr];
+        const slideStats = readNativeSlideUserCardStats();
         mountedUserCard = renderFallbackRightUserCard(rightUserHost, {
           uid: uidStr,
-          name: (cachedSnap && cachedSnap.name) || state.currentUser || "",
+          name: slideStats.name || (cachedSnap && cachedSnap.name) || state.currentUser || "",
           avatar: (cachedSnap && cachedSnap.avatar) || `/avatar/${uidStr}.png`,
-          level: (cachedSnap && cachedSnap.level) || "--",
-          legs: (cachedSnap && cachedSnap.legs) || "--",
-          stars: (cachedSnap && cachedSnap.stars) || "--",
-          posts: (cachedSnap && cachedSnap.posts) || "--",
-          comments: (cachedSnap && cachedSnap.comments) || "--",
-          fans: (cachedSnap && cachedSnap.fans) || "--",
+          level: slideStats.level || (cachedSnap && cachedSnap.level) || "--",
+          legs: slideStats.legs || (cachedSnap && cachedSnap.legs) || "--",
+          stars: slideStats.stars || (cachedSnap && cachedSnap.stars) || "--",
+          posts: slideStats.posts || (cachedSnap && cachedSnap.posts) || "--",
+          comments: slideStats.comments || (cachedSnap && cachedSnap.comments) || "--",
+          fans: slideStats.fans || (cachedSnap && cachedSnap.fans) || "--",
+          collections: slideStats.collections || (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : ""),
         });
         hydrateSyntheticRightUserCard(rightUserHost, uidStr);
       } else if (!uidStr) {

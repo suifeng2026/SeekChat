@@ -43,6 +43,7 @@
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
     RESTOCK_WATCH: "nsc_v7_restock_watch",
+    RESTOCK_LAST_SEQ: "nsc_v7_restock_last_seq",
     SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
     RULE_POSTS: "nsc_v7_rule_posts",
@@ -224,6 +225,7 @@
     userFollowing: svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/>`),
     shieldOff: svgIcon(`<circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/>`),
     flame: svgIcon(`<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`),
+    checkin: svgIcon(`<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m9 16 2 2 4-4"/>`),
   });
 
   const STICKER_GROUPS = [
@@ -493,7 +495,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.31",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.32",
       latest: "",
       installUrl: "",
       hasUpdate: false,

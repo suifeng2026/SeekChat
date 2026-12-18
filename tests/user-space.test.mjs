@@ -293,7 +293,7 @@ test("space rows show only time on the right and keep known reply floors on the 
   assert.equal(opened[1].targetFloor, "11");
 });
 
-test("post reward uses the same ordered list and five cells for supported count and reward inputs", () => {
+test("post reward uses the same ordered list and four cells (1 cell = 1 post = 5 legs) for supported count and reward inputs", () => {
   const { buildOfficialProgressBars, buildSegmentedCellsHtml } = load();
   const tag = "今日发帖可得鸡腿";
   const cases = [
@@ -310,11 +310,17 @@ test("post reward uses the same ordered list and five cells for supported count 
     assert.equal(bars.filter((bar) => bar.label === tag).length, 1);
     assert.equal(post.used, 5);
     assert.equal(post.max, 20);
+    assert.equal(post.displayCells, 4);
     assert.equal(post.rightLabel, "4 帖 × 5 鸡腿");
     const html = buildSegmentedCellsHtml(post.used, post.max, post.displayCells);
-    assert.equal((html.match(/class="nsc-lv-cell\b/g) || []).length, 5);
+    assert.equal((html.match(/class="nsc-lv-cell\b/g) || []).length, 4);
     assert.equal((html.match(/is-filled/g) || []).length, 1);
-    assert.match(html, /--nsc-cell-pct:25%/);
+    assert.doesNotMatch(html, /is-partial/);
+    // 2 posts = 10 legs fills exactly 2 full cells with zero partial cell
+    const twoPostsHtml = buildSegmentedCellsHtml(10, 20, post.displayCells);
+    assert.equal((twoPostsHtml.match(/class="nsc-lv-cell\b/g) || []).length, 4);
+    assert.equal((twoPostsHtml.match(/is-filled/g) || []).length, 2);
+    assert.doesNotMatch(twoPostsHtml, /is-partial/);
     const other = bars.filter((bar) => bar !== post);
     assert.deepEqual(Array.from(other, (bar) => bar.displayCells), [undefined, undefined, undefined, undefined]);
     assert.deepEqual(Array.from(other, (bar) => buildSegmentedCellsHtml(bar.used, bar.max).match(/class="nsc-lv-cell\b/g).length), [20, 10, 5, 5]);
@@ -362,7 +368,7 @@ test("Hub refresh renders one reward card in the common list and ignores a stale
     assert.match(cards[0], /等级进度/);
     assert.match(cards[1], new RegExp(tag));
     assert.equal(cards.filter(html => html.includes(tag)).length, 1);
-    assert.equal((cards[1].match(/class="nsc-lv-cell\b/g) || []).length, 5);
+    assert.equal((cards[1].match(/class="nsc-lv-cell\b/g) || []).length, 4);
     return cards[1];
   };
   await ctx.loadHubProgress();
@@ -1413,7 +1419,7 @@ test("fetchUserProfile ignores partial v2 cache and revalidates live legs/stars 
   assert.equal(ctx.state.userCache["77"].legs, "525");
 });
 
-test("v7.29.30: mobile fallback renders synthetic user-card when native #nsk-right-panel-container .user-card is absent and binds Hub links", () => {
+test("v7.29.30 & v7.29.32: mobile fallback renders synthetic user-card with valid mail/checkin SVG icons and collections count", () => {
   const ctx = load({
     document: {
       createElement: (tag) => ({
@@ -1425,14 +1431,19 @@ test("v7.29.30: mobile fallback renders synthetic user-card when native #nsk-rig
       }),
     },
     ICONS: {
-      mail: "", spark: "", stardust: "", tools: "", doorOut: "",
-      award: "", leg: "", bell: "", home: "", reply: "", opOnly: "", bookmark: "",
+      pm: "<svg data-icon='pm'></svg>",
+      checkin: "<svg data-icon='checkin'></svg>",
+      stardust: "<svg data-icon='stardust'></svg>",
+      tools: "<svg data-icon='tools'></svg>",
+      doorOut: "<svg data-icon='doorOut'></svg>",
+      award: "<svg></svg>", leg: "<svg></svg>", bell: "<svg></svg>",
+      home: "<svg></svg>", reply: "<svg></svg>", opOnly: "<svg></svg>", bookmark: "<svg></svg>",
     },
     state: {
       currentUserId: 99001,
       currentUser: "DemoUser",
-      collectionsLoaded: true,
-      collectedSet: new Set(["1", "2"]),
+      collectionsLoaded: false,
+      collectedSet: new Set(["1", "2", "3"]),
       unreadCounts: { atMe: 1, reply: 2, message: 0, sysNotice: 0 },
       userCache: {
         "99001": { uid: "99001", name: "DemoUser", level: "Lv 6", legs: "1234", stars: "567", posts: "42", comments: "88", fans: "12" },
@@ -1463,8 +1474,81 @@ test("v7.29.30: mobile fallback renders synthetic user-card when native #nsk-rig
   assert.equal(card.className, "user-card nsc-synth-user-card");
   assert.equal(card.dataset.uid, "99001");
   assert.equal(boundCard, card, "synthetic card must bind Hub stat links");
-  assert.ok(card.innerHTML.includes("DemoUser"));
+  assert.ok(card.innerHTML.includes("data-icon='pm'"), "mail button must render real ICONS.pm SVG");
+  assert.ok(card.innerHTML.includes("data-icon='checkin'"), "checkin button must render real ICONS.checkin SVG");
+  assert.equal(card.innerHTML.includes("undefined"), false, "synthetic user card must never render literal undefined");
+  assert.ok(card.innerHTML.includes("收藏 3"), "collections stat must show cached collectedSet count even before full load");
   assert.ok(card.innerHTML.includes("鸡腿 1234"));
   assert.ok(card.innerHTML.includes("星辰 567"));
   assert.ok(card.innerHTML.includes("/space/99001"));
+});
+
+test("v7.29.32: space full index always scans from page 1, incremental sync handles shifted pages with no-store, and ensureSpaceContentLoaded auto-syncs latest page 1", async () => {
+  const apiCalls = [];
+  const savedIdb = new Map();
+  const page1Server = [
+    { post_id: 200, title: "最新输入法测评", category: "日常" },
+    ...Array.from({ length: 14 }, (_, i) => ({ post_id: 199 - i, title: `普通帖 ${199 - i}`, category: "日常" })),
+  ];
+  const page2Server = [
+    { post_id: 185, title: "最早的输入法分享", category: "日常" },
+    { post_id: 184, title: "更早的帖子", category: "日常" },
+  ];
+  const ctx = load({
+    renderUserSpaceModal: () => {},
+    document: { getElementById: () => null },
+  });
+  ctx.nscIdbGet = async (k) => savedIdb.get(k) || null;
+  ctx.nscIdbSet = async (k, v) => savedIdb.set(k, v);
+  ctx.apiGetJson = async (url, opts) => {
+    apiCalls.push({ url, cache: opts?.cache });
+    if (url.includes("page=1")) return { discussions: page1Server };
+    if (url.includes("page=2")) return { discussions: page2Server };
+    return { discussions: [] };
+  };
+
+  // 1) Full index when st.page === 1 & !fullIndexed MUST scan from page 1 (never wipe page 1!) and preserve cached timestamps
+  const stFull = {
+    items: [
+      { post_id: 199, title: "普通帖 199", created_at: "2026-12-01T00:00:00Z" },
+      { post_id: 185, title: "最早的输入法分享", created_at: "2026-11-01T00:00:00Z" },
+    ],
+    page: 1,
+    loading: false,
+    noMore: false,
+    error: null,
+    fullIndexed: false,
+    fullLoading: false,
+    fullProgress: "",
+  };
+  await ctx.runControlledContentIndex({ st: stFull, uid: "77", kind: "posts", mode: "full", isStale: () => false, onUpdate() {} });
+  const inputMethodHits = stFull.items.filter((it) => String(it.title || "").includes("输入法"));
+  assert.equal(inputMethodHits.length, 2, "full index must include both newest page-1 post and older page-2 post");
+  assert.equal(stFull.items[0].post_id, 200);
+  assert.equal(stFull.items.find((x) => x.post_id === 185).created_at, "2026-11-01T00:00:00Z", "cached timestamp must be preserved");
+  assert.equal(apiCalls.some((c) => c.url.includes("page=1") && c.cache === "no-store"), true);
+
+  // 2) Incremental sync when server pushes a brand-new post onto page 1 prepends it cleanly without losing old posts
+  page1Server.unshift({ post_id: 201, title: "全新输入法技巧", category: "日常" });
+  page1Server.pop();
+  apiCalls.length = 0;
+  await ctx.runControlledContentIndex({ st: stFull, uid: "77", kind: "posts", mode: "sync", isStale: () => false, onUpdate() {} });
+  assert.equal(stFull.items[0].post_id, 201);
+  assert.equal(stFull.items.filter((it) => String(it.title || "").includes("输入法")).length, 3);
+  assert.equal(apiCalls[0].cache, "no-store");
+
+  // 3) Opening Space with IDB-hydrated stale items auto-syncs page 1 in background without resetting fullIndexed
+  savedIdb.set("idx_88_posts", {
+    items: page1Server.slice(1).concat(page2Server),
+    page: 2,
+    noMore: true,
+    fullIndexed: true,
+    ts: Date.now() - 60000,
+  });
+  const store = ctx.getOrCreateUserSpaceStore({ uid: "88", name: "Author88" });
+  await ctx.ensureSpaceContentLoaded(store, "posts");
+  // Wait microtasks for background head sync to finish
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(store.posts.items[0].post_id, 201, "opening Space must auto-sync latest page-1 post even when IDB had cached items");
+  assert.equal(store.posts.fullIndexed, true, "auto head sync must preserve fullIndexed flag");
 });

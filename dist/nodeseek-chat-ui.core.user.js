@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.31
+// @version      7.29.32
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -82,6 +82,7 @@
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
     RESTOCK_WATCH: "nsc_v7_restock_watch",
+    RESTOCK_LAST_SEQ: "nsc_v7_restock_last_seq",
     SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
     RULE_POSTS: "nsc_v7_rule_posts",
@@ -263,6 +264,7 @@
     userFollowing: svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/>`),
     shieldOff: svgIcon(`<circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/>`),
     flame: svgIcon(`<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`),
+    checkin: svgIcon(`<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m9 16 2 2 4-4"/>`),
   });
 
   const STICKER_GROUPS = [
@@ -532,7 +534,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.31",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.32",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -3728,6 +3730,12 @@
           for (const pid of nextSet) state.collectedSet.add(pid);
           saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
         }
+        const synthColSpan = typeof document !== "undefined" && typeof document.querySelector === "function"
+          ? document.querySelector('.nsc-synth-user-card [data-nsc-stat="collections"] > span')
+          : null;
+        if (synthColSpan && (state.collectionsLoaded || state.collectedSet.size > 0)) {
+          synthColSpan.textContent = `收藏 ${state.collectedSet.size}`;
+        }
         if (state.currentRoom && state.currentPostId) {
           const colBtn = document.getElementById("nsc-collect-post-btn");
           if (colBtn) {
@@ -3791,10 +3799,14 @@
           btnEl.classList.toggle("is-active", on);
           btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
         }
-        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
-        if (colStatSpan) {
+        const colStatSpans = typeof document.querySelectorAll === "function"
+          ? document.querySelectorAll('.user-card .user-stat a[href*="#collections"] span, .nsc-synth-user-card [data-nsc-stat="collections"] > span')
+          : [];
+        for (const colStatSpan of colStatSpans) {
           const m = colStatSpan.textContent.match(/(\d+)/);
-          if (m) {
+          if (state.collectionsLoaded) {
+            colStatSpan.textContent = `收藏 ${state.collectedSet.size}`;
+          } else if (m) {
             const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
             colStatSpan.textContent = `收藏 ${nextCnt}`;
           }
@@ -18802,8 +18814,46 @@
     _rightUserObserver.observe(rightUserHost, { childList: true });
   }
 
+  function readNativeSlideUserCardStats() {
+    const out = {};
+    const slideCard = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#left-slide-panel .user-card, header .user-card")
+      : null;
+    if (!slideCard) return out;
+    const uname = slideCard.querySelector(".Username");
+    if (uname && uname.textContent.trim()) out.name = uname.textContent.trim();
+    const statLinks = slideCard.querySelectorAll(".user-stat a");
+    for (const a of statLinks) {
+      const href = a.getAttribute("href") || "";
+      const txt = (a.textContent || "").replace(/\s+/g, " ").trim();
+      const numMatch = txt.match(/(\d+)\s*$/);
+      const lvMatch = txt.match(/Lv\.?\s*\d+/i);
+      if (href.includes("/progress") && lvMatch) out.level = lvMatch[0].replace(/^Lv\.?\s*/i, "Lv ");
+      else if (href.includes("/credit") && numMatch) out.legs = numMatch[1];
+      else if (href.includes("/stardust") && numMatch) out.stars = numMatch[1];
+      else if (href.includes("#discussions") && numMatch) out.posts = numMatch[1];
+      else if (href.includes("#comments") && numMatch) out.comments = numMatch[1];
+      else if (href.includes("/fans") && numMatch) out.fans = numMatch[1];
+      else if (href.includes("#collections") && numMatch) out.collections = numMatch[1];
+    }
+    return out;
+  }
+
   function hydrateSyntheticRightUserCard(rightUserHost, uidStr) {
-    if (!rightUserHost || !uidStr || _synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
+    if (!rightUserHost || !uidStr) return;
+    if (!state.collectionsLoaded && typeof ensureCollectionsLoaded === "function") {
+      ensureCollectionsLoaded(false)
+        .then(() => {
+          if (String(state.currentUserId || "") !== uidStr) return;
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
+          if (typeof renderFallbackRightUserCard === "function" && state.collectionsLoaded && state.collectedSet) {
+            renderFallbackRightUserCard(rightUserHost, { uid: uidStr, collections: String(state.collectedSet.size) });
+          }
+        })
+        .catch(() => {});
+    }
+    if (_synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
     if (typeof fetchUserProfile !== "function") return;
     _synthCardHydratingUid = uidStr;
     fetchUserProfile(uidStr, state.currentUser || "", { forceRefresh: false })
@@ -18814,7 +18864,12 @@
         if (!document.body.classList.contains("nsc-app-active")) return;
         if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
         if (typeof renderFallbackRightUserCard === "function") {
-          renderFallbackRightUserCard(rightUserHost, info);
+          const slideStats = readNativeSlideUserCardStats();
+          renderFallbackRightUserCard(rightUserHost, {
+            ...slideStats,
+            ...info,
+            collections: info.collections || slideStats.collections || (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : ""),
+          });
         }
       })
       .catch(() => {
@@ -18836,16 +18891,18 @@
       const uidStr = state.currentUserId > 0 ? String(state.currentUserId) : "";
       if (uidStr && typeof renderFallbackRightUserCard === "function") {
         const cachedSnap = (typeof isSafeDictKey === "function" ? isSafeDictKey(uidStr) : true) && state.userCache && state.userCache[uidStr];
+        const slideStats = readNativeSlideUserCardStats();
         mountedUserCard = renderFallbackRightUserCard(rightUserHost, {
           uid: uidStr,
-          name: (cachedSnap && cachedSnap.name) || state.currentUser || "",
+          name: slideStats.name || (cachedSnap && cachedSnap.name) || state.currentUser || "",
           avatar: (cachedSnap && cachedSnap.avatar) || `/avatar/${uidStr}.png`,
-          level: (cachedSnap && cachedSnap.level) || "--",
-          legs: (cachedSnap && cachedSnap.legs) || "--",
-          stars: (cachedSnap && cachedSnap.stars) || "--",
-          posts: (cachedSnap && cachedSnap.posts) || "--",
-          comments: (cachedSnap && cachedSnap.comments) || "--",
-          fans: (cachedSnap && cachedSnap.fans) || "--",
+          level: slideStats.level || (cachedSnap && cachedSnap.level) || "--",
+          legs: slideStats.legs || (cachedSnap && cachedSnap.legs) || "--",
+          stars: slideStats.stars || (cachedSnap && cachedSnap.stars) || "--",
+          posts: slideStats.posts || (cachedSnap && cachedSnap.posts) || "--",
+          comments: slideStats.comments || (cachedSnap && cachedSnap.comments) || "--",
+          fans: slideStats.fans || (cachedSnap && cachedSnap.fans) || "--",
+          collections: slideStats.collections || (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : ""),
         });
         hydrateSyntheticRightUserCard(rightUserHost, uidStr);
       } else if (!uidStr) {
@@ -27960,13 +28017,18 @@
       return Promise.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
     }
     const url = buildContentListUrl(uid, kind, page);
-    if (kind !== "comments" || page !== 1) return apiGetJson(url, pageSignal ? { signal: pageSignal } : undefined).then(json => extractContentRows(json, kind));
+    if (kind !== "comments" || page !== 1) {
+      const reqOpts = {};
+      if (refresh) reqOpts.cache = "no-store";
+      if (pageSignal) reqOpts.signal = pageSignal;
+      return apiGetJson(url, Object.keys(reqOpts).length > 0 ? reqOpts : undefined).then((json) => extractContentRows(json, kind));
+    }
     const cached = _firstCommentPages.get(url);
     if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
     const generation = _spaceTimeGeneration;
     const signal = (_firstCommentController ||= typeof AbortController === "function" ? new AbortController() : null)?.signal;
     const sharedPromise = _firstCommentReads.run(url, async () => {
-      const json = await apiGetJson(url, { signal });
+      const json = await apiGetJson(url, refresh ? { signal, cache: "no-store" } : { signal });
       const rows = extractContentRows(json, kind);
       if (generation !== _spaceTimeGeneration || json?.success === false ||
           ![json?.comments, json?.data, json?.list].some(Array.isArray) || !Array.isArray(rows)) {
@@ -28011,12 +28073,25 @@
     }
   }
 
+  function mergeSpaceRowCarryMeta(freshRow, oldRow) {
+    if (!freshRow || !oldRow || typeof freshRow !== "object" || typeof oldRow !== "object") return freshRow;
+    const merged = { ...freshRow };
+    for (const k of ["created_at", "createdAt", "time", "post_time", "pub_time"]) {
+      if (!merged[k] && oldRow[k]) merged[k] = oldRow[k];
+    }
+    return merged;
+  }
+
   function abortControlledIndex(st) {
     if (!st) return;
     st._stopRequested = true;
     if (st._indexAbortCtrl) {
       try { st._indexAbortCtrl.abort(); } catch (_) {}
       st._indexAbortCtrl = null;
+    }
+    if (st._headSyncAbortCtrl) {
+      try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+      st._headSyncAbortCtrl = null;
     }
   }
 
@@ -28038,6 +28113,10 @@
 
   async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
     if (!st || !uid || st.fullLoading) return;
+    if (st._headSyncAbortCtrl) {
+      try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+      st._headSyncAbortCtrl = null;
+    }
     if (st._pageAbortCtrl) {
       try { st._pageAbortCtrl.abort(); } catch (_) {}
       st._pageAbortCtrl = null;
@@ -28063,7 +28142,14 @@
     let idbDirty = false;
     try {
       if (runMode === "sync") {
-        const existingKeys = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        // NodeSeek 分页新帖永远位于第 1 页、旧帖自动后移：增量必须从第 1 页起绕过缓存向后扫，直到页尾连续命中既有记录或无新增
+        const existingIndex = new Map();
+        for (let i = 0; i < st.items.length; i++) {
+          const k = getContentItemKey(st.items[i], kind);
+          if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+        }
+        const initialKnownCount = existingIndex.size;
+        const existingKeys = new Set(existingIndex.keys());
         let insertOffset = 0;
         let newlyTotal = 0;
         let page = 1;
@@ -28071,7 +28157,7 @@
           const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
           if (shouldStop()) break;
           if (!Array.isArray(rows) || rows.length === 0) {
-            if (existingKeys.size === 0 && !shouldStop()) {
+            if (initialKnownCount === 0 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -28079,24 +28165,40 @@
             break;
           }
           let hitExisting = false;
+          let consecutiveKnown = 0;
           const pageNew = [];
           for (const r of rows) {
             const k = getContentItemKey(r, kind);
             if (!k) continue;
             if (existingKeys.has(k)) {
               hitExisting = true;
+              consecutiveKnown++;
+              const curIdx = existingIndex.get(k);
+              if (curIdx !== undefined && st.items[curIdx]) {
+                st.items[curIdx] = mergeSpaceRowCarryMeta(r, st.items[curIdx]);
+              }
             } else {
               existingKeys.add(k);
+              consecutiveKnown = 0;
               pageNew.push(r);
             }
           }
           if (pageNew.length > 0) {
             st.items.splice(insertOffset, 0, ...pageNew);
+            // 更新后续既有索引偏移，确保多页同步时元数据合并精准
+            if (existingIndex.size > 0) {
+              existingIndex.clear();
+              for (let i = 0; i < st.items.length; i++) {
+                const k = getContentItemKey(st.items[i], kind);
+                if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+              }
+            }
             insertOffset += pageNew.length;
             newlyTotal += pageNew.length;
             syncCollectionsCacheIfNeeded(kind, pageNew);
             idbDirty = true;
           }
+          st.page = Math.max(Number(st.page) || 0, page);
           pagesProcessed++;
           if (pagesProcessed % 5 === 0 && idbDirty) {
             idbDirty = false;
@@ -28104,8 +28206,9 @@
           }
           st.fullProgress = `增量同步第 ${page} 页 (+${newlyTotal})`;
           if (!shouldStop() && typeof onUpdate === "function") onUpdate();
-          if (hitExisting || rows.length < 15 || shouldStop()) {
-            if (existingKeys.size === 0 && rows.length < 15 && !shouldStop()) {
+          const cleanlyOverlapped = initialKnownCount > 0 && (pageNew.length === 0 || (hitExisting && consecutiveKnown >= 3));
+          if (cleanlyOverlapped || rows.length < 15 || shouldStop()) {
+            if (rows.length < 15 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -28115,21 +28218,25 @@
           page++;
           await sleepWithIndexSignal(150, ctrl?.signal);
         }
+        if (!shouldStop()) st._lastHeadSyncTs = Date.now();
       } else {
-        if (mode === "full" && (st.fullIndexed || st.noMore)) {
-          st.page = 0;
-          st.noMore = false;
-          st.fullIndexed = false;
+        // 全量索引一律从第 1 页重新扫描（保留旧缓存中的已解析时间戳），避免偏移分页下跳过第 1 页最新帖或漏掉后移旧帖
+        const oldByKey = new Map();
+        for (const it of st.items || []) {
+          const k = getContentItemKey(it, kind);
+          if (k && !oldByKey.has(k)) oldByKey.set(k, it);
         }
-        const baseItemsSnapshot = mode === "full" ? [] : [...st.items];
-        let nextPage = Math.max(1, (st.page || 0) + 1);
-        let contiguousPage = st.page || 0;
+        const baseItemsSnapshot = [];
+        let nextPage = 1;
+        let contiguousPage = 0;
         const completedPages = new Set();
         const pageBuckets = new Map();
         let done = false;
         let hasError = false;
-        const seen = new Set(baseItemsSnapshot.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        let hasAnyFreshPage = false;
+        const seen = new Set();
         const flushOrderedPages = () => {
+          if (!hasAnyFreshPage) return;
           const ordered = typeof mergeIndexedPagesOrdered === "function"
             ? mergeIndexedPagesOrdered(baseItemsSnapshot, pageBuckets, contiguousPage, (x) => getContentItemKey(x, kind))
             : st.items;
@@ -28140,9 +28247,13 @@
           while (!done && !shouldStop()) {
             const curPage = nextPage++;
             try {
-              const rows = await readContentPage(uid, kind, curPage, mode === "full", ctrl?.signal);
+              const rows = await readContentPage(uid, kind, curPage, true, ctrl?.signal);
               if (shouldStop()) break;
               if (!Array.isArray(rows) || rows.length === 0) {
+                if (curPage === 1 && !hasAnyFreshPage) {
+                  hasAnyFreshPage = true;
+                  st.items = [];
+                }
                 done = true;
                 break;
               }
@@ -28151,8 +28262,9 @@
                 const k = getContentItemKey(r, kind);
                 if (!k || seen.has(k)) continue;
                 seen.add(k);
-                pageNew.push(r);
+                pageNew.push(mergeSpaceRowCarryMeta(r, oldByKey.get(k)));
               }
+              hasAnyFreshPage = true;
               pageBuckets.set(curPage, pageNew);
               if (pageNew.length > 0) {
                 syncCollectionsCacheIfNeeded(kind, pageNew);
@@ -28163,9 +28275,8 @@
                 contiguousPage++;
               }
               flushOrderedPages();
-              const nextContig = Math.max(st.page || 0, contiguousPage);
-              if (nextContig !== st.page) idbDirty = true;
-              st.page = nextContig;
+              st.page = contiguousPage;
+              idbDirty = true;
               pagesProcessed++;
               if (pagesProcessed % 5 === 0 && idbDirty) {
                 idbDirty = false;
@@ -28201,6 +28312,7 @@
         if (!hasError && done && !shouldStop()) {
           st.noMore = true;
           st.fullIndexed = true;
+          st._lastHeadSyncTs = Date.now();
           idbDirty = true;
         }
       }
@@ -28301,6 +28413,94 @@
     return entry;
   }
 
+  const SPACE_HEAD_SYNC_COOLDOWN_MS = 20000;
+
+  async function syncContentHeadSilent({ st, uid, kind, isCancelled, onSynced }) {
+    if (!st || !uid || st.loading || st.fullLoading || st._headSyncing) return 0;
+    if (st._lastHeadSyncTs && Date.now() - st._lastHeadSyncTs < SPACE_HEAD_SYNC_COOLDOWN_MS) return 0;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._headSyncAbortCtrl = ctrl;
+    st._headSyncing = true;
+    const checkCancelled = () => Boolean(ctrl?.signal?.aborted || st.fullLoading || (typeof isCancelled === "function" && isCancelled()));
+    let newlyTotal = 0;
+    try {
+      const existingIndex = new Map();
+      for (let i = 0; i < st.items.length; i++) {
+        const k = getContentItemKey(st.items[i], kind);
+        if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+      }
+      const existingKeys = new Set(existingIndex.keys());
+      let insertOffset = 0;
+      for (let page = 1; page <= 3; page++) {
+        if (checkCancelled()) break;
+        const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
+        if (checkCancelled() || !Array.isArray(rows) || rows.length === 0) break;
+        let hitExisting = false;
+        let consecutiveKnown = 0;
+        const pageNew = [];
+        for (const r of rows) {
+          const k = getContentItemKey(r, kind);
+          if (!k) continue;
+          if (existingKeys.has(k)) {
+            hitExisting = true;
+            consecutiveKnown++;
+            const curIdx = existingIndex.get(k);
+            if (curIdx !== undefined && st.items[curIdx]) {
+              st.items[curIdx] = mergeSpaceRowCarryMeta(r, st.items[curIdx]);
+            }
+          } else {
+            existingKeys.add(k);
+            consecutiveKnown = 0;
+            pageNew.push(r);
+          }
+        }
+        if (pageNew.length > 0) {
+          st.items.splice(insertOffset, 0, ...pageNew);
+          if (existingIndex.size > 0) {
+            existingIndex.clear();
+            for (let i = 0; i < st.items.length; i++) {
+              const k = getContentItemKey(st.items[i], kind);
+              if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+            }
+          }
+          insertOffset += pageNew.length;
+          newlyTotal += pageNew.length;
+          syncCollectionsCacheIfNeeded(kind, pageNew);
+        }
+        st.page = Math.max(Number(st.page) || 0, page);
+        if (pageNew.length === 0 || (hitExisting && consecutiveKnown >= 3) || rows.length < 15) break;
+      }
+      if (!checkCancelled()) {
+        st._lastHeadSyncTs = Date.now();
+        if (newlyTotal > 0) {
+          await saveContentIndexToIdb(uid, kind, st);
+        }
+        if (typeof onSynced === "function") onSynced(newlyTotal);
+      }
+    } catch (_) {
+    } finally {
+      if (st._headSyncAbortCtrl === ctrl) st._headSyncAbortCtrl = null;
+      st._headSyncing = false;
+    }
+    return newlyTotal;
+  }
+
+  function syncSpaceHeadOnOpen(store, kind) {
+    if (!store || !store.uid) return Promise.resolve(0);
+    const st = kind === "comments" ? store.comments : store.posts;
+    const targetUid = String(store.uid);
+    return syncContentHeadSilent({
+      st,
+      uid: store.uid,
+      kind,
+      isCancelled: () => String(_spaceModalState.uid || targetUid) !== targetUid,
+      onSynced: (newlyTotal) => {
+        store.ts = Date.now();
+        if (newlyTotal > 0) renderUserSpaceIfOpen(store.uid);
+      },
+    });
+  }
+
   async function ensureSpaceContentLoaded(store, kind) {
     if (!store || !store.uid) return;
     const st = kind === "comments" ? store.comments : store.posts;
@@ -28310,6 +28510,10 @@
     }
     if (st.page === 0 && st.items.length === 0 && !st.loading && !st.fullLoading && !st.noMore && !st.fullIndexed) {
       loadSpaceTabPage(store, kind, false);
+      return;
+    }
+    if (!st.loading && !st.fullLoading) {
+      syncSpaceHeadOnOpen(store, kind);
     }
   }
 
@@ -28328,12 +28532,17 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     st._pageAbortCtrl = ctrl;
     if (reset) {
+      if (st._headSyncAbortCtrl) {
+        try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+        st._headSyncAbortCtrl = null;
+      }
       st.items = [];
       st.page = 0;
       st.noMore = false;
       st.error = null;
       st.fullIndexed = false;
       st.fullProgress = "";
+      st._lastHeadSyncTs = 0;
     }
     if (st.noMore) return;
     st.loading = true;
@@ -28354,6 +28563,7 @@
           }
         }
         st.page = nextPage;
+        if (nextPage === 1) st._lastHeadSyncTs = Date.now();
         store.ts = Date.now();
         if (rows.length < 15) st.noMore = true;
       }
@@ -30266,9 +30476,9 @@
     const posts = info.posts !== undefined && info.posts !== null && info.posts !== "" ? String(info.posts) : "--";
     const comments = info.comments !== undefined && info.comments !== null && info.comments !== "" ? String(info.comments) : "--";
     const fans = info.fans !== undefined && info.fans !== null && info.fans !== "" ? String(info.fans) : "--";
-    const collections = info.collections !== undefined && info.collections !== null && info.collections !== ""
+    const collections = info.collections !== undefined && info.collections !== null && info.collections !== "" && info.collections !== "--"
       ? String(info.collections)
-      : (state.collectionsLoaded && state.collectedSet ? String(state.collectedSet.size) : "--");
+      : (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : "--");
     const unreadTotal = typeof getTotalUnreadCount === "function"
       ? getTotalUnreadCount()
       : ((Number(state.unreadCounts?.atMe) || 0) + (Number(state.unreadCounts?.reply) || 0) + (Number(state.unreadCounts?.message) || 0) + (Number(state.unreadCounts?.sysNotice) || 0));
@@ -30279,6 +30489,8 @@
       card = document.createElement("div");
       card.className = "user-card nsc-synth-user-card";
       card.dataset.uid = uid;
+      const mailIcon = ICONS.pm || ICONS.bell || "";
+      const checkinIcon = ICONS.checkin || ICONS.check || ICONS.award || "";
       card.innerHTML = `
         <div class="user-head">
           <a title="${escHtml(name)}" href="/space/${escHtml(uid)}">
@@ -30287,34 +30499,43 @@
           <div class="menu">
             <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
             <div>
-              <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${ICONS.mail}</a>
-              <span title="签到" role="button" tabindex="0" aria-label="每日签到">${ICONS.spark}</span>
-              <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust}</a>
-              <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools}</a>
-              <a href="/api/account/signOut" title="登出" aria-label="登出">${ICONS.doorOut}</a>
+              <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${mailIcon}</a>
+              <span title="签到" role="button" tabindex="0" aria-label="每日签到">${checkinIcon}</span>
+              <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust || ""}</a>
+              <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools || ""}</a>
+              <a href="/api/account/signOut" title="登出" aria-label="登出">${ICONS.doorOut || ""}</a>
             </div>
           </div>
         </div>
         <div class="user-stat">
           <div class="stat-block">
-            <a href="/progress" data-nsc-stat="level">${ICONS.award}<span>等级 ${escHtml(level)}</span></a>
-            <a href="/credit" data-nsc-stat="legs">${ICONS.leg}<span>鸡腿 ${escHtml(legs)}</span></a>
-            <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust}<span>星辰 ${escHtml(stars)}</span></a>
-            <a href="/notification" data-nsc-stat="notif">${ICONS.bell}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
+            <a href="/progress" data-nsc-stat="level">${ICONS.award || ""}<span>等级 ${escHtml(level)}</span></a>
+            <a href="/credit" data-nsc-stat="legs">${ICONS.leg || ""}<span>鸡腿 ${escHtml(legs)}</span></a>
+            <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust || ""}<span>星辰 ${escHtml(stars)}</span></a>
+            <a href="/notification" data-nsc-stat="notif">${ICONS.bell || ""}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
           </div>
           <div class="stat-block">
-            <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home}<span>主题帖 ${escHtml(posts)}</span></a>
-            <a href="/space/${escHtml(uid)}#comments" data-nsc-stat="comments">${ICONS.reply}<span>评论数 ${escHtml(comments)}</span></a>
-            <a href="/fans?type=fans" data-nsc-stat="fans">${ICONS.opOnly}<span>粉丝 ${escHtml(fans)}</span></a>
-            <a href="/space/${escHtml(uid)}#collections" data-nsc-stat="collections">${ICONS.bookmark}<span>收藏 ${escHtml(collections)}</span></a>
+            <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home || ""}<span>主题帖 ${escHtml(posts)}</span></a>
+            <a href="/space/${escHtml(uid)}#comments" data-nsc-stat="comments">${ICONS.reply || ""}<span>评论数 ${escHtml(comments)}</span></a>
+            <a href="/fans?type=fans" data-nsc-stat="fans">${ICONS.opOnly || ""}<span>粉丝 ${escHtml(fans)}</span></a>
+            <a href="/space/${escHtml(uid)}#collections" data-nsc-stat="collections">${ICONS.bookmark || ""}<span>收藏 ${escHtml(collections)}</span></a>
           </div>
         </div>
       `;
+      const signBtn = card.querySelector('span[title="签到"]');
+      if (signBtn && typeof signBtn.addEventListener === "function") {
+        signBtn.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            signBtn.click();
+          }
+        });
+      }
       containerEl.appendChild(card);
       if (typeof bindUserCardStatLinks === "function") bindUserCardStatLinks(card);
     } else {
       const nameLink = card.querySelector(".Username");
-      if (nameLink) nameLink.textContent = name;
+      if (nameLink && name && !/^用户#/.test(name)) nameLink.textContent = name;
       const setStat = (key, text) => {
         const sp = card.querySelector(`[data-nsc-stat="${key}"] > span`);
         if (sp) sp.textContent = text;
@@ -30843,19 +31064,27 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     st._pageAbortCtrl = ctrl;
     if (reset) {
+      if (st._headSyncAbortCtrl) {
+        try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+        st._headSyncAbortCtrl = null;
+      }
       st.items = [];
       st.page = 0;
       st.noMore = false;
       st.error = null;
       if ("fullIndexed" in st) st.fullIndexed = false;
       if ("fullProgress" in st) st.fullProgress = "";
+      st._lastHeadSyncTs = 0;
     }
     if (st.noMore) return;
     st.loading = true;
     renderUserHubIfOpen();
     try {
       const nextPage = st.page + 1;
-      const json = await apiGetJson(buildUrl(uid, nextPage), ctrl ? { signal: ctrl.signal } : undefined);
+      const reqOpts = {};
+      if (reset) reqOpts.cache = "no-store";
+      if (ctrl) reqOpts.signal = ctrl.signal;
+      const json = await apiGetJson(buildUrl(uid, nextPage), Object.keys(reqOpts).length > 0 ? reqOpts : undefined);
       if (reqSeq !== st._hubSeq || (Number(state.currentUserId) || 0) !== uid) return;
       const rows = extractRows(json);
       if (rows === null) {
@@ -30894,6 +31123,16 @@
       if (kind === "posts") loadHubPosts(true);
       else if (kind === "comments") loadHubComments(true);
       else if (kind === "collections") loadHubCollections(true);
+    } else if (!st.loading && !st.fullLoading && typeof syncContentHeadSilent === "function") {
+      syncContentHeadSilent({
+        st,
+        uid,
+        kind,
+        isCancelled: () => (Number(state.currentUserId) || 0) !== Number(uid),
+        onSynced: (newlyTotal) => {
+          if (newlyTotal > 0) renderUserHubIfOpen();
+        },
+      });
     }
   }
 
@@ -31299,7 +31538,7 @@
       max: POST_REWARD_MAX_LEGS,
       leftLabel: "鸡腿 × 0",
       rightLabel: `${POST_REWARD_MAX_POSTS} 帖 × ${POST_REWARD_LEGS_PER_POST} 鸡腿`,
-      displayCells: 5,
+      displayCells: POST_REWARD_MAX_POSTS,
     });
 
     // 3. 今日评论可得鸡腿 (from comment scope)

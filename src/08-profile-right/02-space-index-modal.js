@@ -86,13 +86,18 @@
       return Promise.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
     }
     const url = buildContentListUrl(uid, kind, page);
-    if (kind !== "comments" || page !== 1) return apiGetJson(url, pageSignal ? { signal: pageSignal } : undefined).then(json => extractContentRows(json, kind));
+    if (kind !== "comments" || page !== 1) {
+      const reqOpts = {};
+      if (refresh) reqOpts.cache = "no-store";
+      if (pageSignal) reqOpts.signal = pageSignal;
+      return apiGetJson(url, Object.keys(reqOpts).length > 0 ? reqOpts : undefined).then((json) => extractContentRows(json, kind));
+    }
     const cached = _firstCommentPages.get(url);
     if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
     const generation = _spaceTimeGeneration;
     const signal = (_firstCommentController ||= typeof AbortController === "function" ? new AbortController() : null)?.signal;
     const sharedPromise = _firstCommentReads.run(url, async () => {
-      const json = await apiGetJson(url, { signal });
+      const json = await apiGetJson(url, refresh ? { signal, cache: "no-store" } : { signal });
       const rows = extractContentRows(json, kind);
       if (generation !== _spaceTimeGeneration || json?.success === false ||
           ![json?.comments, json?.data, json?.list].some(Array.isArray) || !Array.isArray(rows)) {
@@ -137,12 +142,25 @@
     }
   }
 
+  function mergeSpaceRowCarryMeta(freshRow, oldRow) {
+    if (!freshRow || !oldRow || typeof freshRow !== "object" || typeof oldRow !== "object") return freshRow;
+    const merged = { ...freshRow };
+    for (const k of ["created_at", "createdAt", "time", "post_time", "pub_time"]) {
+      if (!merged[k] && oldRow[k]) merged[k] = oldRow[k];
+    }
+    return merged;
+  }
+
   function abortControlledIndex(st) {
     if (!st) return;
     st._stopRequested = true;
     if (st._indexAbortCtrl) {
       try { st._indexAbortCtrl.abort(); } catch (_) {}
       st._indexAbortCtrl = null;
+    }
+    if (st._headSyncAbortCtrl) {
+      try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+      st._headSyncAbortCtrl = null;
     }
   }
 
@@ -164,6 +182,10 @@
 
   async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
     if (!st || !uid || st.fullLoading) return;
+    if (st._headSyncAbortCtrl) {
+      try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+      st._headSyncAbortCtrl = null;
+    }
     if (st._pageAbortCtrl) {
       try { st._pageAbortCtrl.abort(); } catch (_) {}
       st._pageAbortCtrl = null;
@@ -189,7 +211,14 @@
     let idbDirty = false;
     try {
       if (runMode === "sync") {
-        const existingKeys = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        // NodeSeek 分页新帖永远位于第 1 页、旧帖自动后移：增量必须从第 1 页起绕过缓存向后扫，直到页尾连续命中既有记录或无新增
+        const existingIndex = new Map();
+        for (let i = 0; i < st.items.length; i++) {
+          const k = getContentItemKey(st.items[i], kind);
+          if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+        }
+        const initialKnownCount = existingIndex.size;
+        const existingKeys = new Set(existingIndex.keys());
         let insertOffset = 0;
         let newlyTotal = 0;
         let page = 1;
@@ -197,7 +226,7 @@
           const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
           if (shouldStop()) break;
           if (!Array.isArray(rows) || rows.length === 0) {
-            if (existingKeys.size === 0 && !shouldStop()) {
+            if (initialKnownCount === 0 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -205,24 +234,40 @@
             break;
           }
           let hitExisting = false;
+          let consecutiveKnown = 0;
           const pageNew = [];
           for (const r of rows) {
             const k = getContentItemKey(r, kind);
             if (!k) continue;
             if (existingKeys.has(k)) {
               hitExisting = true;
+              consecutiveKnown++;
+              const curIdx = existingIndex.get(k);
+              if (curIdx !== undefined && st.items[curIdx]) {
+                st.items[curIdx] = mergeSpaceRowCarryMeta(r, st.items[curIdx]);
+              }
             } else {
               existingKeys.add(k);
+              consecutiveKnown = 0;
               pageNew.push(r);
             }
           }
           if (pageNew.length > 0) {
             st.items.splice(insertOffset, 0, ...pageNew);
+            // 更新后续既有索引偏移，确保多页同步时元数据合并精准
+            if (existingIndex.size > 0) {
+              existingIndex.clear();
+              for (let i = 0; i < st.items.length; i++) {
+                const k = getContentItemKey(st.items[i], kind);
+                if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+              }
+            }
             insertOffset += pageNew.length;
             newlyTotal += pageNew.length;
             syncCollectionsCacheIfNeeded(kind, pageNew);
             idbDirty = true;
           }
+          st.page = Math.max(Number(st.page) || 0, page);
           pagesProcessed++;
           if (pagesProcessed % 5 === 0 && idbDirty) {
             idbDirty = false;
@@ -230,8 +275,9 @@
           }
           st.fullProgress = `增量同步第 ${page} 页 (+${newlyTotal})`;
           if (!shouldStop() && typeof onUpdate === "function") onUpdate();
-          if (hitExisting || rows.length < 15 || shouldStop()) {
-            if (existingKeys.size === 0 && rows.length < 15 && !shouldStop()) {
+          const cleanlyOverlapped = initialKnownCount > 0 && (pageNew.length === 0 || (hitExisting && consecutiveKnown >= 3));
+          if (cleanlyOverlapped || rows.length < 15 || shouldStop()) {
+            if (rows.length < 15 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -241,21 +287,25 @@
           page++;
           await sleepWithIndexSignal(150, ctrl?.signal);
         }
+        if (!shouldStop()) st._lastHeadSyncTs = Date.now();
       } else {
-        if (mode === "full" && (st.fullIndexed || st.noMore)) {
-          st.page = 0;
-          st.noMore = false;
-          st.fullIndexed = false;
+        // 全量索引一律从第 1 页重新扫描（保留旧缓存中的已解析时间戳），避免偏移分页下跳过第 1 页最新帖或漏掉后移旧帖
+        const oldByKey = new Map();
+        for (const it of st.items || []) {
+          const k = getContentItemKey(it, kind);
+          if (k && !oldByKey.has(k)) oldByKey.set(k, it);
         }
-        const baseItemsSnapshot = mode === "full" ? [] : [...st.items];
-        let nextPage = Math.max(1, (st.page || 0) + 1);
-        let contiguousPage = st.page || 0;
+        const baseItemsSnapshot = [];
+        let nextPage = 1;
+        let contiguousPage = 0;
         const completedPages = new Set();
         const pageBuckets = new Map();
         let done = false;
         let hasError = false;
-        const seen = new Set(baseItemsSnapshot.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        let hasAnyFreshPage = false;
+        const seen = new Set();
         const flushOrderedPages = () => {
+          if (!hasAnyFreshPage) return;
           const ordered = typeof mergeIndexedPagesOrdered === "function"
             ? mergeIndexedPagesOrdered(baseItemsSnapshot, pageBuckets, contiguousPage, (x) => getContentItemKey(x, kind))
             : st.items;
@@ -266,9 +316,13 @@
           while (!done && !shouldStop()) {
             const curPage = nextPage++;
             try {
-              const rows = await readContentPage(uid, kind, curPage, mode === "full", ctrl?.signal);
+              const rows = await readContentPage(uid, kind, curPage, true, ctrl?.signal);
               if (shouldStop()) break;
               if (!Array.isArray(rows) || rows.length === 0) {
+                if (curPage === 1 && !hasAnyFreshPage) {
+                  hasAnyFreshPage = true;
+                  st.items = [];
+                }
                 done = true;
                 break;
               }
@@ -277,8 +331,9 @@
                 const k = getContentItemKey(r, kind);
                 if (!k || seen.has(k)) continue;
                 seen.add(k);
-                pageNew.push(r);
+                pageNew.push(mergeSpaceRowCarryMeta(r, oldByKey.get(k)));
               }
+              hasAnyFreshPage = true;
               pageBuckets.set(curPage, pageNew);
               if (pageNew.length > 0) {
                 syncCollectionsCacheIfNeeded(kind, pageNew);
@@ -289,9 +344,8 @@
                 contiguousPage++;
               }
               flushOrderedPages();
-              const nextContig = Math.max(st.page || 0, contiguousPage);
-              if (nextContig !== st.page) idbDirty = true;
-              st.page = nextContig;
+              st.page = contiguousPage;
+              idbDirty = true;
               pagesProcessed++;
               if (pagesProcessed % 5 === 0 && idbDirty) {
                 idbDirty = false;
@@ -327,6 +381,7 @@
         if (!hasError && done && !shouldStop()) {
           st.noMore = true;
           st.fullIndexed = true;
+          st._lastHeadSyncTs = Date.now();
           idbDirty = true;
         }
       }
@@ -427,6 +482,94 @@
     return entry;
   }
 
+  const SPACE_HEAD_SYNC_COOLDOWN_MS = 20000;
+
+  async function syncContentHeadSilent({ st, uid, kind, isCancelled, onSynced }) {
+    if (!st || !uid || st.loading || st.fullLoading || st._headSyncing) return 0;
+    if (st._lastHeadSyncTs && Date.now() - st._lastHeadSyncTs < SPACE_HEAD_SYNC_COOLDOWN_MS) return 0;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._headSyncAbortCtrl = ctrl;
+    st._headSyncing = true;
+    const checkCancelled = () => Boolean(ctrl?.signal?.aborted || st.fullLoading || (typeof isCancelled === "function" && isCancelled()));
+    let newlyTotal = 0;
+    try {
+      const existingIndex = new Map();
+      for (let i = 0; i < st.items.length; i++) {
+        const k = getContentItemKey(st.items[i], kind);
+        if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+      }
+      const existingKeys = new Set(existingIndex.keys());
+      let insertOffset = 0;
+      for (let page = 1; page <= 3; page++) {
+        if (checkCancelled()) break;
+        const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
+        if (checkCancelled() || !Array.isArray(rows) || rows.length === 0) break;
+        let hitExisting = false;
+        let consecutiveKnown = 0;
+        const pageNew = [];
+        for (const r of rows) {
+          const k = getContentItemKey(r, kind);
+          if (!k) continue;
+          if (existingKeys.has(k)) {
+            hitExisting = true;
+            consecutiveKnown++;
+            const curIdx = existingIndex.get(k);
+            if (curIdx !== undefined && st.items[curIdx]) {
+              st.items[curIdx] = mergeSpaceRowCarryMeta(r, st.items[curIdx]);
+            }
+          } else {
+            existingKeys.add(k);
+            consecutiveKnown = 0;
+            pageNew.push(r);
+          }
+        }
+        if (pageNew.length > 0) {
+          st.items.splice(insertOffset, 0, ...pageNew);
+          if (existingIndex.size > 0) {
+            existingIndex.clear();
+            for (let i = 0; i < st.items.length; i++) {
+              const k = getContentItemKey(st.items[i], kind);
+              if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+            }
+          }
+          insertOffset += pageNew.length;
+          newlyTotal += pageNew.length;
+          syncCollectionsCacheIfNeeded(kind, pageNew);
+        }
+        st.page = Math.max(Number(st.page) || 0, page);
+        if (pageNew.length === 0 || (hitExisting && consecutiveKnown >= 3) || rows.length < 15) break;
+      }
+      if (!checkCancelled()) {
+        st._lastHeadSyncTs = Date.now();
+        if (newlyTotal > 0) {
+          await saveContentIndexToIdb(uid, kind, st);
+        }
+        if (typeof onSynced === "function") onSynced(newlyTotal);
+      }
+    } catch (_) {
+    } finally {
+      if (st._headSyncAbortCtrl === ctrl) st._headSyncAbortCtrl = null;
+      st._headSyncing = false;
+    }
+    return newlyTotal;
+  }
+
+  function syncSpaceHeadOnOpen(store, kind) {
+    if (!store || !store.uid) return Promise.resolve(0);
+    const st = kind === "comments" ? store.comments : store.posts;
+    const targetUid = String(store.uid);
+    return syncContentHeadSilent({
+      st,
+      uid: store.uid,
+      kind,
+      isCancelled: () => String(_spaceModalState.uid || targetUid) !== targetUid,
+      onSynced: (newlyTotal) => {
+        store.ts = Date.now();
+        if (newlyTotal > 0) renderUserSpaceIfOpen(store.uid);
+      },
+    });
+  }
+
   async function ensureSpaceContentLoaded(store, kind) {
     if (!store || !store.uid) return;
     const st = kind === "comments" ? store.comments : store.posts;
@@ -436,6 +579,10 @@
     }
     if (st.page === 0 && st.items.length === 0 && !st.loading && !st.fullLoading && !st.noMore && !st.fullIndexed) {
       loadSpaceTabPage(store, kind, false);
+      return;
+    }
+    if (!st.loading && !st.fullLoading) {
+      syncSpaceHeadOnOpen(store, kind);
     }
   }
 
@@ -454,12 +601,17 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     st._pageAbortCtrl = ctrl;
     if (reset) {
+      if (st._headSyncAbortCtrl) {
+        try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+        st._headSyncAbortCtrl = null;
+      }
       st.items = [];
       st.page = 0;
       st.noMore = false;
       st.error = null;
       st.fullIndexed = false;
       st.fullProgress = "";
+      st._lastHeadSyncTs = 0;
     }
     if (st.noMore) return;
     st.loading = true;
@@ -480,6 +632,7 @@
           }
         }
         st.page = nextPage;
+        if (nextPage === 1) st._lastHeadSyncTs = Date.now();
         store.ts = Date.now();
         if (rows.length < 15) st.noMore = true;
       }

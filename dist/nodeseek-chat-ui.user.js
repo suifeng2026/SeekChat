@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.31
+// @version      7.29.32
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -82,6 +82,7 @@
     AUTO_NATIVE_ON_COLLAPSE: "nsc_v7_auto_native_collapse",
     RIGHT_PANEL_MODE: "nsc_v7_right_panel_mode",
     RESTOCK_WATCH: "nsc_v7_restock_watch",
+    RESTOCK_LAST_SEQ: "nsc_v7_restock_last_seq",
     SEEK_MAIL_KEY: "nsc_v7_seek_mail_key",
     CARD_SHOPS: "nsc_v7_card_shops",
     RULE_POSTS: "nsc_v7_rule_posts",
@@ -263,6 +264,7 @@
     userFollowing: svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/>`),
     shieldOff: svgIcon(`<circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/>`),
     flame: svgIcon(`<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`),
+    checkin: svgIcon(`<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m9 16 2 2 4-4"/>`),
   });
 
   const STICKER_GROUPS = [
@@ -532,7 +534,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.31",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.32",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -3728,6 +3730,12 @@
           for (const pid of nextSet) state.collectedSet.add(pid);
           saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
         }
+        const synthColSpan = typeof document !== "undefined" && typeof document.querySelector === "function"
+          ? document.querySelector('.nsc-synth-user-card [data-nsc-stat="collections"] > span')
+          : null;
+        if (synthColSpan && (state.collectionsLoaded || state.collectedSet.size > 0)) {
+          synthColSpan.textContent = `收藏 ${state.collectedSet.size}`;
+        }
         if (state.currentRoom && state.currentPostId) {
           const colBtn = document.getElementById("nsc-collect-post-btn");
           if (colBtn) {
@@ -3791,10 +3799,14 @@
           btnEl.classList.toggle("is-active", on);
           btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
         }
-        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
-        if (colStatSpan) {
+        const colStatSpans = typeof document.querySelectorAll === "function"
+          ? document.querySelectorAll('.user-card .user-stat a[href*="#collections"] span, .nsc-synth-user-card [data-nsc-stat="collections"] > span')
+          : [];
+        for (const colStatSpan of colStatSpans) {
           const m = colStatSpan.textContent.match(/(\d+)/);
-          if (m) {
+          if (state.collectionsLoaded) {
+            colStatSpan.textContent = `收藏 ${state.collectedSet.size}`;
+          } else if (m) {
             const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
             colStatSpan.textContent = `收藏 ${nextCnt}`;
           }
@@ -18802,8 +18814,46 @@
     _rightUserObserver.observe(rightUserHost, { childList: true });
   }
 
+  function readNativeSlideUserCardStats() {
+    const out = {};
+    const slideCard = typeof document !== "undefined" && typeof document.querySelector === "function"
+      ? document.querySelector("#left-slide-panel .user-card, header .user-card")
+      : null;
+    if (!slideCard) return out;
+    const uname = slideCard.querySelector(".Username");
+    if (uname && uname.textContent.trim()) out.name = uname.textContent.trim();
+    const statLinks = slideCard.querySelectorAll(".user-stat a");
+    for (const a of statLinks) {
+      const href = a.getAttribute("href") || "";
+      const txt = (a.textContent || "").replace(/\s+/g, " ").trim();
+      const numMatch = txt.match(/(\d+)\s*$/);
+      const lvMatch = txt.match(/Lv\.?\s*\d+/i);
+      if (href.includes("/progress") && lvMatch) out.level = lvMatch[0].replace(/^Lv\.?\s*/i, "Lv ");
+      else if (href.includes("/credit") && numMatch) out.legs = numMatch[1];
+      else if (href.includes("/stardust") && numMatch) out.stars = numMatch[1];
+      else if (href.includes("#discussions") && numMatch) out.posts = numMatch[1];
+      else if (href.includes("#comments") && numMatch) out.comments = numMatch[1];
+      else if (href.includes("/fans") && numMatch) out.fans = numMatch[1];
+      else if (href.includes("#collections") && numMatch) out.collections = numMatch[1];
+    }
+    return out;
+  }
+
   function hydrateSyntheticRightUserCard(rightUserHost, uidStr) {
-    if (!rightUserHost || !uidStr || _synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
+    if (!rightUserHost || !uidStr) return;
+    if (!state.collectionsLoaded && typeof ensureCollectionsLoaded === "function") {
+      ensureCollectionsLoaded(false)
+        .then(() => {
+          if (String(state.currentUserId || "") !== uidStr) return;
+          if (!document.body.classList.contains("nsc-app-active")) return;
+          if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
+          if (typeof renderFallbackRightUserCard === "function" && state.collectionsLoaded && state.collectedSet) {
+            renderFallbackRightUserCard(rightUserHost, { uid: uidStr, collections: String(state.collectedSet.size) });
+          }
+        })
+        .catch(() => {});
+    }
+    if (_synthCardHydratedUid === uidStr || _synthCardHydratingUid === uidStr) return;
     if (typeof fetchUserProfile !== "function") return;
     _synthCardHydratingUid = uidStr;
     fetchUserProfile(uidStr, state.currentUser || "", { forceRefresh: false })
@@ -18814,7 +18864,12 @@
         if (!document.body.classList.contains("nsc-app-active")) return;
         if (rightUserHost.querySelector(".user-card:not(.nsc-synth-user-card)")) return;
         if (typeof renderFallbackRightUserCard === "function") {
-          renderFallbackRightUserCard(rightUserHost, info);
+          const slideStats = readNativeSlideUserCardStats();
+          renderFallbackRightUserCard(rightUserHost, {
+            ...slideStats,
+            ...info,
+            collections: info.collections || slideStats.collections || (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : ""),
+          });
         }
       })
       .catch(() => {
@@ -18836,16 +18891,18 @@
       const uidStr = state.currentUserId > 0 ? String(state.currentUserId) : "";
       if (uidStr && typeof renderFallbackRightUserCard === "function") {
         const cachedSnap = (typeof isSafeDictKey === "function" ? isSafeDictKey(uidStr) : true) && state.userCache && state.userCache[uidStr];
+        const slideStats = readNativeSlideUserCardStats();
         mountedUserCard = renderFallbackRightUserCard(rightUserHost, {
           uid: uidStr,
-          name: (cachedSnap && cachedSnap.name) || state.currentUser || "",
+          name: slideStats.name || (cachedSnap && cachedSnap.name) || state.currentUser || "",
           avatar: (cachedSnap && cachedSnap.avatar) || `/avatar/${uidStr}.png`,
-          level: (cachedSnap && cachedSnap.level) || "--",
-          legs: (cachedSnap && cachedSnap.legs) || "--",
-          stars: (cachedSnap && cachedSnap.stars) || "--",
-          posts: (cachedSnap && cachedSnap.posts) || "--",
-          comments: (cachedSnap && cachedSnap.comments) || "--",
-          fans: (cachedSnap && cachedSnap.fans) || "--",
+          level: slideStats.level || (cachedSnap && cachedSnap.level) || "--",
+          legs: slideStats.legs || (cachedSnap && cachedSnap.legs) || "--",
+          stars: slideStats.stars || (cachedSnap && cachedSnap.stars) || "--",
+          posts: slideStats.posts || (cachedSnap && cachedSnap.posts) || "--",
+          comments: slideStats.comments || (cachedSnap && cachedSnap.comments) || "--",
+          fans: slideStats.fans || (cachedSnap && cachedSnap.fans) || "--",
+          collections: slideStats.collections || (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : ""),
         });
         hydrateSyntheticRightUserCard(rightUserHost, uidStr);
       } else if (!uidStr) {
@@ -27960,13 +28017,18 @@
       return Promise.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
     }
     const url = buildContentListUrl(uid, kind, page);
-    if (kind !== "comments" || page !== 1) return apiGetJson(url, pageSignal ? { signal: pageSignal } : undefined).then(json => extractContentRows(json, kind));
+    if (kind !== "comments" || page !== 1) {
+      const reqOpts = {};
+      if (refresh) reqOpts.cache = "no-store";
+      if (pageSignal) reqOpts.signal = pageSignal;
+      return apiGetJson(url, Object.keys(reqOpts).length > 0 ? reqOpts : undefined).then((json) => extractContentRows(json, kind));
+    }
     const cached = _firstCommentPages.get(url);
     if (!refresh && cached?.until > Date.now()) return Promise.resolve(cached.rows);
     const generation = _spaceTimeGeneration;
     const signal = (_firstCommentController ||= typeof AbortController === "function" ? new AbortController() : null)?.signal;
     const sharedPromise = _firstCommentReads.run(url, async () => {
-      const json = await apiGetJson(url, { signal });
+      const json = await apiGetJson(url, refresh ? { signal, cache: "no-store" } : { signal });
       const rows = extractContentRows(json, kind);
       if (generation !== _spaceTimeGeneration || json?.success === false ||
           ![json?.comments, json?.data, json?.list].some(Array.isArray) || !Array.isArray(rows)) {
@@ -28011,12 +28073,25 @@
     }
   }
 
+  function mergeSpaceRowCarryMeta(freshRow, oldRow) {
+    if (!freshRow || !oldRow || typeof freshRow !== "object" || typeof oldRow !== "object") return freshRow;
+    const merged = { ...freshRow };
+    for (const k of ["created_at", "createdAt", "time", "post_time", "pub_time"]) {
+      if (!merged[k] && oldRow[k]) merged[k] = oldRow[k];
+    }
+    return merged;
+  }
+
   function abortControlledIndex(st) {
     if (!st) return;
     st._stopRequested = true;
     if (st._indexAbortCtrl) {
       try { st._indexAbortCtrl.abort(); } catch (_) {}
       st._indexAbortCtrl = null;
+    }
+    if (st._headSyncAbortCtrl) {
+      try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+      st._headSyncAbortCtrl = null;
     }
   }
 
@@ -28038,6 +28113,10 @@
 
   async function runControlledContentIndex({ st, uid, kind, mode = "auto", isStale, onUpdate }) {
     if (!st || !uid || st.fullLoading) return;
+    if (st._headSyncAbortCtrl) {
+      try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+      st._headSyncAbortCtrl = null;
+    }
     if (st._pageAbortCtrl) {
       try { st._pageAbortCtrl.abort(); } catch (_) {}
       st._pageAbortCtrl = null;
@@ -28063,7 +28142,14 @@
     let idbDirty = false;
     try {
       if (runMode === "sync") {
-        const existingKeys = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        // NodeSeek 分页新帖永远位于第 1 页、旧帖自动后移：增量必须从第 1 页起绕过缓存向后扫，直到页尾连续命中既有记录或无新增
+        const existingIndex = new Map();
+        for (let i = 0; i < st.items.length; i++) {
+          const k = getContentItemKey(st.items[i], kind);
+          if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+        }
+        const initialKnownCount = existingIndex.size;
+        const existingKeys = new Set(existingIndex.keys());
         let insertOffset = 0;
         let newlyTotal = 0;
         let page = 1;
@@ -28071,7 +28157,7 @@
           const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
           if (shouldStop()) break;
           if (!Array.isArray(rows) || rows.length === 0) {
-            if (existingKeys.size === 0 && !shouldStop()) {
+            if (initialKnownCount === 0 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -28079,24 +28165,40 @@
             break;
           }
           let hitExisting = false;
+          let consecutiveKnown = 0;
           const pageNew = [];
           for (const r of rows) {
             const k = getContentItemKey(r, kind);
             if (!k) continue;
             if (existingKeys.has(k)) {
               hitExisting = true;
+              consecutiveKnown++;
+              const curIdx = existingIndex.get(k);
+              if (curIdx !== undefined && st.items[curIdx]) {
+                st.items[curIdx] = mergeSpaceRowCarryMeta(r, st.items[curIdx]);
+              }
             } else {
               existingKeys.add(k);
+              consecutiveKnown = 0;
               pageNew.push(r);
             }
           }
           if (pageNew.length > 0) {
             st.items.splice(insertOffset, 0, ...pageNew);
+            // 更新后续既有索引偏移，确保多页同步时元数据合并精准
+            if (existingIndex.size > 0) {
+              existingIndex.clear();
+              for (let i = 0; i < st.items.length; i++) {
+                const k = getContentItemKey(st.items[i], kind);
+                if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+              }
+            }
             insertOffset += pageNew.length;
             newlyTotal += pageNew.length;
             syncCollectionsCacheIfNeeded(kind, pageNew);
             idbDirty = true;
           }
+          st.page = Math.max(Number(st.page) || 0, page);
           pagesProcessed++;
           if (pagesProcessed % 5 === 0 && idbDirty) {
             idbDirty = false;
@@ -28104,8 +28206,9 @@
           }
           st.fullProgress = `增量同步第 ${page} 页 (+${newlyTotal})`;
           if (!shouldStop() && typeof onUpdate === "function") onUpdate();
-          if (hitExisting || rows.length < 15 || shouldStop()) {
-            if (existingKeys.size === 0 && rows.length < 15 && !shouldStop()) {
+          const cleanlyOverlapped = initialKnownCount > 0 && (pageNew.length === 0 || (hitExisting && consecutiveKnown >= 3));
+          if (cleanlyOverlapped || rows.length < 15 || shouldStop()) {
+            if (rows.length < 15 && !shouldStop()) {
               st.noMore = true;
               st.fullIndexed = true;
               idbDirty = true;
@@ -28115,21 +28218,25 @@
           page++;
           await sleepWithIndexSignal(150, ctrl?.signal);
         }
+        if (!shouldStop()) st._lastHeadSyncTs = Date.now();
       } else {
-        if (mode === "full" && (st.fullIndexed || st.noMore)) {
-          st.page = 0;
-          st.noMore = false;
-          st.fullIndexed = false;
+        // 全量索引一律从第 1 页重新扫描（保留旧缓存中的已解析时间戳），避免偏移分页下跳过第 1 页最新帖或漏掉后移旧帖
+        const oldByKey = new Map();
+        for (const it of st.items || []) {
+          const k = getContentItemKey(it, kind);
+          if (k && !oldByKey.has(k)) oldByKey.set(k, it);
         }
-        const baseItemsSnapshot = mode === "full" ? [] : [...st.items];
-        let nextPage = Math.max(1, (st.page || 0) + 1);
-        let contiguousPage = st.page || 0;
+        const baseItemsSnapshot = [];
+        let nextPage = 1;
+        let contiguousPage = 0;
         const completedPages = new Set();
         const pageBuckets = new Map();
         let done = false;
         let hasError = false;
-        const seen = new Set(baseItemsSnapshot.map((x) => getContentItemKey(x, kind)).filter(Boolean));
+        let hasAnyFreshPage = false;
+        const seen = new Set();
         const flushOrderedPages = () => {
+          if (!hasAnyFreshPage) return;
           const ordered = typeof mergeIndexedPagesOrdered === "function"
             ? mergeIndexedPagesOrdered(baseItemsSnapshot, pageBuckets, contiguousPage, (x) => getContentItemKey(x, kind))
             : st.items;
@@ -28140,9 +28247,13 @@
           while (!done && !shouldStop()) {
             const curPage = nextPage++;
             try {
-              const rows = await readContentPage(uid, kind, curPage, mode === "full", ctrl?.signal);
+              const rows = await readContentPage(uid, kind, curPage, true, ctrl?.signal);
               if (shouldStop()) break;
               if (!Array.isArray(rows) || rows.length === 0) {
+                if (curPage === 1 && !hasAnyFreshPage) {
+                  hasAnyFreshPage = true;
+                  st.items = [];
+                }
                 done = true;
                 break;
               }
@@ -28151,8 +28262,9 @@
                 const k = getContentItemKey(r, kind);
                 if (!k || seen.has(k)) continue;
                 seen.add(k);
-                pageNew.push(r);
+                pageNew.push(mergeSpaceRowCarryMeta(r, oldByKey.get(k)));
               }
+              hasAnyFreshPage = true;
               pageBuckets.set(curPage, pageNew);
               if (pageNew.length > 0) {
                 syncCollectionsCacheIfNeeded(kind, pageNew);
@@ -28163,9 +28275,8 @@
                 contiguousPage++;
               }
               flushOrderedPages();
-              const nextContig = Math.max(st.page || 0, contiguousPage);
-              if (nextContig !== st.page) idbDirty = true;
-              st.page = nextContig;
+              st.page = contiguousPage;
+              idbDirty = true;
               pagesProcessed++;
               if (pagesProcessed % 5 === 0 && idbDirty) {
                 idbDirty = false;
@@ -28201,6 +28312,7 @@
         if (!hasError && done && !shouldStop()) {
           st.noMore = true;
           st.fullIndexed = true;
+          st._lastHeadSyncTs = Date.now();
           idbDirty = true;
         }
       }
@@ -28301,6 +28413,94 @@
     return entry;
   }
 
+  const SPACE_HEAD_SYNC_COOLDOWN_MS = 20000;
+
+  async function syncContentHeadSilent({ st, uid, kind, isCancelled, onSynced }) {
+    if (!st || !uid || st.loading || st.fullLoading || st._headSyncing) return 0;
+    if (st._lastHeadSyncTs && Date.now() - st._lastHeadSyncTs < SPACE_HEAD_SYNC_COOLDOWN_MS) return 0;
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    st._headSyncAbortCtrl = ctrl;
+    st._headSyncing = true;
+    const checkCancelled = () => Boolean(ctrl?.signal?.aborted || st.fullLoading || (typeof isCancelled === "function" && isCancelled()));
+    let newlyTotal = 0;
+    try {
+      const existingIndex = new Map();
+      for (let i = 0; i < st.items.length; i++) {
+        const k = getContentItemKey(st.items[i], kind);
+        if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+      }
+      const existingKeys = new Set(existingIndex.keys());
+      let insertOffset = 0;
+      for (let page = 1; page <= 3; page++) {
+        if (checkCancelled()) break;
+        const rows = await readContentPage(uid, kind, page, true, ctrl?.signal);
+        if (checkCancelled() || !Array.isArray(rows) || rows.length === 0) break;
+        let hitExisting = false;
+        let consecutiveKnown = 0;
+        const pageNew = [];
+        for (const r of rows) {
+          const k = getContentItemKey(r, kind);
+          if (!k) continue;
+          if (existingKeys.has(k)) {
+            hitExisting = true;
+            consecutiveKnown++;
+            const curIdx = existingIndex.get(k);
+            if (curIdx !== undefined && st.items[curIdx]) {
+              st.items[curIdx] = mergeSpaceRowCarryMeta(r, st.items[curIdx]);
+            }
+          } else {
+            existingKeys.add(k);
+            consecutiveKnown = 0;
+            pageNew.push(r);
+          }
+        }
+        if (pageNew.length > 0) {
+          st.items.splice(insertOffset, 0, ...pageNew);
+          if (existingIndex.size > 0) {
+            existingIndex.clear();
+            for (let i = 0; i < st.items.length; i++) {
+              const k = getContentItemKey(st.items[i], kind);
+              if (k && !existingIndex.has(k)) existingIndex.set(k, i);
+            }
+          }
+          insertOffset += pageNew.length;
+          newlyTotal += pageNew.length;
+          syncCollectionsCacheIfNeeded(kind, pageNew);
+        }
+        st.page = Math.max(Number(st.page) || 0, page);
+        if (pageNew.length === 0 || (hitExisting && consecutiveKnown >= 3) || rows.length < 15) break;
+      }
+      if (!checkCancelled()) {
+        st._lastHeadSyncTs = Date.now();
+        if (newlyTotal > 0) {
+          await saveContentIndexToIdb(uid, kind, st);
+        }
+        if (typeof onSynced === "function") onSynced(newlyTotal);
+      }
+    } catch (_) {
+    } finally {
+      if (st._headSyncAbortCtrl === ctrl) st._headSyncAbortCtrl = null;
+      st._headSyncing = false;
+    }
+    return newlyTotal;
+  }
+
+  function syncSpaceHeadOnOpen(store, kind) {
+    if (!store || !store.uid) return Promise.resolve(0);
+    const st = kind === "comments" ? store.comments : store.posts;
+    const targetUid = String(store.uid);
+    return syncContentHeadSilent({
+      st,
+      uid: store.uid,
+      kind,
+      isCancelled: () => String(_spaceModalState.uid || targetUid) !== targetUid,
+      onSynced: (newlyTotal) => {
+        store.ts = Date.now();
+        if (newlyTotal > 0) renderUserSpaceIfOpen(store.uid);
+      },
+    });
+  }
+
   async function ensureSpaceContentLoaded(store, kind) {
     if (!store || !store.uid) return;
     const st = kind === "comments" ? store.comments : store.posts;
@@ -28310,6 +28510,10 @@
     }
     if (st.page === 0 && st.items.length === 0 && !st.loading && !st.fullLoading && !st.noMore && !st.fullIndexed) {
       loadSpaceTabPage(store, kind, false);
+      return;
+    }
+    if (!st.loading && !st.fullLoading) {
+      syncSpaceHeadOnOpen(store, kind);
     }
   }
 
@@ -28328,12 +28532,17 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     st._pageAbortCtrl = ctrl;
     if (reset) {
+      if (st._headSyncAbortCtrl) {
+        try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+        st._headSyncAbortCtrl = null;
+      }
       st.items = [];
       st.page = 0;
       st.noMore = false;
       st.error = null;
       st.fullIndexed = false;
       st.fullProgress = "";
+      st._lastHeadSyncTs = 0;
     }
     if (st.noMore) return;
     st.loading = true;
@@ -28354,6 +28563,7 @@
           }
         }
         st.page = nextPage;
+        if (nextPage === 1) st._lastHeadSyncTs = Date.now();
         store.ts = Date.now();
         if (rows.length < 15) st.noMore = true;
       }
@@ -30266,9 +30476,9 @@
     const posts = info.posts !== undefined && info.posts !== null && info.posts !== "" ? String(info.posts) : "--";
     const comments = info.comments !== undefined && info.comments !== null && info.comments !== "" ? String(info.comments) : "--";
     const fans = info.fans !== undefined && info.fans !== null && info.fans !== "" ? String(info.fans) : "--";
-    const collections = info.collections !== undefined && info.collections !== null && info.collections !== ""
+    const collections = info.collections !== undefined && info.collections !== null && info.collections !== "" && info.collections !== "--"
       ? String(info.collections)
-      : (state.collectionsLoaded && state.collectedSet ? String(state.collectedSet.size) : "--");
+      : (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : "--");
     const unreadTotal = typeof getTotalUnreadCount === "function"
       ? getTotalUnreadCount()
       : ((Number(state.unreadCounts?.atMe) || 0) + (Number(state.unreadCounts?.reply) || 0) + (Number(state.unreadCounts?.message) || 0) + (Number(state.unreadCounts?.sysNotice) || 0));
@@ -30279,6 +30489,8 @@
       card = document.createElement("div");
       card.className = "user-card nsc-synth-user-card";
       card.dataset.uid = uid;
+      const mailIcon = ICONS.pm || ICONS.bell || "";
+      const checkinIcon = ICONS.checkin || ICONS.check || ICONS.award || "";
       card.innerHTML = `
         <div class="user-head">
           <a title="${escHtml(name)}" href="/space/${escHtml(uid)}">
@@ -30287,34 +30499,43 @@
           <div class="menu">
             <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
             <div>
-              <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${ICONS.mail}</a>
-              <span title="签到" role="button" tabindex="0" aria-label="每日签到">${ICONS.spark}</span>
-              <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust}</a>
-              <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools}</a>
-              <a href="/api/account/signOut" title="登出" aria-label="登出">${ICONS.doorOut}</a>
+              <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${mailIcon}</a>
+              <span title="签到" role="button" tabindex="0" aria-label="每日签到">${checkinIcon}</span>
+              <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust || ""}</a>
+              <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools || ""}</a>
+              <a href="/api/account/signOut" title="登出" aria-label="登出">${ICONS.doorOut || ""}</a>
             </div>
           </div>
         </div>
         <div class="user-stat">
           <div class="stat-block">
-            <a href="/progress" data-nsc-stat="level">${ICONS.award}<span>等级 ${escHtml(level)}</span></a>
-            <a href="/credit" data-nsc-stat="legs">${ICONS.leg}<span>鸡腿 ${escHtml(legs)}</span></a>
-            <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust}<span>星辰 ${escHtml(stars)}</span></a>
-            <a href="/notification" data-nsc-stat="notif">${ICONS.bell}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
+            <a href="/progress" data-nsc-stat="level">${ICONS.award || ""}<span>等级 ${escHtml(level)}</span></a>
+            <a href="/credit" data-nsc-stat="legs">${ICONS.leg || ""}<span>鸡腿 ${escHtml(legs)}</span></a>
+            <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust || ""}<span>星辰 ${escHtml(stars)}</span></a>
+            <a href="/notification" data-nsc-stat="notif">${ICONS.bell || ""}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
           </div>
           <div class="stat-block">
-            <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home}<span>主题帖 ${escHtml(posts)}</span></a>
-            <a href="/space/${escHtml(uid)}#comments" data-nsc-stat="comments">${ICONS.reply}<span>评论数 ${escHtml(comments)}</span></a>
-            <a href="/fans?type=fans" data-nsc-stat="fans">${ICONS.opOnly}<span>粉丝 ${escHtml(fans)}</span></a>
-            <a href="/space/${escHtml(uid)}#collections" data-nsc-stat="collections">${ICONS.bookmark}<span>收藏 ${escHtml(collections)}</span></a>
+            <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home || ""}<span>主题帖 ${escHtml(posts)}</span></a>
+            <a href="/space/${escHtml(uid)}#comments" data-nsc-stat="comments">${ICONS.reply || ""}<span>评论数 ${escHtml(comments)}</span></a>
+            <a href="/fans?type=fans" data-nsc-stat="fans">${ICONS.opOnly || ""}<span>粉丝 ${escHtml(fans)}</span></a>
+            <a href="/space/${escHtml(uid)}#collections" data-nsc-stat="collections">${ICONS.bookmark || ""}<span>收藏 ${escHtml(collections)}</span></a>
           </div>
         </div>
       `;
+      const signBtn = card.querySelector('span[title="签到"]');
+      if (signBtn && typeof signBtn.addEventListener === "function") {
+        signBtn.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            signBtn.click();
+          }
+        });
+      }
       containerEl.appendChild(card);
       if (typeof bindUserCardStatLinks === "function") bindUserCardStatLinks(card);
     } else {
       const nameLink = card.querySelector(".Username");
-      if (nameLink) nameLink.textContent = name;
+      if (nameLink && name && !/^用户#/.test(name)) nameLink.textContent = name;
       const setStat = (key, text) => {
         const sp = card.querySelector(`[data-nsc-stat="${key}"] > span`);
         if (sp) sp.textContent = text;
@@ -30843,19 +31064,27 @@
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     st._pageAbortCtrl = ctrl;
     if (reset) {
+      if (st._headSyncAbortCtrl) {
+        try { st._headSyncAbortCtrl.abort(); } catch (_) {}
+        st._headSyncAbortCtrl = null;
+      }
       st.items = [];
       st.page = 0;
       st.noMore = false;
       st.error = null;
       if ("fullIndexed" in st) st.fullIndexed = false;
       if ("fullProgress" in st) st.fullProgress = "";
+      st._lastHeadSyncTs = 0;
     }
     if (st.noMore) return;
     st.loading = true;
     renderUserHubIfOpen();
     try {
       const nextPage = st.page + 1;
-      const json = await apiGetJson(buildUrl(uid, nextPage), ctrl ? { signal: ctrl.signal } : undefined);
+      const reqOpts = {};
+      if (reset) reqOpts.cache = "no-store";
+      if (ctrl) reqOpts.signal = ctrl.signal;
+      const json = await apiGetJson(buildUrl(uid, nextPage), Object.keys(reqOpts).length > 0 ? reqOpts : undefined);
       if (reqSeq !== st._hubSeq || (Number(state.currentUserId) || 0) !== uid) return;
       const rows = extractRows(json);
       if (rows === null) {
@@ -30894,6 +31123,16 @@
       if (kind === "posts") loadHubPosts(true);
       else if (kind === "comments") loadHubComments(true);
       else if (kind === "collections") loadHubCollections(true);
+    } else if (!st.loading && !st.fullLoading && typeof syncContentHeadSilent === "function") {
+      syncContentHeadSilent({
+        st,
+        uid,
+        kind,
+        isCancelled: () => (Number(state.currentUserId) || 0) !== Number(uid),
+        onSynced: (newlyTotal) => {
+          if (newlyTotal > 0) renderUserHubIfOpen();
+        },
+      });
     }
   }
 
@@ -31299,7 +31538,7 @@
       max: POST_REWARD_MAX_LEGS,
       leftLabel: "鸡腿 × 0",
       rightLabel: `${POST_REWARD_MAX_POSTS} 帖 × ${POST_REWARD_LEGS_PER_POST} 鸡腿`,
-      displayCells: 5,
+      displayCells: POST_REWARD_MAX_POSTS,
     });
 
     // 3. 今日评论可得鸡腿 (from comment scope)
@@ -35903,6 +36142,8 @@
         padding: 9px 10px; border-radius: 10px;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
         display: flex; flex-direction: column; gap: 5px;
+        contain: layout style; content-visibility: auto;
+        contain-intrinsic-height: auto 88px; contain-intrinsic-block-size: auto 88px;
         transition: border-color 0.14s ease, background 0.14s ease;
       }
       .nsc-rs-card.is-instock { border-color: rgba(52, 199, 89, 0.45); }
@@ -35980,6 +36221,8 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
         padding: 7px 9px; border-radius: 9px; cursor: pointer;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        contain: layout style; content-visibility: auto;
+        contain-intrinsic-height: auto 54px; contain-intrinsic-block-size: auto 54px;
         transition: border-color 0.12s ease, background 0.12s ease;
       }
       .nsc-rs-merchant-row:hover { background: var(--nsc-hover); border-color: var(--nsc-accent); }
@@ -36189,6 +36432,9 @@
   const CHEVRON_DOWN_ICON = ICONS.chevronDown || ICONS.down;
   const CHEVRON_UP_ICON = ICONS.chevronUp || ICONS.up;
 
+  const RESTOCK_PRODUCT_BATCH = 60;
+  const RESTOCK_MERCHANT_SUB_CAP = 80;
+
   const restockState = {
     subTab: "subs", // subs | instock | merchants | events
     search: "",
@@ -36210,13 +36456,55 @@
     productsInFlightPromise: null,
     productsInFlightScope: "",
     productsRequestSeq: 0,
+    filteredProducts: [],
+    renderedProductCount: 0,
     events: [],
     eventsLoading: false,
     eventsError: "",
     eventsLoaded: false,
-    lastSeq: 0,
+    lastSeq: Number(typeof safeGetLs === "function" && typeof LS !== "undefined" && LS.RESTOCK_LAST_SEQ ? safeGetLs(LS.RESTOCK_LAST_SEQ, "0") : 0) || 0,
     expandedMerchants: new Set(),
   };
+
+  function persistRestockLastSeq(seq) {
+    const n = Number(seq) || 0;
+    if (n <= 0) return;
+    if (typeof safeSetLs === "function" && typeof LS !== "undefined" && LS.RESTOCK_LAST_SEQ) {
+      safeSetLs(LS.RESTOCK_LAST_SEQ, String(n));
+    }
+  }
+
+  function extractRestockEventList(res) {
+    if (Array.isArray(res?.events)) return res.events;
+    if (Array.isArray(res?.data)) return res.data;
+    if (Array.isArray(res)) return res;
+    return [];
+  }
+
+  function getRestockEventOrderValue(ev) {
+    const seq = Number(ev?.seq) || 0;
+    if (seq > 0) return seq;
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(ev?.ts || ev?.created_at || 0) : 0;
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
+
+  function mergeAndSortRestockEvents(existingList, incomingList, maxCount = 150) {
+    const byKey = new Map();
+    let anonymousIdx = 0;
+    const ingest = (ev) => {
+      if (!ev || typeof ev !== "object") return;
+      const seq = Number(ev.seq) || 0;
+      const key = seq > 0
+        ? `seq:${seq}`
+        : `ts:${ev.ts || ev.created_at || ""}:${ev.product_id || ev.product?.id || ""}:${ev.type || ""}:${anonymousIdx++}`;
+      byKey.set(key, ev);
+    };
+    for (const ev of existingList || []) ingest(ev);
+    for (const ev of incomingList || []) ingest(ev);
+    const merged = Array.from(byKey.values());
+    merged.sort((a, b) => getRestockEventOrderValue(b) - getRestockEventOrderValue(a));
+    return merged.slice(0, maxCount);
+  }
 
   function getRestockWatch() {
     const raw = state.restockWatch && typeof state.restockWatch === "object" ? state.restockWatch : {};
@@ -36330,25 +36618,111 @@
     return reqPromise;
   }
 
+  async function seekRestockEventsTail(startFromSeq, tok) {
+    const isCurrent = () => !_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq);
+    const probeAt = async (seqVal) => {
+      const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${Math.max(0, Math.floor(seqVal))}&limit=1`, {
+        anonymous: true,
+        signal: tok.signal,
+      });
+      const list = extractRestockEventList(res);
+      const nextCur = Number(res?.next);
+      const itemSeq = list.length > 0 ? (Number(list[0]?.seq) || 0) : 0;
+      return {
+        hasData: list.length > 0,
+        nextSeq: Math.max(Number.isFinite(nextCur) ? nextCur : 0, itemSeq),
+      };
+    };
+
+    // 1) Exponential gallop forward with lightweight limit=1 probes to bracket live head in O(log(maxSeq))
+    let lo = Math.max(0, Math.floor(startFromSeq));
+    let step = 2000;
+    let hi = lo + step;
+    let bracketed = false;
+    for (let i = 0; i < 18; i++) {
+      if (!isCurrent()) return { events: [], maxSeq: lo };
+      const p = await probeAt(hi);
+      if (!isCurrent()) return { events: [], maxSeq: lo };
+      if (!p.hasData) {
+        bracketed = true;
+        break;
+      }
+      lo = Math.max(hi, p.nextSeq || hi);
+      step *= 2;
+      hi = lo + step;
+    }
+
+    // 2) Binary search [lo, hi] until within <= 800 seq of true head
+    if (bracketed) {
+      for (let i = 0; i < 14 && hi - lo > 800; i++) {
+        if (!isCurrent()) return { events: [], maxSeq: lo };
+        const mid = Math.floor((lo + hi) / 2);
+        const p = await probeAt(mid);
+        if (!isCurrent()) return { events: [], maxSeq: lo };
+        if (p.hasData) {
+          lo = Math.max(mid, p.nextSeq || mid);
+        } else {
+          hi = mid;
+        }
+      }
+    }
+
+    // 3) Fetch the real live tail window (at most 3 full fetches) without loading tens of thousands of historical events
+    let cursor = Math.max(0, lo - 250);
+    let tailEvents = [];
+    let maxSeq = lo;
+    for (let i = 0; i < 4; i++) {
+      if (!isCurrent()) return { events: tailEvents, maxSeq };
+      const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, {
+        anonymous: true,
+        signal: tok.signal,
+      });
+      if (!isCurrent()) return { events: tailEvents, maxSeq };
+      const list = extractRestockEventList(res);
+      if (list.length === 0) break;
+      tailEvents = tailEvents.concat(list);
+      if (tailEvents.length > 300) tailEvents = tailEvents.slice(-300);
+      const nextCur = Number(res?.next);
+      const pageMax = Math.max(0, ...list.map((e) => Number(e?.seq) || 0));
+      maxSeq = Math.max(maxSeq, Number.isFinite(nextCur) ? nextCur : 0, pageMax);
+      if (!Number.isFinite(nextCur) || nextCur <= cursor || list.length < 1000) break;
+      cursor = nextCur;
+    }
+    return { events: tailEvents, maxSeq };
+  }
+
   async function fetchRestockEvents(force = false) {
-    if (restockState.eventsLoaded && !force && restockState.lastSeq > 0) {
-      // 切回动态页签时仅增量拉取 since=lastSeq，避免从 cursor=0 全量重拉并覆盖 SSE 新事件
+    const isCurrent = (seq) => !_restockEventsGuard || _restockEventsGuard.isCurrent(seq);
+    const prevLastSeq = Number(restockState.lastSeq) || 0;
+
+    if (restockState.eventsLoaded && !force && prevLastSeq > 0) {
+      // 切回动态页签时增量拉取 since=lastSeq；若落后超过 1000 条则直接二分跳至最新尾部
       const tok = _restockEventsGuard ? _restockEventsGuard.next() : { seq: 0, signal: undefined };
       restockState.eventsLoading = true;
       try {
-        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${restockState.lastSeq}&limit=1000`, { anonymous: true, signal: tok.signal });
-        if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
-        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${prevLastSeq}&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (!isCurrent(tok.seq)) return;
+        let list = extractRestockEventList(res);
+        let nextCur = Number(res?.next);
+        let maxNewSeq = Math.max(prevLastSeq, Number.isFinite(nextCur) ? nextCur : 0, ...list.map((e) => Number(e?.seq) || 0));
+        if (list.length >= 1000 && Number.isFinite(nextCur) && nextCur > prevLastSeq) {
+          const tail = await seekRestockEventsTail(nextCur, tok);
+          if (!isCurrent(tok.seq)) return;
+          if (tail.events.length > 0) list = tail.events;
+          maxNewSeq = Math.max(maxNewSeq, tail.maxSeq || 0);
+        }
         if (list.length > 0) {
-          const seenSeq = new Set(restockState.events.map((e) => Number(e?.seq) || 0).filter(Boolean));
-          const fresh = list.filter((e) => !Number(e?.seq) || !seenSeq.has(Number(e.seq)));
-          restockState.events = [...fresh.reverse(), ...restockState.events].slice(0, 150);
-          const maxNewSeq = Math.max(restockState.lastSeq || 0, ...list.map((e) => Number(e?.seq) || 0));
+          restockState.events = mergeAndSortRestockEvents(restockState.events, list, 150);
           restockState.lastSeq = maxNewSeq;
+          persistRestockLastSeq(maxNewSeq);
+          if (maxNewSeq - prevLastSeq >= 1000) {
+            closeRestockStream();
+            ensureRestockStream();
+          }
         }
       } catch (_) {
       } finally {
-        if (!_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq)) {
+        if (isCurrent(tok.seq)) {
           restockState.eventsLoading = false;
         }
       }
@@ -36359,45 +36733,69 @@
     restockState.eventsLoading = true;
     restockState.eventsError = "";
     try {
-      let cursor = 0;
-      let all = [];
-      for (let i = 0; i < 12; i++) {
-        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, { anonymous: true, signal: tok.signal });
-        if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
-        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-        if (list.length === 0) break;
-        all = all.concat(list);
-        const nextCur = Number(res?.next);
-        if (!Number.isFinite(nextCur) || nextCur <= cursor || list.length < 1000) break;
-        cursor = nextCur;
+      const startCursor = prevLastSeq > 200 ? prevLastSeq - 200 : 0;
+      let effectiveStart = startCursor;
+      let res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${startCursor}&limit=1000`, { anonymous: true, signal: tok.signal });
+      if (!isCurrent(tok.seq)) return;
+      let list = extractRestockEventList(res);
+      // 若服务端重置了 seq 导致缓存游标返回空，则自动回退 since=0 探测一次
+      if (list.length === 0 && startCursor > 0) {
+        effectiveStart = 0;
+        res = await requestServiceJson(`${RESTOCK_BASE}/events?since=0&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (!isCurrent(tok.seq)) return;
+        list = extractRestockEventList(res);
       }
-      if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
-      if (all.length > 0) {
-        const maxFetchedSeq = Math.max(0, ...all.map((e) => Number(e?.seq) || 0));
-        restockState.lastSeq = Math.max(restockState.lastSeq || 0, maxFetchedSeq);
+
+      let tailEvents = list;
+      const nextCur = Number(res?.next);
+      const hintHead = Number(res?.latest_seq || res?.max_seq || res?.head || res?.total_seq || 0);
+      let maxFetchedSeq = Math.max(0, Number.isFinite(nextCur) ? nextCur : 0, ...list.map((e) => Number(e?.seq) || 0));
+
+      if (Number.isFinite(hintHead) && hintHead > maxFetchedSeq + 1000) {
+        const tailRes = await requestServiceJson(`${RESTOCK_BASE}/events?since=${Math.max(0, hintHead - 250)}&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (!isCurrent(tok.seq)) return;
+        const tailList = extractRestockEventList(tailRes);
+        if (tailList.length > 0) {
+          tailEvents = tailList;
+          maxFetchedSeq = Math.max(maxFetchedSeq, hintHead, ...tailList.map((e) => Number(e?.seq) || 0));
+        }
+      } else if (list.length >= 1000 && Number.isFinite(nextCur) && nextCur > effectiveStart) {
+        const tail = await seekRestockEventsTail(nextCur, tok);
+        if (!isCurrent(tok.seq)) return;
+        if (tail.events.length > 0) tailEvents = tail.events;
+        maxFetchedSeq = Math.max(maxFetchedSeq, tail.maxSeq || 0);
       }
-      const fetchedEvents = all.slice(-120).reverse();
-      // 保留并发期间 SSE 已经推送来的更新事件
-      const newerSse = (restockState.events || []).filter((e) => {
-        const s = Number(e?.seq) || 0;
-        return s > 0 && !fetchedEvents.some((fe) => Number(fe?.seq) === s);
-      });
-      restockState.events = [...newerSse, ...fetchedEvents].slice(0, 150);
+
+      if (!isCurrent(tok.seq)) return;
+      if (maxFetchedSeq > 0) {
+        restockState.lastSeq = Math.max(prevLastSeq, maxFetchedSeq);
+        persistRestockLastSeq(restockState.lastSeq);
+      }
+      restockState.events = mergeAndSortRestockEvents(restockState.events, tailEvents, 150);
       restockState.eventsLoaded = true;
+      if (force || (restockState.lastSeq > prevLastSeq && prevLastSeq === 0)) {
+        closeRestockStream();
+        ensureRestockStream();
+      }
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
+      if (!isCurrent(tok.seq)) return;
       restockState.eventsError = err.message || "加载动态失败";
     } finally {
-      if (!_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq)) {
+      if (isCurrent(tok.seq)) {
         restockState.eventsLoading = false;
       }
     }
   }
 
   let _restockEs = null;
+  let _restockSseRenderTimer = 0;
 
   function closeRestockStream() {
+    if (_restockSseRenderTimer) {
+      clearTimeout(_restockSseRenderTimer);
+      _restockSseRenderTimer = 0;
+    }
     if (_restockEs) {
       try { _restockEs.close(); } catch (_) {}
       _restockEs = null;
@@ -36479,9 +36877,11 @@
           if (!ev) return;
           const seq = Number(ev.seq) || 0;
           if (seq && seq <= (restockState.lastSeq || 0)) return;
-          if (seq) restockState.lastSeq = seq;
-          restockState.events.unshift(ev);
-          if (restockState.events.length > 150) restockState.events.length = 150;
+          if (seq) {
+            restockState.lastSeq = seq;
+            persistRestockLastSeq(seq);
+          }
+          restockState.events = mergeAndSortRestockEvents(restockState.events, [ev], 150);
           const prod = ev.product && typeof ev.product === "object" ? ev.product : null;
           if (prod && prod.id && restockState.products.length > 0) {
             const idx = restockState.products.findIndex((p) => String(p.id) === String(prod.id));
@@ -36491,8 +36891,16 @@
           const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
           if (activeRoot && activeRoot.isConnected && (state.rightPanelMode || "social") === "restock") {
             syncStreamDot();
-            if (restockState.subTab !== "merchants") {
-              renderRestockListOnly(activeRoot);
+            if (restockState.subTab === "events" || restockState.subTab === "subs") {
+              if (!_restockSseRenderTimer) {
+                _restockSseRenderTimer = setTimeout(() => {
+                  _restockSseRenderTimer = 0;
+                  const liveRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
+                  if (liveRoot && liveRoot.isConnected && (state.rightPanelMode || "social") === "restock" && (restockState.subTab === "events" || restockState.subTab === "subs")) {
+                    renderRestockListOnly(liveRoot);
+                  }
+                }, 300);
+              }
             }
           }
         } catch (_) {}
@@ -36554,10 +36962,35 @@
 
       const searchEl = root.querySelector("#nsc-rs-search");
       searchEl.value = restockState.search;
+      let searchDebounceTimer = 0;
       searchEl.addEventListener("input", () => {
         restockState.search = searchEl.value;
-        renderRestockListOnly(root);
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+          searchDebounceTimer = 0;
+          if (root.isConnected) renderRestockListOnly(root);
+        }, 180);
       });
+
+      const listHostEl = root.querySelector("#nsc-rs-list-host");
+      if (listHostEl && !listHostEl._nscRsScrollBound && typeof listHostEl.addEventListener === "function") {
+        listHostEl._nscRsScrollBound = true;
+        let rsScrollRaf = 0;
+        listHostEl.addEventListener("scroll", () => {
+          if (rsScrollRaf) return;
+          const runCheck = () => {
+            rsScrollRaf = 0;
+            if (!root.isConnected) return;
+            if (restockState.subTab !== "instock" && restockState.subTab !== "subs") return;
+            if (restockState.renderedProductCount >= restockState.filteredProducts.length) return;
+            if (listHostEl.scrollHeight - listHostEl.scrollTop - listHostEl.clientHeight < 240) {
+              appendNextRestockProductsBatch(root);
+            }
+          };
+          if (typeof requestAnimationFrame === "function") rsScrollRaf = requestAnimationFrame(runCheck);
+          else runCheck();
+        }, { passive: true });
+      }
 
       root.querySelector("#nsc-rs-only-instock").addEventListener("click", async () => {
         const w = getRestockWatch();
@@ -36766,11 +37199,20 @@
         openUrl(cardUrl);
       });
     }
-    card.querySelector(".nsc-rs-watch-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleWatchProduct(pid);
-      renderRestockListOnly(root);
-    });
+    const watchBtn = card.querySelector(".nsc-rs-watch-btn");
+    if (watchBtn) {
+      watchBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleWatchProduct(pid);
+        const nowWatched = getRestockWatch().products.includes(pid);
+        if (restockState.subTab === "subs" && !nowWatched) {
+          renderRestockListOnly(root);
+        } else {
+          watchBtn.classList.toggle("is-active", nowWatched);
+          watchBtn.title = nowWatched ? "取消关注此商品" : "关注此商品";
+        }
+      });
+    }
     if (cardUrl) {
       card.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
@@ -36827,6 +37269,8 @@
         listHost.innerHTML = `<div class="nsc-rs-empty">没有匹配的商家</div>`;
         return;
       }
+      const mFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const mHost = mFrag || listHost;
       filtered.forEach((m) => {
         const mid = String(m.id || m.name || "");
         const checked = watch.merchants.includes(mid);
@@ -36865,29 +37309,46 @@
             return;
           }
           prodBox.innerHTML = "";
-          mProds.forEach((p) => {
-            const pid = String(p.id || "");
-            const pName = String(p.name || pid);
-            const pChecked = curWatch.products.includes(pid);
-            const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
-            const badge = getProductStockBadge(p);
-            const pRow = document.createElement("label");
-            pRow.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:6px;padding:4px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
-            pRow.innerHTML = `
-              <span style="display:flex;align-items:flex-start;gap:6px;min-width:0;flex:1;">
-                <input type="checkbox" style="margin-top:2px;flex:0 0 auto;" ${pChecked ? "checked" : ""} />
-                <span title="${escHtml(pName)}" style="white-space:normal;word-break:break-word;line-height:1.35;color:var(--nsc-text);min-width:0;flex:1;">${escHtml(pName)}</span>
-              </span>
-              <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap;margin-top:1px;">
-                ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
-                <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
-              </span>
-            `;
-            pRow.querySelector("input").addEventListener("change", () => {
-              toggleWatchProduct(pid);
+          const renderSubSlice = (limitCount) => {
+            prodBox.innerHTML = "";
+            const subFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+            const subHost = subFrag || prodBox;
+            const slice = mProds.slice(0, limitCount);
+            slice.forEach((p) => {
+              const pid = String(p.id || "");
+              const pName = String(p.name || pid);
+              const pChecked = curWatch.products.includes(pid);
+              const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
+              const badge = getProductStockBadge(p);
+              const pRow = document.createElement("label");
+              pRow.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:6px;padding:4px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
+              pRow.innerHTML = `
+                <span style="display:flex;align-items:flex-start;gap:6px;min-width:0;flex:1;">
+                  <input type="checkbox" style="margin-top:2px;flex:0 0 auto;" ${pChecked ? "checked" : ""} />
+                  <span title="${escHtml(pName)}" style="white-space:normal;word-break:break-word;line-height:1.35;color:var(--nsc-text);min-width:0;flex:1;">${escHtml(pName)}</span>
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap;margin-top:1px;">
+                  ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
+                  <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
+                </span>
+              `;
+              pRow.querySelector("input").addEventListener("change", () => {
+                toggleWatchProduct(pid);
+              });
+              subHost.appendChild(pRow);
             });
-            prodBox.appendChild(pRow);
-          });
+            if (subFrag) prodBox.appendChild(subFrag);
+            if (mProds.length > limitCount) {
+              const moreBtn = document.createElement("button");
+              moreBtn.type = "button";
+              moreBtn.className = "nsc-load-more-btn";
+              moreBtn.style.cssText = "margin:4px 0 0;padding:4px;font-size:10.5px;";
+              moreBtn.textContent = `展开剩余 ${mProds.length - limitCount} 款套餐`;
+              moreBtn.addEventListener("click", () => renderSubSlice(limitCount + RESTOCK_MERCHANT_SUB_CAP));
+              prodBox.appendChild(moreBtn);
+            }
+          };
+          renderSubSlice(RESTOCK_MERCHANT_SUB_CAP);
         };
         expandBtn.addEventListener("click", async () => {
           const opening = prodBox.style.display === "none";
@@ -36909,8 +37370,9 @@
           expandBtn.title = "收起单品列表";
           renderMerchantSubProducts();
         }
-        listHost.appendChild(row);
+        mHost.appendChild(row);
       });
+      if (mFrag) listHost.appendChild(mFrag);
       if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
       return;
     }
@@ -36942,12 +37404,15 @@
       filtered = [...filtered].sort((a, b) => {
         const aIn = isEvRestock(a) ? 1 : 0;
         const bIn = isEvRestock(b) ? 1 : 0;
-        return restockState.sortSoldoutFirst ? (aIn - bIn) : (bIn - aIn);
+        if (aIn !== bIn) return restockState.sortSoldoutFirst ? (aIn - bIn) : (bIn - aIn);
+        return getRestockEventOrderValue(b) - getRestockEventOrderValue(a);
       });
       if (filtered.length === 0) {
         listHost.innerHTML = `<div class="nsc-rs-empty">暂无补货/售罄动态</div>`;
         return;
       }
+      const evFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const evHost = evFrag || listHost;
       filtered.slice(0, 80).forEach((ev) => {
         const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
         const isRestock = isEvRestock(ev);
@@ -36995,7 +37460,9 @@
             e.stopPropagation();
             if (!pid) return;
             toggleWatchProduct(pid);
-            renderRestockListOnly(root);
+            const nowW = getRestockWatch().products.includes(pid);
+            watchBtn.classList.toggle("is-active", nowW);
+            watchBtn.title = nowW ? "取消订阅此单品" : (isMerchWatched ? "已关注该商家 · 点击单独订阅此单品" : "订阅此单品");
           });
         }
         if (evUrl) {
@@ -37004,8 +37471,9 @@
             openUrl(evUrl);
           });
         }
-        listHost.appendChild(card);
+        evHost.appendChild(card);
       });
+      if (evFrag) listHost.appendChild(evFrag);
       return;
     }
 
@@ -37057,17 +37525,48 @@
     });
 
     if (items.length === 0) {
+      restockState.filteredProducts = [];
+      restockState.renderedProductCount = 0;
       listHost.innerHTML = `<div class="nsc-rs-empty">${watch.onlyInStock ? (restockState.subTab === "subs" ? "当前关注中暂无有货套餐，可切换「状态」查看含售罄" : "暂无有货套餐，可切换「状态」查看含售罄") : "暂无匹配套餐"}</div>`;
       return;
     }
 
+    restockState.filteredProducts = items;
+    restockState.renderedProductCount = 0;
+    appendNextRestockProductsBatch(root, true);
+    if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
+  }
+
+  function appendNextRestockProductsBatch(root, isInitial = false) {
+    const listHost = root && typeof root.querySelector === "function" ? root.querySelector("#nsc-rs-list-host") : null;
+    if (!listHost) return 0;
+    const items = restockState.filteredProducts || [];
+    const startIdx = isInitial ? 0 : (Number(restockState.renderedProductCount) || 0);
+    if (startIdx >= items.length) return 0;
+    const endIdx = Math.min(items.length, startIdx + RESTOCK_PRODUCT_BATCH);
+    const watch = getRestockWatch();
+
+    const oldMore = typeof listHost.querySelector === "function" ? listHost.querySelector("#nsc-rs-load-more") : null;
+    if (oldMore && typeof oldMore.remove === "function") oldMore.remove();
+
     const prodFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
     const prodHost = prodFrag || listHost;
-    items.forEach((p) => {
-      prodHost.appendChild(renderRestockProductCard(p, watch, root));
-    });
+    for (let i = startIdx; i < endIdx; i++) {
+      prodHost.appendChild(renderRestockProductCard(items[i], watch, root));
+    }
     if (prodFrag) listHost.appendChild(prodFrag);
-    if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
+    restockState.renderedProductCount = endIdx;
+
+    if (endIdx < items.length) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.id = "nsc-rs-load-more";
+      moreBtn.className = "nsc-load-more-btn";
+      moreBtn.textContent = `加载更多商品（已显 ${endIdx} / 共 ${items.length} 款）`;
+      moreBtn.addEventListener("click", () => appendNextRestockProductsBatch(root, false));
+      listHost.appendChild(moreBtn);
+    }
+    return endIdx - startIdx;
   }
 
   // =========================================================================

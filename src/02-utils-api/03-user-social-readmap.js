@@ -730,6 +730,12 @@
           for (const pid of nextSet) state.collectedSet.add(pid);
           saveJson(LS.COLLECTIONS, Array.from(state.collectedSet).slice(0, 1000));
         }
+        const synthColSpan = typeof document !== "undefined" && typeof document.querySelector === "function"
+          ? document.querySelector('.nsc-synth-user-card [data-nsc-stat="collections"] > span')
+          : null;
+        if (synthColSpan && (state.collectionsLoaded || state.collectedSet.size > 0)) {
+          synthColSpan.textContent = `收藏 ${state.collectedSet.size}`;
+        }
         if (state.currentRoom && state.currentPostId) {
           const colBtn = document.getElementById("nsc-collect-post-btn");
           if (colBtn) {
@@ -793,10 +799,14 @@
           btnEl.classList.toggle("is-active", on);
           btnEl.innerHTML = `${ICONS.bookmark}<span>${on ? "已收藏" : "收藏"}</span>`;
         }
-        const colStatSpan = document.querySelector('.user-card .user-stat a[href*="#collections"] span');
-        if (colStatSpan) {
+        const colStatSpans = typeof document.querySelectorAll === "function"
+          ? document.querySelectorAll('.user-card .user-stat a[href*="#collections"] span, .nsc-synth-user-card [data-nsc-stat="collections"] > span')
+          : [];
+        for (const colStatSpan of colStatSpans) {
           const m = colStatSpan.textContent.match(/(\d+)/);
-          if (m) {
+          if (state.collectionsLoaded) {
+            colStatSpan.textContent = `收藏 ${state.collectedSet.size}`;
+          } else if (m) {
             const nextCnt = Math.max(0, Number(m[1]) + (action === "add" ? 1 : -1));
             colStatSpan.textContent = `收藏 ${nextCnt}`;
           }

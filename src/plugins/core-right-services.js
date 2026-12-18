@@ -94,6 +94,8 @@
         padding: 9px 10px; border-radius: 10px;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
         display: flex; flex-direction: column; gap: 5px;
+        contain: layout style; content-visibility: auto;
+        contain-intrinsic-height: auto 88px; contain-intrinsic-block-size: auto 88px;
         transition: border-color 0.14s ease, background 0.14s ease;
       }
       .nsc-rs-card.is-instock { border-color: rgba(52, 199, 89, 0.45); }
@@ -171,6 +173,8 @@
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
         padding: 7px 9px; border-radius: 9px; cursor: pointer;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
+        contain: layout style; content-visibility: auto;
+        contain-intrinsic-height: auto 54px; contain-intrinsic-block-size: auto 54px;
         transition: border-color 0.12s ease, background 0.12s ease;
       }
       .nsc-rs-merchant-row:hover { background: var(--nsc-hover); border-color: var(--nsc-accent); }
@@ -380,6 +384,9 @@
   const CHEVRON_DOWN_ICON = ICONS.chevronDown || ICONS.down;
   const CHEVRON_UP_ICON = ICONS.chevronUp || ICONS.up;
 
+  const RESTOCK_PRODUCT_BATCH = 60;
+  const RESTOCK_MERCHANT_SUB_CAP = 80;
+
   const restockState = {
     subTab: "subs", // subs | instock | merchants | events
     search: "",
@@ -401,13 +408,55 @@
     productsInFlightPromise: null,
     productsInFlightScope: "",
     productsRequestSeq: 0,
+    filteredProducts: [],
+    renderedProductCount: 0,
     events: [],
     eventsLoading: false,
     eventsError: "",
     eventsLoaded: false,
-    lastSeq: 0,
+    lastSeq: Number(typeof safeGetLs === "function" && typeof LS !== "undefined" && LS.RESTOCK_LAST_SEQ ? safeGetLs(LS.RESTOCK_LAST_SEQ, "0") : 0) || 0,
     expandedMerchants: new Set(),
   };
+
+  function persistRestockLastSeq(seq) {
+    const n = Number(seq) || 0;
+    if (n <= 0) return;
+    if (typeof safeSetLs === "function" && typeof LS !== "undefined" && LS.RESTOCK_LAST_SEQ) {
+      safeSetLs(LS.RESTOCK_LAST_SEQ, String(n));
+    }
+  }
+
+  function extractRestockEventList(res) {
+    if (Array.isArray(res?.events)) return res.events;
+    if (Array.isArray(res?.data)) return res.data;
+    if (Array.isArray(res)) return res;
+    return [];
+  }
+
+  function getRestockEventOrderValue(ev) {
+    const seq = Number(ev?.seq) || 0;
+    if (seq > 0) return seq;
+    const ms = typeof parseFlexibleDate === "function" ? parseFlexibleDate(ev?.ts || ev?.created_at || 0) : 0;
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
+
+  function mergeAndSortRestockEvents(existingList, incomingList, maxCount = 150) {
+    const byKey = new Map();
+    let anonymousIdx = 0;
+    const ingest = (ev) => {
+      if (!ev || typeof ev !== "object") return;
+      const seq = Number(ev.seq) || 0;
+      const key = seq > 0
+        ? `seq:${seq}`
+        : `ts:${ev.ts || ev.created_at || ""}:${ev.product_id || ev.product?.id || ""}:${ev.type || ""}:${anonymousIdx++}`;
+      byKey.set(key, ev);
+    };
+    for (const ev of existingList || []) ingest(ev);
+    for (const ev of incomingList || []) ingest(ev);
+    const merged = Array.from(byKey.values());
+    merged.sort((a, b) => getRestockEventOrderValue(b) - getRestockEventOrderValue(a));
+    return merged.slice(0, maxCount);
+  }
 
   function getRestockWatch() {
     const raw = state.restockWatch && typeof state.restockWatch === "object" ? state.restockWatch : {};
@@ -521,25 +570,111 @@
     return reqPromise;
   }
 
+  async function seekRestockEventsTail(startFromSeq, tok) {
+    const isCurrent = () => !_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq);
+    const probeAt = async (seqVal) => {
+      const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${Math.max(0, Math.floor(seqVal))}&limit=1`, {
+        anonymous: true,
+        signal: tok.signal,
+      });
+      const list = extractRestockEventList(res);
+      const nextCur = Number(res?.next);
+      const itemSeq = list.length > 0 ? (Number(list[0]?.seq) || 0) : 0;
+      return {
+        hasData: list.length > 0,
+        nextSeq: Math.max(Number.isFinite(nextCur) ? nextCur : 0, itemSeq),
+      };
+    };
+
+    // 1) Exponential gallop forward with lightweight limit=1 probes to bracket live head in O(log(maxSeq))
+    let lo = Math.max(0, Math.floor(startFromSeq));
+    let step = 2000;
+    let hi = lo + step;
+    let bracketed = false;
+    for (let i = 0; i < 18; i++) {
+      if (!isCurrent()) return { events: [], maxSeq: lo };
+      const p = await probeAt(hi);
+      if (!isCurrent()) return { events: [], maxSeq: lo };
+      if (!p.hasData) {
+        bracketed = true;
+        break;
+      }
+      lo = Math.max(hi, p.nextSeq || hi);
+      step *= 2;
+      hi = lo + step;
+    }
+
+    // 2) Binary search [lo, hi] until within <= 800 seq of true head
+    if (bracketed) {
+      for (let i = 0; i < 14 && hi - lo > 800; i++) {
+        if (!isCurrent()) return { events: [], maxSeq: lo };
+        const mid = Math.floor((lo + hi) / 2);
+        const p = await probeAt(mid);
+        if (!isCurrent()) return { events: [], maxSeq: lo };
+        if (p.hasData) {
+          lo = Math.max(mid, p.nextSeq || mid);
+        } else {
+          hi = mid;
+        }
+      }
+    }
+
+    // 3) Fetch the real live tail window (at most 3 full fetches) without loading tens of thousands of historical events
+    let cursor = Math.max(0, lo - 250);
+    let tailEvents = [];
+    let maxSeq = lo;
+    for (let i = 0; i < 4; i++) {
+      if (!isCurrent()) return { events: tailEvents, maxSeq };
+      const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, {
+        anonymous: true,
+        signal: tok.signal,
+      });
+      if (!isCurrent()) return { events: tailEvents, maxSeq };
+      const list = extractRestockEventList(res);
+      if (list.length === 0) break;
+      tailEvents = tailEvents.concat(list);
+      if (tailEvents.length > 300) tailEvents = tailEvents.slice(-300);
+      const nextCur = Number(res?.next);
+      const pageMax = Math.max(0, ...list.map((e) => Number(e?.seq) || 0));
+      maxSeq = Math.max(maxSeq, Number.isFinite(nextCur) ? nextCur : 0, pageMax);
+      if (!Number.isFinite(nextCur) || nextCur <= cursor || list.length < 1000) break;
+      cursor = nextCur;
+    }
+    return { events: tailEvents, maxSeq };
+  }
+
   async function fetchRestockEvents(force = false) {
-    if (restockState.eventsLoaded && !force && restockState.lastSeq > 0) {
-      // 切回动态页签时仅增量拉取 since=lastSeq，避免从 cursor=0 全量重拉并覆盖 SSE 新事件
+    const isCurrent = (seq) => !_restockEventsGuard || _restockEventsGuard.isCurrent(seq);
+    const prevLastSeq = Number(restockState.lastSeq) || 0;
+
+    if (restockState.eventsLoaded && !force && prevLastSeq > 0) {
+      // 切回动态页签时增量拉取 since=lastSeq；若落后超过 1000 条则直接二分跳至最新尾部
       const tok = _restockEventsGuard ? _restockEventsGuard.next() : { seq: 0, signal: undefined };
       restockState.eventsLoading = true;
       try {
-        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${restockState.lastSeq}&limit=1000`, { anonymous: true, signal: tok.signal });
-        if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
-        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${prevLastSeq}&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (!isCurrent(tok.seq)) return;
+        let list = extractRestockEventList(res);
+        let nextCur = Number(res?.next);
+        let maxNewSeq = Math.max(prevLastSeq, Number.isFinite(nextCur) ? nextCur : 0, ...list.map((e) => Number(e?.seq) || 0));
+        if (list.length >= 1000 && Number.isFinite(nextCur) && nextCur > prevLastSeq) {
+          const tail = await seekRestockEventsTail(nextCur, tok);
+          if (!isCurrent(tok.seq)) return;
+          if (tail.events.length > 0) list = tail.events;
+          maxNewSeq = Math.max(maxNewSeq, tail.maxSeq || 0);
+        }
         if (list.length > 0) {
-          const seenSeq = new Set(restockState.events.map((e) => Number(e?.seq) || 0).filter(Boolean));
-          const fresh = list.filter((e) => !Number(e?.seq) || !seenSeq.has(Number(e.seq)));
-          restockState.events = [...fresh.reverse(), ...restockState.events].slice(0, 150);
-          const maxNewSeq = Math.max(restockState.lastSeq || 0, ...list.map((e) => Number(e?.seq) || 0));
+          restockState.events = mergeAndSortRestockEvents(restockState.events, list, 150);
           restockState.lastSeq = maxNewSeq;
+          persistRestockLastSeq(maxNewSeq);
+          if (maxNewSeq - prevLastSeq >= 1000) {
+            closeRestockStream();
+            ensureRestockStream();
+          }
         }
       } catch (_) {
       } finally {
-        if (!_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq)) {
+        if (isCurrent(tok.seq)) {
           restockState.eventsLoading = false;
         }
       }
@@ -550,45 +685,69 @@
     restockState.eventsLoading = true;
     restockState.eventsError = "";
     try {
-      let cursor = 0;
-      let all = [];
-      for (let i = 0; i < 12; i++) {
-        const res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${cursor}&limit=1000`, { anonymous: true, signal: tok.signal });
-        if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
-        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-        if (list.length === 0) break;
-        all = all.concat(list);
-        const nextCur = Number(res?.next);
-        if (!Number.isFinite(nextCur) || nextCur <= cursor || list.length < 1000) break;
-        cursor = nextCur;
+      const startCursor = prevLastSeq > 200 ? prevLastSeq - 200 : 0;
+      let effectiveStart = startCursor;
+      let res = await requestServiceJson(`${RESTOCK_BASE}/events?since=${startCursor}&limit=1000`, { anonymous: true, signal: tok.signal });
+      if (!isCurrent(tok.seq)) return;
+      let list = extractRestockEventList(res);
+      // 若服务端重置了 seq 导致缓存游标返回空，则自动回退 since=0 探测一次
+      if (list.length === 0 && startCursor > 0) {
+        effectiveStart = 0;
+        res = await requestServiceJson(`${RESTOCK_BASE}/events?since=0&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (!isCurrent(tok.seq)) return;
+        list = extractRestockEventList(res);
       }
-      if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
-      if (all.length > 0) {
-        const maxFetchedSeq = Math.max(0, ...all.map((e) => Number(e?.seq) || 0));
-        restockState.lastSeq = Math.max(restockState.lastSeq || 0, maxFetchedSeq);
+
+      let tailEvents = list;
+      const nextCur = Number(res?.next);
+      const hintHead = Number(res?.latest_seq || res?.max_seq || res?.head || res?.total_seq || 0);
+      let maxFetchedSeq = Math.max(0, Number.isFinite(nextCur) ? nextCur : 0, ...list.map((e) => Number(e?.seq) || 0));
+
+      if (Number.isFinite(hintHead) && hintHead > maxFetchedSeq + 1000) {
+        const tailRes = await requestServiceJson(`${RESTOCK_BASE}/events?since=${Math.max(0, hintHead - 250)}&limit=1000`, { anonymous: true, signal: tok.signal });
+        if (!isCurrent(tok.seq)) return;
+        const tailList = extractRestockEventList(tailRes);
+        if (tailList.length > 0) {
+          tailEvents = tailList;
+          maxFetchedSeq = Math.max(maxFetchedSeq, hintHead, ...tailList.map((e) => Number(e?.seq) || 0));
+        }
+      } else if (list.length >= 1000 && Number.isFinite(nextCur) && nextCur > effectiveStart) {
+        const tail = await seekRestockEventsTail(nextCur, tok);
+        if (!isCurrent(tok.seq)) return;
+        if (tail.events.length > 0) tailEvents = tail.events;
+        maxFetchedSeq = Math.max(maxFetchedSeq, tail.maxSeq || 0);
       }
-      const fetchedEvents = all.slice(-120).reverse();
-      // 保留并发期间 SSE 已经推送来的更新事件
-      const newerSse = (restockState.events || []).filter((e) => {
-        const s = Number(e?.seq) || 0;
-        return s > 0 && !fetchedEvents.some((fe) => Number(fe?.seq) === s);
-      });
-      restockState.events = [...newerSse, ...fetchedEvents].slice(0, 150);
+
+      if (!isCurrent(tok.seq)) return;
+      if (maxFetchedSeq > 0) {
+        restockState.lastSeq = Math.max(prevLastSeq, maxFetchedSeq);
+        persistRestockLastSeq(restockState.lastSeq);
+      }
+      restockState.events = mergeAndSortRestockEvents(restockState.events, tailEvents, 150);
       restockState.eventsLoaded = true;
+      if (force || (restockState.lastSeq > prevLastSeq && prevLastSeq === 0)) {
+        closeRestockStream();
+        ensureRestockStream();
+      }
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      if (_restockEventsGuard && !_restockEventsGuard.isCurrent(tok.seq)) return;
+      if (!isCurrent(tok.seq)) return;
       restockState.eventsError = err.message || "加载动态失败";
     } finally {
-      if (!_restockEventsGuard || _restockEventsGuard.isCurrent(tok.seq)) {
+      if (isCurrent(tok.seq)) {
         restockState.eventsLoading = false;
       }
     }
   }
 
   let _restockEs = null;
+  let _restockSseRenderTimer = 0;
 
   function closeRestockStream() {
+    if (_restockSseRenderTimer) {
+      clearTimeout(_restockSseRenderTimer);
+      _restockSseRenderTimer = 0;
+    }
     if (_restockEs) {
       try { _restockEs.close(); } catch (_) {}
       _restockEs = null;
@@ -670,9 +829,11 @@
           if (!ev) return;
           const seq = Number(ev.seq) || 0;
           if (seq && seq <= (restockState.lastSeq || 0)) return;
-          if (seq) restockState.lastSeq = seq;
-          restockState.events.unshift(ev);
-          if (restockState.events.length > 150) restockState.events.length = 150;
+          if (seq) {
+            restockState.lastSeq = seq;
+            persistRestockLastSeq(seq);
+          }
+          restockState.events = mergeAndSortRestockEvents(restockState.events, [ev], 150);
           const prod = ev.product && typeof ev.product === "object" ? ev.product : null;
           if (prod && prod.id && restockState.products.length > 0) {
             const idx = restockState.products.findIndex((p) => String(p.id) === String(prod.id));
@@ -682,8 +843,16 @@
           const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
           if (activeRoot && activeRoot.isConnected && (state.rightPanelMode || "social") === "restock") {
             syncStreamDot();
-            if (restockState.subTab !== "merchants") {
-              renderRestockListOnly(activeRoot);
+            if (restockState.subTab === "events" || restockState.subTab === "subs") {
+              if (!_restockSseRenderTimer) {
+                _restockSseRenderTimer = setTimeout(() => {
+                  _restockSseRenderTimer = 0;
+                  const liveRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
+                  if (liveRoot && liveRoot.isConnected && (state.rightPanelMode || "social") === "restock" && (restockState.subTab === "events" || restockState.subTab === "subs")) {
+                    renderRestockListOnly(liveRoot);
+                  }
+                }, 300);
+              }
             }
           }
         } catch (_) {}
@@ -745,10 +914,35 @@
 
       const searchEl = root.querySelector("#nsc-rs-search");
       searchEl.value = restockState.search;
+      let searchDebounceTimer = 0;
       searchEl.addEventListener("input", () => {
         restockState.search = searchEl.value;
-        renderRestockListOnly(root);
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+          searchDebounceTimer = 0;
+          if (root.isConnected) renderRestockListOnly(root);
+        }, 180);
       });
+
+      const listHostEl = root.querySelector("#nsc-rs-list-host");
+      if (listHostEl && !listHostEl._nscRsScrollBound && typeof listHostEl.addEventListener === "function") {
+        listHostEl._nscRsScrollBound = true;
+        let rsScrollRaf = 0;
+        listHostEl.addEventListener("scroll", () => {
+          if (rsScrollRaf) return;
+          const runCheck = () => {
+            rsScrollRaf = 0;
+            if (!root.isConnected) return;
+            if (restockState.subTab !== "instock" && restockState.subTab !== "subs") return;
+            if (restockState.renderedProductCount >= restockState.filteredProducts.length) return;
+            if (listHostEl.scrollHeight - listHostEl.scrollTop - listHostEl.clientHeight < 240) {
+              appendNextRestockProductsBatch(root);
+            }
+          };
+          if (typeof requestAnimationFrame === "function") rsScrollRaf = requestAnimationFrame(runCheck);
+          else runCheck();
+        }, { passive: true });
+      }
 
       root.querySelector("#nsc-rs-only-instock").addEventListener("click", async () => {
         const w = getRestockWatch();
@@ -957,11 +1151,20 @@
         openUrl(cardUrl);
       });
     }
-    card.querySelector(".nsc-rs-watch-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleWatchProduct(pid);
-      renderRestockListOnly(root);
-    });
+    const watchBtn = card.querySelector(".nsc-rs-watch-btn");
+    if (watchBtn) {
+      watchBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleWatchProduct(pid);
+        const nowWatched = getRestockWatch().products.includes(pid);
+        if (restockState.subTab === "subs" && !nowWatched) {
+          renderRestockListOnly(root);
+        } else {
+          watchBtn.classList.toggle("is-active", nowWatched);
+          watchBtn.title = nowWatched ? "取消关注此商品" : "关注此商品";
+        }
+      });
+    }
     if (cardUrl) {
       card.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
@@ -1018,6 +1221,8 @@
         listHost.innerHTML = `<div class="nsc-rs-empty">没有匹配的商家</div>`;
         return;
       }
+      const mFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const mHost = mFrag || listHost;
       filtered.forEach((m) => {
         const mid = String(m.id || m.name || "");
         const checked = watch.merchants.includes(mid);
@@ -1056,29 +1261,46 @@
             return;
           }
           prodBox.innerHTML = "";
-          mProds.forEach((p) => {
-            const pid = String(p.id || "");
-            const pName = String(p.name || pid);
-            const pChecked = curWatch.products.includes(pid);
-            const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
-            const badge = getProductStockBadge(p);
-            const pRow = document.createElement("label");
-            pRow.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:6px;padding:4px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
-            pRow.innerHTML = `
-              <span style="display:flex;align-items:flex-start;gap:6px;min-width:0;flex:1;">
-                <input type="checkbox" style="margin-top:2px;flex:0 0 auto;" ${pChecked ? "checked" : ""} />
-                <span title="${escHtml(pName)}" style="white-space:normal;word-break:break-word;line-height:1.35;color:var(--nsc-text);min-width:0;flex:1;">${escHtml(pName)}</span>
-              </span>
-              <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap;margin-top:1px;">
-                ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
-                <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
-              </span>
-            `;
-            pRow.querySelector("input").addEventListener("change", () => {
-              toggleWatchProduct(pid);
+          const renderSubSlice = (limitCount) => {
+            prodBox.innerHTML = "";
+            const subFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+            const subHost = subFrag || prodBox;
+            const slice = mProds.slice(0, limitCount);
+            slice.forEach((p) => {
+              const pid = String(p.id || "");
+              const pName = String(p.name || pid);
+              const pChecked = curWatch.products.includes(pid);
+              const priceText = typeof p.price === "object" ? (p.price?.text || "") : (p.price || "");
+              const badge = getProductStockBadge(p);
+              const pRow = document.createElement("label");
+              pRow.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:6px;padding:4px 4px;border-radius:6px;cursor:pointer;font-size:11px;";
+              pRow.innerHTML = `
+                <span style="display:flex;align-items:flex-start;gap:6px;min-width:0;flex:1;">
+                  <input type="checkbox" style="margin-top:2px;flex:0 0 auto;" ${pChecked ? "checked" : ""} />
+                  <span title="${escHtml(pName)}" style="white-space:normal;word-break:break-word;line-height:1.35;color:var(--nsc-text);min-width:0;flex:1;">${escHtml(pName)}</span>
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap;margin-top:1px;">
+                  ${priceText ? `<span style="color:var(--nsc-accent);font-weight:600;">${escHtml(priceText)}</span>` : ""}
+                  <span class="nsc-rs-pill ${badge.cls}" style="font-size:10px;padding:0 5px;">${escHtml(badge.text)}</span>
+                </span>
+              `;
+              pRow.querySelector("input").addEventListener("change", () => {
+                toggleWatchProduct(pid);
+              });
+              subHost.appendChild(pRow);
             });
-            prodBox.appendChild(pRow);
-          });
+            if (subFrag) prodBox.appendChild(subFrag);
+            if (mProds.length > limitCount) {
+              const moreBtn = document.createElement("button");
+              moreBtn.type = "button";
+              moreBtn.className = "nsc-load-more-btn";
+              moreBtn.style.cssText = "margin:4px 0 0;padding:4px;font-size:10.5px;";
+              moreBtn.textContent = `展开剩余 ${mProds.length - limitCount} 款套餐`;
+              moreBtn.addEventListener("click", () => renderSubSlice(limitCount + RESTOCK_MERCHANT_SUB_CAP));
+              prodBox.appendChild(moreBtn);
+            }
+          };
+          renderSubSlice(RESTOCK_MERCHANT_SUB_CAP);
         };
         expandBtn.addEventListener("click", async () => {
           const opening = prodBox.style.display === "none";
@@ -1100,8 +1322,9 @@
           expandBtn.title = "收起单品列表";
           renderMerchantSubProducts();
         }
-        listHost.appendChild(row);
+        mHost.appendChild(row);
       });
+      if (mFrag) listHost.appendChild(mFrag);
       if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
       return;
     }
@@ -1133,12 +1356,15 @@
       filtered = [...filtered].sort((a, b) => {
         const aIn = isEvRestock(a) ? 1 : 0;
         const bIn = isEvRestock(b) ? 1 : 0;
-        return restockState.sortSoldoutFirst ? (aIn - bIn) : (bIn - aIn);
+        if (aIn !== bIn) return restockState.sortSoldoutFirst ? (aIn - bIn) : (bIn - aIn);
+        return getRestockEventOrderValue(b) - getRestockEventOrderValue(a);
       });
       if (filtered.length === 0) {
         listHost.innerHTML = `<div class="nsc-rs-empty">暂无补货/售罄动态</div>`;
         return;
       }
+      const evFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const evHost = evFrag || listHost;
       filtered.slice(0, 80).forEach((ev) => {
         const prod = ev.product && typeof ev.product === "object" ? ev.product : ev;
         const isRestock = isEvRestock(ev);
@@ -1186,7 +1412,9 @@
             e.stopPropagation();
             if (!pid) return;
             toggleWatchProduct(pid);
-            renderRestockListOnly(root);
+            const nowW = getRestockWatch().products.includes(pid);
+            watchBtn.classList.toggle("is-active", nowW);
+            watchBtn.title = nowW ? "取消订阅此单品" : (isMerchWatched ? "已关注该商家 · 点击单独订阅此单品" : "订阅此单品");
           });
         }
         if (evUrl) {
@@ -1195,8 +1423,9 @@
             openUrl(evUrl);
           });
         }
-        listHost.appendChild(card);
+        evHost.appendChild(card);
       });
+      if (evFrag) listHost.appendChild(evFrag);
       return;
     }
 
@@ -1248,17 +1477,48 @@
     });
 
     if (items.length === 0) {
+      restockState.filteredProducts = [];
+      restockState.renderedProductCount = 0;
       listHost.innerHTML = `<div class="nsc-rs-empty">${watch.onlyInStock ? (restockState.subTab === "subs" ? "当前关注中暂无有货套餐，可切换「状态」查看含售罄" : "暂无有货套餐，可切换「状态」查看含售罄") : "暂无匹配套餐"}</div>`;
       return;
     }
 
+    restockState.filteredProducts = items;
+    restockState.renderedProductCount = 0;
+    appendNextRestockProductsBatch(root, true);
+    if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
+  }
+
+  function appendNextRestockProductsBatch(root, isInitial = false) {
+    const listHost = root && typeof root.querySelector === "function" ? root.querySelector("#nsc-rs-list-host") : null;
+    if (!listHost) return 0;
+    const items = restockState.filteredProducts || [];
+    const startIdx = isInitial ? 0 : (Number(restockState.renderedProductCount) || 0);
+    if (startIdx >= items.length) return 0;
+    const endIdx = Math.min(items.length, startIdx + RESTOCK_PRODUCT_BATCH);
+    const watch = getRestockWatch();
+
+    const oldMore = typeof listHost.querySelector === "function" ? listHost.querySelector("#nsc-rs-load-more") : null;
+    if (oldMore && typeof oldMore.remove === "function") oldMore.remove();
+
     const prodFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
     const prodHost = prodFrag || listHost;
-    items.forEach((p) => {
-      prodHost.appendChild(renderRestockProductCard(p, watch, root));
-    });
+    for (let i = startIdx; i < endIdx; i++) {
+      prodHost.appendChild(renderRestockProductCard(items[i], watch, root));
+    }
     if (prodFrag) listHost.appendChild(prodFrag);
-    if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
+    restockState.renderedProductCount = endIdx;
+
+    if (endIdx < items.length) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.id = "nsc-rs-load-more";
+      moreBtn.className = "nsc-load-more-btn";
+      moreBtn.textContent = `加载更多商品（已显 ${endIdx} / 共 ${items.length} 款）`;
+      moreBtn.addEventListener("click", () => appendNextRestockProductsBatch(root, false));
+      listHost.appendChild(moreBtn);
+    }
+    return endIdx - startIdx;
   }
 
   // =========================================================================
