@@ -1552,3 +1552,131 @@ test("v7.29.32: space full index always scans from page 1, incremental sync hand
   assert.equal(store.posts.items[0].post_id, 201, "opening Space must auto-sync latest page-1 post even when IDB had cached items");
   assert.equal(store.posts.fullIndexed, true, "auto head sync must preserve fullIndexed flag");
 });
+
+test("clicking @mention resolves UID via currentRoom/social caches and /member?t= or /member?q= fallback to hydrate avatar and stats", async () => {
+  const fetchedUrls = [];
+  const iframeUrls = [];
+  const ctx = load({
+    LS: { USER_CACHE: "k_user_cache" },
+    scheduleSaveJson() {},
+    pruneTimedCache() {},
+    DOMParser: class {
+      parseFromString() {
+        return {
+          querySelector: () => null,
+          querySelectorAll: () => [],
+        };
+      }
+    },
+    document: {
+      body: {},
+      getElementById: () => null,
+    },
+    async fetch(url) {
+      fetchedUrls.push(url);
+      if (url === "/api/account/getInfo/54321?readme=1") {
+        return {
+          ok: true,
+          async json() {
+            return {
+              success: true,
+              detail: {
+                member_id: 54321,
+                member_name: "RedirectUser",
+                rank: 4,
+                coin: 320,
+                stardust: 45,
+                nPost: 12,
+                nComment: 34,
+                fans: 5,
+                bio: "Redirect bio",
+                signature: "Sig text",
+              },
+            };
+          },
+        };
+      }
+      if (url === "/api/account/getInfo/67890?readme=1") {
+        return {
+          ok: true,
+          async json() {
+            return {
+              success: true,
+              detail: {
+                member_id: 67890,
+                member_name: "SearchCardUser",
+                rank: 5,
+                coin: 888,
+                stardust: 123,
+                nPost: 19,
+                nComment: 77,
+                fans: 9,
+              },
+            };
+          },
+        };
+      }
+      return { ok: false, async text() { return ""; }, async json() { return { success: false }; } };
+    },
+  });
+
+  ctx.withHiddenIframe = async (url, { onPoll }) => {
+    iframeUrls.push(url);
+    let result = null;
+    const done = (v) => { result = v; };
+    if (url.startsWith("/member?t=RedirectUser")) {
+      onPoll({ location: { pathname: "/space/54321" }, querySelector: () => null, querySelectorAll: () => [] }, 1, done);
+    } else if (url.startsWith("/member?q=SearchCardUser")) {
+      onPoll({
+        location: { pathname: "/member" },
+        querySelector: () => null,
+        querySelectorAll: (sel) => {
+          if (!sel.includes(".user-card")) return [];
+          return [{
+            querySelector: (q) => {
+              if (q.includes("/space/")) return { getAttribute: () => "/space/67890", textContent: "SearchCardUser" };
+              if (q.includes("img")) return { getAttribute: () => "/avatar/67890.png" };
+              if (q.includes(".Username")) return { textContent: "SearchCardUser" };
+              if (q.includes(".user-stat")) return { textContent: "等级 Lv 5 鸡腿 888 星辰 123 主题帖 19 评论数 77 粉丝 9" };
+              return null;
+            },
+          }];
+        },
+      }, 1, done);
+    } else {
+      onPoll({ location: { pathname: "/member" }, querySelector: () => ({}), querySelectorAll: () => [] }, 6, done);
+    }
+    return result;
+  };
+
+  // 1) Synchronous resolution from loaded room / social lists without touching network
+  ctx.state.currentRoom = {
+    op: { author: "RoomOP", uid: "111" },
+    flatComments: [{ author: "FloorAuthor", uid: "222" }],
+  };
+  ctx.state.followData = { items: [{ name: "FollowFriend", uid: "333" }] };
+  assert.equal(ctx.findCachedUidByName("RoomOP"), "111");
+  assert.equal(ctx.findCachedUidByName("floorauthor"), "222");
+  assert.equal(ctx.findCachedUidByName("FollowFriend"), "333");
+  assert.equal(ctx.findCachedUidByName("Seeker"), "");
+
+  // 2) Failed allowHtmlFallback:false call must NOT block later fetchUserProfile(..., { allowHtmlFallback: true })
+  assert.equal(await ctx.resolveUidByUsername("RedirectUser", { allowHtmlFallback: false }), "");
+  const infoA = await ctx.fetchUserProfile("", "RedirectUser", { forceRefresh: true });
+  assert.equal(infoA.uid, "54321");
+  assert.equal(infoA.avatar, "/avatar/54321.png");
+  assert.equal(infoA.posts, "12");
+  assert.equal(infoA.comments, "34");
+  assert.equal(infoA.legs, "320");
+  assert.equal(infoA.stars, "45");
+  assert.ok(fetchedUrls.includes("/api/account/getInfo/54321?readme=1"));
+
+  // 3) When /member?t= does not redirect directly, falls back to /member?q= exact user-card match
+  const infoB = await ctx.fetchUserProfile("", "SearchCardUser", { forceRefresh: true });
+  assert.equal(infoB.uid, "67890");
+  assert.equal(infoB.avatar, "/avatar/67890.png");
+  assert.equal(infoB.posts, "19");
+  assert.equal(infoB.comments, "77");
+  assert.ok(iframeUrls.includes("/member?t=SearchCardUser"));
+  assert.ok(iframeUrls.includes("/member?q=SearchCardUser"));
+});

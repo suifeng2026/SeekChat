@@ -1858,11 +1858,14 @@
     const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true"><span class="nsc-profile-action-ico">${icon}</span><span class="nsc-profile-action-label">${caption}</span></span></button>`;
     const renderModal = (rawInfo, loading) => {
       const previousInfo = currentInfo;
+      const hydratedBadges = rawInfo?.uid && typeof getCachedRoleBadges === "function"
+        ? getCachedRoleBadges(rawInfo.uid)
+        : [];
       const effectiveBadges = Array.isArray(rawInfo?.badges) && rawInfo.badges.length > 0
         ? rawInfo.badges
         : (Array.isArray(previousInfo?.badges) && previousInfo.badges.length > 0
           ? previousInfo.badges
-          : cachedRoleBadges);
+          : (hydratedBadges.length > 0 ? hydratedBadges : cachedRoleBadges));
       const info = (!Array.isArray(rawInfo?.badges) || rawInfo.badges.length === 0) && effectiveBadges.length > 0
         ? { ...rawInfo, badges: effectiveBadges }
         : rawInfo;
@@ -2127,7 +2130,10 @@
 
     backdrop.classList.add("is-open");
     const initName = userObj.author || userObj.name || "Seeker";
-    const initUid = userObj.uid ? String(userObj.uid).trim() : "";
+    let initUid = userObj.uid ? String(userObj.uid).trim() : "";
+    if (!initUid && initName && initName !== "Seeker" && typeof findCachedUidByName === "function") {
+      initUid = String(findCachedUidByName(initName) || "").trim();
+    }
     const cachedSnap = initUid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, initUid)
       ? state.userCache[initUid]
       : null;
@@ -2135,7 +2141,7 @@
       {
         uid: initUid,
         name: (cachedSnap && cachedSnap.name) || initName,
-        avatar: userObj.avatar || (cachedSnap && cachedSnap.avatar) || "",
+        avatar: userObj.avatar || (cachedSnap && cachedSnap.avatar) || (initUid ? `/avatar/${initUid}.png` : ""),
         level: userObj.level || (cachedSnap && cachedSnap.level) || "--",
         badges: cachedRoleBadges,
         days: (cachedSnap && cachedSnap.days) || "--",
@@ -2159,7 +2165,7 @@
         if (backdrop.classList.contains("is-open") && currentInfo) renderModal(currentInfo, profileLoading);
       });
     }
-    const fullInfo = await fetchUserProfile(userObj.uid, initName, { forceRefresh: true });
+    const fullInfo = await fetchUserProfile(initUid || userObj.uid, initName, { forceRefresh: true, allowHtmlFallback: true });
     if (modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
     if (fullInfo && (userObj.uid || fullInfo.uid)) {
       syncUserBadgeToChatDom(userObj.uid || fullInfo.uid, fullInfo);

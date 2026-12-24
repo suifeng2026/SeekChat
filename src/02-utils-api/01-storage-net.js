@@ -202,7 +202,7 @@
       postId: postMatch ? postMatch[1] : "",
       targetPage: postMatch && postMatch[2] ? Number(postMatch[2]) : 0,
       spaceUid: spaceMatch ? spaceMatch[1] : "",
-      memberName: url.pathname === "/member" ? (url.searchParams.get("t") || "").trim() : "",
+      memberName: (url.pathname === "/member" || url.pathname === "/member/") ? (url.searchParams.get("t") || "").trim() : "",
       floorRef: floorMatch ? floorMatch[1] : "",
     };
   }

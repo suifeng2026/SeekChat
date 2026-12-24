@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.33
+// @version      7.29.34
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -534,7 +534,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.33",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.34",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -762,7 +762,7 @@
       postId: postMatch ? postMatch[1] : "",
       targetPage: postMatch && postMatch[2] ? Number(postMatch[2]) : 0,
       spaceUid: spaceMatch ? spaceMatch[1] : "",
-      memberName: url.pathname === "/member" ? (url.searchParams.get("t") || "").trim() : "",
+      memberName: (url.pathname === "/member" || url.pathname === "/member/") ? (url.searchParams.get("t") || "").trim() : "",
       floorRef: floorMatch ? floorMatch[1] : "",
     };
   }
@@ -3111,18 +3111,68 @@
   function findCachedUidByName(name) {
     if (!name) return "";
     const target = String(name).trim();
+    if (!target || target === "Seeker" || target === "匿名") return "";
     const lower = target.toLowerCase();
     if (_uidMemLru.has(lower)) {
       const hit = _uidMemLru.get(lower);
       _cacheUidLru(lower, hit);
       return hit;
     }
-    if (!state.userCache) return "";
     let ciMatch = "";
-    for (const [uid, info] of Object.entries(state.userCache)) {
-      if (!info || !info.name) continue;
-      if (info.name === target) return String(uid);
-      if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+    const scanPairs = (rows) => {
+      if (!Array.isArray(rows) || rows.length === 0) return "";
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const rawUid = row.uid ?? row.actorUid ?? row.member_id;
+        const uidStr = rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
+        if (!/^[1-9]\d*$/.test(uidStr) || !isSafeDictKey(uidStr)) continue;
+        const rawName = String(row.name || row.author || row.actor || row.member_name || "").trim();
+        if (!rawName) continue;
+        if (rawName === target) {
+          _cacheUidLru(lower, uidStr);
+          return uidStr;
+        }
+        if (!ciMatch && rawName.toLowerCase() === lower) ciMatch = uidStr;
+      }
+      return "";
+    };
+
+    if (state.userCache) {
+      for (const [uid, info] of Object.entries(state.userCache)) {
+        if (!info || !info.name || !/^[1-9]\d*$/.test(String(uid)) || !isSafeDictKey(String(uid))) continue;
+        if (info.name === target) {
+          _cacheUidLru(lower, String(uid));
+          return String(uid);
+        }
+        if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+      }
+    }
+    const roomPairs = [];
+    if (state.currentRoom) {
+      if (state.currentRoom.op) roomPairs.push(state.currentRoom.op);
+      if (Array.isArray(state.currentRoom.flatComments)) roomPairs.push(...state.currentRoom.flatComments);
+    }
+    const directRoomHit = scanPairs(roomPairs);
+    if (directRoomHit) return directRoomHit;
+
+    const listGroups = [
+      state.followData && state.followData.items,
+      state.fansData && state.fansData.items,
+      state.blockListState && state.blockListState.items,
+      state.friends,
+      state.notifications && state.notifications.atMe,
+      state.notifications && state.notifications.replyMe,
+      state.notifications && state.notifications.pm,
+    ];
+    for (const grp of listGroups) {
+      const hit = scanPairs(grp);
+      if (hit) return hit;
+    }
+    if (state.channelData && typeof state.channelData === "object") {
+      for (const ch of Object.values(state.channelData)) {
+        const hit = scanPairs(ch && ch.items);
+        if (hit) return hit;
+      }
     }
     if (ciMatch) _cacheUidLru(lower, ciMatch);
     return ciMatch;
@@ -3190,18 +3240,33 @@
     return "";
   }
 
+  function _matchExactUserCardUid(cards, cleanName) {
+    if (!Array.isArray(cards) || cards.length === 0) return null;
+    const clean = String(cleanName || "").trim();
+    const lower = clean.toLowerCase();
+    let ciCard = null;
+    for (const c of cards) {
+      if (!c || !/^[1-9]\d*$/.test(String(c.uid || "")) || !isSafeDictKey(String(c.uid))) continue;
+      const nm = String(c.name || "").trim();
+      if (nm === clean) return c;
+      if (!ciCard && nm.toLowerCase() === lower) ciCard = c;
+    }
+    return ciCard;
+  }
+
   async function resolveUidByUsername(username, { allowHtmlFallback = false, force = false } = {}) {
     const clean = String(username || "").trim();
     if (!clean) return "";
     if (/^\d+$/.test(clean)) return clean;
     const lower = clean.toLowerCase();
+    const cooldownKey = `${lower}:${allowHtmlFallback ? 1 : 0}`;
     if (!force) {
       const cached = findCachedUidByName(clean);
       if (cached) return cached;
-      const failTs = _uidFailCooldown.get(lower) || 0;
+      const failTs = _uidFailCooldown.get(cooldownKey) || 0;
       if (failTs && Date.now() - failTs < UID_FAIL_TTL_MS) return "";
     }
-    return _uidResolveCoalescer.run(`${lower}:${allowHtmlFallback ? 1 : 0}`, async () => {
+    return _uidResolveCoalescer.run(cooldownKey, async () => {
       let uid = "";
       let name = clean;
       let detailRef = null;
@@ -3217,7 +3282,7 @@
           const detail = json && json.detail;
           if (json && json.success !== false && detail) {
             const rawId = detail.member_id || detail.id || detail.uid;
-            if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
+            if (rawId !== undefined && rawId !== null && /^[1-9]\d*$/.test(String(rawId).trim())) {
               uid = String(rawId).trim();
               name = String(detail.member_name || detail.username || clean).trim();
               detailRef = detail;
@@ -3226,27 +3291,105 @@
         }
       } catch (_) {}
 
-      if (!uid && allowHtmlFallback) {
+      const tryFetchHtmlForUid = async (url) => {
         try {
-          const resp = await fetchWithTimeout(`/space/${encodeURIComponent(clean)}`, {
+          const resp = await fetchWithTimeout(url, {
             credentials: "include",
-            timeoutMs: 12000,
+            timeoutMs: 10000,
           });
-          if (resp.ok) {
-            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
-            if (urlM && urlM[1]) {
-              uid = urlM[1];
-            } else if (typeof DOMParser === "function") {
-              const html = await resp.text();
-              const doc = new DOMParser().parseFromString(html, "text/html");
-              uid = extractUidFromSpaceDocSafe(doc, html, clean);
+          if (!resp || !resp.ok) return "";
+          const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
+          if (urlM && urlM[1] && /^[1-9]\d*$/.test(urlM[1])) return urlM[1];
+          if (typeof DOMParser === "function") {
+            const html = await resp.text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            if (typeof parseUserCardsFromDoc === "function") {
+              const cardHit = _matchExactUserCardUid(parseUserCardsFromDoc(doc), clean);
+              if (cardHit) {
+                name = cardHit.name || name;
+                return String(cardHit.uid);
+              }
             }
+            return extractUidFromSpaceDocSafe(doc, html, clean);
           }
         } catch (_) {}
+        return "";
+      };
+
+      if (!uid && allowHtmlFallback) {
+        uid = await tryFetchHtmlForUid(`/member?t=${encodeURIComponent(clean)}`);
+        if (!uid) uid = await tryFetchHtmlForUid(`/space/${encodeURIComponent(clean)}`);
+      }
+
+      if (!uid && allowHtmlFallback && typeof withHiddenIframe === "function" && typeof document !== "undefined" && document.body) {
+        const resolveViaIframe = (targetUrl, { expectListOnly = false } = {}) => {
+          try {
+            return withHiddenIframe(targetUrl, {
+              pollMs: 220,
+              timeoutMs: 4200,
+              onPoll(idoc, attempts, finish) {
+                try {
+                  let curPath = "";
+                  if (idoc.location && idoc.location.pathname) curPath = String(idoc.location.pathname);
+                  else if (idoc.URL) {
+                    try { curPath = new URL(String(idoc.URL), "https://www.nodeseek.com").pathname; } catch (_) {}
+                  }
+                  const spaceM = curPath.match(/^\/space\/(\d+)\/?$/);
+                  if (spaceM && spaceM[1] && /^[1-9]\d*$/.test(spaceM[1])) {
+                    finish(spaceM[1]);
+                    return;
+                  }
+                  if (typeof parseUserCardsFromDoc === "function") {
+                    const cards = parseUserCardsFromDoc(idoc);
+                    const cardHit = _matchExactUserCardUid(cards, clean);
+                    if (cardHit) {
+                      name = cardHit.name || name;
+                      finish(String(cardHit.uid));
+                      return;
+                    }
+                    if (expectListOnly && cards.length > 0 && attempts > 3) {
+                      finish("");
+                      return;
+                    }
+                  }
+                  if (!expectListOnly) {
+                    const cardLinks = typeof idoc.querySelectorAll === "function"
+                      ? idoc.querySelectorAll('#nsk-body-left .user-card a[href*="/space/"], .nsk-container .user-card a[href*="/space/"]')
+                      : [];
+                    for (const cl of cardLinks) {
+                      if (typeof cl.closest === "function" && cl.closest("#nsk-right-panel-container, .nsc-right-user, header, nav")) continue;
+                      const sm = (cl.getAttribute("href") || "").match(/\/space\/(\d+)/);
+                      const txt = String(cl.textContent || "").trim();
+                      if (sm && sm[1] && /^[1-9]\d*$/.test(sm[1]) && (!txt || txt.toLowerCase() === lower)) {
+                        if (txt) name = txt;
+                        finish(sm[1]);
+                        return;
+                      }
+                    }
+                    const domUid = extractUidFromSpaceDocSafe(idoc, "", clean);
+                    if (domUid && /^[1-9]\d*$/.test(domUid)) {
+                      finish(domUid);
+                      return;
+                    }
+                  }
+                  const emptyHint = idoc.querySelector(".member-list .empty, .error-container, .not-found");
+                  if (emptyHint && attempts > 5) finish("");
+                } catch (_) {}
+              },
+            }).then((res) => (res && /^[1-9]\d*$/.test(String(res)) ? String(res) : "")).catch(() => "");
+          } catch (_) {
+            return Promise.resolve("");
+          }
+        };
+
+        uid = await resolveViaIframe(`/member?t=${encodeURIComponent(clean)}`);
+        if (!uid) {
+          uid = await resolveViaIframe(`/member?q=${encodeURIComponent(clean)}`, { expectListOnly: true });
+        }
       }
 
       if (!uid) {
-        _uidFailCooldown.set(lower, Date.now());
+        _uidFailCooldown.set(cooldownKey, Date.now());
         if (_uidFailCooldown.size > 300) {
           const firstKey = _uidFailCooldown.keys().next().value;
           if (firstKey !== undefined) _uidFailCooldown.delete(firstKey);
@@ -3255,7 +3398,8 @@
       }
 
       if (!isSafeDictKey(uid)) return "";
-      _uidFailCooldown.delete(lower);
+      _uidFailCooldown.delete(`${lower}:0`);
+      _uidFailCooldown.delete(`${lower}:1`);
       _cacheUidLru(lower, uid);
       if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
       const prev = (Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) || {};
@@ -6110,6 +6254,10 @@
           ...(item.level !== "--" ? { level: item.level } : {}),
           ...(item.legs !== "--" ? { legs: item.legs } : {}),
           ...(item.stars !== "--" ? { stars: item.stars } : {}),
+          ...(item.posts !== "--" ? { posts: item.posts } : {}),
+          ...(item.comments !== "--" ? { comments: item.comments } : {}),
+          ...(item.fans !== "--" ? { fans: item.fans } : {}),
+          ...(item.bio ? { bio: item.bio } : {}),
           ts: Date.now(),
         };
       }
@@ -23698,7 +23846,7 @@
   function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
     const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
-    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"]')) {
+    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/member/?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"], a[href*="nodeseek.com/member/?"]')) {
       const txt = (a.textContent || "").trim();
       if (!txt.startsWith("@")) continue;
       const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(a.getAttribute("href")) : null;
@@ -23708,7 +23856,7 @@
         a.dataset.nscMentionBound = "1";
         a.addEventListener("click", (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
-          const uname = txt.replace(/^@+/, "").trim() || parsed.memberName;
+          const uname = parsed.memberName || txt.replace(/^@+/, "").trim();
           if (typeof openUserProfileModal === "function" && (parsed.spaceUid || uname)) {
             e.preventDefault();
             e.stopPropagation();
@@ -27499,10 +27647,10 @@
   const _profileForceInFlight = new Map();
   let _profileAuthGen = 0;
 
-  async function fetchUserProfile(uid, nameFallback, { forceRefresh = false } = {}) {
+  async function fetchUserProfile(uid, nameFallback, { forceRefresh = false, allowHtmlFallback = true } = {}) {
     let uidKey = uid ? String(uid).trim() : "";
     if (!uidKey && nameFallback && nameFallback !== "Seeker" && typeof resolveUidByUsername === "function") {
-      uidKey = String(await resolveUidByUsername(nameFallback).catch(() => "") || "").trim();
+      uidKey = String(await resolveUidByUsername(nameFallback, { allowHtmlFallback }).catch(() => "") || "").trim();
     }
     const cached = uidKey ? state.userCache[uidKey] : null;
     const isCompleteCache = Boolean(
@@ -27523,7 +27671,7 @@
       v: 2,
       uid: uidKey || "",
       name: (cached && cached.name) || nameFallback || "Seeker",
-      avatar: uidKey ? `/avatar/${uidKey}.png` : "",
+      avatar: (cached && cached.avatar) || (uidKey ? `/avatar/${uidKey}.png` : ""),
       level: (cached && cached.level) || "--",
       days: (cached && cached.days) || "--",
       legs: (cached && cached.legs) || "--",
@@ -29980,11 +30128,14 @@
     const actionButton = (id, caption, icon, label = caption, controls = "") => `<button type="button" id="nsc-p-${id}" title="${label}" aria-label="${label}"${controls ? ` aria-controls="${controls}"` : ""}><span aria-hidden="true"><span class="nsc-profile-action-ico">${icon}</span><span class="nsc-profile-action-label">${caption}</span></span></button>`;
     const renderModal = (rawInfo, loading) => {
       const previousInfo = currentInfo;
+      const hydratedBadges = rawInfo?.uid && typeof getCachedRoleBadges === "function"
+        ? getCachedRoleBadges(rawInfo.uid)
+        : [];
       const effectiveBadges = Array.isArray(rawInfo?.badges) && rawInfo.badges.length > 0
         ? rawInfo.badges
         : (Array.isArray(previousInfo?.badges) && previousInfo.badges.length > 0
           ? previousInfo.badges
-          : cachedRoleBadges);
+          : (hydratedBadges.length > 0 ? hydratedBadges : cachedRoleBadges));
       const info = (!Array.isArray(rawInfo?.badges) || rawInfo.badges.length === 0) && effectiveBadges.length > 0
         ? { ...rawInfo, badges: effectiveBadges }
         : rawInfo;
@@ -30249,7 +30400,10 @@
 
     backdrop.classList.add("is-open");
     const initName = userObj.author || userObj.name || "Seeker";
-    const initUid = userObj.uid ? String(userObj.uid).trim() : "";
+    let initUid = userObj.uid ? String(userObj.uid).trim() : "";
+    if (!initUid && initName && initName !== "Seeker" && typeof findCachedUidByName === "function") {
+      initUid = String(findCachedUidByName(initName) || "").trim();
+    }
     const cachedSnap = initUid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, initUid)
       ? state.userCache[initUid]
       : null;
@@ -30257,7 +30411,7 @@
       {
         uid: initUid,
         name: (cachedSnap && cachedSnap.name) || initName,
-        avatar: userObj.avatar || (cachedSnap && cachedSnap.avatar) || "",
+        avatar: userObj.avatar || (cachedSnap && cachedSnap.avatar) || (initUid ? `/avatar/${initUid}.png` : ""),
         level: userObj.level || (cachedSnap && cachedSnap.level) || "--",
         badges: cachedRoleBadges,
         days: (cachedSnap && cachedSnap.days) || "--",
@@ -30281,7 +30435,7 @@
         if (backdrop.classList.contains("is-open") && currentInfo) renderModal(currentInfo, profileLoading);
       });
     }
-    const fullInfo = await fetchUserProfile(userObj.uid, initName, { forceRefresh: true });
+    const fullInfo = await fetchUserProfile(initUid || userObj.uid, initName, { forceRefresh: true, allowHtmlFallback: true });
     if (modalSeq !== _profileModalSeq || !sameProfileAccount()) return;
     if (fullInfo && (userObj.uid || fullInfo.uid)) {
       syncUserBadgeToChatDom(userObj.uid || fullInfo.uid, fullInfo);

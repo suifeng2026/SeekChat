@@ -612,7 +612,7 @@
   function linkifyFloorReferences(containerEl, ctx = {}) {
     if (!containerEl) return;
     const floorColorMap = ctx.floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap) || null;
-    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"]')) {
+    for (const a of containerEl.querySelectorAll('a[href^="/member?"], a[href^="/member/?"], a[href^="/space/"], a[href*="nodeseek.com/space/"], a[href*="nodeseek.com/member?"], a[href*="nodeseek.com/member/?"]')) {
       const txt = (a.textContent || "").trim();
       if (!txt.startsWith("@")) continue;
       const parsed = typeof parseNodeSeekUrl === "function" ? parseNodeSeekUrl(a.getAttribute("href")) : null;
@@ -622,7 +622,7 @@
         a.dataset.nscMentionBound = "1";
         a.addEventListener("click", (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === "number" && e.button !== 0)) return;
-          const uname = txt.replace(/^@+/, "").trim() || parsed.memberName;
+          const uname = parsed.memberName || txt.replace(/^@+/, "").trim();
           if (typeof openUserProfileModal === "function" && (parsed.spaceUid || uname)) {
             e.preventDefault();
             e.stopPropagation();

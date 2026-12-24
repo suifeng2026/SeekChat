@@ -2,10 +2,10 @@
   const _profileForceInFlight = new Map();
   let _profileAuthGen = 0;
 
-  async function fetchUserProfile(uid, nameFallback, { forceRefresh = false } = {}) {
+  async function fetchUserProfile(uid, nameFallback, { forceRefresh = false, allowHtmlFallback = true } = {}) {
     let uidKey = uid ? String(uid).trim() : "";
     if (!uidKey && nameFallback && nameFallback !== "Seeker" && typeof resolveUidByUsername === "function") {
-      uidKey = String(await resolveUidByUsername(nameFallback).catch(() => "") || "").trim();
+      uidKey = String(await resolveUidByUsername(nameFallback, { allowHtmlFallback }).catch(() => "") || "").trim();
     }
     const cached = uidKey ? state.userCache[uidKey] : null;
     const isCompleteCache = Boolean(
@@ -26,7 +26,7 @@
       v: 2,
       uid: uidKey || "",
       name: (cached && cached.name) || nameFallback || "Seeker",
-      avatar: uidKey ? `/avatar/${uidKey}.png` : "",
+      avatar: (cached && cached.avatar) || (uidKey ? `/avatar/${uidKey}.png` : ""),
       level: (cached && cached.level) || "--",
       days: (cached && cached.days) || "--",
       legs: (cached && cached.legs) || "--",

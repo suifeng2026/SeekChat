@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.33`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.34`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -428,6 +428,10 @@ body.nsc-app-active [.nsc-head-collapsed]
   1. **消除 `prefers-reduced-motion: reduce` 下的 `0.01ms` 隐性过渡回归**：`03-styles/04-right-hub-mobile.js` 将降动效规则由 `animation-duration/transition-duration: 0.01ms` 改为 `animation: none !important; transition: none !important;`（`transition-property: none; transition-duration: 0s`），根治 `v7.29.30` 起在 Windows 降动效环境下默认 `transition-property: all` 触发 `.CodeMirror-sizer` / `.CodeMirror-gutters` / IME 定位容器 `0.01ms` 过渡导致的 `compensateForHScroll` 误算（`gutters.left: 30px` 遮挡前 2 个汉字）与每次击键候选框抖动；
   2. **编辑器渲染层与行高稳定性加固**：移除 `.nsc-pane-chat` 多余的 `backdrop-filter: blur(22px)`（分区背景模糊已由 `::before` 独立承载），将 `.CodeMirror` 与 `.CodeMirror-linenumber` 改为整数行高（阅读区 `20px`、发帖/编辑弹窗 `21px`），并对 `.CodeMirror textarea` 固定 `overflow: hidden !important` 避免 6px 全局滚动条样式压缩输入域宽度；
   3. **单一权威 CodeMirror 排版自愈与 IME 保护**：在 `05-shell-composer/01-chrome-nav.js` 收敛 `isNativeCodeMirrorComposing` / `hasNativeCodeMirrorGutterDrift` / `cancelNativeCodeMirrorLayoutTimers` / `refreshNativeCodeMirrorLayout`，统一接管 `02-shell-build.js` 与 `03-composer-unified.js` 的编辑器刷新、侧栏折叠延迟补刷、`#cm-editor-wrapper` / `#code-mirror-editor` 仅限 `childList` 观测与 `ResizeObserver` 销毁、IME 组字态延迟刷新至 `compositionend`，并优化打字热路径跳过隐藏预览 `rAF` 与展开态重复 `getValue()`（离线 201 项测试与 6 项 Lint 全部通过，浏览器 `F5` 冷刷新及真实输入法打字待覆盖安装后复验）。
+- `v7.29.34` 修复阅读区点击 `@用户名` 仅加载「管理记录」、头像与主题/评论等名片数据缺失的问题：
+  1. **打通本地同步反查**：扩展 `02.findCachedUidByName`（在 `_uidMemLru` 与 `userCache` 之外同步复用 `state.currentRoom.op` / `flatComments`、`followData` / `fansData` / `blockListState` / `friends`、`notifications` 与 `channelData` 已知作者 UID 映射），楼内或已知用户点击 `@用户名` 即可 0 延迟识别 UID 与头像；
+  2. **修复 `fetchUserProfile` 与 `resolveUidByUsername` 降级断链**：`08.fetchUserProfile` 改为默认启用 `allowHtmlFallback: true`；`02.resolveUidByUsername` 按 `allowHtmlFallback` 隔离 `_uidFailCooldown`（防止轻量预检失败误锁 5 分钟完整识别），并在 `/api/account/getInfo/:name` 未返回 UID 时依次回退 `/member?t=`、`/space/:name` 及官方 Vue CSR 隐身采集（`/member?t=` 跳转/卡片匹配 → `/member?q=` 精确卡片解析，并同步补写 `parseUserCardsFromDoc` 主题/评论/粉丝/简介字段作为兜底），随后拉取 `/api/account/getInfo/:uid?readme=1` 水合头像、鸡腿、星辰、主题、评论、最近发言与签名；
+  3. **细节对齐**：`02.parseNodeSeekUrl` 与 `07.linkifyFloorReferences` 兼容 `/member/?t=` 并优先采读查询参数 `t` 作为精确用户名，`08.openUserProfileModal` 在异步解析出 UID 后同步补显已缓存角色徽章（离线 202 项测试与 6 项 Lint 全部通过，真实站内跨帖 `@用户名` 待更新后实机复验）。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

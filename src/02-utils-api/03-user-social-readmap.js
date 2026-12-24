@@ -111,18 +111,68 @@
   function findCachedUidByName(name) {
     if (!name) return "";
     const target = String(name).trim();
+    if (!target || target === "Seeker" || target === "匿名") return "";
     const lower = target.toLowerCase();
     if (_uidMemLru.has(lower)) {
       const hit = _uidMemLru.get(lower);
       _cacheUidLru(lower, hit);
       return hit;
     }
-    if (!state.userCache) return "";
     let ciMatch = "";
-    for (const [uid, info] of Object.entries(state.userCache)) {
-      if (!info || !info.name) continue;
-      if (info.name === target) return String(uid);
-      if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+    const scanPairs = (rows) => {
+      if (!Array.isArray(rows) || rows.length === 0) return "";
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const rawUid = row.uid ?? row.actorUid ?? row.member_id;
+        const uidStr = rawUid !== undefined && rawUid !== null ? String(rawUid).trim() : "";
+        if (!/^[1-9]\d*$/.test(uidStr) || !isSafeDictKey(uidStr)) continue;
+        const rawName = String(row.name || row.author || row.actor || row.member_name || "").trim();
+        if (!rawName) continue;
+        if (rawName === target) {
+          _cacheUidLru(lower, uidStr);
+          return uidStr;
+        }
+        if (!ciMatch && rawName.toLowerCase() === lower) ciMatch = uidStr;
+      }
+      return "";
+    };
+
+    if (state.userCache) {
+      for (const [uid, info] of Object.entries(state.userCache)) {
+        if (!info || !info.name || !/^[1-9]\d*$/.test(String(uid)) || !isSafeDictKey(String(uid))) continue;
+        if (info.name === target) {
+          _cacheUidLru(lower, String(uid));
+          return String(uid);
+        }
+        if (!ciMatch && info.name.toLowerCase() === lower) ciMatch = String(uid);
+      }
+    }
+    const roomPairs = [];
+    if (state.currentRoom) {
+      if (state.currentRoom.op) roomPairs.push(state.currentRoom.op);
+      if (Array.isArray(state.currentRoom.flatComments)) roomPairs.push(...state.currentRoom.flatComments);
+    }
+    const directRoomHit = scanPairs(roomPairs);
+    if (directRoomHit) return directRoomHit;
+
+    const listGroups = [
+      state.followData && state.followData.items,
+      state.fansData && state.fansData.items,
+      state.blockListState && state.blockListState.items,
+      state.friends,
+      state.notifications && state.notifications.atMe,
+      state.notifications && state.notifications.replyMe,
+      state.notifications && state.notifications.pm,
+    ];
+    for (const grp of listGroups) {
+      const hit = scanPairs(grp);
+      if (hit) return hit;
+    }
+    if (state.channelData && typeof state.channelData === "object") {
+      for (const ch of Object.values(state.channelData)) {
+        const hit = scanPairs(ch && ch.items);
+        if (hit) return hit;
+      }
     }
     if (ciMatch) _cacheUidLru(lower, ciMatch);
     return ciMatch;
@@ -190,18 +240,33 @@
     return "";
   }
 
+  function _matchExactUserCardUid(cards, cleanName) {
+    if (!Array.isArray(cards) || cards.length === 0) return null;
+    const clean = String(cleanName || "").trim();
+    const lower = clean.toLowerCase();
+    let ciCard = null;
+    for (const c of cards) {
+      if (!c || !/^[1-9]\d*$/.test(String(c.uid || "")) || !isSafeDictKey(String(c.uid))) continue;
+      const nm = String(c.name || "").trim();
+      if (nm === clean) return c;
+      if (!ciCard && nm.toLowerCase() === lower) ciCard = c;
+    }
+    return ciCard;
+  }
+
   async function resolveUidByUsername(username, { allowHtmlFallback = false, force = false } = {}) {
     const clean = String(username || "").trim();
     if (!clean) return "";
     if (/^\d+$/.test(clean)) return clean;
     const lower = clean.toLowerCase();
+    const cooldownKey = `${lower}:${allowHtmlFallback ? 1 : 0}`;
     if (!force) {
       const cached = findCachedUidByName(clean);
       if (cached) return cached;
-      const failTs = _uidFailCooldown.get(lower) || 0;
+      const failTs = _uidFailCooldown.get(cooldownKey) || 0;
       if (failTs && Date.now() - failTs < UID_FAIL_TTL_MS) return "";
     }
-    return _uidResolveCoalescer.run(`${lower}:${allowHtmlFallback ? 1 : 0}`, async () => {
+    return _uidResolveCoalescer.run(cooldownKey, async () => {
       let uid = "";
       let name = clean;
       let detailRef = null;
@@ -217,7 +282,7 @@
           const detail = json && json.detail;
           if (json && json.success !== false && detail) {
             const rawId = detail.member_id || detail.id || detail.uid;
-            if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
+            if (rawId !== undefined && rawId !== null && /^[1-9]\d*$/.test(String(rawId).trim())) {
               uid = String(rawId).trim();
               name = String(detail.member_name || detail.username || clean).trim();
               detailRef = detail;
@@ -226,27 +291,105 @@
         }
       } catch (_) {}
 
-      if (!uid && allowHtmlFallback) {
+      const tryFetchHtmlForUid = async (url) => {
         try {
-          const resp = await fetchWithTimeout(`/space/${encodeURIComponent(clean)}`, {
+          const resp = await fetchWithTimeout(url, {
             credentials: "include",
-            timeoutMs: 12000,
+            timeoutMs: 10000,
           });
-          if (resp.ok) {
-            const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
-            if (urlM && urlM[1]) {
-              uid = urlM[1];
-            } else if (typeof DOMParser === "function") {
-              const html = await resp.text();
-              const doc = new DOMParser().parseFromString(html, "text/html");
-              uid = extractUidFromSpaceDocSafe(doc, html, clean);
+          if (!resp || !resp.ok) return "";
+          const urlM = String(resp.url || "").match(/\/space\/(\d+)/);
+          if (urlM && urlM[1] && /^[1-9]\d*$/.test(urlM[1])) return urlM[1];
+          if (typeof DOMParser === "function") {
+            const html = await resp.text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            if (typeof parseUserCardsFromDoc === "function") {
+              const cardHit = _matchExactUserCardUid(parseUserCardsFromDoc(doc), clean);
+              if (cardHit) {
+                name = cardHit.name || name;
+                return String(cardHit.uid);
+              }
             }
+            return extractUidFromSpaceDocSafe(doc, html, clean);
           }
         } catch (_) {}
+        return "";
+      };
+
+      if (!uid && allowHtmlFallback) {
+        uid = await tryFetchHtmlForUid(`/member?t=${encodeURIComponent(clean)}`);
+        if (!uid) uid = await tryFetchHtmlForUid(`/space/${encodeURIComponent(clean)}`);
+      }
+
+      if (!uid && allowHtmlFallback && typeof withHiddenIframe === "function" && typeof document !== "undefined" && document.body) {
+        const resolveViaIframe = (targetUrl, { expectListOnly = false } = {}) => {
+          try {
+            return withHiddenIframe(targetUrl, {
+              pollMs: 220,
+              timeoutMs: 4200,
+              onPoll(idoc, attempts, finish) {
+                try {
+                  let curPath = "";
+                  if (idoc.location && idoc.location.pathname) curPath = String(idoc.location.pathname);
+                  else if (idoc.URL) {
+                    try { curPath = new URL(String(idoc.URL), "https://www.nodeseek.com").pathname; } catch (_) {}
+                  }
+                  const spaceM = curPath.match(/^\/space\/(\d+)\/?$/);
+                  if (spaceM && spaceM[1] && /^[1-9]\d*$/.test(spaceM[1])) {
+                    finish(spaceM[1]);
+                    return;
+                  }
+                  if (typeof parseUserCardsFromDoc === "function") {
+                    const cards = parseUserCardsFromDoc(idoc);
+                    const cardHit = _matchExactUserCardUid(cards, clean);
+                    if (cardHit) {
+                      name = cardHit.name || name;
+                      finish(String(cardHit.uid));
+                      return;
+                    }
+                    if (expectListOnly && cards.length > 0 && attempts > 3) {
+                      finish("");
+                      return;
+                    }
+                  }
+                  if (!expectListOnly) {
+                    const cardLinks = typeof idoc.querySelectorAll === "function"
+                      ? idoc.querySelectorAll('#nsk-body-left .user-card a[href*="/space/"], .nsk-container .user-card a[href*="/space/"]')
+                      : [];
+                    for (const cl of cardLinks) {
+                      if (typeof cl.closest === "function" && cl.closest("#nsk-right-panel-container, .nsc-right-user, header, nav")) continue;
+                      const sm = (cl.getAttribute("href") || "").match(/\/space\/(\d+)/);
+                      const txt = String(cl.textContent || "").trim();
+                      if (sm && sm[1] && /^[1-9]\d*$/.test(sm[1]) && (!txt || txt.toLowerCase() === lower)) {
+                        if (txt) name = txt;
+                        finish(sm[1]);
+                        return;
+                      }
+                    }
+                    const domUid = extractUidFromSpaceDocSafe(idoc, "", clean);
+                    if (domUid && /^[1-9]\d*$/.test(domUid)) {
+                      finish(domUid);
+                      return;
+                    }
+                  }
+                  const emptyHint = idoc.querySelector(".member-list .empty, .error-container, .not-found");
+                  if (emptyHint && attempts > 5) finish("");
+                } catch (_) {}
+              },
+            }).then((res) => (res && /^[1-9]\d*$/.test(String(res)) ? String(res) : "")).catch(() => "");
+          } catch (_) {
+            return Promise.resolve("");
+          }
+        };
+
+        uid = await resolveViaIframe(`/member?t=${encodeURIComponent(clean)}`);
+        if (!uid) {
+          uid = await resolveViaIframe(`/member?q=${encodeURIComponent(clean)}`, { expectListOnly: true });
+        }
       }
 
       if (!uid) {
-        _uidFailCooldown.set(lower, Date.now());
+        _uidFailCooldown.set(cooldownKey, Date.now());
         if (_uidFailCooldown.size > 300) {
           const firstKey = _uidFailCooldown.keys().next().value;
           if (firstKey !== undefined) _uidFailCooldown.delete(firstKey);
@@ -255,7 +398,8 @@
       }
 
       if (!isSafeDictKey(uid)) return "";
-      _uidFailCooldown.delete(lower);
+      _uidFailCooldown.delete(`${lower}:0`);
+      _uidFailCooldown.delete(`${lower}:1`);
       _cacheUidLru(lower, uid);
       if (!state.userCache || typeof state.userCache !== "object") state.userCache = {};
       const prev = (Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) || {};

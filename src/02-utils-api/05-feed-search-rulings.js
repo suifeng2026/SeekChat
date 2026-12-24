@@ -1020,6 +1020,10 @@
           ...(item.level !== "--" ? { level: item.level } : {}),
           ...(item.legs !== "--" ? { legs: item.legs } : {}),
           ...(item.stars !== "--" ? { stars: item.stars } : {}),
+          ...(item.posts !== "--" ? { posts: item.posts } : {}),
+          ...(item.comments !== "--" ? { comments: item.comments } : {}),
+          ...(item.fans !== "--" ? { fans: item.fans } : {}),
+          ...(item.bio ? { bio: item.bio } : {}),
           ts: Date.now(),
         };
       }
