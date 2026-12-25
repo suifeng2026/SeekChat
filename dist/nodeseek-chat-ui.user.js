@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.36
+// @version      7.29.37
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -715,7 +715,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.36",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.37",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2282,7 +2282,8 @@
   }
 
   let _nscMdParser = null;
-  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
+  const _MARKDOWN_ALERT_RE = /^\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|QUESTION|HELP|FAQ|WARNING|WARN|ATTENTION|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG|EXAMPLE|QUOTE|CITE)\]([+-])?(?=[ \t\r\n]|$)[ \t]*/i;
+  const _PREVIEW_ALERT = _MARKDOWN_ALERT_RE;
   const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
 
   function _renderPreviewInline(raw, depth = 0, allowLink = true) {
@@ -2356,11 +2357,22 @@
       } else if (quote.test(line)) {
         const body = [line.replace(quote, "")];
         while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
-        const marker = body[0].match(_PREVIEW_ALERT);
+        const leadLine = body[0].replace(/^[ \t]+/, "");
+        const marker = leadLine.match(_MARKDOWN_ALERT_RE);
         if (marker) {
-          const type = marker[1].toUpperCase();
-          body[0] = body[0].slice(marker[0].length);
-          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
+          const rawType = marker[1].toLowerCase();
+          const type = rawType.toUpperCase();
+          const foldSign = marker[2] || "";
+          const customTitle = leadLine.slice(marker[0].length).trim();
+          const titleHtml = customTitle ? _renderPreviewInline(customTitle) : type;
+          const restBody = body.slice(1);
+          const innerHtml = restBody.some((l) => l.trim()) ? _renderFallbackMarkdown(restBody, depth + 1) : "";
+          if (foldSign) {
+            const openAttr = foldSign === "+" ? " open" : "";
+            blocks.push(`<details class="markdown-alert markdown-alert-${rawType}"${openAttr}><summary class="markdown-alert-title">${titleHtml}</summary>${innerHtml}</details>`);
+          } else {
+            blocks.push(`<div class="markdown-alert markdown-alert-${rawType}"><p class="markdown-alert-title">${titleHtml}</p>${innerHtml}</div>`);
+          }
         } else {
           blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
         }
@@ -2401,43 +2413,204 @@
     return blocks.join("\n");
   }
 
-  function _postProcessRenderedPreviewHtml(rawHtml) {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = rawHtml;
-    const firstText = (el) => {
-      const first = el.firstChild;
-      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
-      const text = node?.nodeName === "P" ? node.firstChild : node;
-      return text?.nodeType === 3 ? text : null;
+  const _ALERT_BLOCK_TAGS = new Set([
+    "P", "DIV", "UL", "OL", "BLOCKQUOTE", "PRE", "TABLE", "DETAILS", "HR",
+    "H1", "H2", "H3", "H4", "H5", "H6",
+  ]);
+
+  function transformMarkdownAlertsInRoot(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    const firstSignificantChild = (el) => {
+      let cur = el?.firstChild || null;
+      while (cur && cur.nodeType === 3 && !String(cur.nodeValue || "").trim()) {
+        cur = cur.nextSibling;
+      }
+      return cur;
     };
-    for (const bq of tpl.content.querySelectorAll("blockquote")) {
-      const text = firstText(bq);
-      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
+    const isEmptyContainer = (el) => {
+      if (!el) return true;
+      for (const ch of Array.from(el.childNodes || [])) {
+        if (ch.nodeType === 1) return false;
+        if (ch.nodeType === 3 && String(ch.nodeValue || "").trim()) return false;
+      }
+      return true;
+    };
+
+    const blockquotes = Array.from(rootEl.querySelectorAll("blockquote")).reverse();
+    for (const bq of blockquotes) {
+      if (!bq || bq.classList?.contains("markdown-alert")) continue;
+      if (typeof bq.closest === "function" && bq.closest("pre, code")) continue;
+      const firstBlock = firstSignificantChild(bq);
+      if (!firstBlock) continue;
+      const isParagraphLead = firstBlock.nodeType === 1 && firstBlock.tagName === "P";
+      const leadNode = isParagraphLead ? firstSignificantChild(firstBlock) : firstBlock;
+      if (!leadNode) continue;
+
+      let textNode = null;
+      let wrapInline = null;
+      if (leadNode.nodeType === 3) {
+        textNode = leadNode;
+      } else if (
+        leadNode.nodeType === 1 &&
+        (leadNode.tagName === "STRONG" || leadNode.tagName === "B") &&
+        leadNode.firstChild?.nodeType === 3
+      ) {
+        wrapInline = leadNode;
+        textNode = leadNode.firstChild;
+      } else {
+        continue;
+      }
+
+      const rawLead = String(textNode.nodeValue || "");
+      const trimmedLead = rawLead.replace(/^[ \t\r\n]+/, "");
+      const marker = trimmedLead.match(_MARKDOWN_ALERT_RE);
       if (!marker) continue;
-      const next = text.nextSibling;
-      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
-      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
-      const type = marker[1].toUpperCase();
-      const div = document.createElement("div");
-      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
-      const title = document.createElement("p");
-      title.className = "markdown-alert-title";
-      title.textContent = type;
-      div.appendChild(title);
-      while (bq.firstChild) div.appendChild(bq.firstChild);
-      bq.replaceWith(div);
+
+      const rawType = marker[1].toLowerCase();
+      const typeUpper = rawType.toUpperCase();
+      const foldSign = marker[2] || "";
+      const afterMarker = trimmedLead.slice(marker[0].length);
+      const titleNodes = [];
+      let stopCollecting = false;
+
+      const nlIdx = afterMarker.indexOf("\n");
+      if (nlIdx >= 0) {
+        const beforeNl = afterMarker.slice(0, nlIdx).trim();
+        const afterNl = afterMarker.slice(nlIdx + 1);
+        if (beforeNl) {
+          if (wrapInline) {
+            const wCopy = document.createElement(wrapInline.tagName.toLowerCase());
+            wCopy.appendChild(document.createTextNode(beforeNl));
+            titleNodes.push(wCopy);
+          } else {
+            titleNodes.push(document.createTextNode(beforeNl));
+          }
+        }
+        textNode.nodeValue = afterNl;
+        if (!afterNl) textNode.remove();
+        if (wrapInline && isEmptyContainer(wrapInline)) wrapInline.remove();
+        stopCollecting = true;
+      } else {
+        textNode.nodeValue = afterMarker;
+        let cursor = leadNode.nextSibling;
+        if (wrapInline) {
+          if (!afterMarker) textNode.remove();
+          if (isEmptyContainer(wrapInline)) {
+            wrapInline.remove();
+          } else {
+            titleNodes.push(wrapInline);
+          }
+        } else if (afterMarker) {
+          titleNodes.push(textNode);
+        } else {
+          textNode.remove();
+        }
+        while (!stopCollecting && cursor) {
+          const cur = cursor;
+          cursor = cur.nextSibling;
+          if (cur.nodeType === 1 && cur.tagName === "BR") {
+            cur.remove();
+            break;
+          }
+          if (cur.nodeType === 1 && _ALERT_BLOCK_TAGS.has(cur.tagName)) {
+            break;
+          }
+          if (cur.nodeType === 3) {
+            const val = String(cur.nodeValue || "");
+            const idx = val.indexOf("\n");
+            if (idx >= 0) {
+              const before = val.slice(0, idx);
+              const after = val.slice(idx + 1);
+              if (before) titleNodes.push(document.createTextNode(before));
+              cur.nodeValue = after;
+              if (!after) cur.remove();
+              break;
+            }
+          }
+          titleNodes.push(cur);
+        }
+      }
+
+      while (titleNodes.length > 0 && titleNodes[0].nodeType === 3) {
+        const v = String(titleNodes[0].nodeValue || "").replace(/^[ \t]+/, "");
+        if (!v) {
+          titleNodes[0].remove();
+          titleNodes.shift();
+        } else {
+          titleNodes[0].nodeValue = v;
+          break;
+        }
+      }
+      while (titleNodes.length > 0 && titleNodes[titleNodes.length - 1].nodeType === 3) {
+        const last = titleNodes[titleNodes.length - 1];
+        const v = String(last.nodeValue || "").replace(/[ \t]+$/, "");
+        if (!v) {
+          last.remove();
+          titleNodes.pop();
+        } else {
+          last.nodeValue = v;
+          break;
+        }
+      }
+
+      const wrapper = document.createElement(foldSign ? "details" : "div");
+      if (foldSign === "+") wrapper.setAttribute("open", "");
+      wrapper.className = `markdown-alert markdown-alert-${rawType}`;
+      const titleEl = document.createElement(foldSign ? "summary" : "p");
+      titleEl.className = "markdown-alert-title";
+      if (titleNodes.length > 0) {
+        for (const tn of titleNodes) titleEl.appendChild(tn);
+      } else {
+        titleEl.textContent = typeUpper;
+      }
+
+      if (isParagraphLead) {
+        let leadTrash = firstBlock.firstChild;
+        while (leadTrash && ((leadTrash.nodeType === 1 && leadTrash.tagName === "BR") || (leadTrash.nodeType === 3 && !String(leadTrash.nodeValue || "").trim()))) {
+          const next = leadTrash.nextSibling;
+          leadTrash.remove();
+          leadTrash = next;
+        }
+        if (isEmptyContainer(firstBlock)) firstBlock.remove();
+      } else {
+        let leadTrash = bq.firstChild;
+        while (leadTrash && ((leadTrash.nodeType === 1 && leadTrash.tagName === "BR") || (leadTrash.nodeType === 3 && !String(leadTrash.nodeValue || "").trim()))) {
+          const next = leadTrash.nextSibling;
+          leadTrash.remove();
+          leadTrash = next;
+        }
+      }
+
+      wrapper.appendChild(titleEl);
+      while (bq.firstChild) wrapper.appendChild(bq.firstChild);
+      bq.replaceWith(wrapper);
     }
-    for (const li of tpl.content.querySelectorAll("li")) {
-      const text = firstText(li);
-      const task = text?.nodeValue.match(_PREVIEW_TASK);
+
+    for (const li of Array.from(rootEl.querySelectorAll("li"))) {
+      if (!li) continue;
+      if (typeof li.closest === "function" && li.closest("pre, code")) continue;
+      if (typeof li.querySelector === "function" && li.querySelector('input[type="checkbox"]')) continue;
+      const first = firstSignificantChild(li);
+      const text = first?.nodeType === 1 && first.tagName === "P" ? firstSignificantChild(first) : first;
+      if (text?.nodeType !== 3) continue;
+      const rawVal = String(text.nodeValue || "");
+      const task = rawVal.match(_PREVIEW_TASK);
       if (!task) continue;
-      text.nodeValue = text.nodeValue.slice(task[0].length);
+      text.nodeValue = rawVal.slice(task[0].length);
       const check = document.createElement("input");
       check.type = "checkbox";
       check.disabled = true;
+      check.setAttribute("type", "checkbox");
+      check.setAttribute("disabled", "");
       if (task[1] !== " ") check.setAttribute("checked", "");
       text.parentNode.insertBefore(check, text);
     }
+  }
+
+  function _postProcessRenderedPreviewHtml(rawHtml) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = rawHtml;
+    transformMarkdownAlertsInRoot(tpl.content);
     return tpl.innerHTML;
   }
 
@@ -8232,6 +8405,7 @@
       .nsc-page-divider {
         display: flex; align-items: center; justify-content: center; gap: 10px;
         margin: 6px 0; font-size: 11px; color: var(--nsc-muted);
+        overflow-anchor: none;
       }
       .nsc-page-divider::before, .nsc-page-divider::after { content: ""; flex: 1; height: 1px; background: var(--nsc-border); }
       .nsc-page-chunk {
@@ -8244,13 +8418,20 @@
       .nsc-page-chunk.is-hidden-filter { display: none !important; }
       .nsc-page-chunk.is-dehydrated {
         display: block; padding-top: 0; margin-top: 0; padding-bottom: 0; margin-bottom: 0;
-        contain: strict; pointer-events: none;
+        contain: strict; pointer-events: none; overflow-anchor: none;
       }
       .nsc-chat-messages.is-tall-thread .nsc-page-chunk:not(.is-dehydrated) {
         content-visibility: auto;
         contain-intrinsic-height: auto var(--nsc-chunk-est-h, 1200px);
         contain-intrinsic-block-size: auto var(--nsc-chunk-est-h, 1200px);
         overflow-clip-margin: 16px;
+      }
+      .nsc-chat-messages.is-tall-thread .nsc-page-chunk.is-measuring {
+        content-visibility: visible !important;
+      }
+      .nsc-chat-messages > .nsc-load-more-btn,
+      .nsc-chat-messages > .nsc-wf-refresh-btn {
+        overflow-anchor: none;
       }
 
       .nsc-msg { display: flex; align-items: flex-start; gap: 10px; max-width: 100%; position: relative; }
@@ -8896,22 +9077,98 @@
       .nsc-bubble .markdown-alert,
       .nsc-thread-content .markdown-alert,
       .nsc-u-preview .markdown-alert {
-        margin: 8px 0; padding: 8px 12px; border-radius: 8px;
-        border-left: 3px solid var(--nsc-accent); background: var(--nsc-accent-soft);
-        color: var(--nsc-text); font-size: 13px;
+        --nsc-alert-accent: var(--nsc-accent);
+        --nsc-alert-bg: var(--nsc-accent-soft);
+        margin: 8px 0; padding: 9px 13px; border-radius: 9px;
+        border: 1px solid color-mix(in srgb, var(--nsc-alert-accent) 22%, var(--nsc-border));
+        border-left: 3.5px solid var(--nsc-alert-accent);
+        background: var(--nsc-alert-bg);
+        color: var(--nsc-text); font-size: 13px; line-height: 1.55;
       }
-      .nsc-bubble .markdown-alert.markdown-alert-tip,
-      .nsc-thread-content .markdown-alert.markdown-alert-tip,
-      .nsc-u-preview .markdown-alert.markdown-alert-tip { border-left-color: #16a34a; background: rgba(22, 163, 74, 0.10); }
-      .nsc-bubble .markdown-alert.markdown-alert-warning,
-      .nsc-thread-content .markdown-alert.markdown-alert-warning,
-      .nsc-u-preview .markdown-alert.markdown-alert-warning { border-left-color: #ea580c; background: rgba(234, 88, 12, 0.11); }
-      .nsc-bubble .markdown-alert.markdown-alert-caution,
-      .nsc-thread-content .markdown-alert.markdown-alert-caution,
-      .nsc-u-preview .markdown-alert.markdown-alert-caution { border-left-color: #dc2626; background: rgba(220, 38, 38, 0.10); }
-      .nsc-bubble .markdown-alert.markdown-alert-important,
-      .nsc-thread-content .markdown-alert.markdown-alert-important,
-      .nsc-u-preview .markdown-alert.markdown-alert-important { border-left-color: #7c3aed; background: rgba(124, 58, 237, 0.10); }
+      .nsc-bubble .markdown-alert > :last-child,
+      .nsc-thread-content .markdown-alert > :last-child,
+      .nsc-u-preview .markdown-alert > :last-child { margin-bottom: 0; }
+      .nsc-bubble .markdown-alert-title,
+      .nsc-thread-content .markdown-alert-title,
+      .nsc-u-preview .markdown-alert-title {
+        display: flex; align-items: center; gap: 6px;
+        margin: 0 0 5px !important; font-weight: 700; font-size: 13px; line-height: 1.4;
+        color: var(--nsc-alert-title, var(--nsc-alert-accent));
+      }
+      .nsc-bubble .markdown-alert-title:last-child,
+      .nsc-thread-content .markdown-alert-title:last-child,
+      .nsc-u-preview .markdown-alert-title:last-child { margin-bottom: 0 !important; }
+      .nsc-bubble details.markdown-alert:not([open]) > summary.markdown-alert-title,
+      .nsc-thread-content details.markdown-alert:not([open]) > summary.markdown-alert-title,
+      .nsc-u-preview details.markdown-alert:not([open]) > summary.markdown-alert-title { margin-bottom: 0 !important; }
+      .nsc-bubble details.markdown-alert > summary.markdown-alert-title,
+      .nsc-thread-content details.markdown-alert > summary.markdown-alert-title,
+      .nsc-u-preview details.markdown-alert > summary.markdown-alert-title {
+        list-style: none; cursor: pointer; user-select: none;
+      }
+      .nsc-bubble details.markdown-alert > summary.markdown-alert-title::after,
+      .nsc-thread-content details.markdown-alert > summary.markdown-alert-title::after,
+      .nsc-u-preview details.markdown-alert > summary.markdown-alert-title::after {
+        content: "▸"; margin-left: auto; font-size: 11px; opacity: 0.72; transition: transform 0.14s ease;
+      }
+      .nsc-bubble details.markdown-alert[open] > summary.markdown-alert-title::after,
+      .nsc-thread-content details.markdown-alert[open] > summary.markdown-alert-title::after,
+      .nsc-u-preview details.markdown-alert[open] > summary.markdown-alert-title::after {
+        transform: rotate(90deg);
+      }
+      .nsc-alert-icon {
+        display: inline-flex; align-items: center; justify-content: center;
+        flex: 0 0 auto; width: 15px; height: 15px; color: inherit;
+      }
+      .nsc-alert-icon svg { width: 15px; height: 15px; display: block; }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-note, .markdown-alert-todo) {
+        --nsc-alert-accent: #0969da; --nsc-alert-bg: rgba(9, 105, 218, 0.08);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-info, .markdown-alert-abstract, .markdown-alert-summary, .markdown-alert-tldr) {
+        --nsc-alert-accent: #0284c7; --nsc-alert-bg: rgba(2, 132, 199, 0.09);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-tip, .markdown-alert-hint) {
+        --nsc-alert-accent: #16a34a; --nsc-alert-bg: rgba(22, 163, 74, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-success, .markdown-alert-check, .markdown-alert-done) {
+        --nsc-alert-accent: #059669; --nsc-alert-bg: rgba(5, 150, 105, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-warning, .markdown-alert-warn, .markdown-alert-attention, .markdown-alert-question, .markdown-alert-help, .markdown-alert-faq) {
+        --nsc-alert-accent: #ea580c; --nsc-alert-bg: rgba(234, 88, 12, 0.11);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-caution, .markdown-alert-danger, .markdown-alert-error, .markdown-alert-failure, .markdown-alert-fail, .markdown-alert-missing, .markdown-alert-bug) {
+        --nsc-alert-accent: #dc2626; --nsc-alert-bg: rgba(220, 38, 38, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-important, .markdown-alert-example) {
+        --nsc-alert-accent: #7c3aed; --nsc-alert-bg: rgba(124, 58, 237, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-quote, .markdown-alert-cite) {
+        --nsc-alert-accent: #64748b; --nsc-alert-bg: rgba(100, 116, 139, 0.10);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-note, .markdown-alert-todo) {
+        --nsc-alert-accent: #60a5fa; --nsc-alert-bg: rgba(59, 130, 246, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-info, .markdown-alert-abstract, .markdown-alert-summary, .markdown-alert-tldr) {
+        --nsc-alert-accent: #38bdf8; --nsc-alert-bg: rgba(56, 189, 248, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-tip, .markdown-alert-hint) {
+        --nsc-alert-accent: #4ade80; --nsc-alert-bg: rgba(34, 197, 94, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-success, .markdown-alert-check, .markdown-alert-done) {
+        --nsc-alert-accent: #34d399; --nsc-alert-bg: rgba(16, 185, 129, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-warning, .markdown-alert-warn, .markdown-alert-attention, .markdown-alert-question, .markdown-alert-help, .markdown-alert-faq) {
+        --nsc-alert-accent: #fb923c; --nsc-alert-bg: rgba(249, 115, 22, 0.15);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-caution, .markdown-alert-danger, .markdown-alert-error, .markdown-alert-failure, .markdown-alert-fail, .markdown-alert-missing, .markdown-alert-bug) {
+        --nsc-alert-accent: #f87171; --nsc-alert-bg: rgba(239, 68, 68, 0.15);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-important, .markdown-alert-example) {
+        --nsc-alert-accent: #a78bfa; --nsc-alert-bg: rgba(139, 92, 246, 0.15);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-quote, .markdown-alert-cite) {
+        --nsc-alert-accent: #94a3b8; --nsc-alert-bg: rgba(148, 163, 184, 0.14);
+      }
       .nsc-bubble kbd,
       .nsc-thread-content kbd,
       .nsc-u-preview kbd {
@@ -9027,11 +9284,15 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-u-preview code:not(pre code) {
         background: rgba(120, 88, 52, 0.11); color: #9a3412;
       }
-      .nsc-msg.is-self .nsc-bubble details,
-      .nsc-thread-item.is-self-thread .nsc-thread-content details,
+      .nsc-msg.is-self .nsc-bubble details:not(.markdown-alert),
+      .nsc-thread-item.is-self-thread .nsc-thread-content details:not(.markdown-alert) {
+        background: var(--nsc-bg-card); color: var(--nsc-text); border-color: var(--nsc-border);
+      }
       .nsc-msg.is-self .nsc-bubble .markdown-alert,
       .nsc-thread-item.is-self-thread .nsc-thread-content .markdown-alert {
-        background: var(--nsc-bg-card); color: var(--nsc-text); border-color: var(--nsc-border);
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        border-color: var(--nsc-border);
+        border-left-color: var(--nsc-alert-accent, var(--nsc-accent));
       }
       .nsc-msg.is-self .nsc-bubble table:not(.nsc-table-wrap table),
       .nsc-thread-item.is-self-thread .nsc-thread-content table:not(.nsc-table-wrap table) {
@@ -15737,11 +15998,18 @@
       });
     }, { passive: true });
     msgsEl.addEventListener("wheel", (e) => {
+      if (typeof clearActiveJumpTarget === "function") clearActiveJumpTarget();
       if (state.activePmPeer || !state.currentRoom) return;
       if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
       if (e.deltaY < 0 && msgsEl.scrollTop <= 2) {
         tryAutoLoadPrevPage();
       }
+    }, { passive: true });
+    msgsEl.addEventListener("touchstart", () => {
+      if (typeof clearActiveJumpTarget === "function") clearActiveJumpTarget();
+    }, { passive: true });
+    msgsEl.addEventListener("pointerdown", () => {
+      if (typeof clearActiveJumpTarget === "function") clearActiveJumpTarget();
     }, { passive: true });
 
     let _hoveredFloorId = "";
@@ -18234,7 +18502,7 @@
   function processBubbleImages(containerEl) {
     if (!containerEl) return;
     const isolatedScopeSelector =
-      'blockquote, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
+      'blockquote, .markdown-alert, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
     for (const img of containerEl.querySelectorAll("img")) {
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
@@ -18294,7 +18562,7 @@
         openLightbox(clickedUrl, tabUrls.length >= 2 ? tabUrls : null);
         return;
       }
-      const bqBox = img.closest("blockquote");
+      const bqBox = img.closest("blockquote, .markdown-alert");
       if (bqBox) {
         const bqUrls = collectUrls(bqBox.querySelectorAll("img.nsc-zoomable-img"));
         openLightbox(clickedUrl, bqUrls.length >= 2 ? bqUrls : null);
@@ -18346,7 +18614,7 @@
     // 仅合并「连续相邻的无文字纯图块」为朋友圈宫格，绝不跨文字段落抽图，完整保留图文混排原始顺序
     const isPureImgBlock = (el) => {
       if (!el || el.nodeType !== 1) return false;
-      if (el.matches('blockquote, pre, code, table, .nsc-table-wrap, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"], .nsc-img-grid, .nsc-sd-card, .nsc-vote-card')) {
+      if (el.matches('blockquote, .markdown-alert, pre, code, table, .nsc-table-wrap, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"], .nsc-img-grid, .nsc-sd-card, .nsc-vote-card')) {
         return false;
       }
       if (el.tagName === "IMG") return el.classList.contains("nsc-zoomable-img");
@@ -18360,7 +18628,7 @@
         return false;
       }
       const imgs = Array.from(el.querySelectorAll("img.nsc-zoomable-img")).filter(
-        (im) => !im.closest("blockquote, pre, code")
+        (im) => !im.closest("blockquote, .markdown-alert, pre, code")
       );
       return imgs.length > 0 && (el.textContent || "").trim() === "" && !el.querySelector("video, iframe");
     };
@@ -19360,8 +19628,47 @@
     if (typeof decodeCfEmailsInRoot === "function") decodeCfEmailsInRoot(containerEl);
   }
 
+  function _pickAlertIconHtml(alertEl) {
+    const cls = String(alertEl?.className || alertEl?.getAttribute?.("class") || "");
+    const m = cls.match(/\bmarkdown-alert-([a-z]+)\b/i);
+    const kind = m ? m[1].toLowerCase() : "note";
+    const icons = typeof ICONS === "object" && ICONS ? ICONS : {};
+    if (kind === "tip" || kind === "hint") return icons.tip || icons.note || "";
+    if (kind === "success" || kind === "check" || kind === "done") return icons.check || icons.tip || "";
+    if (
+      kind === "warning" || kind === "warn" || kind === "attention" ||
+      kind === "caution" || kind === "danger" || kind === "error" ||
+      kind === "failure" || kind === "fail" || kind === "missing" || kind === "bug"
+    ) {
+      return icons.expose || icons.note || "";
+    }
+    if (kind === "quote" || kind === "cite") return icons.quote || icons.note || "";
+    if (kind === "important" || kind === "question" || kind === "help" || kind === "faq") return icons.note || icons.info || "";
+    return icons.note || icons.info || "";
+  }
+
+  function enhanceMarkdownAlerts(containerEl) {
+    if (!containerEl) return;
+    if (typeof transformMarkdownAlertsInRoot === "function") {
+      transformMarkdownAlertsInRoot(containerEl);
+    }
+    if (typeof containerEl.querySelectorAll !== "function") return;
+    for (const alertEl of containerEl.querySelectorAll(".markdown-alert")) {
+      const titleEl = typeof alertEl.querySelector === "function" ? alertEl.querySelector(".markdown-alert-title") : null;
+      if (!titleEl || (typeof titleEl.querySelector === "function" && titleEl.querySelector(".nsc-alert-icon"))) continue;
+      const svg = _pickAlertIconHtml(alertEl);
+      if (!svg) continue;
+      const ico = document.createElement("span");
+      ico.className = "nsc-alert-icon";
+      if (typeof ico.setAttribute === "function") ico.setAttribute("aria-hidden", "true");
+      ico.innerHTML = svg;
+      titleEl.insertBefore(ico, titleEl.firstChild);
+    }
+  }
+
   registerBubbleEnhancer({ id: "cf-email", priority: 5, preview: true, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
+  registerBubbleEnhancer({ id: "markdown-alerts", priority: 15, preview: true, run: enhanceMarkdownAlerts });
   registerBubbleEnhancer({ id: "magic-tabs", priority: 30, preview: true, run: enhanceMagicTabs });
   registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, preview: true, run: enhanceAnsiBlocks });
   registerBubbleEnhancer({ id: "tables", priority: 38, preview: true, run: enhanceTables });
@@ -23602,6 +23909,12 @@
   const _roleBadgeCache = new Map();
   let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
 
+  function clearActiveJumpTarget() {
+    if (_activeJumpTarget && _activeJumpTarget.floorId) {
+      _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+    }
+  }
+
   function getCachedRoleBadges(uid) {
     const key = String(uid || "").trim();
     return key ? (_roleBadgeCache.get(key) || []) : [];
@@ -24503,17 +24816,178 @@
     return chunkEl;
   }
 
+  function captureChatScrollAnchor(msgsEl, { excludeFloors = null } = {}) {
+    if (!msgsEl) return null;
+    const prevTop = Number(msgsEl.scrollTop) || 0;
+    const prevScrollHeight = Number(msgsEl.scrollHeight) || 0;
+    const anchor = {
+      scrollTop: prevTop,
+      scrollHeight: prevScrollHeight,
+      floorId: "",
+      offset: 0,
+      el: null,
+      candidates: [],
+    };
+    if (prevTop <= 0 || typeof msgsEl.getBoundingClientRect !== "function" || typeof msgsEl.querySelectorAll !== "function") {
+      return anchor;
+    }
+    const cRect = msgsEl.getBoundingClientRect();
+    const cTop = Number(cRect?.top) || 0;
+    const viewH = Number(msgsEl.clientHeight) || Number(cRect?.height) || 0;
+    const nodes = msgsEl.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]");
+    const list = [];
+    for (const node of nodes) {
+      if (!node || !node.dataset?.floor || typeof node.getBoundingClientRect !== "function") continue;
+      if (excludeFloors && excludeFloors.has(String(node.dataset.floor))) continue;
+      if (typeof node.closest === "function" && node.closest(".is-collapsed, .is-hidden-filter")) continue;
+      const r = node.getBoundingClientRect();
+      if (!r || !Number.isFinite(r.top) || !Number.isFinite(r.bottom)) continue;
+      if (r.height <= 0 && r.bottom <= r.top) continue;
+      if (r.bottom <= cTop + 4) continue;
+      if (viewH > 0 && r.top > cTop + viewH) break;
+      const isThreadItem = Boolean(node.classList && node.classList.contains("nsc-thread-item"));
+      const isPromoted = Boolean(node.dataset?.promoted);
+      list.push({
+        floorId: String(node.dataset.floor),
+        offset: r.top - cTop,
+        el: node,
+        isThreadItem,
+        isPromoted,
+        onScreenTop: r.top >= cTop - 24,
+      });
+      if (list.length >= 12) break;
+    }
+    list.sort((a, b) => {
+      const score = (x) =>
+        (x.isPromoted ? 0 : 4) +
+        (x.onScreenTop ? 2 : 0) +
+        (x.isThreadItem && x.onScreenTop ? 1 : 0);
+      const ds = score(b) - score(a);
+      if (ds !== 0) return ds;
+      return Math.abs(a.offset) - Math.abs(b.offset);
+    });
+    if (list.length > 0) {
+      anchor.floorId = list[0].floorId;
+      anchor.offset = list[0].offset;
+      anchor.el = list[0].el;
+      anchor.candidates = list;
+    }
+    return anchor;
+  }
+
+  function restoreChatScrollAnchor(msgsEl, anchor, { allowFloorLookup = true, useHeightDeltaFallback = false } = {}) {
+    if (!msgsEl || !anchor || anchor.scrollTop <= 0) return false;
+    const cRect = typeof msgsEl.getBoundingClientRect === "function" ? msgsEl.getBoundingClientRect() : null;
+    const cTop = Number(cRect?.top) || 0;
+    const tryList = Array.isArray(anchor.candidates) && anchor.candidates.length > 0
+      ? anchor.candidates
+      : (anchor.floorId ? [{ floorId: anchor.floorId, offset: anchor.offset, el: anchor.el, isPromoted: false }] : []);
+
+    const isNodeInHost = (el) => {
+      if (!el) return false;
+      if (typeof msgsEl.contains === "function") return msgsEl.contains(el);
+      let cur = el;
+      while (cur) {
+        if (cur === msgsEl) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    };
+
+    const resolveTarget = (cand) => {
+      let target = cand.el && isNodeInHost(cand.el) ? cand.el : null;
+      if (!target && allowFloorLookup && cand.floorId) {
+        const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(cand.floorId) : cand.floorId;
+        target =
+          (typeof msgsEl.querySelector === "function" &&
+            (msgsEl.querySelector(`.nsc-msg[data-floor="${escId}"], .nsc-thread-item[data-floor="${escId}"]`) ||
+              msgsEl.querySelector(`[data-floor="${escId}"]`))) ||
+          (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(`nsc-floor-${cand.floorId}`) : null);
+      }
+      if (!target || !isNodeInHost(target) || typeof target.getBoundingClientRect !== "function") return null;
+      if (typeof target.closest === "function" && target.closest(".is-collapsed, .is-hidden-filter")) return null;
+      return target;
+    };
+
+    const applyTarget = (target, cand) => {
+      const r = target.getBoundingClientRect();
+      if (!r || !Number.isFinite(r.top)) return false;
+      const curOffset = r.top - cTop;
+      const delta = curOffset - cand.offset;
+      if (Math.abs(delta) > 0.5) {
+        msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + delta);
+      }
+      return true;
+    };
+
+    // Pass 1: prefer candidates whose promoted/normal bucket did not flip (avoids yanking up to top Hot area if the read floor itself became Hot).
+    let fallbackMatch = null;
+    for (const cand of tryList) {
+      const target = resolveTarget(cand);
+      if (!target) continue;
+      const targetPromoted = Boolean(
+        target.dataset?.promoted ||
+        (typeof target.closest === "function" && target.closest(".nsc-msg[data-promoted]"))
+      );
+      if (Boolean(cand.isPromoted) !== targetPromoted) {
+        if (!fallbackMatch) fallbackMatch = { target, cand };
+        continue;
+      }
+      if (applyTarget(target, cand)) return true;
+    }
+    if (fallbackMatch && applyTarget(fallbackMatch.target, fallbackMatch.cand)) return true;
+
+    if (useHeightDeltaFallback && anchor.scrollHeight > 0 && Number(msgsEl.scrollHeight) > 0) {
+      msgsEl.scrollTop = Math.max(0, anchor.scrollTop + (Number(msgsEl.scrollHeight) - anchor.scrollHeight));
+    } else if (msgsEl.scrollTop !== anchor.scrollTop) {
+      msgsEl.scrollTop = Math.max(0, anchor.scrollTop);
+    }
+    return false;
+  }
+
+  function measureChunkLayoutHeight(chunkEl) {
+    if (!chunkEl) return 0;
+    let rectH = 0;
+    if (typeof chunkEl.getBoundingClientRect === "function") {
+      rectH = Number(chunkEl.getBoundingClientRect()?.height) || 0;
+    }
+    if (rectH <= 0) rectH = Number(chunkEl.offsetHeight) || 0;
+    if (rectH <= 0) return 0;
+    if (chunkEl.classList && chunkEl.classList.contains("is-dehydrated")) {
+      return Math.round(rectH);
+    }
+    if (typeof getComputedStyle === "function") {
+      try {
+        const cs = getComputedStyle(chunkEl);
+        const mt = parseFloat(cs?.marginTop) || 0;
+        const mb = parseFloat(cs?.marginBottom) || 0;
+        const outerH = rectH + mt + mb;
+        if (outerH > 24) return Math.round(outerH);
+      } catch (_) {}
+    }
+    return Math.round(rectH);
+  }
+
+  function syncChunkEstimatedHeight(room, chunkEl, pageNum) {
+    if (!room || !chunkEl || !pageNum) return 0;
+    const h = measureChunkLayoutHeight(chunkEl);
+    if (h > 24) {
+      if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
+      room._pageChunkHeights.set(pageNum, h);
+      if (chunkEl.style && typeof chunkEl.style.setProperty === "function") {
+        chunkEl.style.setProperty("--nsc-chunk-est-h", `${h}px`);
+      }
+    }
+    return h;
+  }
+
   function dehydratePageChunk(room, chunkEl) {
     if (!room || !chunkEl || (chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) return false;
     const pageNum = Number(chunkEl.dataset?.page);
     if (!pageNum) return false;
     const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pageNum) || [] : [];
     const fallbackH = estimatePageChunkHeight(pageRoots);
-    let measuredH = 0;
-    if (typeof chunkEl.getBoundingClientRect === "function") {
-      measuredH = Math.round(Number(chunkEl.getBoundingClientRect()?.height) || 0);
-    }
-    if (measuredH <= 0) measuredH = Math.round(Number(chunkEl.offsetHeight) || 0);
+    const measuredH = measureChunkLayoutHeight(chunkEl);
     const finalH = measuredH > 24 ? measuredH : fallbackH;
     if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
     room._pageChunkHeights.set(pageNum, finalH);
@@ -24549,8 +25023,8 @@
     if (preserveScrollAnchor && msgsEl && typeof chunkEl.getBoundingClientRect === "function" && typeof msgsEl.getBoundingClientRect === "function") {
       const cRect = msgsEl.getBoundingClientRect();
       const chRect = chunkEl.getBoundingClientRect();
-      oldH = Number(chRect?.height) || 0;
-      wasAbove = chRect && cRect && chRect.top < cRect.top;
+      oldH = measureChunkLayoutHeight(chunkEl) || Number(chRect?.height) || 0;
+      wasAbove = Boolean(chRect && cRect && chRect.top < cRect.top);
     }
 
     if (chunkEl.classList) chunkEl.classList.remove("is-hidden-filter");
@@ -24558,11 +25032,12 @@
     applyMessageFilters(chunkEl);
     observeMemberBadgesIn(chunkEl, room, state.chatViewSeq);
 
-    if (preserveScrollAnchor && wasAbove && msgsEl && msgsEl.scrollTop > 0 && typeof chunkEl.getBoundingClientRect === "function") {
-      const newH = Number(chunkEl.getBoundingClientRect()?.height) || 0;
-      if (newH > 0 && oldH > 0 && Math.abs(newH - oldH) > 1) {
-        msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (newH - oldH));
-      }
+    if (chunkEl.classList) chunkEl.classList.add("is-measuring");
+    const newH = syncChunkEstimatedHeight(room, chunkEl, pageNum);
+    if (chunkEl.classList) chunkEl.classList.remove("is-measuring");
+
+    if (preserveScrollAnchor && wasAbove && msgsEl && msgsEl.scrollTop > 0 && newH > 0 && oldH > 0 && Math.abs(newH - oldH) > 1) {
+      msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (newH - oldH));
     }
     return true;
   }
@@ -24594,10 +25069,17 @@
     if (!host) return;
     const totalFloors = countRoomTotalFloors(room);
     const cvThreshold = typeof CHAT_CV_FLOOR_THRESHOLD === "number" ? CHAT_CV_FLOOR_THRESHOLD : 120;
-    if (host.classList) host.classList.toggle("is-tall-thread", totalFloors > cvThreshold);
-    if (typeof host.querySelectorAll !== "function") return;
+    const wantTall = totalFloors > cvThreshold;
+    const wasTall = Boolean(host.classList && host.classList.contains("is-tall-thread"));
+    if (typeof host.querySelectorAll !== "function") {
+      if (host.classList) host.classList.toggle("is-tall-thread", wantTall);
+      return;
+    }
     const chunkEls = Array.from(host.querySelectorAll(".nsc-page-chunk[data-page]"));
-    if (chunkEls.length === 0) return;
+    if (chunkEls.length === 0) {
+      if (host.classList) host.classList.toggle("is-tall-thread", wantTall);
+      return;
+    }
 
     const byPage = new Map();
     const mountedSet = new Set();
@@ -24612,11 +25094,26 @@
       }
     }
 
+    // Measure every currently-mounted chunk BEFORE engaging content-visibility: auto so offscreen chunks never collapse to stale estimates.
+    if (wantTall && !wasTall) {
+      const tallAnchor = captureChatScrollAnchor(host);
+      for (const p of mountedSet) {
+        syncChunkEstimatedHeight(room, byPage.get(p), p);
+      }
+      if (host.classList) host.classList.add("is-tall-thread");
+      restoreChatScrollAnchor(host, tallAnchor, { allowFloorLookup: false });
+    } else if (host.classList) {
+      host.classList.toggle("is-tall-thread", wantTall);
+    }
+
     if (!canPruneChatChunks(host, totalFloors)) {
-      for (const p of pages) {
-        if (!mountedSet.has(p)) {
-          hydratePageChunk(room, byPage.get(p), host, { preserveScrollAnchor: true });
+      const toHydrateAll = pages.filter((p) => !mountedSet.has(p));
+      if (toHydrateAll.length > 0) {
+        const batchAnchor = captureChatScrollAnchor(host);
+        for (const p of toHydrateAll) {
+          hydratePageChunk(room, byPage.get(p), host, { preserveScrollAnchor: false });
         }
+        restoreChatScrollAnchor(host, batchAnchor, { allowFloorLookup: false });
       }
       return;
     }
@@ -24627,14 +25124,17 @@
       totalFloors,
       currentlyMounted: mountedSet,
     });
+    if (plan.toHydrate.length === 0 && plan.toDehydrate.length === 0) return;
+    const batchAnchor = captureChatScrollAnchor(host);
     for (const p of plan.toHydrate) {
       const el = byPage.get(p);
-      if (el) hydratePageChunk(room, el, host, { preserveScrollAnchor: true });
+      if (el) hydratePageChunk(room, el, host, { preserveScrollAnchor: false });
     }
     for (const p of plan.toDehydrate) {
       const el = byPage.get(p);
       if (el) dehydratePageChunk(room, el);
     }
+    restoreChatScrollAnchor(host, batchAnchor, { allowFloorLookup: false });
   }
 
   function renderChatRoom(room, preserveScroll = false) {
@@ -24812,6 +25312,13 @@
     for (const c of room.flatComments) recordMember(c);
     state.members = Array.from(memberMap.values()).sort((a, b) => (b.isOp - a.isOp) || (b.count - a.count));
 
+    const scrollAnchor = preserveScroll ? captureChatScrollAnchor(msgsEl) : null;
+    if (preserveScroll && typeof msgsEl.querySelectorAll === "function") {
+      for (const chEl of msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-dehydrated)")) {
+        const p = Number(chEl.dataset?.page);
+        if (p) syncChunkEstimatedHeight(room, chEl, p);
+      }
+    }
     msgsEl.innerHTML = "";
     const roomFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
     const roomHost = roomFrag || msgsEl;
@@ -24884,7 +25391,11 @@
     syncPageRailUi(room);
 
     applyMessageFilters();
-    if (!preserveScroll) msgsEl.scrollTop = 0;
+    if (!preserveScroll) {
+      msgsEl.scrollTop = 0;
+    } else if (scrollAnchor) {
+      restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
+    }
     enrichVisibleMemberBadges();
   }
 
@@ -25101,6 +25612,11 @@
           else _expandedThreadFloors.add(String(obj.floorId));
           const sp = p.querySelector("span");
           if (sp) sp.textContent = `${replyCnt} 条回复 ${collapsed ? "▸" : "▾"}`;
+          const chunkEl = typeof msgWrap.closest === "function" ? msgWrap.closest(".nsc-page-chunk[data-page]") : null;
+          const chunkPage = Number(chunkEl?.dataset?.page);
+          if (chunkEl && chunkPage && state.currentRoom) {
+            syncChunkEstimatedHeight(state.currentRoom, chunkEl, chunkPage);
+          }
         }
       });
       reactionsEl.appendChild(p);
@@ -25219,6 +25735,125 @@
     return bar;
   }
 
+  function bindCollapsibleBlockquotes(containerEl) {
+    if (!containerEl || typeof containerEl.querySelectorAll !== "function") return;
+    for (const bq of containerEl.querySelectorAll("blockquote")) {
+      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
+      if (bq.dataset && bq.dataset.nscBqBound === "1") continue;
+      if (bq.dataset) bq.dataset.nscBqBound = "1";
+      bq.title = "展开 / 收起引用";
+      bq.addEventListener("click", (e) => {
+        if (e.target && e.target.closest && e.target.closest("a, button, summary, .nsc-sd-card, .nsc-vote-card")) return;
+        bq.classList.toggle("is-expanded");
+      });
+    }
+  }
+
+  function createThreadItemNode(ch, parentObj, isNativePage, floorColorMap = null) {
+    const fMap = floorColorMap || (state.currentRoom && state.currentRoom.floorColorMap);
+    const chIsSelf = state.currentUser && ch.author === state.currentUser;
+    const chIsRight = !ch.isOp;
+    const ti = document.createElement("div");
+    ti.className =
+      "nsc-thread-item" +
+      (chIsRight ? " is-right" : "") +
+      (ch.isOp ? " is-op-thread" : "") +
+      (chIsSelf && chIsRight ? " is-self-thread" : "");
+    ti.id = `nsc-floor-${ch.floorId}`;
+    ti.dataset.floor = ch.floorId;
+    ti.dataset.page = String(ch.pageNum || parentObj?.pageNum || 1);
+    if (ch.commentId) ti.dataset.commentId = String(ch.commentId);
+    ti.dataset.author = ch.author;
+    ti.dataset.uid = ch.uid || "";
+    const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
+    const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
+    const safeChAv = (ch.avatar && typeof safeUrl === "function" ? safeUrl(ch.avatar, true) : ch.avatar) || "/static/image/favicon/android-chrome-192x192.png";
+    ti.innerHTML = `
+      <img class="nsc-t-avatar" src="${escHtml(safeChAv)}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
+      <div class="nsc-thread-body">
+        <div class="nsc-thread-meta">
+          <button type="button" class="nsc-msg-author"></button>
+          ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
+          ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
+          ${renderRoleBadgesHtml(ch.badges)}
+          <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
+          ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
+          <span>${escHtml(ch.timeText || "")}</span>
+          ${ch.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(ch.editedTimeTitle || ch.editedTimeText)}">编辑于 ${escHtml(ch.editedTimeText)}</span>` : ""}
+        </div>
+        <div class="nsc-thread-content">${ch.bodyHtml}</div>
+        <div class="nsc-reactions" style="margin-top:3px;"></div>
+      </div>
+    `;
+    ti.querySelector(".nsc-msg-author").textContent = ch.author;
+    ti.querySelector(".nsc-t-avatar").addEventListener("click", () => openUserProfileModal(ch));
+    ti.querySelector(".nsc-msg-author").addEventListener("click", () => openUserProfileModal(ch));
+    ti.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(ch.floorId));
+    const tc = ti.querySelector(".nsc-thread-content");
+    runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch, floorColorMap: fMap });
+    bindCollapsibleBlockquotes(tc);
+    const chReactions = ti.querySelector(".nsc-reactions");
+    renderReactionPills(chReactions, ch, isNativePage);
+    const chBar = buildHoverBar(ch, isNativePage, chReactions, true);
+    const chMeta = ti.querySelector(".nsc-thread-meta");
+    if (chMeta) chMeta.appendChild(chBar);
+    return ti;
+  }
+
+  function appendThreadChildrenInPlace(parentEl, parentRoot, newChildObjs, room) {
+    if (!parentEl || !parentRoot || !Array.isArray(newChildObjs) || newChildObjs.length === 0) return false;
+    const mainCol = typeof parentEl.querySelector === "function" ? parentEl.querySelector(".nsc-msg-main") : null;
+    if (!mainCol) return false;
+
+    const fMap = room && room.floorColorMap;
+    const isNativePage = Boolean(room && room.isNativePage);
+    if (parentEl.classList) {
+      parentEl.classList.add("has-thread");
+      if (parentRoot.isOp || (Array.isArray(parentRoot.children) && parentRoot.children.some((c) => c && c.isOp))) {
+        parentEl.classList.add("nsc-has-op");
+      }
+    }
+
+    let threadWrap = typeof mainCol.querySelector === "function" ? mainCol.querySelector(".nsc-thread-wrap") : null;
+    if (!threadWrap) {
+      threadWrap = document.createElement("div");
+      threadWrap.className = "nsc-thread-wrap" + (isThreadCollapsedForFloor(parentRoot.floorId) ? " is-collapsed" : "");
+      mainCol.appendChild(threadWrap);
+    }
+
+    const existingIds = new Set();
+    if (typeof threadWrap.querySelectorAll === "function") {
+      for (const el of threadWrap.querySelectorAll(".nsc-thread-item[data-floor]")) {
+        if (el.dataset?.floor) existingIds.add(String(el.dataset.floor));
+      }
+    }
+
+    const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const host = frag || threadWrap;
+    let appended = 0;
+    for (const ch of newChildObjs) {
+      if (!ch || existingIds.has(String(ch.floorId))) continue;
+      existingIds.add(String(ch.floorId));
+      host.appendChild(createThreadItemNode(ch, parentRoot, isNativePage, fMap));
+      appended++;
+    }
+    if (frag && appended > 0) threadWrap.appendChild(frag);
+
+    const reactionsEl = typeof mainCol.querySelector === "function"
+      ? (mainCol.querySelector(":scope > .nsc-reactions") || mainCol.querySelector(".nsc-reactions"))
+      : null;
+    if (reactionsEl) {
+      renderReactionPills(reactionsEl, parentRoot, isNativePage, parentRoot.floorId === "0");
+    }
+
+    const chunkEl = typeof parentEl.closest === "function" ? parentEl.closest(".nsc-page-chunk[data-page]") : null;
+    const chunkPage = Number(chunkEl?.dataset?.page);
+    if (chunkEl && chunkPage && !(chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) {
+      syncChunkEstimatedHeight(room, chunkEl, chunkPage);
+    }
+    return true;
+  }
+
   function createMessageNode(obj, isOpCard, isNativePage) {
     const wrap = document.createElement("div");
     const isSelf = state.currentUser && obj.author === state.currentUser;
@@ -25277,15 +25912,8 @@
     const bubble = document.createElement("div");
     bubble.className = "nsc-bubble";
     bubble.innerHTML = obj.bodyHtml;
-    for (const bq of bubble.querySelectorAll("blockquote")) {
-      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
-      bq.title = "展开 / 收起引用";
-      bq.addEventListener("click", (e) => {
-        if (e.target && e.target.closest("a")) return;
-        bq.classList.toggle("is-expanded");
-      });
-    }
     runBubbleEnhancers(bubble, { isThread: false, isOpCard, obj, floorColorMap: fMap });
+    bindCollapsibleBlockquotes(bubble);
 
     const reactionsEl = document.createElement("div");
     reactionsEl.className = "nsc-reactions";
@@ -25305,52 +25933,7 @@
       threadWrap.className = "nsc-thread-wrap" + (isThreadCollapsedForFloor(obj.floorId) ? " is-collapsed" : "");
 
       for (const ch of obj.children) {
-        const chIsSelf = state.currentUser && ch.author === state.currentUser;
-        const chIsRight = !ch.isOp;
-        const ti = document.createElement("div");
-        ti.className =
-          "nsc-thread-item" +
-          (chIsRight ? " is-right" : "") +
-          (ch.isOp ? " is-op-thread" : "") +
-          (chIsSelf && chIsRight ? " is-self-thread" : "");
-        ti.id = `nsc-floor-${ch.floorId}`;
-        ti.dataset.floor = ch.floorId;
-        ti.dataset.page = String(ch.pageNum || obj.pageNum || 1);
-        if (ch.commentId) ti.dataset.commentId = String(ch.commentId);
-        ti.dataset.author = ch.author;
-        ti.dataset.uid = ch.uid || "";
-        const chLvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(ch.level) : 0;
-        const chFloorSlot = fMap && fMap.has(String(ch.floorId)) ? String(fMap.get(String(ch.floorId))) : "";
-        const safeChAv = (ch.avatar && typeof safeUrl === "function" ? safeUrl(ch.avatar, true) : ch.avatar) || "/static/image/favicon/android-chrome-192x192.png";
-        ti.innerHTML = `
-          <img class="nsc-t-avatar" src="${escHtml(safeChAv)}" loading="lazy" decoding="async" alt="${escHtml(ch.author)}" />
-          <div class="nsc-thread-body">
-            <div class="nsc-thread-meta">
-              <button type="button" class="nsc-msg-author"></button>
-              ${ch.level ? `<span class="nsc-lv-pill"${chLvNum > 0 ? ` data-lv="${escHtml(String(chLvNum))}"` : ""}>${escHtml(ch.level)}</span>` : ""}
-              ${ch.isOp ? `<span class="nsc-op-pill">楼主</span>` : ""}
-              ${renderRoleBadgesHtml(ch.badges)}
-              <span class="nsc-floor-tag${ch.isOp ? " is-op-floor" : ""}" data-floor-tag="${escHtml(ch.floorId)}"${chFloorSlot ? ` data-floor-color="${escHtml(chFloorSlot)}"` : ""}>#${escHtml(ch.floorId)}</span>
-              ${ch.pinned ? `<span class="nsc-pin-pill">${ICONS.pin}<span>置顶</span></span>` : ""}
-              <span>${escHtml(ch.timeText || "")}</span>
-              ${ch.editedTimeText ? `<span class="nsc-edited-time" title="编辑于 ${escHtml(ch.editedTimeTitle || ch.editedTimeText)}">编辑于 ${escHtml(ch.editedTimeText)}</span>` : ""}
-            </div>
-            <div class="nsc-thread-content">${ch.bodyHtml}</div>
-            <div class="nsc-reactions" style="margin-top:3px;"></div>
-          </div>
-        `;
-        ti.querySelector(".nsc-msg-author").textContent = ch.author;
-        ti.querySelector(".nsc-t-avatar").addEventListener("click", () => openUserProfileModal(ch));
-        ti.querySelector(".nsc-msg-author").addEventListener("click", () => openUserProfileModal(ch));
-        ti.querySelector(".nsc-floor-tag").addEventListener("click", () => jumpToFloor(ch.floorId));
-        const tc = ti.querySelector(".nsc-thread-content");
-        runBubbleEnhancers(tc, { isThread: true, isOpCard: false, obj: ch, floorColorMap: fMap });
-        const chReactions = ti.querySelector(".nsc-reactions");
-        renderReactionPills(chReactions, ch, isNativePage);
-        const chBar = buildHoverBar(ch, isNativePage, chReactions, true);
-        const chMeta = ti.querySelector(".nsc-thread-meta");
-        if (chMeta) chMeta.appendChild(chBar);
-        threadWrap.appendChild(ti);
+        threadWrap.appendChild(createThreadItemNode(ch, obj, isNativePage, fMap));
       }
 
       mainCol.appendChild(threadWrap);
@@ -25689,6 +26272,7 @@
       return added;
     }
 
+    const scrollAnchor = typeof captureChatScrollAnchor === "function" ? captureChatScrollAnchor(msgsEl) : null;
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     indexRoomChunks(room, normalRoots, msgsEl);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
@@ -25696,7 +26280,6 @@
 
     const totalPages = getRoomTotalPages(room);
     const touchedChunks = new Set();
-    const updatedRoots = new Set();
     const escAttr = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
 
     const getOrCreateChunk = (pNum) => {
@@ -25711,12 +26294,13 @@
         }
         msgsEl.insertBefore(chunkEl, insertBeforeEl);
       } else if (chunkEl.classList && chunkEl.classList.contains("is-dehydrated")) {
-        hydratePageChunk(room, chunkEl, msgsEl, { preserveScrollAnchor: true });
+        hydratePageChunk(room, chunkEl, msgsEl, { preserveScrollAnchor: false });
       }
       return chunkEl;
     };
 
     const groupedNewRoots = new Map();
+    const groupedNewChildrenByParent = new Map();
     for (const obj of newObjs) {
       if (rootByFloor.has(String(obj.floorId))) {
         const pNum = Number(obj.pageNum) > 0 ? Number(obj.pageNum) : (Number(pageNum) || 1);
@@ -25728,21 +26312,37 @@
         arr.push(rootByFloor.get(String(obj.floorId)));
       } else {
         const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
-        if (parentRoot && !updatedRoots.has(parentRoot.floorId)) {
-          updatedRoots.add(parentRoot.floorId);
-          const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
-          if (oldEl) {
-            const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
-            if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
-              nextEl.dataset.promoted = oldEl.dataset.promoted;
-            }
-            oldEl.replaceWith(nextEl);
-            touchedChunks.add(nextEl);
-          } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
-            // Parent lives in a dehydrated chunk: update cached estimate so re-hydration reflects the new reply
-            room._pageChunkHeights.delete(Number(parentRoot.pageNum));
+        if (parentRoot) {
+          const pidKey = String(parentRoot.floorId);
+          let entry = groupedNewChildrenByParent.get(pidKey);
+          if (!entry) {
+            entry = { parentRoot, children: [] };
+            groupedNewChildrenByParent.set(pidKey, entry);
           }
+          entry.children.push(obj);
         }
+      }
+    }
+
+    for (const { parentRoot, children } of groupedNewChildrenByParent.values()) {
+      const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
+      if (oldEl) {
+        const updatedInPlace =
+          typeof appendThreadChildrenInPlace === "function" &&
+          appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+        if (updatedInPlace) {
+          touchedChunks.add(oldEl);
+        } else {
+          const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+          if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+            nextEl.dataset.promoted = oldEl.dataset.promoted;
+          }
+          oldEl.replaceWith(nextEl);
+          touchedChunks.add(nextEl);
+        }
+      } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
+        // Parent lives in a dehydrated chunk: invalidate cached estimate so re-hydration reflects the new replies
+        room._pageChunkHeights.delete(Number(parentRoot.pageNum));
       }
     }
 
@@ -25772,6 +26372,9 @@
       }
     } else {
       applyMessageFilters();
+    }
+    if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
+      restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
     }
     reconcileChatPageChunks(room, msgsEl, room.currentPageNum);
     syncChatPagerUi(room);
@@ -25806,23 +26409,17 @@
       ...hotRoots.map((r) => `hot:${r.floorId}`),
     ].join(",");
 
-    let anchorFloorId = "";
-    let anchorEl = null;
-    let anchorOffset = 0;
-    if (msgsEl && typeof msgsEl.getBoundingClientRect === "function") {
-      const cTop = msgsEl.getBoundingClientRect().top;
-      for (const node of msgsEl.querySelectorAll(".nsc-msg[data-floor]:not([data-promoted])")) {
-        const r = node.getBoundingClientRect();
-        if (r.bottom > cTop + 8) {
-          anchorFloorId = node.dataset.floor || "";
-          anchorEl = node;
-          anchorOffset = r.top - cTop;
-          break;
-        }
+    const pNum = Number(pageNum) || 1;
+    const movedFloorIds = new Set();
+    for (const r of roots) {
+      if (!r || Number(r.pageNum) !== pNum || !Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        if (ch && Number(ch.pageNum) !== pNum) movedFloorIds.add(String(ch.floorId));
       }
     }
-    const prevH = msgsEl ? msgsEl.scrollHeight : 0;
-    const prevTop = msgsEl ? msgsEl.scrollTop : 0;
+    const scrollAnchor = typeof captureChatScrollAnchor === "function"
+      ? captureChatScrollAnchor(msgsEl, { excludeFloors: movedFloorIds })
+      : null;
 
     const firstChunk = msgsEl ? msgsEl.querySelector(".nsc-page-chunk[data-page]") : null;
     if (!msgsEl || !firstChunk || curPromotedSig !== nextPromotedSig) {
@@ -25830,14 +26427,8 @@
       if (msgsEl) {
         if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
           jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
-        } else {
-          const restored = anchorFloorId ? document.getElementById(`nsc-floor-${anchorFloorId}`) : null;
-          if (restored && typeof restored.getBoundingClientRect === "function") {
-            const curOffset = restored.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
-            msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
-          } else {
-            msgsEl.scrollTop = Math.max(0, prevTop + (msgsEl.scrollHeight - prevH));
-          }
+        } else if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
+          restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: true });
         }
       }
       return added || (gainedOp ? 1 : 0);
@@ -25863,7 +26454,6 @@
       touchedNodes.push(opNode);
     }
 
-    const pNum = Number(pageNum) || 1;
     const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pNum) || [] : [];
     const escP = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(pNum)) : String(pNum);
     let chunkEl = msgsEl.querySelector(`.nsc-page-chunk[data-page="${escP}"]`);
@@ -25880,28 +26470,49 @@
 
     // Remove promoted/moved child nodes that were previously rendered as roots on a later page
     const rootIdsInPage = new Set(pageRoots.map((r) => String(r.floorId)));
+    const escFloor = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
     for (const r of pageRoots) {
       if (!Array.isArray(r.children)) continue;
       for (const ch of r.children) {
-        const dup = document.getElementById(`nsc-floor-${ch.floorId}`);
-        if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
-          dup.remove();
+        const dups = typeof msgsEl.querySelectorAll === "function"
+          ? Array.from(msgsEl.querySelectorAll(`[data-floor="${escFloor(ch.floorId)}"]`))
+          : [document.getElementById(`nsc-floor-${ch.floorId}`)].filter(Boolean);
+        for (const dup of dups) {
+          if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
+            dup.remove();
+          }
         }
       }
     }
+    const groupedPrependChildren = new Map();
     for (const obj of newObjs) {
       if (rootIdsInPage.has(String(obj.floorId))) continue;
       const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
       if (parentRoot && Number(parentRoot.pageNum) !== pNum) {
-        const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
-        if (oldEl) {
-          const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
-          if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
-            nextEl.dataset.promoted = oldEl.dataset.promoted;
-          }
-          oldEl.replaceWith(nextEl);
-          touchedNodes.push(nextEl);
+        const pidKey = String(parentRoot.floorId);
+        let entry = groupedPrependChildren.get(pidKey);
+        if (!entry) {
+          entry = { parentRoot, children: [] };
+          groupedPrependChildren.set(pidKey, entry);
         }
+        entry.children.push(obj);
+      }
+    }
+    for (const { parentRoot, children } of groupedPrependChildren.values()) {
+      const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
+      if (!oldEl) continue;
+      const updatedInPlace =
+        typeof appendThreadChildrenInPlace === "function" &&
+        appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+      if (updatedInPlace) {
+        touchedNodes.push(oldEl);
+      } else {
+        const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+        if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+          nextEl.dataset.promoted = oldEl.dataset.promoted;
+        }
+        oldEl.replaceWith(nextEl);
+        touchedNodes.push(nextEl);
       }
     }
 
@@ -25912,11 +26523,8 @@
 
     if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
       jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
-    } else if (anchorEl && anchorEl.isConnected !== false && typeof anchorEl.getBoundingClientRect === "function") {
-      const curOffset = anchorEl.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
-      msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
-    } else {
-      msgsEl.scrollTop = Math.max(0, prevTop + (msgsEl.scrollHeight - prevH));
+    } else if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
+      restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: true });
     }
 
     syncChatSubtitleStats(room);
@@ -26566,11 +27174,9 @@
         const lastPage = getRoomTotalPages(cached.room);
         fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
           if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
-          const prevTop = msgsEl ? msgsEl.scrollTop : 0;
-          const added = appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
+          appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
           cached.ts = Date.now();
           cached.loadedPages = Array.from(state.loadedPages);
-          if (added > 0 && msgsEl) msgsEl.scrollTop = prevTop;
         }).catch(() => {});
       }
       return;
@@ -27021,8 +27627,18 @@
       if (!el) return "";
       const cls = String(el.className || el.getAttribute?.("class") || "");
       if (!cls) return "";
-      const m = cls.match(/\bmarkdown-alert-(note|tip|important|warning|caution)\b/i);
+      const m = cls.match(/\bmarkdown-alert-(note|info|abstract|summary|tldr|todo|tip|hint|success|check|done|important|question|help|faq|warning|warn|attention|caution|danger|error|failure|fail|missing|bug|example|quote|cite)\b/i);
       return m ? m[1].toUpperCase() : "";
+    };
+    const renderAlertMarkdown = (node, aType, foldSign = "") => {
+      const titleEl = childElementsOf(node).find((c) => c.classList?.contains("markdown-alert-title"));
+      const rawTitle = titleEl
+        ? walkChildren(titleEl, (c) => !(c.nodeType === 1 && c.classList?.contains("nsc-alert-icon"))).trim()
+        : "";
+      const customTitle = rawTitle && rawTitle.toUpperCase() !== aType ? ` ${rawTitle}` : "";
+      const bodyMd = walkChildren(node, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
+      const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
+      return `\n> [!${aType}]${foldSign}${customTitle}${lines ? `\n${lines}` : ""}\n\n`;
     };
     const walkChildren = (el, filterFn = null) => {
       const raw = Array.from(el?.childNodes || []);
@@ -27246,13 +27862,18 @@
           return `\n:::: tabs\n${blocks.join("\n")}\n::::\n\n`;
         }
       }
+      if (tag === "span" && node.classList?.contains("nsc-alert-icon")) return "";
       if (tag === "details") {
-        const sumEl = childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
-        const sumTxt = sumEl ? walkChildren(sumEl).trim() : "点击展开";
-        const bodyMd = walkChildren(node, (c) => c !== sumEl).trim();
+        const alertType = getAlertType(node);
         const isOpen = typeof node.hasAttribute === "function"
           ? node.hasAttribute("open")
           : node.getAttribute?.("open") !== null && node.getAttribute?.("open") !== undefined;
+        if (alertType) {
+          return renderAlertMarkdown(node, alertType, isOpen ? "+" : "-");
+        }
+        const sumEl = childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
+        const sumTxt = sumEl ? walkChildren(sumEl).trim() : "点击展开";
+        const bodyMd = walkChildren(node, (c) => c !== sumEl).trim();
         const openAttr = isOpen ? " open" : "";
         return `\n<details${openAttr}>\n<summary>${sumTxt}</summary>\n\n${bodyMd}\n\n</details>\n\n`;
       }
@@ -27260,10 +27881,7 @@
         return walkChildren(node).trim();
       }
       if (tag === "div" && getAlertType(node)) {
-        const aType = getAlertType(node);
-        const bodyMd = walkChildren(node, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
-        const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
-        return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
+        return renderAlertMarkdown(node, getAlertType(node));
       }
       const inner = walkChildren(node);
       if (tag === "strong" || tag === "b") {
@@ -27296,9 +27914,7 @@
           }
         }
         if (aType) {
-          const bodyMd = walkChildren(bodySrcNode, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
-          const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
-          return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
+          return renderAlertMarkdown(bodySrcNode, aType);
         }
         const trimmed = inner.trim();
         if (!trimmed) return "";
@@ -41846,6 +42462,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
     const ENHANCER_META = {
       "cf-email": { name: "Cloudflare 邮箱还原", desc: "自动解码并还原动态加载楼层中被 Cloudflare 混淆隐藏的邮箱地址" },
       nsapp: { name: "协议卡片解析", desc: "将星辰打赏与投票链接转为工作台内交互卡片" },
+      "markdown-alerts": { name: "提示框与任务列表", desc: "将 [!info]/[!tip]/[!danger]/[!success] 等 Callout 提示框与任务清单渲染为语义卡片" },
       "floor-ref": { name: "楼层直达引用", desc: "将正文里的 #楼层 与 12# 转为可点击定位链接" },
       "magic-tabs": { name: "测评标签页", desc: "保留并激活测评帖的多标签页切换排版" },
       "ansi-blocks": { name: "终端彩色代码", desc: "解析 ANSI 终端转义序列并渲染彩色高亮块" },

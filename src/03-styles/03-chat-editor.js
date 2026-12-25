@@ -14,6 +14,7 @@
       .nsc-page-divider {
         display: flex; align-items: center; justify-content: center; gap: 10px;
         margin: 6px 0; font-size: 11px; color: var(--nsc-muted);
+        overflow-anchor: none;
       }
       .nsc-page-divider::before, .nsc-page-divider::after { content: ""; flex: 1; height: 1px; background: var(--nsc-border); }
       .nsc-page-chunk {
@@ -26,13 +27,20 @@
       .nsc-page-chunk.is-hidden-filter { display: none !important; }
       .nsc-page-chunk.is-dehydrated {
         display: block; padding-top: 0; margin-top: 0; padding-bottom: 0; margin-bottom: 0;
-        contain: strict; pointer-events: none;
+        contain: strict; pointer-events: none; overflow-anchor: none;
       }
       .nsc-chat-messages.is-tall-thread .nsc-page-chunk:not(.is-dehydrated) {
         content-visibility: auto;
         contain-intrinsic-height: auto var(--nsc-chunk-est-h, 1200px);
         contain-intrinsic-block-size: auto var(--nsc-chunk-est-h, 1200px);
         overflow-clip-margin: 16px;
+      }
+      .nsc-chat-messages.is-tall-thread .nsc-page-chunk.is-measuring {
+        content-visibility: visible !important;
+      }
+      .nsc-chat-messages > .nsc-load-more-btn,
+      .nsc-chat-messages > .nsc-wf-refresh-btn {
+        overflow-anchor: none;
       }
 
       .nsc-msg { display: flex; align-items: flex-start; gap: 10px; max-width: 100%; position: relative; }
@@ -678,22 +686,98 @@
       .nsc-bubble .markdown-alert,
       .nsc-thread-content .markdown-alert,
       .nsc-u-preview .markdown-alert {
-        margin: 8px 0; padding: 8px 12px; border-radius: 8px;
-        border-left: 3px solid var(--nsc-accent); background: var(--nsc-accent-soft);
-        color: var(--nsc-text); font-size: 13px;
+        --nsc-alert-accent: var(--nsc-accent);
+        --nsc-alert-bg: var(--nsc-accent-soft);
+        margin: 8px 0; padding: 9px 13px; border-radius: 9px;
+        border: 1px solid color-mix(in srgb, var(--nsc-alert-accent) 22%, var(--nsc-border));
+        border-left: 3.5px solid var(--nsc-alert-accent);
+        background: var(--nsc-alert-bg);
+        color: var(--nsc-text); font-size: 13px; line-height: 1.55;
       }
-      .nsc-bubble .markdown-alert.markdown-alert-tip,
-      .nsc-thread-content .markdown-alert.markdown-alert-tip,
-      .nsc-u-preview .markdown-alert.markdown-alert-tip { border-left-color: #16a34a; background: rgba(22, 163, 74, 0.10); }
-      .nsc-bubble .markdown-alert.markdown-alert-warning,
-      .nsc-thread-content .markdown-alert.markdown-alert-warning,
-      .nsc-u-preview .markdown-alert.markdown-alert-warning { border-left-color: #ea580c; background: rgba(234, 88, 12, 0.11); }
-      .nsc-bubble .markdown-alert.markdown-alert-caution,
-      .nsc-thread-content .markdown-alert.markdown-alert-caution,
-      .nsc-u-preview .markdown-alert.markdown-alert-caution { border-left-color: #dc2626; background: rgba(220, 38, 38, 0.10); }
-      .nsc-bubble .markdown-alert.markdown-alert-important,
-      .nsc-thread-content .markdown-alert.markdown-alert-important,
-      .nsc-u-preview .markdown-alert.markdown-alert-important { border-left-color: #7c3aed; background: rgba(124, 58, 237, 0.10); }
+      .nsc-bubble .markdown-alert > :last-child,
+      .nsc-thread-content .markdown-alert > :last-child,
+      .nsc-u-preview .markdown-alert > :last-child { margin-bottom: 0; }
+      .nsc-bubble .markdown-alert-title,
+      .nsc-thread-content .markdown-alert-title,
+      .nsc-u-preview .markdown-alert-title {
+        display: flex; align-items: center; gap: 6px;
+        margin: 0 0 5px !important; font-weight: 700; font-size: 13px; line-height: 1.4;
+        color: var(--nsc-alert-title, var(--nsc-alert-accent));
+      }
+      .nsc-bubble .markdown-alert-title:last-child,
+      .nsc-thread-content .markdown-alert-title:last-child,
+      .nsc-u-preview .markdown-alert-title:last-child { margin-bottom: 0 !important; }
+      .nsc-bubble details.markdown-alert:not([open]) > summary.markdown-alert-title,
+      .nsc-thread-content details.markdown-alert:not([open]) > summary.markdown-alert-title,
+      .nsc-u-preview details.markdown-alert:not([open]) > summary.markdown-alert-title { margin-bottom: 0 !important; }
+      .nsc-bubble details.markdown-alert > summary.markdown-alert-title,
+      .nsc-thread-content details.markdown-alert > summary.markdown-alert-title,
+      .nsc-u-preview details.markdown-alert > summary.markdown-alert-title {
+        list-style: none; cursor: pointer; user-select: none;
+      }
+      .nsc-bubble details.markdown-alert > summary.markdown-alert-title::after,
+      .nsc-thread-content details.markdown-alert > summary.markdown-alert-title::after,
+      .nsc-u-preview details.markdown-alert > summary.markdown-alert-title::after {
+        content: "▸"; margin-left: auto; font-size: 11px; opacity: 0.72; transition: transform 0.14s ease;
+      }
+      .nsc-bubble details.markdown-alert[open] > summary.markdown-alert-title::after,
+      .nsc-thread-content details.markdown-alert[open] > summary.markdown-alert-title::after,
+      .nsc-u-preview details.markdown-alert[open] > summary.markdown-alert-title::after {
+        transform: rotate(90deg);
+      }
+      .nsc-alert-icon {
+        display: inline-flex; align-items: center; justify-content: center;
+        flex: 0 0 auto; width: 15px; height: 15px; color: inherit;
+      }
+      .nsc-alert-icon svg { width: 15px; height: 15px; display: block; }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-note, .markdown-alert-todo) {
+        --nsc-alert-accent: #0969da; --nsc-alert-bg: rgba(9, 105, 218, 0.08);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-info, .markdown-alert-abstract, .markdown-alert-summary, .markdown-alert-tldr) {
+        --nsc-alert-accent: #0284c7; --nsc-alert-bg: rgba(2, 132, 199, 0.09);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-tip, .markdown-alert-hint) {
+        --nsc-alert-accent: #16a34a; --nsc-alert-bg: rgba(22, 163, 74, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-success, .markdown-alert-check, .markdown-alert-done) {
+        --nsc-alert-accent: #059669; --nsc-alert-bg: rgba(5, 150, 105, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-warning, .markdown-alert-warn, .markdown-alert-attention, .markdown-alert-question, .markdown-alert-help, .markdown-alert-faq) {
+        --nsc-alert-accent: #ea580c; --nsc-alert-bg: rgba(234, 88, 12, 0.11);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-caution, .markdown-alert-danger, .markdown-alert-error, .markdown-alert-failure, .markdown-alert-fail, .markdown-alert-missing, .markdown-alert-bug) {
+        --nsc-alert-accent: #dc2626; --nsc-alert-bg: rgba(220, 38, 38, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-important, .markdown-alert-example) {
+        --nsc-alert-accent: #7c3aed; --nsc-alert-bg: rgba(124, 58, 237, 0.10);
+      }
+      :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-quote, .markdown-alert-cite) {
+        --nsc-alert-accent: #64748b; --nsc-alert-bg: rgba(100, 116, 139, 0.10);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-note, .markdown-alert-todo) {
+        --nsc-alert-accent: #60a5fa; --nsc-alert-bg: rgba(59, 130, 246, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-info, .markdown-alert-abstract, .markdown-alert-summary, .markdown-alert-tldr) {
+        --nsc-alert-accent: #38bdf8; --nsc-alert-bg: rgba(56, 189, 248, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-tip, .markdown-alert-hint) {
+        --nsc-alert-accent: #4ade80; --nsc-alert-bg: rgba(34, 197, 94, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-success, .markdown-alert-check, .markdown-alert-done) {
+        --nsc-alert-accent: #34d399; --nsc-alert-bg: rgba(16, 185, 129, 0.14);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-warning, .markdown-alert-warn, .markdown-alert-attention, .markdown-alert-question, .markdown-alert-help, .markdown-alert-faq) {
+        --nsc-alert-accent: #fb923c; --nsc-alert-bg: rgba(249, 115, 22, 0.15);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-caution, .markdown-alert-danger, .markdown-alert-error, .markdown-alert-failure, .markdown-alert-fail, .markdown-alert-missing, .markdown-alert-bug) {
+        --nsc-alert-accent: #f87171; --nsc-alert-bg: rgba(239, 68, 68, 0.15);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-important, .markdown-alert-example) {
+        --nsc-alert-accent: #a78bfa; --nsc-alert-bg: rgba(139, 92, 246, 0.15);
+      }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) .markdown-alert:is(.markdown-alert-quote, .markdown-alert-cite) {
+        --nsc-alert-accent: #94a3b8; --nsc-alert-bg: rgba(148, 163, 184, 0.14);
+      }
       .nsc-bubble kbd,
       .nsc-thread-content kbd,
       .nsc-u-preview kbd {
@@ -809,11 +893,15 @@
       body.nsc-app-active.nsc-theme-dusk .nsc-u-preview code:not(pre code) {
         background: rgba(120, 88, 52, 0.11); color: #9a3412;
       }
-      .nsc-msg.is-self .nsc-bubble details,
-      .nsc-thread-item.is-self-thread .nsc-thread-content details,
+      .nsc-msg.is-self .nsc-bubble details:not(.markdown-alert),
+      .nsc-thread-item.is-self-thread .nsc-thread-content details:not(.markdown-alert) {
+        background: var(--nsc-bg-card); color: var(--nsc-text); border-color: var(--nsc-border);
+      }
       .nsc-msg.is-self .nsc-bubble .markdown-alert,
       .nsc-thread-item.is-self-thread .nsc-thread-content .markdown-alert {
-        background: var(--nsc-bg-card); color: var(--nsc-text); border-color: var(--nsc-border);
+        background: var(--nsc-bg-card); color: var(--nsc-text);
+        border-color: var(--nsc-border);
+        border-left-color: var(--nsc-alert-accent, var(--nsc-accent));
       }
       .nsc-msg.is-self .nsc-bubble table:not(.nsc-table-wrap table),
       .nsc-thread-item.is-self-thread .nsc-thread-content table:not(.nsc-table-wrap table) {

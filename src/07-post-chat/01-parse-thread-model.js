@@ -4,6 +4,12 @@
   const _roleBadgeCache = new Map();
   let _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
 
+  function clearActiveJumpTarget() {
+    if (_activeJumpTarget && _activeJumpTarget.floorId) {
+      _activeJumpTarget = { pid: "", floorId: "", ts: 0 };
+    }
+  }
+
   function getCachedRoleBadges(uid) {
     const key = String(uid || "").trim();
     return key ? (_roleBadgeCache.get(key) || []) : [];

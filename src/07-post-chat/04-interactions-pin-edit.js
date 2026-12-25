@@ -52,8 +52,18 @@
       if (!el) return "";
       const cls = String(el.className || el.getAttribute?.("class") || "");
       if (!cls) return "";
-      const m = cls.match(/\bmarkdown-alert-(note|tip|important|warning|caution)\b/i);
+      const m = cls.match(/\bmarkdown-alert-(note|info|abstract|summary|tldr|todo|tip|hint|success|check|done|important|question|help|faq|warning|warn|attention|caution|danger|error|failure|fail|missing|bug|example|quote|cite)\b/i);
       return m ? m[1].toUpperCase() : "";
+    };
+    const renderAlertMarkdown = (node, aType, foldSign = "") => {
+      const titleEl = childElementsOf(node).find((c) => c.classList?.contains("markdown-alert-title"));
+      const rawTitle = titleEl
+        ? walkChildren(titleEl, (c) => !(c.nodeType === 1 && c.classList?.contains("nsc-alert-icon"))).trim()
+        : "";
+      const customTitle = rawTitle && rawTitle.toUpperCase() !== aType ? ` ${rawTitle}` : "";
+      const bodyMd = walkChildren(node, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
+      const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
+      return `\n> [!${aType}]${foldSign}${customTitle}${lines ? `\n${lines}` : ""}\n\n`;
     };
     const walkChildren = (el, filterFn = null) => {
       const raw = Array.from(el?.childNodes || []);
@@ -277,13 +287,18 @@
           return `\n:::: tabs\n${blocks.join("\n")}\n::::\n\n`;
         }
       }
+      if (tag === "span" && node.classList?.contains("nsc-alert-icon")) return "";
       if (tag === "details") {
-        const sumEl = childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
-        const sumTxt = sumEl ? walkChildren(sumEl).trim() : "点击展开";
-        const bodyMd = walkChildren(node, (c) => c !== sumEl).trim();
+        const alertType = getAlertType(node);
         const isOpen = typeof node.hasAttribute === "function"
           ? node.hasAttribute("open")
           : node.getAttribute?.("open") !== null && node.getAttribute?.("open") !== undefined;
+        if (alertType) {
+          return renderAlertMarkdown(node, alertType, isOpen ? "+" : "-");
+        }
+        const sumEl = childElementsOf(node).find((c) => c.tagName && c.tagName.toLowerCase() === "summary");
+        const sumTxt = sumEl ? walkChildren(sumEl).trim() : "点击展开";
+        const bodyMd = walkChildren(node, (c) => c !== sumEl).trim();
         const openAttr = isOpen ? " open" : "";
         return `\n<details${openAttr}>\n<summary>${sumTxt}</summary>\n\n${bodyMd}\n\n</details>\n\n`;
       }
@@ -291,10 +306,7 @@
         return walkChildren(node).trim();
       }
       if (tag === "div" && getAlertType(node)) {
-        const aType = getAlertType(node);
-        const bodyMd = walkChildren(node, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
-        const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
-        return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
+        return renderAlertMarkdown(node, getAlertType(node));
       }
       const inner = walkChildren(node);
       if (tag === "strong" || tag === "b") {
@@ -327,9 +339,7 @@
           }
         }
         if (aType) {
-          const bodyMd = walkChildren(bodySrcNode, (c) => !(c.nodeType === 1 && c.classList?.contains("markdown-alert-title"))).trim();
-          const lines = bodyMd ? bodyMd.split(/\n/).map((l) => (l ? `> ${l}` : ">")).join("\n") : "";
-          return `\n> [!${aType}]${lines ? `\n${lines}` : ""}\n\n`;
+          return renderAlertMarkdown(bodySrcNode, aType);
         }
         const trimmed = inner.trim();
         if (!trimmed) return "";

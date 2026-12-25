@@ -1235,11 +1235,18 @@
       });
     }, { passive: true });
     msgsEl.addEventListener("wheel", (e) => {
+      if (typeof clearActiveJumpTarget === "function") clearActiveJumpTarget();
       if (state.activePmPeer || !state.currentRoom) return;
       if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
       if (e.deltaY < 0 && msgsEl.scrollTop <= 2) {
         tryAutoLoadPrevPage();
       }
+    }, { passive: true });
+    msgsEl.addEventListener("touchstart", () => {
+      if (typeof clearActiveJumpTarget === "function") clearActiveJumpTarget();
+    }, { passive: true });
+    msgsEl.addEventListener("pointerdown", () => {
+      if (typeof clearActiveJumpTarget === "function") clearActiveJumpTarget();
     }, { passive: true });
 
     let _hoveredFloorId = "";

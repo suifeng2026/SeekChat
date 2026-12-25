@@ -152,7 +152,7 @@
   function processBubbleImages(containerEl) {
     if (!containerEl) return;
     const isolatedScopeSelector =
-      'blockquote, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
+      'blockquote, .markdown-alert, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
     for (const img of containerEl.querySelectorAll("img")) {
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
@@ -212,7 +212,7 @@
         openLightbox(clickedUrl, tabUrls.length >= 2 ? tabUrls : null);
         return;
       }
-      const bqBox = img.closest("blockquote");
+      const bqBox = img.closest("blockquote, .markdown-alert");
       if (bqBox) {
         const bqUrls = collectUrls(bqBox.querySelectorAll("img.nsc-zoomable-img"));
         openLightbox(clickedUrl, bqUrls.length >= 2 ? bqUrls : null);
@@ -264,7 +264,7 @@
     // 仅合并「连续相邻的无文字纯图块」为朋友圈宫格，绝不跨文字段落抽图，完整保留图文混排原始顺序
     const isPureImgBlock = (el) => {
       if (!el || el.nodeType !== 1) return false;
-      if (el.matches('blockquote, pre, code, table, .nsc-table-wrap, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"], .nsc-img-grid, .nsc-sd-card, .nsc-vote-card')) {
+      if (el.matches('blockquote, .markdown-alert, pre, code, table, .nsc-table-wrap, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"], .nsc-img-grid, .nsc-sd-card, .nsc-vote-card')) {
         return false;
       }
       if (el.tagName === "IMG") return el.classList.contains("nsc-zoomable-img");
@@ -278,7 +278,7 @@
         return false;
       }
       const imgs = Array.from(el.querySelectorAll("img.nsc-zoomable-img")).filter(
-        (im) => !im.closest("blockquote, pre, code")
+        (im) => !im.closest("blockquote, .markdown-alert, pre, code")
       );
       return imgs.length > 0 && (el.textContent || "").trim() === "" && !el.querySelector("video, iframe");
     };
@@ -1278,8 +1278,47 @@
     if (typeof decodeCfEmailsInRoot === "function") decodeCfEmailsInRoot(containerEl);
   }
 
+  function _pickAlertIconHtml(alertEl) {
+    const cls = String(alertEl?.className || alertEl?.getAttribute?.("class") || "");
+    const m = cls.match(/\bmarkdown-alert-([a-z]+)\b/i);
+    const kind = m ? m[1].toLowerCase() : "note";
+    const icons = typeof ICONS === "object" && ICONS ? ICONS : {};
+    if (kind === "tip" || kind === "hint") return icons.tip || icons.note || "";
+    if (kind === "success" || kind === "check" || kind === "done") return icons.check || icons.tip || "";
+    if (
+      kind === "warning" || kind === "warn" || kind === "attention" ||
+      kind === "caution" || kind === "danger" || kind === "error" ||
+      kind === "failure" || kind === "fail" || kind === "missing" || kind === "bug"
+    ) {
+      return icons.expose || icons.note || "";
+    }
+    if (kind === "quote" || kind === "cite") return icons.quote || icons.note || "";
+    if (kind === "important" || kind === "question" || kind === "help" || kind === "faq") return icons.note || icons.info || "";
+    return icons.note || icons.info || "";
+  }
+
+  function enhanceMarkdownAlerts(containerEl) {
+    if (!containerEl) return;
+    if (typeof transformMarkdownAlertsInRoot === "function") {
+      transformMarkdownAlertsInRoot(containerEl);
+    }
+    if (typeof containerEl.querySelectorAll !== "function") return;
+    for (const alertEl of containerEl.querySelectorAll(".markdown-alert")) {
+      const titleEl = typeof alertEl.querySelector === "function" ? alertEl.querySelector(".markdown-alert-title") : null;
+      if (!titleEl || (typeof titleEl.querySelector === "function" && titleEl.querySelector(".nsc-alert-icon"))) continue;
+      const svg = _pickAlertIconHtml(alertEl);
+      if (!svg) continue;
+      const ico = document.createElement("span");
+      ico.className = "nsc-alert-icon";
+      if (typeof ico.setAttribute === "function") ico.setAttribute("aria-hidden", "true");
+      ico.innerHTML = svg;
+      titleEl.insertBefore(ico, titleEl.firstChild);
+    }
+  }
+
   registerBubbleEnhancer({ id: "cf-email", priority: 5, preview: true, run: enhanceCfEmails });
   registerBubbleEnhancer({ id: "nsapp", priority: 10, run: enhanceNsApps });
+  registerBubbleEnhancer({ id: "markdown-alerts", priority: 15, preview: true, run: enhanceMarkdownAlerts });
   registerBubbleEnhancer({ id: "magic-tabs", priority: 30, preview: true, run: enhanceMagicTabs });
   registerBubbleEnhancer({ id: "ansi-blocks", priority: 35, preview: true, run: enhanceAnsiBlocks });
   registerBubbleEnhancer({ id: "tables", priority: 38, preview: true, run: enhanceTables });

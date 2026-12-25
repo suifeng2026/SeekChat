@@ -262,7 +262,8 @@
   }
 
   let _nscMdParser = null;
-  const _PREVIEW_ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)/i;
+  const _MARKDOWN_ALERT_RE = /^\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|QUESTION|HELP|FAQ|WARNING|WARN|ATTENTION|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG|EXAMPLE|QUOTE|CITE)\]([+-])?(?=[ \t\r\n]|$)[ \t]*/i;
+  const _PREVIEW_ALERT = _MARKDOWN_ALERT_RE;
   const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
 
   function _renderPreviewInline(raw, depth = 0, allowLink = true) {
@@ -336,11 +337,22 @@
       } else if (quote.test(line)) {
         const body = [line.replace(quote, "")];
         while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ""));
-        const marker = body[0].match(_PREVIEW_ALERT);
+        const leadLine = body[0].replace(/^[ \t]+/, "");
+        const marker = leadLine.match(_MARKDOWN_ALERT_RE);
         if (marker) {
-          const type = marker[1].toUpperCase();
-          body[0] = body[0].slice(marker[0].length);
-          blocks.push(`<div class="markdown-alert markdown-alert-${type.toLowerCase()}"><p class="markdown-alert-title">${type}</p>${_renderFallbackMarkdown(body, depth + 1)}</div>`);
+          const rawType = marker[1].toLowerCase();
+          const type = rawType.toUpperCase();
+          const foldSign = marker[2] || "";
+          const customTitle = leadLine.slice(marker[0].length).trim();
+          const titleHtml = customTitle ? _renderPreviewInline(customTitle) : type;
+          const restBody = body.slice(1);
+          const innerHtml = restBody.some((l) => l.trim()) ? _renderFallbackMarkdown(restBody, depth + 1) : "";
+          if (foldSign) {
+            const openAttr = foldSign === "+" ? " open" : "";
+            blocks.push(`<details class="markdown-alert markdown-alert-${rawType}"${openAttr}><summary class="markdown-alert-title">${titleHtml}</summary>${innerHtml}</details>`);
+          } else {
+            blocks.push(`<div class="markdown-alert markdown-alert-${rawType}"><p class="markdown-alert-title">${titleHtml}</p>${innerHtml}</div>`);
+          }
         } else {
           blocks.push(`<blockquote>${_renderFallbackMarkdown(body, depth + 1)}</blockquote>`);
         }
@@ -381,43 +393,204 @@
     return blocks.join("\n");
   }
 
-  function _postProcessRenderedPreviewHtml(rawHtml) {
-    const tpl = document.createElement("template");
-    tpl.innerHTML = rawHtml;
-    const firstText = (el) => {
-      const first = el.firstChild;
-      const node = first?.nodeType === 3 && !first.nodeValue.trim() ? first.nextSibling : first;
-      const text = node?.nodeName === "P" ? node.firstChild : node;
-      return text?.nodeType === 3 ? text : null;
+  const _ALERT_BLOCK_TAGS = new Set([
+    "P", "DIV", "UL", "OL", "BLOCKQUOTE", "PRE", "TABLE", "DETAILS", "HR",
+    "H1", "H2", "H3", "H4", "H5", "H6",
+  ]);
+
+  function transformMarkdownAlertsInRoot(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    const firstSignificantChild = (el) => {
+      let cur = el?.firstChild || null;
+      while (cur && cur.nodeType === 3 && !String(cur.nodeValue || "").trim()) {
+        cur = cur.nextSibling;
+      }
+      return cur;
     };
-    for (const bq of tpl.content.querySelectorAll("blockquote")) {
-      const text = firstText(bq);
-      const marker = text?.nodeValue.trimStart().match(_PREVIEW_ALERT);
+    const isEmptyContainer = (el) => {
+      if (!el) return true;
+      for (const ch of Array.from(el.childNodes || [])) {
+        if (ch.nodeType === 1) return false;
+        if (ch.nodeType === 3 && String(ch.nodeValue || "").trim()) return false;
+      }
+      return true;
+    };
+
+    const blockquotes = Array.from(rootEl.querySelectorAll("blockquote")).reverse();
+    for (const bq of blockquotes) {
+      if (!bq || bq.classList?.contains("markdown-alert")) continue;
+      if (typeof bq.closest === "function" && bq.closest("pre, code")) continue;
+      const firstBlock = firstSignificantChild(bq);
+      if (!firstBlock) continue;
+      const isParagraphLead = firstBlock.nodeType === 1 && firstBlock.tagName === "P";
+      const leadNode = isParagraphLead ? firstSignificantChild(firstBlock) : firstBlock;
+      if (!leadNode) continue;
+
+      let textNode = null;
+      let wrapInline = null;
+      if (leadNode.nodeType === 3) {
+        textNode = leadNode;
+      } else if (
+        leadNode.nodeType === 1 &&
+        (leadNode.tagName === "STRONG" || leadNode.tagName === "B") &&
+        leadNode.firstChild?.nodeType === 3
+      ) {
+        wrapInline = leadNode;
+        textNode = leadNode.firstChild;
+      } else {
+        continue;
+      }
+
+      const rawLead = String(textNode.nodeValue || "");
+      const trimmedLead = rawLead.replace(/^[ \t\r\n]+/, "");
+      const marker = trimmedLead.match(_MARKDOWN_ALERT_RE);
       if (!marker) continue;
-      const next = text.nextSibling;
-      text.nodeValue = text.nodeValue.trimStart().slice(marker[0].length);
-      if (!text.nodeValue && next?.nodeName === "BR") next.remove();
-      const type = marker[1].toUpperCase();
-      const div = document.createElement("div");
-      div.className = `markdown-alert markdown-alert-${type.toLowerCase()}`;
-      const title = document.createElement("p");
-      title.className = "markdown-alert-title";
-      title.textContent = type;
-      div.appendChild(title);
-      while (bq.firstChild) div.appendChild(bq.firstChild);
-      bq.replaceWith(div);
+
+      const rawType = marker[1].toLowerCase();
+      const typeUpper = rawType.toUpperCase();
+      const foldSign = marker[2] || "";
+      const afterMarker = trimmedLead.slice(marker[0].length);
+      const titleNodes = [];
+      let stopCollecting = false;
+
+      const nlIdx = afterMarker.indexOf("\n");
+      if (nlIdx >= 0) {
+        const beforeNl = afterMarker.slice(0, nlIdx).trim();
+        const afterNl = afterMarker.slice(nlIdx + 1);
+        if (beforeNl) {
+          if (wrapInline) {
+            const wCopy = document.createElement(wrapInline.tagName.toLowerCase());
+            wCopy.appendChild(document.createTextNode(beforeNl));
+            titleNodes.push(wCopy);
+          } else {
+            titleNodes.push(document.createTextNode(beforeNl));
+          }
+        }
+        textNode.nodeValue = afterNl;
+        if (!afterNl) textNode.remove();
+        if (wrapInline && isEmptyContainer(wrapInline)) wrapInline.remove();
+        stopCollecting = true;
+      } else {
+        textNode.nodeValue = afterMarker;
+        let cursor = leadNode.nextSibling;
+        if (wrapInline) {
+          if (!afterMarker) textNode.remove();
+          if (isEmptyContainer(wrapInline)) {
+            wrapInline.remove();
+          } else {
+            titleNodes.push(wrapInline);
+          }
+        } else if (afterMarker) {
+          titleNodes.push(textNode);
+        } else {
+          textNode.remove();
+        }
+        while (!stopCollecting && cursor) {
+          const cur = cursor;
+          cursor = cur.nextSibling;
+          if (cur.nodeType === 1 && cur.tagName === "BR") {
+            cur.remove();
+            break;
+          }
+          if (cur.nodeType === 1 && _ALERT_BLOCK_TAGS.has(cur.tagName)) {
+            break;
+          }
+          if (cur.nodeType === 3) {
+            const val = String(cur.nodeValue || "");
+            const idx = val.indexOf("\n");
+            if (idx >= 0) {
+              const before = val.slice(0, idx);
+              const after = val.slice(idx + 1);
+              if (before) titleNodes.push(document.createTextNode(before));
+              cur.nodeValue = after;
+              if (!after) cur.remove();
+              break;
+            }
+          }
+          titleNodes.push(cur);
+        }
+      }
+
+      while (titleNodes.length > 0 && titleNodes[0].nodeType === 3) {
+        const v = String(titleNodes[0].nodeValue || "").replace(/^[ \t]+/, "");
+        if (!v) {
+          titleNodes[0].remove();
+          titleNodes.shift();
+        } else {
+          titleNodes[0].nodeValue = v;
+          break;
+        }
+      }
+      while (titleNodes.length > 0 && titleNodes[titleNodes.length - 1].nodeType === 3) {
+        const last = titleNodes[titleNodes.length - 1];
+        const v = String(last.nodeValue || "").replace(/[ \t]+$/, "");
+        if (!v) {
+          last.remove();
+          titleNodes.pop();
+        } else {
+          last.nodeValue = v;
+          break;
+        }
+      }
+
+      const wrapper = document.createElement(foldSign ? "details" : "div");
+      if (foldSign === "+") wrapper.setAttribute("open", "");
+      wrapper.className = `markdown-alert markdown-alert-${rawType}`;
+      const titleEl = document.createElement(foldSign ? "summary" : "p");
+      titleEl.className = "markdown-alert-title";
+      if (titleNodes.length > 0) {
+        for (const tn of titleNodes) titleEl.appendChild(tn);
+      } else {
+        titleEl.textContent = typeUpper;
+      }
+
+      if (isParagraphLead) {
+        let leadTrash = firstBlock.firstChild;
+        while (leadTrash && ((leadTrash.nodeType === 1 && leadTrash.tagName === "BR") || (leadTrash.nodeType === 3 && !String(leadTrash.nodeValue || "").trim()))) {
+          const next = leadTrash.nextSibling;
+          leadTrash.remove();
+          leadTrash = next;
+        }
+        if (isEmptyContainer(firstBlock)) firstBlock.remove();
+      } else {
+        let leadTrash = bq.firstChild;
+        while (leadTrash && ((leadTrash.nodeType === 1 && leadTrash.tagName === "BR") || (leadTrash.nodeType === 3 && !String(leadTrash.nodeValue || "").trim()))) {
+          const next = leadTrash.nextSibling;
+          leadTrash.remove();
+          leadTrash = next;
+        }
+      }
+
+      wrapper.appendChild(titleEl);
+      while (bq.firstChild) wrapper.appendChild(bq.firstChild);
+      bq.replaceWith(wrapper);
     }
-    for (const li of tpl.content.querySelectorAll("li")) {
-      const text = firstText(li);
-      const task = text?.nodeValue.match(_PREVIEW_TASK);
+
+    for (const li of Array.from(rootEl.querySelectorAll("li"))) {
+      if (!li) continue;
+      if (typeof li.closest === "function" && li.closest("pre, code")) continue;
+      if (typeof li.querySelector === "function" && li.querySelector('input[type="checkbox"]')) continue;
+      const first = firstSignificantChild(li);
+      const text = first?.nodeType === 1 && first.tagName === "P" ? firstSignificantChild(first) : first;
+      if (text?.nodeType !== 3) continue;
+      const rawVal = String(text.nodeValue || "");
+      const task = rawVal.match(_PREVIEW_TASK);
       if (!task) continue;
-      text.nodeValue = text.nodeValue.slice(task[0].length);
+      text.nodeValue = rawVal.slice(task[0].length);
       const check = document.createElement("input");
       check.type = "checkbox";
       check.disabled = true;
+      check.setAttribute("type", "checkbox");
+      check.setAttribute("disabled", "");
       if (task[1] !== " ") check.setAttribute("checked", "");
       text.parentNode.insertBefore(check, text);
     }
+  }
+
+  function _postProcessRenderedPreviewHtml(rawHtml) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = rawHtml;
+    transformMarkdownAlertsInRoot(tpl.content);
     return tpl.innerHTML;
   }
 

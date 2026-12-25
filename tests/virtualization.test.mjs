@@ -152,6 +152,14 @@ function makeMiniEl(tag = "div", id = "") {
     scrollTo({ top = 0 } = {}) {
       this.scrollTop = top;
     },
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    },
     closest(sel) {
       let cur = this;
       while (cur) {
@@ -802,4 +810,533 @@ test("07-post-chat >300-floor tall thread applies .is-tall-thread, dehydrates fa
   assert.ok(msgsEl.querySelector("#nsc-floor-0"), "OP card must be inserted when prepending page 1");
   assert.ok(msgsEl.querySelector('.nsc-page-chunk[data-page="1"]'), "page 1 chunk must be inserted before page 2");
   assert.equal(msgsEl.querySelector("#nsc-prev-waterfall-status"), null, "prev waterfall button must be removed once page 1 is loaded");
+});
+
+test("reading area prevents upward scroll bounce on Hot promotion, cross-page nested replies (楼中楼), chunk height bleed, and manual scroll jump cancel", async () => {
+  // Build a layout-coupled scroll container mock matching Blink/Chrome scrollTop clamping and geometry:
+  // - Clearing innerHTML = "" immediately resets scrollTop = 0 (like real Chrome)
+  // - getBoundingClientRect() computes real accumulated Y offset minus msgsEl.scrollTop
+  // - Hydrated .nsc-page-chunk has +14px padding offset by -4px/-10px margins (outer footprint = contentH)
+  function makeLayoutEnv() {
+    const msgsEl = makeMiniEl("div", "nsc-chat-messages");
+    msgsEl.clientHeight = 500;
+    msgsEl.clientWidth = 800;
+    const origInnerDesc = Object.getOwnPropertyDescriptor(msgsEl, "innerHTML");
+    Object.defineProperty(msgsEl, "innerHTML", {
+      get() { return origInnerDesc.get.call(this); },
+      set(v) {
+        origInnerDesc.set.call(this, v);
+        if (String(v ?? "") === "") this.scrollTop = 0;
+      },
+      configurable: true,
+    });
+
+    const nodeOuterHeight = (el) => {
+      if (!el || el.classList.contains("is-hidden-filter") || el.classList.contains("is-collapsed")) return 0;
+      if (el.classList.contains("nsc-page-chunk")) {
+        if (el.classList.contains("is-dehydrated")) {
+          return parseFloat(el.style.height) || 160;
+        }
+        let sum = 0;
+        for (const ch of el.children) sum += nodeOuterHeight(ch);
+        return Math.max(40, sum);
+      }
+      if (el.classList.contains("nsc-msg")) {
+        let h = 110;
+        const tw = el.querySelector(".nsc-thread-wrap");
+        if (tw && !tw.classList.contains("is-collapsed")) {
+          for (const ti of tw.children) h += nodeOuterHeight(ti);
+        }
+        return h;
+      }
+      if (el.classList.contains("nsc-thread-item")) return 80;
+      return 36;
+    };
+
+    const layoutRects = () => {
+      const rects = new Map();
+      let y = 0;
+      const visit = (parent, baseY) => {
+        let curY = baseY;
+        for (const ch of parent.children) {
+          if (ch.classList.contains("is-hidden-filter") || ch.classList.contains("is-collapsed")) {
+            rects.set(ch, { top: curY - msgsEl.scrollTop, bottom: curY - msgsEl.scrollTop, height: 0, width: 800 });
+            continue;
+          }
+          if (ch.classList.contains("nsc-page-chunk")) {
+            const outerH = nodeOuterHeight(ch);
+            const isDehydrated = ch.classList.contains("is-dehydrated");
+            // Real CSS: hydrated chunk border-box is outerH + 14px (4px top + 10px bottom padding), margins -4px/-10px
+            const boxH = isDehydrated ? outerH : outerH + 14;
+            const topOffset = isDehydrated ? curY : curY - 4;
+            rects.set(ch, { top: topOffset - msgsEl.scrollTop, bottom: topOffset + boxH - msgsEl.scrollTop, height: boxH, width: 800 });
+            if (!isDehydrated) visit(ch, curY);
+            curY += outerH;
+            continue;
+          }
+          if (ch.classList.contains("nsc-msg")) {
+            const msgH = nodeOuterHeight(ch);
+            rects.set(ch, { top: curY - msgsEl.scrollTop, bottom: curY + msgH - msgsEl.scrollTop, height: msgH, width: 800 });
+            const tw = ch.querySelector(".nsc-thread-wrap");
+            if (tw) {
+              let ty = curY + 110;
+              if (!tw.classList.contains("is-collapsed")) {
+                for (const ti of tw.children) {
+                  const th = nodeOuterHeight(ti);
+                  rects.set(ti, { top: ty - msgsEl.scrollTop, bottom: ty + th - msgsEl.scrollTop, height: th, width: 700 });
+                  ty += th;
+                }
+              }
+            }
+            curY += msgH;
+            continue;
+          }
+          const h = nodeOuterHeight(ch);
+          rects.set(ch, { top: curY - msgsEl.scrollTop, bottom: curY + h - msgsEl.scrollTop, height: h, width: 800 });
+          curY += h;
+        }
+        return curY;
+      };
+      const totalH = visit(msgsEl, 0);
+      msgsEl.scrollHeight = totalH;
+      rects.set(msgsEl, { top: 0, bottom: msgsEl.clientHeight, height: msgsEl.clientHeight, width: 800 });
+      return rects;
+    };
+
+    const patchRects = (el) => {
+      el.getBoundingClientRect = () => layoutRects().get(el) || { top: 0, bottom: 0, height: 0, width: 0 };
+      return el;
+    };
+    patchRects(msgsEl);
+
+    const titleEl = makeMiniEl("div", "nsc-chat-title");
+    const actionsEl = makeMiniEl("div", "nsc-chat-actions");
+    const subEl = makeMiniEl("div", "nsc-chat-subtitle");
+    const doc = {
+      getElementById: (id) => {
+        if (id === "nsc-chat-messages") return msgsEl;
+        if (id === "nsc-chat-title") return titleEl;
+        if (id === "nsc-chat-actions") return actionsEl;
+        if (id === "nsc-chat-subtitle") return subEl;
+        return msgsEl.querySelector(`#${id}`);
+      },
+      querySelector: (sel) => (sel === ".nsc-pane-chat" ? null : msgsEl.querySelector(sel)),
+      querySelectorAll: (sel) => msgsEl.querySelectorAll(sel),
+      createElement: (tag) => {
+        if (tag === "template") {
+          let html = "";
+          return {
+            set innerHTML(v) { html = String(v || ""); },
+            content: {
+              querySelectorAll: () => [],
+              get textContent() { return html.replace(/<[^>]+>/g, " "); },
+            },
+          };
+        }
+        const el = patchRects(makeMiniEl(tag));
+        const origQs = el.querySelector.bind(el);
+        const stubInput = makeMiniEl("input");
+        const stubBtn = makeMiniEl("button");
+        el.querySelector = (s) => {
+          const hit = origQs(s);
+          if (hit) return hit;
+          if (s === "input" || s.includes("input")) return stubInput;
+          if (s === "button" || s === "span") return stubBtn;
+          return null;
+        };
+        return el;
+      },
+      createDocumentFragment: () => ({ _isFragment: true, children: [], appendChild(c) { this.children.push(c); return c; } }),
+    };
+
+    const state = {
+      activePmPeer: null,
+      currentRoom: null,
+      currentPostId: "888",
+      currentUser: "Reader",
+      currentUserId: 100,
+      chatViewSeq: 1,
+      loadedPages: new Set([1]),
+      collectedSet: new Set(),
+      onlyOp: false,
+      onlyMember: "",
+      threadsCollapsed: false,
+      blacklist: [],
+      blacklistSet: new Set(),
+      registry: { bubbleEnhancers: [], themes: [], hubTabs: [], navItems: [], userActions: [] },
+      members: [],
+      userCache: {},
+      rulingCache: {},
+      lastSpeakCache: {},
+      hubData: { collections: {} },
+      blockListState: {},
+      friends: [],
+      removedFriends: new Set(),
+      removedFans: new Set(),
+      seekViewerCache: {},
+      searchHistory: [],
+      searchSession: { active: false, kind: "post", scope: "all", query: "", items: [] },
+    };
+
+    const ctx = vm.createContext({
+      console, Date, Math, Set, Map,
+      CSS: { escape: (s) => String(s) },
+      getComputedStyle: (el) => {
+        if (el && el.classList && el.classList.contains("nsc-page-chunk") && !el.classList.contains("is-dehydrated")) {
+          return { marginTop: "-4px", marginBottom: "-10px" };
+        }
+        return { marginTop: "0px", marginBottom: "0px" };
+      },
+      window: { dispatchEvent() {} },
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+      document: doc,
+      location: { origin: "https://www.nodeseek.com", pathname: "/post-888-1" },
+      LS: {},
+      ICONS: { edit: "", opOnly: "", layers: "", bookmark: "", share: "", check: "", external: "", pin: "", like: "", leg: "", dislike: "", quote: "", reply: "", trash: "", arrowLeft: "" },
+      state,
+      isMemberHidden: () => false,
+      fetchUserProfile: async () => null,
+      syncComposerMode: () => {},
+      runBubbleEnhancers: () => {},
+      saveBool: () => {},
+      safeGetLs: () => "",
+      safeSetLs: () => {},
+      safeRemoveLs: () => {},
+      loadJson: (_k, d) => d,
+      saveJson: () => {},
+      scheduleSaveJson: () => {},
+      setTimeout,
+      clearTimeout,
+    });
+
+    vm.runInContext(readCoreModule("02-utils-api"), ctx);
+    vm.runInContext(readCoreModule("07-post-chat"), ctx);
+    ctx.isMemberHidden = () => false;
+
+    const makeThreadChildNode = (ch, parentObj) => {
+      const cNode = patchRects(makeMiniEl("div", `nsc-floor-${ch.floorId}`));
+      cNode.className = "nsc-thread-item";
+      cNode.dataset.floor = String(ch.floorId);
+      cNode.dataset.page = String(ch.pageNum || parentObj.pageNum || 1);
+      cNode.dataset.author = ch.author || "";
+      return cNode;
+    };
+    ctx.createThreadItemNode = (ch, parentObj) => makeThreadChildNode(ch, parentObj);
+    ctx.createMessageNode = (obj, isOpCard) => {
+      const node = patchRects(makeMiniEl("div", `nsc-floor-${obj.floorId}`));
+      node.className = "nsc-msg" + (isOpCard ? " is-op-card nsc-has-op" : (obj.isOp ? " nsc-has-op" : ""));
+      node.dataset.floor = String(obj.floorId);
+      node.dataset.page = String(obj.pageNum || 1);
+      node.dataset.author = obj.author || "";
+      const mainCol = patchRects(makeMiniEl("div"));
+      mainCol.className = "nsc-msg-main";
+      const reactionsEl = patchRects(makeMiniEl("div"));
+      reactionsEl.className = "nsc-reactions";
+      mainCol.appendChild(reactionsEl);
+      if (Array.isArray(obj.children) && obj.children.length > 0) {
+        node.classList.add("has-thread");
+        const wrap = patchRects(makeMiniEl("div"));
+        wrap.className = "nsc-thread-wrap";
+        for (const ch of obj.children) {
+          if (ch.isOp) node.classList.add("nsc-has-op");
+          wrap.appendChild(makeThreadChildNode(ch, obj));
+        }
+        mainCol.appendChild(wrap);
+      }
+      node.appendChild(mainCol);
+      return node;
+    };
+
+    return { ctx, state, msgsEl, layoutRects };
+  }
+
+  // Scenario A: Page 2 introduces cross-page nested replies (楼中楼) targeting #1 (above viewport) and #4 (currently read)
+  // AND must NOT destroy existing parent/thread DOM nodes or shift viewport upward!
+  {
+    const { ctx, state, msgsEl } = makeLayoutEnv();
+    const flatComments = [];
+    for (let i = 1; i <= 10; i++) {
+      flatComments.push({
+        floorId: String(i),
+        commentId: String(70000 + i),
+        pageNum: 1,
+        author: `User${i}`,
+        uid: String(i),
+        isOp: false,
+        bodyHtml: `<p>Floor ${i}</p>`,
+        replyToFloor: i === 2 ? "1" : (i === 5 || i === 6 ? "4" : ""),
+        likes: 0,
+        legs: 0,
+        dislikes: 0,
+        pinned: false,
+      });
+    }
+    const room = {
+      pid: "888",
+      title: "楼中楼防回弹测试",
+      catName: "日常",
+      opObj: { floorId: "0", commentId: "70000", pageNum: 1, author: "OP", uid: "99", isOp: true, bodyHtml: "<p>OP</p>", likes: 0, legs: 0, dislikes: 0, pinned: false },
+      flatComments,
+      pages: [
+        { num: 1, label: "1", href: "/post-888-1", cur: true },
+        { num: 2, label: "2", href: "/post-888-2", cur: false },
+      ],
+      currentPageNum: 1,
+      isNativePage: false,
+    };
+    state.currentRoom = room;
+    ctx.renderChatRoom(room, false);
+
+    // User scrolls down to read floor #6 (a nested reply inside #4's 楼中楼)
+    const floor1Before = msgsEl.querySelector("#nsc-floor-1");
+    const floor4Before = msgsEl.querySelector("#nsc-floor-4");
+    const floor6Before = msgsEl.querySelector("#nsc-floor-6");
+    assert.ok(floor1Before && floor4Before && floor6Before);
+    msgsEl.scrollTop = 520;
+    const floor6TopBefore = floor6Before.getBoundingClientRect().top;
+
+    // Page 2 arrives with 3 new replies targeting #1 (above viewport!) and 1 reply targeting #4 (current thread!)
+    ctx.mergePostPageComments = (r, _doc, pNum, outAdded) => {
+      const added = [
+        { floorId: "11", commentId: "70011", pageNum: 2, author: "U11", uid: "11", isOp: false, bodyHtml: "<p>#1 reply A</p>", replyToFloor: "1", likes: 0, legs: 0, dislikes: 0, pinned: false },
+        { floorId: "12", commentId: "70012", pageNum: 2, author: "U12", uid: "12", isOp: false, bodyHtml: "<p>#1 reply B</p>", replyToFloor: "1", likes: 0, legs: 0, dislikes: 0, pinned: false },
+        { floorId: "13", commentId: "70013", pageNum: 2, author: "U13", uid: "13", isOp: false, bodyHtml: "<p>#4 reply C</p>", replyToFloor: "4", likes: 0, legs: 0, dislikes: 0, pinned: false },
+        { floorId: "14", commentId: "70014", pageNum: 2, author: "U14", uid: "14", isOp: false, bodyHtml: "<p>root 14</p>", replyToFloor: "", likes: 0, legs: 0, dislikes: 0, pinned: false },
+      ];
+      r.flatComments.push(...added);
+      state.loadedPages.add(pNum);
+      outAdded.push(...added);
+      return added.length;
+    };
+    ctx.appendRoomCommentsIncrementally(room, {}, 2);
+
+    assert.ok(msgsEl.querySelector("#nsc-floor-1") === floor1Before, "parent #1 must update in place without DOM replacement");
+    assert.ok(msgsEl.querySelector("#nsc-floor-4") === floor4Before, "parent #4 must update in place without DOM replacement");
+    assert.ok(msgsEl.querySelector("#nsc-floor-6") === floor6Before, "existing thread child #6 must stay connected in place");
+    assert.ok(msgsEl.querySelector("#nsc-floor-11") && msgsEl.querySelector("#nsc-floor-13"), "new thread children must be appended");
+    const floor6TopAfter = floor6Before.getBoundingClientRect().top;
+    assert.ok(
+      Math.abs(floor6TopAfter - floor6TopBefore) <= 1,
+      `viewport bounced! #6 top shifted from ${floor6TopBefore} to ${floor6TopAfter} (scrollTop=${msgsEl.scrollTop})`
+    );
+  }
+
+  // Scenario B: Page 2 introduces a Hot comment triggering renderChatRoom(room, true) —
+  // must NOT bounce scrollTop back to 0 and must keep visible floor #9 anchored!
+  {
+    const { ctx, state, msgsEl } = makeLayoutEnv();
+    const flatComments = Array.from({ length: 10 }, (_, idx) => ({
+      floorId: String(idx + 1),
+      commentId: String(80000 + idx + 1),
+      pageNum: 1,
+      author: `U${idx + 1}`,
+      uid: String(idx + 1),
+      isOp: false,
+      bodyHtml: `<p>Floor ${idx + 1}</p>`,
+      replyToFloor: "",
+      likes: 0,
+      legs: 0,
+      dislikes: 0,
+      pinned: false,
+    }));
+    const room = {
+      pid: "888",
+      title: "热评提升防回弹测试",
+      catName: "日常",
+      opObj: { floorId: "0", commentId: "80000", pageNum: 1, author: "OP", uid: "99", isOp: true, bodyHtml: "<p>OP</p>", likes: 0, legs: 0, dislikes: 0, pinned: false },
+      flatComments,
+      pages: [
+        { num: 1, label: "1", href: "/post-888-1", cur: true },
+        { num: 2, label: "2", href: "/post-888-2", cur: false },
+      ],
+      currentPageNum: 1,
+      isNativePage: false,
+    };
+    state.currentRoom = room;
+    ctx.renderChatRoom(room, false);
+
+    msgsEl.scrollTop = 780;
+    const floor9Before = msgsEl.querySelector("#nsc-floor-9");
+    const floor9TopBefore = floor9Before.getBoundingClientRect().top;
+
+    ctx.mergePostPageComments = (r, _doc, pNum, outAdded) => {
+      const hotComment = { floorId: "11", commentId: "80011", pageNum: 2, author: "HotUser", uid: "50", isOp: false, bodyHtml: "<p>Hot!</p>", replyToFloor: "", likes: 5, legs: 2, dislikes: 0, pinned: false };
+      r.flatComments.push(hotComment);
+      state.loadedPages.add(pNum);
+      outAdded.push(hotComment);
+      return 1;
+    };
+    ctx.appendRoomCommentsIncrementally(room, {}, 2);
+
+    assert.ok(msgsEl.scrollTop > 700, `Hot promotion rebuild must NOT reset scrollTop to 0 (got ${msgsEl.scrollTop})`);
+    const floor9After = msgsEl.querySelector("#nsc-floor-9");
+    const floor9TopAfter = floor9After.getBoundingClientRect().top;
+    assert.ok(
+      Math.abs(floor9TopAfter - floor9TopBefore) <= 1,
+      `Hot promotion shifted #9 from ${floor9TopBefore} to ${floor9TopAfter} (scrollTop=${msgsEl.scrollTop})`
+    );
+  }
+
+  // Scenario C: dehydratePageChunk excludes hydrated 14px padding/negative-margin bleed so outer layout height never grows by +14px
+  {
+    const { ctx, state, msgsEl } = makeLayoutEnv();
+    const flatComments = Array.from({ length: 10 }, (_, idx) => ({
+      floorId: String(idx + 1),
+      commentId: String(81000 + idx + 1),
+      pageNum: 1,
+      author: `U${idx + 1}`,
+      uid: String(idx + 1),
+      isOp: false,
+      bodyHtml: `<p>Floor ${idx + 1}</p>`,
+      replyToFloor: "",
+      likes: 0,
+      legs: 0,
+      dislikes: 0,
+      pinned: false,
+    }));
+    const room = {
+      pid: "888",
+      title: "Chunk高度精确测试",
+      catName: "日常",
+      opObj: null,
+      flatComments,
+      pages: [{ num: 1, label: "1", href: "/post-888-1", cur: true }],
+      currentPageNum: 1,
+      isNativePage: false,
+    };
+    state.currentRoom = room;
+    ctx.renderChatRoom(room, false);
+    const chunk1 = msgsEl.querySelector('.nsc-page-chunk[data-page="1"]');
+    // Hydrated chunk has 10 floors * 110px = 1100px outer footprint (rect.height = 1114px with -4/-10 margins)
+    assert.equal(chunk1.getBoundingClientRect().height, 1114);
+    ctx.dehydratePageChunk(room, chunk1);
+    assert.equal(parseInt(chunk1.style.height, 10), 1100, "dehydrated chunk height must match 1100px layout footprint, not 1114px border-box");
+  }
+
+  // Scenario D: clearActiveJumpTarget prevents stale jumpToFloor from yanking scroll back during prependRoomCommentsIncrementally
+  {
+    const { ctx, state, msgsEl } = makeLayoutEnv();
+    const room = {
+      pid: "888",
+      title: "手动滚动取消跳转锚点测试",
+      catName: "日常",
+      opObj: null,
+      flatComments: [
+        { floorId: "11", commentId: "82011", pageNum: 2, author: "B", uid: "2", isOp: false, bodyHtml: "<p>11</p>", replyToFloor: "1", likes: 0, legs: 0, dislikes: 0, pinned: false },
+        { floorId: "12", commentId: "82012", pageNum: 2, author: "C", uid: "3", isOp: false, bodyHtml: "<p>12</p>", replyToFloor: "", likes: 0, legs: 0, dislikes: 0, pinned: false },
+        { floorId: "13", commentId: "82013", pageNum: 2, author: "D", uid: "4", isOp: false, bodyHtml: "<p>13</p>", replyToFloor: "", likes: 0, legs: 0, dislikes: 0, pinned: false },
+      ],
+      pages: [
+        { num: 1, label: "1", href: "/post-888-1", cur: false },
+        { num: 2, label: "2", href: "/post-888-2", cur: true },
+      ],
+      currentPageNum: 2,
+      isNativePage: false,
+    };
+    state.currentRoom = room;
+    state.loadedPages = new Set([2]);
+    ctx.renderChatRoom(room, false);
+
+    await ctx.jumpToFloor("13", { instant: true });
+    assert.equal(typeof ctx.clearActiveJumpTarget, "function", "expected clearActiveJumpTarget helper");
+    ctx.clearActiveJumpTarget();
+
+    // User manually scrolled so floor #12 is near the top; now page 1 loads and pulls #11 into #1's thread
+    msgsEl.scrollTop = 100;
+    const floor12 = msgsEl.querySelector("#nsc-floor-12");
+    const floor12TopBefore = floor12.getBoundingClientRect().top;
+
+    ctx.mergePostPageComments = (r, _doc, pNum, outAdded) => {
+      const p1 = [
+        { floorId: "1", commentId: "82001", pageNum: 1, author: "A", uid: "1", isOp: false, bodyHtml: "<p>1</p>", replyToFloor: "", likes: 0, legs: 0, dislikes: 0, pinned: false },
+        { floorId: "2", commentId: "82002", pageNum: 1, author: "E", uid: "5", isOp: false, bodyHtml: "<p>2</p>", replyToFloor: "", likes: 0, legs: 0, dislikes: 0, pinned: false },
+      ];
+      r.flatComments.push(...p1);
+      state.loadedPages.add(pNum);
+      outAdded.push(...p1);
+      return p1.length;
+    };
+    ctx.prependRoomCommentsIncrementally(room, {}, 1);
+
+    const floor12TopAfter = floor12.getBoundingClientRect().top;
+    assert.ok(
+      Math.abs(floor12TopAfter - floor12TopBefore) <= 1,
+      `prependRoomCommentsIncrementally shifted #12 from ${floor12TopBefore} to ${floor12TopAfter} (scrollTop=${msgsEl.scrollTop})`
+    );
+    // Duplicate #11 must be removed from page 2 chunk so only the threaded child inside page 1 remains
+    const all11 = msgsEl.querySelectorAll('[data-floor="11"]');
+    assert.equal(all11.length, 1, "moved floor #11 must not leave a duplicate root on page 2");
+    assert.equal(all11[0].closest(".nsc-page-chunk")?.dataset?.page, "1");
+  }
+
+  // Scenario E: crossing 120-floor CHAT_CV_FLOOR_THRESHOLD measures mounted chunks into --nsc-chunk-est-h BEFORE toggling .is-tall-thread
+  {
+    const { ctx, state, msgsEl } = makeLayoutEnv();
+    const flatComments = [];
+    const pages = [];
+    for (let p = 1; p <= 12; p++) {
+      pages.push({ num: p, label: String(p), href: `/post-888-${p}`, cur: p === 12 });
+      state.loadedPages.add(p);
+      for (let k = 1; k <= 10; k++) {
+        const fid = (p - 1) * 10 + k;
+        flatComments.push({
+          floorId: String(fid),
+          commentId: String(83000 + fid),
+          pageNum: p,
+          author: `M${fid}`,
+          uid: String(fid),
+          isOp: false,
+          bodyHtml: `<p>${fid}</p>`,
+          replyToFloor: "",
+          likes: 0,
+          legs: 0,
+          dislikes: 0,
+          pinned: false,
+        });
+      }
+    }
+    const room = {
+      pid: "888",
+      title: "120楼临界测量测试",
+      catName: "日常",
+      opObj: null,
+      flatComments,
+      pages: [...pages, { num: 13, label: "13", href: "/post-888-13", cur: false }],
+      currentPageNum: 12,
+      isNativePage: false,
+    };
+    state.currentRoom = room;
+    ctx.renderChatRoom(room, false);
+    assert.equal(msgsEl.classList.contains("is-tall-thread"), false, "120 floors should not yet enable .is-tall-thread");
+
+    const chunk1 = msgsEl.querySelector('.nsc-page-chunk[data-page="1"]');
+    chunk1.style.setProperty("--nsc-chunk-est-h", "200px"); // stale underestimate
+    msgsEl.scrollTop = 12000;
+
+    // Appending page 13 crosses 120 -> 125 floors
+    ctx.mergePostPageComments = (r, _doc, pNum, outAdded) => {
+      const added = Array.from({ length: 5 }, (_, idx) => ({
+        floorId: String(121 + idx),
+        commentId: String(83121 + idx),
+        pageNum: 13,
+        author: `M${121 + idx}`,
+        uid: String(121 + idx),
+        isOp: false,
+        bodyHtml: `<p>${121 + idx}</p>`,
+        replyToFloor: "",
+        likes: 0,
+        legs: 0,
+        dislikes: 0,
+        pinned: false,
+      }));
+      r.flatComments.push(...added);
+      state.loadedPages.add(pNum);
+      outAdded.push(...added);
+      return added.length;
+    };
+    ctx.appendRoomCommentsIncrementally(room, {}, 13);
+    assert.equal(msgsEl.classList.contains("is-tall-thread"), true, "crossing 120 floors must enable .is-tall-thread");
+    // 10 floors * 110px + 36px page divider (opObj is null) = 1136px exact layout footprint
+    assert.equal(chunk1.style["--nsc-chunk-est-h"], "1136px", "mounted chunk1 must be measured to exact 1136px before .is-tall-thread activates");
+  }
 });

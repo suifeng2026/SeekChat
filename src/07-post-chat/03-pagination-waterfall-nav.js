@@ -242,6 +242,7 @@
       return added;
     }
 
+    const scrollAnchor = typeof captureChatScrollAnchor === "function" ? captureChatScrollAnchor(msgsEl) : null;
     room.floorColorMap = computeRoomFloorColorMap(room, roots);
     indexRoomChunks(room, normalRoots, msgsEl);
     const rootByFloor = new Map(roots.map((r) => [String(r.floorId), r]));
@@ -249,7 +250,6 @@
 
     const totalPages = getRoomTotalPages(room);
     const touchedChunks = new Set();
-    const updatedRoots = new Set();
     const escAttr = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
 
     const getOrCreateChunk = (pNum) => {
@@ -264,12 +264,13 @@
         }
         msgsEl.insertBefore(chunkEl, insertBeforeEl);
       } else if (chunkEl.classList && chunkEl.classList.contains("is-dehydrated")) {
-        hydratePageChunk(room, chunkEl, msgsEl, { preserveScrollAnchor: true });
+        hydratePageChunk(room, chunkEl, msgsEl, { preserveScrollAnchor: false });
       }
       return chunkEl;
     };
 
     const groupedNewRoots = new Map();
+    const groupedNewChildrenByParent = new Map();
     for (const obj of newObjs) {
       if (rootByFloor.has(String(obj.floorId))) {
         const pNum = Number(obj.pageNum) > 0 ? Number(obj.pageNum) : (Number(pageNum) || 1);
@@ -281,21 +282,37 @@
         arr.push(rootByFloor.get(String(obj.floorId)));
       } else {
         const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
-        if (parentRoot && !updatedRoots.has(parentRoot.floorId)) {
-          updatedRoots.add(parentRoot.floorId);
-          const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
-          if (oldEl) {
-            const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
-            if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
-              nextEl.dataset.promoted = oldEl.dataset.promoted;
-            }
-            oldEl.replaceWith(nextEl);
-            touchedChunks.add(nextEl);
-          } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
-            // Parent lives in a dehydrated chunk: update cached estimate so re-hydration reflects the new reply
-            room._pageChunkHeights.delete(Number(parentRoot.pageNum));
+        if (parentRoot) {
+          const pidKey = String(parentRoot.floorId);
+          let entry = groupedNewChildrenByParent.get(pidKey);
+          if (!entry) {
+            entry = { parentRoot, children: [] };
+            groupedNewChildrenByParent.set(pidKey, entry);
           }
+          entry.children.push(obj);
         }
+      }
+    }
+
+    for (const { parentRoot, children } of groupedNewChildrenByParent.values()) {
+      const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
+      if (oldEl) {
+        const updatedInPlace =
+          typeof appendThreadChildrenInPlace === "function" &&
+          appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+        if (updatedInPlace) {
+          touchedChunks.add(oldEl);
+        } else {
+          const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+          if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+            nextEl.dataset.promoted = oldEl.dataset.promoted;
+          }
+          oldEl.replaceWith(nextEl);
+          touchedChunks.add(nextEl);
+        }
+      } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
+        // Parent lives in a dehydrated chunk: invalidate cached estimate so re-hydration reflects the new replies
+        room._pageChunkHeights.delete(Number(parentRoot.pageNum));
       }
     }
 
@@ -325,6 +342,9 @@
       }
     } else {
       applyMessageFilters();
+    }
+    if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
+      restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
     }
     reconcileChatPageChunks(room, msgsEl, room.currentPageNum);
     syncChatPagerUi(room);
@@ -359,23 +379,17 @@
       ...hotRoots.map((r) => `hot:${r.floorId}`),
     ].join(",");
 
-    let anchorFloorId = "";
-    let anchorEl = null;
-    let anchorOffset = 0;
-    if (msgsEl && typeof msgsEl.getBoundingClientRect === "function") {
-      const cTop = msgsEl.getBoundingClientRect().top;
-      for (const node of msgsEl.querySelectorAll(".nsc-msg[data-floor]:not([data-promoted])")) {
-        const r = node.getBoundingClientRect();
-        if (r.bottom > cTop + 8) {
-          anchorFloorId = node.dataset.floor || "";
-          anchorEl = node;
-          anchorOffset = r.top - cTop;
-          break;
-        }
+    const pNum = Number(pageNum) || 1;
+    const movedFloorIds = new Set();
+    for (const r of roots) {
+      if (!r || Number(r.pageNum) !== pNum || !Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        if (ch && Number(ch.pageNum) !== pNum) movedFloorIds.add(String(ch.floorId));
       }
     }
-    const prevH = msgsEl ? msgsEl.scrollHeight : 0;
-    const prevTop = msgsEl ? msgsEl.scrollTop : 0;
+    const scrollAnchor = typeof captureChatScrollAnchor === "function"
+      ? captureChatScrollAnchor(msgsEl, { excludeFloors: movedFloorIds })
+      : null;
 
     const firstChunk = msgsEl ? msgsEl.querySelector(".nsc-page-chunk[data-page]") : null;
     if (!msgsEl || !firstChunk || curPromotedSig !== nextPromotedSig) {
@@ -383,14 +397,8 @@
       if (msgsEl) {
         if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
           jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
-        } else {
-          const restored = anchorFloorId ? document.getElementById(`nsc-floor-${anchorFloorId}`) : null;
-          if (restored && typeof restored.getBoundingClientRect === "function") {
-            const curOffset = restored.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
-            msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
-          } else {
-            msgsEl.scrollTop = Math.max(0, prevTop + (msgsEl.scrollHeight - prevH));
-          }
+        } else if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
+          restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: true });
         }
       }
       return added || (gainedOp ? 1 : 0);
@@ -416,7 +424,6 @@
       touchedNodes.push(opNode);
     }
 
-    const pNum = Number(pageNum) || 1;
     const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pNum) || [] : [];
     const escP = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(pNum)) : String(pNum);
     let chunkEl = msgsEl.querySelector(`.nsc-page-chunk[data-page="${escP}"]`);
@@ -433,28 +440,49 @@
 
     // Remove promoted/moved child nodes that were previously rendered as roots on a later page
     const rootIdsInPage = new Set(pageRoots.map((r) => String(r.floorId)));
+    const escFloor = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
     for (const r of pageRoots) {
       if (!Array.isArray(r.children)) continue;
       for (const ch of r.children) {
-        const dup = document.getElementById(`nsc-floor-${ch.floorId}`);
-        if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
-          dup.remove();
+        const dups = typeof msgsEl.querySelectorAll === "function"
+          ? Array.from(msgsEl.querySelectorAll(`[data-floor="${escFloor(ch.floorId)}"]`))
+          : [document.getElementById(`nsc-floor-${ch.floorId}`)].filter(Boolean);
+        for (const dup of dups) {
+          if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
+            dup.remove();
+          }
         }
       }
     }
+    const groupedPrependChildren = new Map();
     for (const obj of newObjs) {
       if (rootIdsInPage.has(String(obj.floorId))) continue;
       const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
       if (parentRoot && Number(parentRoot.pageNum) !== pNum) {
-        const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
-        if (oldEl) {
-          const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
-          if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
-            nextEl.dataset.promoted = oldEl.dataset.promoted;
-          }
-          oldEl.replaceWith(nextEl);
-          touchedNodes.push(nextEl);
+        const pidKey = String(parentRoot.floorId);
+        let entry = groupedPrependChildren.get(pidKey);
+        if (!entry) {
+          entry = { parentRoot, children: [] };
+          groupedPrependChildren.set(pidKey, entry);
         }
+        entry.children.push(obj);
+      }
+    }
+    for (const { parentRoot, children } of groupedPrependChildren.values()) {
+      const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
+      if (!oldEl) continue;
+      const updatedInPlace =
+        typeof appendThreadChildrenInPlace === "function" &&
+        appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+      if (updatedInPlace) {
+        touchedNodes.push(oldEl);
+      } else {
+        const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
+        if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
+          nextEl.dataset.promoted = oldEl.dataset.promoted;
+        }
+        oldEl.replaceWith(nextEl);
+        touchedNodes.push(nextEl);
       }
     }
 
@@ -465,11 +493,8 @@
 
     if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
       jumpToFloor(_activeJumpTarget.floorId, { instant: true, current: _activeJumpTarget.current, expandThread: _activeJumpTarget.expandThread });
-    } else if (anchorEl && anchorEl.isConnected !== false && typeof anchorEl.getBoundingClientRect === "function") {
-      const curOffset = anchorEl.getBoundingClientRect().top - msgsEl.getBoundingClientRect().top;
-      msgsEl.scrollTop = Math.max(0, msgsEl.scrollTop + (curOffset - anchorOffset));
-    } else {
-      msgsEl.scrollTop = Math.max(0, prevTop + (msgsEl.scrollHeight - prevH));
+    } else if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
+      restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: true });
     }
 
     syncChatSubtitleStats(room);
@@ -1119,11 +1144,9 @@
         const lastPage = getRoomTotalPages(cached.room);
         fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
           if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
-          const prevTop = msgsEl ? msgsEl.scrollTop : 0;
-          const added = appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
+          appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
           cached.ts = Date.now();
           cached.loadedPages = Array.from(state.loadedPages);
-          if (added > 0 && msgsEl) msgsEl.scrollTop = prevTop;
         }).catch(() => {});
       }
       return;

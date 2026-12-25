@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.36`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.37`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -32,7 +32,7 @@
 3. **遵循不变量**：
    - 低编号模块不强假设高编号模块符号已定义，跨层晚绑定调用须用 `typeof fn === "function"` 防御；
    - 异步切换帖子、私信或分页时必须校验 `state.chatViewSeq` 与目标 ID；
-   - 修改气泡正文渲染管线时严格遵守 `3.2` 节声明的 9 项执行顺序；
+   - 修改气泡正文渲染管线时严格遵守 `3.2` 节声明的 10 项执行顺序；
    - 保持零外部依赖与三套主题样式同步。
 4. **本地迭代与构建校验**：
    - 本地魔改测试执行 `node build.mjs --local`，输出 `dist/nodeseek-chat-ui.local.user.js`（已 gitignore，不触发上游更新覆写）；
@@ -122,6 +122,7 @@ node build.mjs --local
    ```text
    05: enhanceCfEmails(el)            // 解码并校验 Cloudflare 邮箱保护节点（严格邮箱正则）
    10: enhanceNsApps(el)              // 解析 nsapp:// 与原生 .stardust-panel / .vote-panel
+   15: enhanceMarkdownAlerts(el)      // 解析警示块 / Callout（支持自定义标题、多语义类型、+/- 折叠与任务清单）
    20: linkifyFloorReferences(el)     // 识别 #楼层文本（排除 .nsc-sd-card / .nsc-vote-card）
    30: enhanceMagicTabs(el)           // 绑定测评帖直系标签切换（禁止外包父容器）
    35: enhanceAnsiBlocks(el)          // 解析 ANSI 256/16/真彩终端序列并提取纯文本
@@ -146,7 +147,7 @@ node build.mjs --local
 | 日期解析 | `parseFlexibleDate` / `formatChineseTime` | `02-utils-api/` | 各自手写日期兼容或 `-` 替换触发 Safari `Invalid Date` |
 | UID 解析 | `resolveUidByUsername` / `resolveUidByPostUrl` | `02-utils-api/` | 插件内自建 `/space/:name` 爬虫或误读 `.user-card` |
 | 安全净化 | `escHtml` / `safeUrl` / `parseNodeSeekUrl` / `sanitizeExternalHttpUrl` / `sanitizePluginCss` / `scanMarkdownFences` / `parseSingleMarkdownLink` / `isSafeDictKey` | `02-utils-api/` | 在插件或高编号模块局部重定义 `safeUrl` / NodeSeek URL 解析或 HTML 字符串 `.replace()`；字典写入禁受原型键名污染 |
-| 帖子 HTML 白名单与 MD 预览 | `sanitizePostHtml` / `sanitizeSignatureHtml` / `_sanitizeHtmlWithWhitelist` / `renderSimpleMarkdown` | `02-utils-api/` | 在预览或正文路径绕开白名单或另写净化器；剥离 `nsc-*` 注入类名 |
+| 帖子 HTML 白名单与 MD 预览 | `sanitizePostHtml` / `sanitizeSignatureHtml` / `_sanitizeHtmlWithWhitelist` / `renderSimpleMarkdown` / `transformMarkdownAlertsInRoot` | `02-utils-api/` | 在预览或正文路径绕开白名单或另写净化器/警示块解析器；剥离 `nsc-*` 注入类名 |
 | 账号重置 | `registerAuthResetHook` / `registerAuthLoginHook` | `02-utils-api/` & `09-main.js` | `09-main.js` 硬编码直接操作插件内部私有变量 |
 | 官方屏蔽 | `fetchServerBlockList` / `isOfficiallyBlocked` / `setOfficialBlock(member, desired)` | `02-utils-api/` | 名片、空间和右栏只传目标与期望状态；不按缓存反转写入，不复用写前读取核验写后状态 |
 | 长列表与高楼虚拟化原语 | `createVirtualWindowModel` / `computePageChunkPlan` / `binarySearchVisiblePage`（阈值 `TOPIC_VIRTUAL_THRESHOLD=500`、`CHAT_CV_FLOOR_THRESHOLD=120`、`CHAT_PRUNE_FLOOR_THRESHOLD=300`） | `02-utils-api/` | 在 `06`/`07` 重复手写高度前缀和、二分定位或无防裁切地直接对 `.nsc-msg` 套用 `content-visibility: auto` |
@@ -326,7 +327,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 | `registerTheme(manifest)` | `03-styles.js`、`05` | `{ id, name, desc?, baseScheme: "light"\|"dark", order?, tokens, extraCss? }` | 已接入并运行于 `src/themes/mac-default.js` |
 | `PaneSkinManager` (`applyPaneSkinsToDom`) | `02`、`03`、`plugins/core-workbench-base.js` | `panes: { nav, list, chat, right } -> { url, opacity, blur, fit }` | 已接入四分区 `::before` 底层与统一调节面板 |
 | `registerHubTab(tabSpec)` | `08-profile-right.js` | `{ id, label, order, badgeFn?, nativeHref?, onOpen?, onScrollEnd?, renderSubbar, renderBody }` | 已接入个人中心扩展与账本子视图 |
-| `registerBubbleEnhancer(spec)` | `02`、`05`、`06`、`07` | `{ id, priority, run(el, ctx) }` | 已接管 8 项正文增强并支持独立开关 |
+| `registerBubbleEnhancer(spec)` | `02`、`05`、`06`、`07` | `{ id, priority, run(el, ctx) }` | 已接管 10 项正文增强并支持独立开关 |
 | `registerUserAction(spec)` | `02`、`08` | `{ id, places: ["profile"], order?, labelFn, visibleFn?, onClick }` | 名片弹窗已接入，其余位置按需扩展 |
 | `registerNavItem(spec)` | `02`、`06` | `{ id, name, icon, path, group, order?, onClick? }` | 左侧栏与调序基座已接入 |
 
@@ -346,7 +347,7 @@ body.nsc-app-active [.nsc-head-collapsed]
 - [x] **四栏可收缩桌面**：macOS 风格布局、防闪屏守卫、群聊/原版零残留切换，导航/列表/右侧栏居中收缩扩展阅读区（`01`、`03`、`05`、`06`、`09`）
 - [x] **插槽化扩展底座**：`build.mjs` 自动扫描 `themes/` 与 `plugins/`（`custom-*` 后置隔离）、`ThemeRegistry` 三态主题、共享 `FeedEngine` 与五大扩展插槽（`02`、`03`、`05`、`08`）
 - [x] **独立十二栏工作台**：采用统一四字类目导航——`外观主题` / `分区皮肤` / `分区微调` / `栏位布局` / `精选版规` / `排版交互` / `原版样式` / `插件开关` / `动态插槽` / `流水管线` / `环境兼容` / `社区鸣谢`（`core-workbench-base.js`）
-- [x] **独立惰性「基座」悬浮窗**：可拖动记忆位置悬浮球懒加载开启，含外观主题、四区皮肤、栏位调序、排版与交互、原版 CSS 备忘录及 9 项正文增强/扩展兼容开关（`core-workbench-base.js`）
+- [x] **独立惰性「基座」悬浮窗**：可拖动记忆位置悬浮球懒加载开启，含外观主题、四区皮肤、栏位调序、排版与交互、原版 CSS 备忘录及 10 项正文增强/扩展兼容开关（`core-workbench-base.js`）
 - [x] **同源界面换肤**：个人中心「设置 / 幸运抽奖 / 邀请好友」同源 iframe 套用 macOS 主题并自动定位扩展区（`08`）
 
 #### 频道浏览、阅读体验与编辑器
@@ -437,8 +438,11 @@ body.nsc-app-active [.nsc-head-collapsed]
   2. **双编辑器共享渲染与原生 `.expression` 注入**：`05.resolveStickerPickerItems` / `05.renderStickerGroupButtons` 下沉统一表情格渲染；统一编辑器直接经 `getEffectiveStickerGroups()` 在「小黄鸡」右侧渲染「大黄鸡」，原生 `.md-editor` 经 `05.syncNativeExpressionTabs` 在 `.sticker-group-xhj` 右侧幂等挂载 `.nsc-exp-item` 与独立互斥面板 `.nsc-custom-exp-container`（支持连续点选、失焦/点击原生页签关闭及 `cleanupNativeEditor` 销毁，并与 `refreshAllUnifiedComposerStickers` 联动）；
   3. **气泡与预览行内表情保护**：`03-styles/03-chat-editor.js` 与 `05.processBubbleImages` 自动将 `alt^="大黄鸡"` 及对应图床目录（含 UTF-8 与 `%E5%B0%8F%E9%BB%84%E9%B8%A1` 编码路径）按行内 `.sticker` 尺寸展示并跳过画廊灯箱与宫格合并（离线 203 项测试与 6 项 Lint 全部通过，浏览器实机选帖插入与发评展示待覆盖安装后复验）。
 - `v7.29.36` 补齐「大黄鸡」分组剩余 73 枚表情（累计 172 枚去重表情完整收录，仍位于「小黄鸡」与「Fluent」之间）。
+- `v7.29.37` 修复阅读区（含楼中楼）自动向上滚动回弹与 Callout 警示块语法直接暴露问题：
+  1. **阅读区 / 楼中楼防滚动回弹收敛**：在 `07.02-room-render-bubbles.js` 新增单一权威 `captureChatScrollAnchor` / `restoreChatScrollAnchor`（优先锚定视口内非置顶/非 Hot 可见楼中楼 `.nsc-thread-item` 与常规楼层，跳过因 Hot 提升翻转分区的节点）并修复 `renderChatRoom(room, true)` 清空 `innerHTML` 后未保存/恢复视口锚点导致回弹至顶部的缺陷；新增 `appendThreadChildrenInPlace` 与 `createThreadItemNode` 让跨页楼中楼增量追加不再销毁替换已有父楼与子楼 DOM；修复 `measureChunkLayoutHeight` / `dehydratePageChunk` / `hydratePageChunk` 误计入 `.nsc-page-chunk` `-4px`/`-10px` 边距造成每次去水合 `+14px` 膨胀及跨越 120 楼阈值开启 `.is-tall-thread` 前未实测挂载分块高度的问题；修复 `prependRoomCommentsIncrementally` 移入楼中楼的重复节点清理与排除锚定，并在 `05.02-shell-build.js` 监听 `wheel`/`touchstart`/`pointerdown` 调用 `clearActiveJumpTarget()` 防止过期跳转目标拉回视口，同时为分页分隔线/占位块补充 `overflow-anchor: none`；
+  2. **阅读区与预览区 Callout / 警示块统一渲染**：在 `02.02-security-sanitize.js` 下沉单一权威 DOM 转换器 `transformMarkdownAlertsInRoot` 与扩展正则 `_MARKDOWN_ALERT_RE`（完整覆盖 GitHub/Obsidian/Max-iSen 28 种类型如 `info`/`danger`/`tip`/`success`/`warning`/`note`/`bug`/`quote` 等、自定义行内标题、`[+-]` 可折叠 `<details>` 与未渲染任务清单），并在 `05.04-rich-content-enhancers.js` 注册优先级 `15` 的 `markdown-alerts` 增强器（`preview: true`）同时打通阅读区 SSR `<blockquote>` 与编辑器预览，补齐 Light/Dusk/Dark/己方气泡三主题语义色板与图标样式，并调整 `bindCollapsibleBlockquotes` 在 `runBubbleEnhancers` 之后执行避免警示块误绑引用折叠，同步升级 `07.htmlToMarkdown` 往返保留自定义标题与可折叠语法（离线单元测试与 Lint 全通过；因本机浏览器扩展桥未连接，真机滚动手感与阅读区视觉呈现待覆盖安装后实机复验）。
 
-- **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
+- **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。
 - **名片关注**：`08.toggleNativeFollow` 直接调用已登记的官方写接口 `POST /api/fans/add` / `POST /api/fans/del`（载荷 `{ followed_member_id: number }`，响应 `{ success: boolean }`），提交成功后经独立 `GET /api/fans/follow` 回读确认并同步 `state.followData`，不弹出原版界面、不混用本地好友写入；首屏读取未完成时单次点击直接串联等待后发起关注/取关，同步提示 `正在同步官方关注状态...` 仅走无障碍区与按钮 `title`/`aria-label`，关窗/切号干净中止且写前失败保留既有关注态。名片七项核心操作统一在用户名上方 `.nsc-profile-actions`，等宽 macOS 线性图标，悬停/无障碍标签、选中与忙碌状态完整；插件扩展仍使用 `.nsc-profile-btns`。`.nsc-role-pill` 仅从原生 `.nsk-badge` / `.role-tag` 提取并过滤第三方 `.nsx-*` 与等级/楼主标签。
 - **公共工具栏样式**：紧凑操作组统一复用 `.nsc-mac-toolbar-group`，单独标题操作用 `.nsc-chrome-btn`；`--nsc-control-radius` 控制操作按钮圆角，禁止另建胶囊版操作按钮，保留头像、红绿灯、开关旋钮等圆形语义控件。

@@ -228,6 +228,7 @@ test("renderUnifiedPreview passes allowVideo: true, safely uses getEffectiveStic
   const byId = Object.fromEntries(ctx.state.registry.bubbleEnhancers.map((e) => [e.id, e]));
   for (const [id, priority] of [
     ["cf-email", 5],
+    ["markdown-alerts", 15],
     ["floor-ref", 20],
     ["magic-tabs", 30],
     ["ansi-blocks", 35],
@@ -1000,4 +1001,242 @@ test("STICKER_GROUPS places 大黄鸡 right after 小黄鸡 with 172 valid stick
 
   const stylesSrc = readCoreModule("03-styles");
   assert.match(stylesSrc, /\.nsc-bubble img\[alt\^="大黄鸡"\]/);
+});
+
+test("callouts/alerts render custom titles, extended types (info/danger/tip/success), foldable +/- and reading-area SSR blockquotes", () => {
+  // 1) Preview markdown renders Obsidian/GitHub callouts with custom inline titles and extended types
+  const md = [
+    "> [!info] 核心比喻：网络世界的“交通法则”",
+    "> - **频段 (2.4G / 5G)**：不同的公路",
+    "",
+    "> [!danger] 必须绝对避让的雷达信道 (DFS)",
+    "",
+    "> [!tip] 核心铁律（多 AP 时）",
+    "> 保持信道错开",
+    "",
+    "> [!success] 安装最佳实践",
+    "",
+    "> [!warning]- 默认折叠提醒",
+    "> 折叠内容",
+    "",
+    "> [!note]+ 默认展开说明",
+    "> 展开内容",
+  ].join("\n");
+  const html = preview(md);
+  assert.doesNotMatch(html, /\[!(?:info|danger|tip|success|warning|note)\]/i, "raw callout markers must not leak into rendered HTML");
+  assert.match(html, /<div class="markdown-alert markdown-alert-info"><p class="markdown-alert-title">核心比喻：网络世界的“交通法则”<\/p><ul><li><strong>频段 \(2\.4G \/ 5G\)<\/strong>：不同的公路<\/li><\/ul><\/div>/);
+  assert.match(html, /<div class="markdown-alert markdown-alert-danger"><p class="markdown-alert-title">必须绝对避让的雷达信道 \(DFS\)<\/p><\/div>/);
+  assert.match(html, /<div class="markdown-alert markdown-alert-tip"><p class="markdown-alert-title">核心铁律（多 AP 时）<\/p><p>保持信道错开<\/p><\/div>/);
+  assert.match(html, /<div class="markdown-alert markdown-alert-success"><p class="markdown-alert-title">安装最佳实践<\/p><\/div>/);
+  assert.match(html, /<details class="markdown-alert markdown-alert-warning"><summary class="markdown-alert-title">默认折叠提醒<\/summary><p>折叠内容<\/p><\/details>/);
+  assert.match(html, /<details class="markdown-alert markdown-alert-note" open><summary class="markdown-alert-title">默认展开说明<\/summary><p>展开内容<\/p><\/details>/);
+
+  // 2) Reading-area bubble enhancer converts raw NodeSeek SSR blockquotes & task lists
+  const makeMiniDom = () => {
+    const createNode = (nodeType, tagOrText) => {
+      const attrs = new Map();
+      const classes = new Set();
+      const node = {
+        nodeType,
+        tagName: nodeType === 1 ? String(tagOrText).toUpperCase() : undefined,
+        nodeName: nodeType === 1 ? String(tagOrText).toUpperCase() : "#text",
+        nodeValue: nodeType === 3 ? String(tagOrText) : null,
+        childNodes: [],
+        parentNode: null,
+        dataset: {},
+        style: {},
+        get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; },
+        get firstChild() { return this.childNodes[0] || null; },
+        get nextSibling() {
+          if (!this.parentNode) return null;
+          const i = this.parentNode.childNodes.indexOf(this);
+          return i >= 0 ? (this.parentNode.childNodes[i + 1] || null) : null;
+        },
+        get children() { return this.childNodes.filter((c) => c.nodeType === 1); },
+        get className() { return Array.from(classes).join(" "); },
+        set className(v) { classes.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+        classList: {
+          add: (...cs) => cs.forEach((c) => classes.add(c)),
+          remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+          contains: (c) => classes.has(c),
+        },
+        get textContent() {
+          if (this.nodeType === 3) return this.nodeValue || "";
+          return this.childNodes.map((c) => c.textContent).join("");
+        },
+        set textContent(v) {
+          if (this.nodeType === 3) { this.nodeValue = String(v ?? ""); return; }
+          this.childNodes.forEach((c) => { c.parentNode = null; });
+          this.childNodes = v === "" ? [] : [createNode(3, String(v))];
+          if (this.childNodes[0]) this.childNodes[0].parentNode = this;
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === "class") this.className = String(v);
+        },
+        getAttribute(k) { return k === "class" ? this.className : (attrs.has(k) ? attrs.get(k) : null); },
+        hasAttribute(k) { return attrs.has(k); },
+        appendChild(c) {
+          if (c.parentNode) c.parentNode.removeChild(c);
+          c.parentNode = this;
+          this.childNodes.push(c);
+          return c;
+        },
+        insertBefore(c, ref) {
+          if (c.parentNode) c.parentNode.removeChild(c);
+          c.parentNode = this;
+          const i = ref ? this.childNodes.indexOf(ref) : -1;
+          if (i >= 0) this.childNodes.splice(i, 0, c);
+          else this.childNodes.push(c);
+          return c;
+        },
+        removeChild(c) {
+          const i = this.childNodes.indexOf(c);
+          if (i >= 0) { this.childNodes.splice(i, 1); c.parentNode = null; }
+          return c;
+        },
+        remove() { if (this.parentNode) this.parentNode.removeChild(this); },
+        replaceWith(next) {
+          if (!this.parentNode) return;
+          const p = this.parentNode;
+          const i = p.childNodes.indexOf(this);
+          if (next.parentNode) next.parentNode.removeChild(next);
+          if (i >= 0) { p.childNodes[i] = next; next.parentNode = p; this.parentNode = null; }
+        },
+        matches(sel) {
+          return String(sel || "").split(",").some((part) => {
+            const s = part.trim();
+            if (!s) return false;
+            if (s.startsWith(".")) return classes.has(s.slice(1));
+            if (s === 'input[type="checkbox"]') return this.tagName === "INPUT" && (this.type === "checkbox" || attrs.get("type") === "checkbox");
+            if (s.includes(".")) {
+              const [t, ...cs] = s.split(".");
+              return (!t || this.tagName === t.toUpperCase()) && cs.every((c) => classes.has(c));
+            }
+            return this.tagName === s.toUpperCase();
+          });
+        },
+        closest(sel) {
+          let cur = this;
+          while (cur) {
+            if (cur.nodeType === 1 && cur.matches(sel)) return cur;
+            cur = cur.parentNode;
+          }
+          return null;
+        },
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (n) => {
+            for (const c of n.childNodes) {
+              if (c.nodeType === 1) {
+                if (c.matches(sel)) out.push(c);
+                walk(c);
+              }
+            }
+          };
+          walk(this);
+          return out;
+        },
+      };
+      return node;
+    };
+    return {
+      createElement: (tag) => createNode(1, tag),
+      createTextNode: (txt) => createNode(3, txt),
+      el(tag, ...children) {
+        const n = createNode(1, tag);
+        for (const ch of children) {
+          n.appendChild(typeof ch === "string" ? createNode(3, ch) : ch);
+        }
+        return n;
+      },
+    };
+  };
+
+  const dom = makeMiniDom();
+  const { ctx } = loadFullPreviewEnv({
+    ICONS: { note: "<svg/>", tip: "<svg/>", expose: "<svg/>", check: "<svg/>", quote: "<svg/>", info: "<svg/>" },
+    document: {
+      body: { classList: { contains: () => true } },
+      createElement: dom.createElement,
+      createTextNode: dom.createTextNode,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+  });
+
+  const enhancer = ctx.state.registry.bubbleEnhancers.find((e) => e.id === "markdown-alerts");
+  assert.ok(enhancer, "expected markdown-alerts enhancer registered in bubbleEnhancers");
+  assert.equal(enhancer.priority, 15);
+  assert.equal(enhancer.preview, true);
+
+  // Build reading-area bubble containing raw SSR blockquotes matching the 4 user screenshots + normal quote + code quote
+  const bubble = dom.el("div",
+    dom.el("blockquote",
+      dom.el("p", "[!info] 核心比喻：网络世界的“交通法则”"),
+      dom.el("ul", dom.el("li", "[ ] 频段"), dom.el("li", "[x] 信道")),
+    ),
+    dom.el("blockquote",
+      dom.el("p", "[!danger] 必须绝对避让的雷达信道 (DFS)", dom.el("br"), "详情说明"),
+    ),
+    dom.el("blockquote",
+      dom.el("p", dom.el("strong", "[!tip]"), " 核心铁律（多 AP 时）"),
+    ),
+    dom.el("blockquote",
+      dom.el("p", "[!success] 安装最佳实践"),
+    ),
+    dom.el("blockquote",
+      dom.el("p", "[!note]\n换行正文测试"),
+    ),
+    dom.el("blockquote",
+      dom.el("p", "普通引用内容"),
+    ),
+    dom.el("blockquote",
+      dom.el("p", dom.el("code", "[!info]")),
+    ),
+  );
+
+  enhancer.run(bubble);
+  const alerts = bubble.querySelectorAll(".markdown-alert");
+  assert.equal(alerts.length, 5, "all 5 callout blockquotes in reading area must be transformed");
+  assert.equal(alerts[0].classList.contains("markdown-alert-info"), true);
+  assert.equal(alerts[0].querySelector(".markdown-alert-title").textContent.trim(), "核心比喻：网络世界的“交通法则”");
+  assert.ok(alerts[0].querySelector(".nsc-alert-icon"), "alert title should include icon");
+  assert.equal(alerts[0].querySelectorAll('input[type="checkbox"]').length, 2, "task list items must render checkboxes");
+  assert.equal(alerts[1].classList.contains("markdown-alert-danger"), true);
+  assert.equal(alerts[1].querySelector(".markdown-alert-title").textContent.trim(), "必须绝对避让的雷达信道 (DFS)");
+  assert.equal(alerts[1].querySelectorAll("p")[1].textContent.trim(), "详情说明");
+  assert.equal(alerts[2].classList.contains("markdown-alert-tip"), true);
+  assert.equal(alerts[2].querySelector(".markdown-alert-title").textContent.trim(), "核心铁律（多 AP 时）");
+  assert.equal(alerts[3].classList.contains("markdown-alert-success"), true);
+  assert.equal(alerts[3].querySelector(".markdown-alert-title").textContent.trim(), "安装最佳实践");
+  assert.equal(alerts[4].classList.contains("markdown-alert-note"), true);
+  assert.equal(alerts[4].querySelector(".markdown-alert-title").textContent.trim(), "NOTE");
+  assert.equal(alerts[4].querySelectorAll("p")[1].textContent.trim(), "换行正文测试");
+
+  // Normal quote and inline code quote stay untouched as <blockquote>
+  const remainingBqs = bubble.querySelectorAll("blockquote");
+  assert.equal(remainingBqs.length, 2);
+  assert.equal(remainingBqs[0].textContent.trim(), "普通引用内容");
+  assert.equal(remainingBqs[1].textContent.trim(), "[!info]");
+
+  // Reading-area createMessageNode / createThreadItemNode must run bubble enhancers BEFORE bindCollapsibleBlockquotes
+  const postChatSrc = readCoreModule("07-post-chat");
+  assert.match(postChatSrc, /runBubbleEnhancers\(bubble,[\s\S]{0,120}\);\s*bindCollapsibleBlockquotes\(bubble\);/);
+  assert.match(postChatSrc, /runBubbleEnhancers\(tc,[\s\S]{0,120}\);\s*bindCollapsibleBlockquotes\(tc\);/);
+
+  // Round-trip htmlToMarkdown preserves custom callout types & titles without leaking icon markup
+  const roundTripped = ctx.htmlToMarkdown({ content: bubble });
+  assert.match(roundTripped, /> \[!INFO\] 核心比喻：网络世界的“交通法则”/);
+  assert.match(roundTripped, /> \[!DANGER\] 必须绝对避让的雷达信道 \(DFS\)\n> 详情说明/);
+  assert.match(roundTripped, /> \[!SUCCESS\] 安装最佳实践/);
+
+  // Styles define semantic variants for info/danger/success and alert title styling
+  const stylesSrc = readCoreModule("03-styles");
+  assert.match(stylesSrc, /\.markdown-alert-info\b/);
+  assert.match(stylesSrc, /\.markdown-alert-danger\b/);
+  assert.match(stylesSrc, /\.markdown-alert-success\b/);
+  assert.match(stylesSrc, /\.markdown-alert-title\b/);
 });
