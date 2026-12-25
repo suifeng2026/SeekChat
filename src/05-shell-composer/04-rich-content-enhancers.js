@@ -164,7 +164,7 @@
         src.includes("/sticker") ||
         src.includes("emoji") ||
         decodedSrc.includes("img.170705.xyz/images/小黄鸡/") ||
-        /^大黄鸡\d+$/.test(alt) ||
+        /^大黄鸡/.test(alt) ||
         img.classList.contains("emoji") ||
         (img.width > 0 && img.width <= 48 && img.height > 0 && img.height <= 48)
       ) {

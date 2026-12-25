@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.37`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.38`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -56,6 +56,8 @@
 │   ├── nodeseek-chat-ui.user.js      # Full 版单文件脚本
 │   ├── nodeseek-chat-ui.core.meta.js # Core 精简版更新检测元文件
 │   └── nodeseek-chat-ui.core.user.js # Core 精简版单文件脚本
+├── stickers/
+│   └── dhj.txt                       # 大黄鸡远端表情清单（客户端按 Commit SHA 轻量比对、永久本地缓存与增量 DOM 追加）
 └── src/
     ├── 00-meta.js                 # UserScript 元信息（@name / @version / @grant / 更新源）
     ├── 01-config-icons.js         # LS 存储键、防闪屏守卫、统一 1.75 线宽 SVG 图标集、频道表与全局 state
@@ -441,6 +443,10 @@ body.nsc-app-active [.nsc-head-collapsed]
 - `v7.29.37` 修复阅读区（含楼中楼）自动向上滚动回弹与 Callout 警示块语法直接暴露问题：
   1. **阅读区 / 楼中楼防滚动回弹收敛**：在 `07.02-room-render-bubbles.js` 新增单一权威 `captureChatScrollAnchor` / `restoreChatScrollAnchor`（优先锚定视口内非置顶/非 Hot 可见楼中楼 `.nsc-thread-item` 与常规楼层，跳过因 Hot 提升翻转分区的节点）并修复 `renderChatRoom(room, true)` 清空 `innerHTML` 后未保存/恢复视口锚点导致回弹至顶部的缺陷；新增 `appendThreadChildrenInPlace` 与 `createThreadItemNode` 让跨页楼中楼增量追加不再销毁替换已有父楼与子楼 DOM；修复 `measureChunkLayoutHeight` / `dehydratePageChunk` / `hydratePageChunk` 误计入 `.nsc-page-chunk` `-4px`/`-10px` 边距造成每次去水合 `+14px` 膨胀及跨越 120 楼阈值开启 `.is-tall-thread` 前未实测挂载分块高度的问题；修复 `prependRoomCommentsIncrementally` 移入楼中楼的重复节点清理与排除锚定，并在 `05.02-shell-build.js` 监听 `wheel`/`touchstart`/`pointerdown` 调用 `clearActiveJumpTarget()` 防止过期跳转目标拉回视口，同时为分页分隔线/占位块补充 `overflow-anchor: none`；
   2. **阅读区与预览区 Callout / 警示块统一渲染**：在 `02.02-security-sanitize.js` 下沉单一权威 DOM 转换器 `transformMarkdownAlertsInRoot` 与扩展正则 `_MARKDOWN_ALERT_RE`（完整覆盖 GitHub/Obsidian/Max-iSen 28 种类型如 `info`/`danger`/`tip`/`success`/`warning`/`note`/`bug`/`quote` 等、自定义行内标题、`[+-]` 可折叠 `<details>` 与未渲染任务清单），并在 `05.04-rich-content-enhancers.js` 注册优先级 `15` 的 `markdown-alerts` 增强器（`preview: true`）同时打通阅读区 SSR `<blockquote>` 与编辑器预览，补齐 Light/Dusk/Dark/己方气泡三主题语义色板与图标样式，并调整 `bindCollapsibleBlockquotes` 在 `runBubbleEnhancers` 之后执行避免警示块误绑引用折叠，同步升级 `07.htmlToMarkdown` 往返保留自定义标题与可折叠语法（离线单元测试与 Lint 全通过；因本机浏览器扩展桥未连接，真机滚动手感与阅读区视觉呈现待覆盖安装后实机复验）。
+- `v7.29.38` 大黄鸡表情云端清单增量热同步（360 枚）与 `img.170705.xyz` 图床阅读区清晰放大：
+  1. **GitHub 远端纯文本清单与永久缓存增量同步**：新增仓库根清单 `stickers/dhj.txt`（收录原有 172 枚 + 新一批 188 枚去重共 360 枚，支持每行完整 URL、`![名称](URL)` 或纯文件名，忽略 `#`/`//` 注释与自动去重）；在 `01-config-icons.js` 声明 `LS.REMOTE_DHJ_STICKERS`（保留内置 172 枚仅作首次离线兜底）并在 `02-utils-api/04-rules-updates-plugins.js` 新增单一权威 `parseRemoteStickerList`、`diffRemoteStickerItems`、`getRemoteDhjStickerSource` 与 `syncRemoteDhjStickers`：本地永久缓存无几小时过期清空、打开大黄鸡面板先秒开本地缓存并在超过 1 小时冷却后通过零限流 `github.com/.../info/refs` 做 40 字节级 Commit SHA 轻量比对（SHA 未变不下载清单，SHA 变化走精确 `raw@SHA` 绕开 5 分钟 CDN 缓存；异常或空文件绝不覆写现有缓存），尾部纯新增时经 `05.applyDhjSyncToOpenPanels` 原地向 `.nsc-dhj-grid` 增量追加节点而不闪屏或丢失滚动位置；
+  2. **大黄鸡面板底部固定更新条**：在 `05-shell-composer/03-composer-unified.js` 与 `03-styles/03-chat-editor.js` 将 `.cur-sticker-group-dhj` 升级为上两行吸附网格 `.nsc-dhj-grid`（`126px`）+ 下固定状态栏 `.nsc-dhj-sync-bar`（`30px`，含当前枚数/同步状态与强制刷新「检查更新」按钮），原生 `.md-editor` 与统一编辑器完全一致；
+  3. **仅针对 `img.170705.xyz` 图床的大黄鸡阅读区清晰放大**：在 `03-styles/03-chat-editor.js` 严格按 `img[src*="img.170705.xyz/images/小黄鸡/"]`（含 `%E5%B0%8F%E9%BB%84%E9%B8%A1` 大小写不敏感匹配）将主气泡放大至 `60px`（`max: 84×64px`）、楼中楼 `52px`（`max: 72×56px`）、预览区 `48px`（`max: 68×52px`），其他站内及第三方表情保持原 `34px`/`30px` 不受影响，同时放宽 `05.processBubbleImages` 对 `alt^="大黄鸡"` 自定义名称的行内防灯箱识别（离线 206 项测试与 6 项 Lint 全部通过；因本机浏览器扩展桥未连接，真机视觉尺寸与在线 GitHub 首次拉取待覆盖安装后复验）。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

@@ -933,12 +933,293 @@
     return visible.length > 0 ? visible : [items[0]].filter(Boolean);
   }
 
+  const DHJ_SYNC_COOLDOWN_MS = 60 * 60 * 1000;
+  const DHJ_REMOTE_MAX_ITEMS = 2000;
+  let _dhjSyncInFlight = null;
+
+  function parseRemoteStickerList(rawText, opts = {}) {
+    const baseUrl = String(opts.baseUrl || (typeof DHJ_STICKER_BASE_URL === "string" ? DHJ_STICKER_BASE_URL : "https://img.170705.xyz/images/小黄鸡/"));
+    const namePrefix = String(opts.namePrefix || "大黄鸡");
+    const maxItems = Number(opts.maxItems) > 0 ? Number(opts.maxItems) : DHJ_REMOTE_MAX_ITEMS;
+    const seen = new Set();
+    const items = [];
+    const lines = String(rawText || "").split(/\r?\n/);
+
+    for (const rawLine of lines) {
+      if (items.length >= maxItems) break;
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+
+      let customAlt = "";
+      let candidateUrl = "";
+      const mdMatch = line.match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)$/);
+      if (mdMatch) {
+        const rawAlt = String(mdMatch[1] || "").trim();
+        candidateUrl = String(mdMatch[2] || "").trim();
+        const looksLikeFile =
+          /^[0-9a-f]{16,}\.[a-z0-9]+$/i.test(rawAlt) ||
+          /^[^/\\\s]+\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(rawAlt);
+        if (rawAlt && !looksLikeFile) {
+          const cleanAlt = rawAlt.replace(/[\[\]()\r\n]/g, "").trim();
+          if (cleanAlt) {
+            customAlt = cleanAlt.startsWith(namePrefix) ? cleanAlt : `${namePrefix}_${cleanAlt}`;
+          }
+        }
+      } else if (/^https?:\/\//i.test(line)) {
+        candidateUrl = line.split(/\s+/)[0];
+      } else if (/^[^/\\\s?#]+\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(line)) {
+        candidateUrl = `${baseUrl}${line}`;
+      } else {
+        continue;
+      }
+
+      const validUrl = typeof safeUrl === "function" ? safeUrl(candidateUrl, false) : "";
+      if (!validUrl) continue;
+
+      let dedupKey = validUrl;
+      try {
+        dedupKey = decodeURIComponent(validUrl);
+      } catch (_) {}
+      dedupKey = dedupKey.trim();
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+
+      const idxStr = String(items.length + 1).padStart(2, "0");
+      items.push({
+        name: customAlt || `${namePrefix}${idxStr}`,
+        url: validUrl,
+      });
+    }
+    return { items };
+  }
+
+  function diffRemoteStickerItems(prevItems, nextItems) {
+    const normKey = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s) return "";
+      try { return decodeURIComponent(s); } catch (_) { return s; }
+    };
+    const prev = Array.isArray(prevItems) ? prevItems : [];
+    const next = Array.isArray(nextItems) ? nextItems : [];
+    const prevKeys = prev.map((x) => normKey(x && x.url));
+    const nextKeys = next.map((x) => normKey(x && x.url));
+    const prevSet = new Set(prevKeys.filter(Boolean));
+    const nextSet = new Set(nextKeys.filter(Boolean));
+
+    const addedItems = next.filter((x, idx) => nextKeys[idx] && !prevSet.has(nextKeys[idx]));
+    const removedCount = prev.filter((x, idx) => prevKeys[idx] && !nextSet.has(prevKeys[idx])).length;
+    const unchanged =
+      prevKeys.length === nextKeys.length &&
+      prevKeys.every((k, idx) => k === nextKeys[idx]);
+    const isAppendOnly =
+      !unchanged &&
+      removedCount === 0 &&
+      nextKeys.length > prevKeys.length &&
+      prevKeys.every((k, idx) => nextKeys[idx] === k);
+    const appendedSlice = isAppendOnly ? next.slice(prev.length) : [];
+    return {
+      unchanged,
+      isAppendOnly,
+      addedCount: addedItems.length,
+      removedCount,
+      appendedSlice,
+      total: next.length,
+    };
+  }
+
+  function getRemoteDhjStickerSource() {
+    const targets = typeof getScriptUpdateTargets === "function" ? getScriptUpdateTargets() : { metaUrl: "", downloadUrl: "" };
+    const parsed = parseRawGithubUrl(targets.metaUrl || targets.downloadUrl || "");
+    const owner = (parsed && parsed.owner) || "suifeng2026";
+    const repo = (parsed && parsed.repo) || "SeekChat";
+    const branch = (parsed && parsed.branch) || "main";
+    const path = "stickers/dhj.txt";
+    return {
+      owner,
+      repo,
+      branch,
+      path,
+      rawUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`,
+    };
+  }
+
   function getEffectiveStickerGroups() {
+    const remoteCache = state.remoteDhjStickers;
+    const remoteItems =
+      remoteCache && Array.isArray(remoteCache.items) && remoteCache.items.length > 0
+        ? remoteCache.items
+        : null;
+    const builtIn = STICKER_GROUPS.map((g) => {
+      if (g && g.id === "dhj" && remoteItems) {
+        return { ...g, items: remoteItems, isRemote: true };
+      }
+      return g;
+    });
     const custom = Array.isArray(state.customStickers) ? state.customStickers : [];
     const validCustom = custom
       .filter((g) => g && g.id && g.label && Array.isArray(g.items) && g.items.length > 0)
       .map((g) => ({ ...g, isCustom: true }));
-    return [...STICKER_GROUPS, ...validCustom];
+    return [...builtIn, ...validCustom];
+  }
+
+  async function syncRemoteDhjStickers({ force = false, silent = false } = {}) {
+    if (_dhjSyncInFlight) return _dhjSyncInFlight;
+    const cached =
+      state.remoteDhjStickers &&
+      Array.isArray(state.remoteDhjStickers.items) &&
+      state.remoteDhjStickers.items.length > 0
+        ? state.remoteDhjStickers
+        : null;
+    const curGroup = getEffectiveStickerGroups().find((g) => g && g.id === "dhj");
+    const currentItems = Array.isArray(curGroup?.items) ? curGroup.items : [];
+
+    if (!force && cached && cached.checkedAt && Date.now() - Number(cached.checkedAt) < DHJ_SYNC_COOLDOWN_MS) {
+      return {
+        status: "cooldown",
+        changed: false,
+        unchanged: true,
+        isAppendOnly: false,
+        addedCount: 0,
+        removedCount: 0,
+        appendedSlice: [],
+        total: cached.items.length,
+        sha: cached.sha || "",
+      };
+    }
+
+    const notifyUi = (diff = null) => {
+      if (typeof applyDhjSyncToOpenPanels === "function") {
+        try { applyDhjSyncToOpenPanels(diff); } catch (_) {}
+      }
+    };
+
+    const run = (async () => {
+      state.dhjSyncStatus = {
+        syncing: true,
+        text: "比对远端清单...",
+        error: "",
+        lastResult: state.dhjSyncStatus?.lastResult || null,
+      };
+      notifyUi(null);
+
+      const src = getRemoteDhjStickerSource();
+      const latestSha = await resolveLatestGithubSha(src.owner, src.repo, src.branch);
+
+      if (latestSha && cached && cached.sha && latestSha === cached.sha) {
+        const touched = { ...cached, checkedAt: Date.now() };
+        state.remoteDhjStickers = touched;
+        saveJson(LS.REMOTE_DHJ_STICKERS, touched);
+        const res = {
+          status: "up-to-date",
+          shaMatched: true,
+          changed: false,
+          unchanged: true,
+          isAppendOnly: false,
+          addedCount: 0,
+          removedCount: 0,
+          appendedSlice: [],
+          total: touched.items.length,
+          sha: latestSha,
+        };
+        state.dhjSyncStatus = {
+          syncing: false,
+          text: `已是最新（${touched.items.length} 枚）`,
+          error: "",
+          lastResult: res,
+        };
+        notifyUi(null);
+        return res;
+      }
+
+      let rawText = "";
+      if (latestSha) {
+        try {
+          rawText = await fetchRemoteMetaText(
+            `https://raw.githubusercontent.com/${src.owner}/${src.repo}/${latestSha}/${src.path}`
+          );
+        } catch (_) {
+          rawText = "";
+        }
+      }
+      if (!rawText) {
+        const fallbackUrl = force ? `${src.rawUrl}?_t=${Date.now()}` : src.rawUrl;
+        rawText = await fetchRemoteMetaText(fallbackUrl);
+      }
+
+      const parsed = parseRemoteStickerList(rawText);
+      if (!parsed.items || parsed.items.length === 0) {
+        throw new Error("远端清单为空或无有效图片链接");
+      }
+
+      const diff = diffRemoteStickerItems(currentItems, parsed.items);
+      const now = Date.now();
+      const nextCache = {
+        ver: 1,
+        sha: latestSha || (cached && cached.sha) || "",
+        checkedAt: now,
+        syncedAt: diff.unchanged && cached && cached.syncedAt ? cached.syncedAt : now,
+        items: parsed.items,
+      };
+      state.remoteDhjStickers = nextCache;
+      saveJson(LS.REMOTE_DHJ_STICKERS, nextCache);
+
+      const status = diff.unchanged ? "up-to-date" : (diff.isAppendOnly ? "appended" : "updated");
+      let text = `已是最新（${diff.total} 枚）`;
+      if (diff.isAppendOnly) {
+        text = `已追加 +${diff.addedCount} 枚（共 ${diff.total} 枚）`;
+      } else if (!diff.unchanged) {
+        const parts = [];
+        if (diff.addedCount > 0) parts.push(`+${diff.addedCount}`);
+        if (diff.removedCount > 0) parts.push(`-${diff.removedCount}`);
+        text = parts.length > 0 ? `已同步 ${parts.join(" / ")}（共 ${diff.total} 枚）` : `已重排（共 ${diff.total} 枚）`;
+      }
+      const res = {
+        status,
+        shaMatched: false,
+        changed: !diff.unchanged,
+        ...diff,
+        sha: nextCache.sha,
+      };
+      state.dhjSyncStatus = {
+        syncing: false,
+        text,
+        error: "",
+        lastResult: res,
+      };
+      notifyUi(diff.unchanged ? null : diff);
+      return res;
+    })()
+      .catch((err) => {
+        const msg = (err && err.message) || "网络异常";
+        const res = {
+          status: "error",
+          changed: false,
+          unchanged: true,
+          isAppendOnly: false,
+          addedCount: 0,
+          removedCount: 0,
+          appendedSlice: [],
+          total: currentItems.length,
+          error: msg,
+        };
+        state.dhjSyncStatus = {
+          syncing: false,
+          text: silent ? `离线缓存 · 共 ${currentItems.length} 枚` : `更新失败：${msg}`,
+          error: msg,
+          lastResult: res,
+        };
+        notifyUi(null);
+        return res;
+      })
+      .finally(() => {
+        _dhjSyncInFlight = null;
+        if (state.dhjSyncStatus && state.dhjSyncStatus.syncing) {
+          state.dhjSyncStatus.syncing = false;
+        }
+      });
+
+    _dhjSyncInFlight = run;
+    return run;
   }
 
   function isSafePaneSkinUrl(raw) {

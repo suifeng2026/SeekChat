@@ -26,6 +26,7 @@
     RIGHT_CONFIG: "nsc_v7_right_config",
     CHAT_PREFS: "nsc_v7_chat_prefs",
     CUSTOM_STICKERS: "nsc_v7_custom_stickers",
+    REMOTE_DHJ_STICKERS: "nsc_v7_remote_dhj_stickers",
     CUSTOM_STYLE_NOTES: "nsc_v7_custom_style_notes",
     JUMP_MODE: "nsc_v7_jump_mode",
     RULING_AUTO: "nsc_v7_ruling_auto",
@@ -227,6 +228,8 @@
     flame: svgIcon(`<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`),
     checkin: svgIcon(`<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m9 16 2 2 4-4"/>`),
   });
+
+  const DHJ_STICKER_BASE_URL = "https://img.170705.xyz/images/小黄鸡/";
 
   const STICKER_GROUPS = [
     {
@@ -633,6 +636,8 @@
     rightConfig: loadJson(LS.RIGHT_CONFIG, { order: [], hidden: [] }),
     chatPrefs: loadJson(LS.CHAT_PREFS, { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 }),
     customStickers: loadJson(LS.CUSTOM_STICKERS, []),
+    remoteDhjStickers: loadJson(LS.REMOTE_DHJ_STICKERS, null),
+    dhjSyncStatus: { syncing: false, text: "", error: "", lastResult: null },
     customStyleNotes: loadJson(LS.CUSTOM_STYLE_NOTES, null),
     jumpLinkMode: safeGetLs(LS.JUMP_MODE) || "modal",
     rulingAutoQuery: safeGetLs(LS.RULING_AUTO) !== "0",
@@ -676,7 +681,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.37",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.38",
       latest: "",
       installUrl: "",
       hasUpdate: false,

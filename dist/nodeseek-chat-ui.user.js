@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.37
+// @version      7.29.38
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -65,6 +65,7 @@
     RIGHT_CONFIG: "nsc_v7_right_config",
     CHAT_PREFS: "nsc_v7_chat_prefs",
     CUSTOM_STICKERS: "nsc_v7_custom_stickers",
+    REMOTE_DHJ_STICKERS: "nsc_v7_remote_dhj_stickers",
     CUSTOM_STYLE_NOTES: "nsc_v7_custom_style_notes",
     JUMP_MODE: "nsc_v7_jump_mode",
     RULING_AUTO: "nsc_v7_ruling_auto",
@@ -266,6 +267,8 @@
     flame: svgIcon(`<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`),
     checkin: svgIcon(`<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m9 16 2 2 4-4"/>`),
   });
+
+  const DHJ_STICKER_BASE_URL = "https://img.170705.xyz/images/小黄鸡/";
 
   const STICKER_GROUPS = [
     {
@@ -672,6 +675,8 @@
     rightConfig: loadJson(LS.RIGHT_CONFIG, { order: [], hidden: [] }),
     chatPrefs: loadJson(LS.CHAT_PREFS, { lineHeight: 1.55, msgGap: 12, imgMaxW: 480, imgMaxH: 320 }),
     customStickers: loadJson(LS.CUSTOM_STICKERS, []),
+    remoteDhjStickers: loadJson(LS.REMOTE_DHJ_STICKERS, null),
+    dhjSyncStatus: { syncing: false, text: "", error: "", lastResult: null },
     customStyleNotes: loadJson(LS.CUSTOM_STYLE_NOTES, null),
     jumpLinkMode: safeGetLs(LS.JUMP_MODE) || "modal",
     rulingAutoQuery: safeGetLs(LS.RULING_AUTO) !== "0",
@@ -715,7 +720,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.37",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.38",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -5282,12 +5287,293 @@
     return visible.length > 0 ? visible : [items[0]].filter(Boolean);
   }
 
+  const DHJ_SYNC_COOLDOWN_MS = 60 * 60 * 1000;
+  const DHJ_REMOTE_MAX_ITEMS = 2000;
+  let _dhjSyncInFlight = null;
+
+  function parseRemoteStickerList(rawText, opts = {}) {
+    const baseUrl = String(opts.baseUrl || (typeof DHJ_STICKER_BASE_URL === "string" ? DHJ_STICKER_BASE_URL : "https://img.170705.xyz/images/小黄鸡/"));
+    const namePrefix = String(opts.namePrefix || "大黄鸡");
+    const maxItems = Number(opts.maxItems) > 0 ? Number(opts.maxItems) : DHJ_REMOTE_MAX_ITEMS;
+    const seen = new Set();
+    const items = [];
+    const lines = String(rawText || "").split(/\r?\n/);
+
+    for (const rawLine of lines) {
+      if (items.length >= maxItems) break;
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+
+      let customAlt = "";
+      let candidateUrl = "";
+      const mdMatch = line.match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)$/);
+      if (mdMatch) {
+        const rawAlt = String(mdMatch[1] || "").trim();
+        candidateUrl = String(mdMatch[2] || "").trim();
+        const looksLikeFile =
+          /^[0-9a-f]{16,}\.[a-z0-9]+$/i.test(rawAlt) ||
+          /^[^/\\\s]+\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(rawAlt);
+        if (rawAlt && !looksLikeFile) {
+          const cleanAlt = rawAlt.replace(/[\[\]()\r\n]/g, "").trim();
+          if (cleanAlt) {
+            customAlt = cleanAlt.startsWith(namePrefix) ? cleanAlt : `${namePrefix}_${cleanAlt}`;
+          }
+        }
+      } else if (/^https?:\/\//i.test(line)) {
+        candidateUrl = line.split(/\s+/)[0];
+      } else if (/^[^/\\\s?#]+\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(line)) {
+        candidateUrl = `${baseUrl}${line}`;
+      } else {
+        continue;
+      }
+
+      const validUrl = typeof safeUrl === "function" ? safeUrl(candidateUrl, false) : "";
+      if (!validUrl) continue;
+
+      let dedupKey = validUrl;
+      try {
+        dedupKey = decodeURIComponent(validUrl);
+      } catch (_) {}
+      dedupKey = dedupKey.trim();
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+
+      const idxStr = String(items.length + 1).padStart(2, "0");
+      items.push({
+        name: customAlt || `${namePrefix}${idxStr}`,
+        url: validUrl,
+      });
+    }
+    return { items };
+  }
+
+  function diffRemoteStickerItems(prevItems, nextItems) {
+    const normKey = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s) return "";
+      try { return decodeURIComponent(s); } catch (_) { return s; }
+    };
+    const prev = Array.isArray(prevItems) ? prevItems : [];
+    const next = Array.isArray(nextItems) ? nextItems : [];
+    const prevKeys = prev.map((x) => normKey(x && x.url));
+    const nextKeys = next.map((x) => normKey(x && x.url));
+    const prevSet = new Set(prevKeys.filter(Boolean));
+    const nextSet = new Set(nextKeys.filter(Boolean));
+
+    const addedItems = next.filter((x, idx) => nextKeys[idx] && !prevSet.has(nextKeys[idx]));
+    const removedCount = prev.filter((x, idx) => prevKeys[idx] && !nextSet.has(prevKeys[idx])).length;
+    const unchanged =
+      prevKeys.length === nextKeys.length &&
+      prevKeys.every((k, idx) => k === nextKeys[idx]);
+    const isAppendOnly =
+      !unchanged &&
+      removedCount === 0 &&
+      nextKeys.length > prevKeys.length &&
+      prevKeys.every((k, idx) => nextKeys[idx] === k);
+    const appendedSlice = isAppendOnly ? next.slice(prev.length) : [];
+    return {
+      unchanged,
+      isAppendOnly,
+      addedCount: addedItems.length,
+      removedCount,
+      appendedSlice,
+      total: next.length,
+    };
+  }
+
+  function getRemoteDhjStickerSource() {
+    const targets = typeof getScriptUpdateTargets === "function" ? getScriptUpdateTargets() : { metaUrl: "", downloadUrl: "" };
+    const parsed = parseRawGithubUrl(targets.metaUrl || targets.downloadUrl || "");
+    const owner = (parsed && parsed.owner) || "suifeng2026";
+    const repo = (parsed && parsed.repo) || "SeekChat";
+    const branch = (parsed && parsed.branch) || "main";
+    const path = "stickers/dhj.txt";
+    return {
+      owner,
+      repo,
+      branch,
+      path,
+      rawUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`,
+    };
+  }
+
   function getEffectiveStickerGroups() {
+    const remoteCache = state.remoteDhjStickers;
+    const remoteItems =
+      remoteCache && Array.isArray(remoteCache.items) && remoteCache.items.length > 0
+        ? remoteCache.items
+        : null;
+    const builtIn = STICKER_GROUPS.map((g) => {
+      if (g && g.id === "dhj" && remoteItems) {
+        return { ...g, items: remoteItems, isRemote: true };
+      }
+      return g;
+    });
     const custom = Array.isArray(state.customStickers) ? state.customStickers : [];
     const validCustom = custom
       .filter((g) => g && g.id && g.label && Array.isArray(g.items) && g.items.length > 0)
       .map((g) => ({ ...g, isCustom: true }));
-    return [...STICKER_GROUPS, ...validCustom];
+    return [...builtIn, ...validCustom];
+  }
+
+  async function syncRemoteDhjStickers({ force = false, silent = false } = {}) {
+    if (_dhjSyncInFlight) return _dhjSyncInFlight;
+    const cached =
+      state.remoteDhjStickers &&
+      Array.isArray(state.remoteDhjStickers.items) &&
+      state.remoteDhjStickers.items.length > 0
+        ? state.remoteDhjStickers
+        : null;
+    const curGroup = getEffectiveStickerGroups().find((g) => g && g.id === "dhj");
+    const currentItems = Array.isArray(curGroup?.items) ? curGroup.items : [];
+
+    if (!force && cached && cached.checkedAt && Date.now() - Number(cached.checkedAt) < DHJ_SYNC_COOLDOWN_MS) {
+      return {
+        status: "cooldown",
+        changed: false,
+        unchanged: true,
+        isAppendOnly: false,
+        addedCount: 0,
+        removedCount: 0,
+        appendedSlice: [],
+        total: cached.items.length,
+        sha: cached.sha || "",
+      };
+    }
+
+    const notifyUi = (diff = null) => {
+      if (typeof applyDhjSyncToOpenPanels === "function") {
+        try { applyDhjSyncToOpenPanels(diff); } catch (_) {}
+      }
+    };
+
+    const run = (async () => {
+      state.dhjSyncStatus = {
+        syncing: true,
+        text: "比对远端清单...",
+        error: "",
+        lastResult: state.dhjSyncStatus?.lastResult || null,
+      };
+      notifyUi(null);
+
+      const src = getRemoteDhjStickerSource();
+      const latestSha = await resolveLatestGithubSha(src.owner, src.repo, src.branch);
+
+      if (latestSha && cached && cached.sha && latestSha === cached.sha) {
+        const touched = { ...cached, checkedAt: Date.now() };
+        state.remoteDhjStickers = touched;
+        saveJson(LS.REMOTE_DHJ_STICKERS, touched);
+        const res = {
+          status: "up-to-date",
+          shaMatched: true,
+          changed: false,
+          unchanged: true,
+          isAppendOnly: false,
+          addedCount: 0,
+          removedCount: 0,
+          appendedSlice: [],
+          total: touched.items.length,
+          sha: latestSha,
+        };
+        state.dhjSyncStatus = {
+          syncing: false,
+          text: `已是最新（${touched.items.length} 枚）`,
+          error: "",
+          lastResult: res,
+        };
+        notifyUi(null);
+        return res;
+      }
+
+      let rawText = "";
+      if (latestSha) {
+        try {
+          rawText = await fetchRemoteMetaText(
+            `https://raw.githubusercontent.com/${src.owner}/${src.repo}/${latestSha}/${src.path}`
+          );
+        } catch (_) {
+          rawText = "";
+        }
+      }
+      if (!rawText) {
+        const fallbackUrl = force ? `${src.rawUrl}?_t=${Date.now()}` : src.rawUrl;
+        rawText = await fetchRemoteMetaText(fallbackUrl);
+      }
+
+      const parsed = parseRemoteStickerList(rawText);
+      if (!parsed.items || parsed.items.length === 0) {
+        throw new Error("远端清单为空或无有效图片链接");
+      }
+
+      const diff = diffRemoteStickerItems(currentItems, parsed.items);
+      const now = Date.now();
+      const nextCache = {
+        ver: 1,
+        sha: latestSha || (cached && cached.sha) || "",
+        checkedAt: now,
+        syncedAt: diff.unchanged && cached && cached.syncedAt ? cached.syncedAt : now,
+        items: parsed.items,
+      };
+      state.remoteDhjStickers = nextCache;
+      saveJson(LS.REMOTE_DHJ_STICKERS, nextCache);
+
+      const status = diff.unchanged ? "up-to-date" : (diff.isAppendOnly ? "appended" : "updated");
+      let text = `已是最新（${diff.total} 枚）`;
+      if (diff.isAppendOnly) {
+        text = `已追加 +${diff.addedCount} 枚（共 ${diff.total} 枚）`;
+      } else if (!diff.unchanged) {
+        const parts = [];
+        if (diff.addedCount > 0) parts.push(`+${diff.addedCount}`);
+        if (diff.removedCount > 0) parts.push(`-${diff.removedCount}`);
+        text = parts.length > 0 ? `已同步 ${parts.join(" / ")}（共 ${diff.total} 枚）` : `已重排（共 ${diff.total} 枚）`;
+      }
+      const res = {
+        status,
+        shaMatched: false,
+        changed: !diff.unchanged,
+        ...diff,
+        sha: nextCache.sha,
+      };
+      state.dhjSyncStatus = {
+        syncing: false,
+        text,
+        error: "",
+        lastResult: res,
+      };
+      notifyUi(diff.unchanged ? null : diff);
+      return res;
+    })()
+      .catch((err) => {
+        const msg = (err && err.message) || "网络异常";
+        const res = {
+          status: "error",
+          changed: false,
+          unchanged: true,
+          isAppendOnly: false,
+          addedCount: 0,
+          removedCount: 0,
+          appendedSlice: [],
+          total: currentItems.length,
+          error: msg,
+        };
+        state.dhjSyncStatus = {
+          syncing: false,
+          text: silent ? `离线缓存 · 共 ${currentItems.length} 枚` : `更新失败：${msg}`,
+          error: msg,
+          lastResult: res,
+        };
+        notifyUi(null);
+        return res;
+      })
+      .finally(() => {
+        _dhjSyncInFlight = null;
+        if (state.dhjSyncStatus && state.dhjSyncStatus.syncing) {
+          state.dhjSyncStatus.syncing = false;
+        }
+      });
+
+    _dhjSyncInFlight = run;
+    return run;
   }
 
   function isSafePaneSkinUrl(raw) {
@@ -8721,17 +9007,30 @@
       .nsc-bubble img[src*="/emotion/"],
       .nsc-bubble img[src*="/sticker"],
       .nsc-bubble img[alt^="大黄鸡"],
-      .nsc-bubble img[src*="img.170705.xyz/images/小黄鸡/"],
-      .nsc-bubble img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"],
       .nsc-thread-content img[src*="/emotion/"],
       .nsc-thread-content img[src*="/sticker"],
-      .nsc-thread-content img[alt^="大黄鸡"],
-      .nsc-thread-content img[src*="img.170705.xyz/images/小黄鸡/"],
-      .nsc-thread-content img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"] {
+      .nsc-thread-content img[alt^="大黄鸡"] {
         height: 34px !important; width: auto !important;
         max-width: 48px !important; max-height: 36px !important;
         display: inline-block !important; vertical-align: middle !important;
         margin: 0 2px !important; border: none !important; border-radius: 0 !important;
+        background: transparent; cursor: default;
+      }
+      /* 仅放大 img.170705.xyz 图床的大黄鸡表情，使复杂动作在阅读区更清晰 */
+      .nsc-bubble img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-bubble img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/" i] {
+        height: 60px !important; width: auto !important;
+        max-width: 84px !important; max-height: 64px !important;
+        display: inline-block !important; vertical-align: middle !important;
+        margin: 2px 3px !important; border: none !important; border-radius: 4px !important;
+        background: transparent; cursor: default;
+      }
+      .nsc-thread-content img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-thread-content img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/" i] {
+        height: 52px !important; width: auto !important;
+        max-width: 72px !important; max-height: 56px !important;
+        display: inline-block !important; vertical-align: middle !important;
+        margin: 2px 3px !important; border: none !important; border-radius: 4px !important;
         background: transparent; cursor: default;
       }
       .nsc-bubble video.sticker,
@@ -9863,17 +10162,58 @@
         width: 48px !important; height: 48px !important; max-width: 48px !important; max-height: 48px !important;
         object-fit: contain !important; display: block !important;
       }
-      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *,
-      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) > * {
+      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *,
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *,
+      .nsc-dhj-grid > button {
         width: 54px !important; height: 54px !important; box-sizing: border-box !important;
         padding: 3px !important; margin: 0 !important; border-radius: 8px !important; cursor: pointer !important;
         scroll-snap-align: start !important;
       }
-      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *:hover,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *:hover {
+      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *:hover,
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *:hover,
+      .nsc-dhj-grid > button:hover {
         background: var(--nsc-accent-soft) !important;
       }
+      .nsc-composer-dock .exp-container.cur-sticker-group-dhj,
+      #nsc-np-editor-host .exp-container.cur-sticker-group-dhj,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-dhj {
+        display: flex !important; flex-direction: column !important;
+        padding: 0 !important; gap: 0 !important;
+        height: 158px !important; min-height: 158px !important; max-height: 158px !important;
+        overflow: hidden !important; scroll-snap-type: none !important;
+      }
+      .nsc-dhj-grid {
+        flex: 1 1 auto; min-height: 0; height: 126px; width: 100%; box-sizing: border-box;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+        column-gap: 6px; row-gap: 6px; justify-items: center; align-items: center; align-content: start;
+        padding: 6px 8px; overflow-y: auto; overflow-x: hidden;
+        scroll-snap-type: y mandatory; scroll-padding-top: 6px;
+      }
+      .nsc-dhj-sync-bar {
+        flex: 0 0 30px; height: 30px; width: 100%; box-sizing: border-box;
+        padding: 0 10px; border-top: 1px solid var(--nsc-border);
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        background: var(--nsc-bg-elev, var(--nsc-bg-card));
+        font-size: 11px; color: var(--nsc-muted);
+      }
+      .nsc-dhj-sync-status {
+        min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .nsc-dhj-sync-status.is-error { color: var(--nsc-danger, #ff3b30); }
+      .nsc-dhj-sync-btn {
+        flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+        height: 21px; padding: 0 8px; border-radius: var(--nsc-control-radius, 6px);
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
+        color: var(--nsc-text); font-size: 11px; font-weight: 500; cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      }
+      .nsc-dhj-sync-btn:hover:not(:disabled) {
+        border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      .nsc-dhj-sync-btn:disabled { opacity: 0.6; cursor: default; }
+      .nsc-dhj-sync-btn svg { width: 12px !important; height: 12px !important; flex: 0 0 auto; }
+      .nsc-dhj-sync-btn.is-syncing svg { animation: nsc-spin 0.9s linear infinite; }
       /* 阅读区回复框五档高度（xs/sm/md/lg/xl，-/+ 步进）与自动紧凑态 */
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
@@ -9964,9 +10304,13 @@
       body.dark-layout .nsc-u-preview pre:not(.nsc-ansi-pre) { background: rgba(0,0,0,0.34); }
       .nsc-u-preview img { max-width: 100%; max-height: 110px; object-fit: contain; border-radius: 6px; }
       .nsc-u-preview img.sticker,
-      .nsc-u-preview img[alt^="大黄鸡"],
+      .nsc-u-preview img[alt^="大黄鸡"] { height: 30px; width: auto; vertical-align: middle; }
       .nsc-u-preview img[src*="img.170705.xyz/images/小黄鸡/"],
-      .nsc-u-preview img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"] { height: 30px; width: auto; vertical-align: middle; }
+      .nsc-u-preview img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/" i] {
+        height: 48px !important; width: auto !important;
+        max-width: 68px !important; max-height: 52px !important;
+        vertical-align: middle; margin: 1px 2px; border-radius: 4px;
+      }
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
       body.nsc-app-active .markHtml-wrapper:has(> .nsc-native-preview) > :not(.nsc-native-preview) { display: none !important; }
       .nsc-u-preview .nsc-table-wrap { max-width: 100%; overflow-x: auto; }
@@ -16909,20 +17253,128 @@
     });
   }
 
+  function createStickerButtonEl(item, onPick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.style.cssText = "border:none;background:transparent;cursor:pointer;";
+    b.title = item.title;
+    b.innerHTML = `<img src="${escHtml(item.src)}" loading="lazy" alt="" />`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (typeof onPick === "function") onPick(item, e);
+    });
+    return b;
+  }
+
+  function formatDhjSyncStatusText(count) {
+    const st = state.dhjSyncStatus || {};
+    if (st.syncing) return st.text || "比对远端清单...";
+    if (st.text) return st.text;
+    const hasRemote = Boolean(state.remoteDhjStickers && Array.isArray(state.remoteDhjStickers.items) && state.remoteDhjStickers.items.length > 0);
+    return hasRemote ? `共 ${count} 枚 · 已缓存` : `共 ${count} 枚 · 内置兜底`;
+  }
+
+  function syncDhjSyncBarUi(hostEl) {
+    if (!hostEl || typeof hostEl.querySelector !== "function") return;
+    const bar = hostEl.querySelector(".nsc-dhj-sync-bar");
+    if (!bar) return;
+    const groups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+    const dhj = groups.find((g) => g && g.id === "dhj");
+    const count = Array.isArray(dhj?.items) ? dhj.items.length : 0;
+    const st = state.dhjSyncStatus || {};
+    const statusEl = bar.querySelector(".nsc-dhj-sync-status");
+    const btn = bar.querySelector(".nsc-dhj-sync-btn");
+    if (statusEl) {
+      statusEl.textContent = formatDhjSyncStatusText(count);
+      statusEl.classList.toggle("is-error", Boolean(st.error));
+    }
+    if (btn) {
+      btn.disabled = Boolean(st.syncing);
+      btn.classList.toggle("is-syncing", Boolean(st.syncing));
+      const lbl = btn.querySelector("span");
+      if (lbl) lbl.textContent = st.syncing ? "比对中..." : "检查更新";
+    }
+  }
+
+  function applyDhjSyncToOpenPanels(diff = null) {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    const groups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+    const dhj = groups.find((g) => g && g.id === "dhj");
+    const panels = Array.from(document.querySelectorAll(".exp-container.cur-sticker-group-dhj"));
+    for (const hostEl of panels) {
+      const grid = hostEl.querySelector(".nsc-dhj-grid");
+      const onPick = hostEl._nscDhjOnPick;
+      if (grid && dhj && diff && !diff.unchanged) {
+        if (diff.isAppendOnly && Array.isArray(diff.appendedSlice) && diff.appendedSlice.length > 0) {
+          const newItems = resolveStickerPickerItems({ id: "dhj", items: diff.appendedSlice });
+          const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+          const target = frag || grid;
+          for (const item of newItems) {
+            target.appendChild(createStickerButtonEl(item, onPick));
+          }
+          if (frag) grid.appendChild(frag);
+        } else {
+          const prevScroll = Number(grid.scrollTop) || 0;
+          grid.innerHTML = "";
+          const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+          const target = frag || grid;
+          for (const item of resolveStickerPickerItems(dhj)) {
+            target.appendChild(createStickerButtonEl(item, onPick));
+          }
+          if (frag) grid.appendChild(frag);
+          grid.scrollTop = prevScroll;
+        }
+      }
+      syncDhjSyncBarUi(hostEl);
+    }
+  }
+
   function renderStickerGroupButtons(hostEl, grp, onPick) {
     if (!hostEl || !grp) return;
     hostEl.innerHTML = "";
-    for (const item of resolveStickerPickerItems(grp)) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.style.cssText = "border:none;background:transparent;cursor:pointer;";
-      b.title = item.title;
-      b.innerHTML = `<img src="${escHtml(item.src)}" loading="lazy" alt="" />`;
-      b.addEventListener("click", (e) => {
+    const items = resolveStickerPickerItems(grp);
+    if (grp.id !== "dhj") {
+      delete hostEl._nscDhjOnPick;
+      for (const item of items) {
+        hostEl.appendChild(createStickerButtonEl(item, onPick));
+      }
+      return;
+    }
+
+    hostEl._nscDhjOnPick = onPick;
+    const grid = document.createElement("div");
+    grid.className = "nsc-dhj-grid";
+    const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const target = frag || grid;
+    for (const item of items) {
+      target.appendChild(createStickerButtonEl(item, onPick));
+    }
+    if (frag) grid.appendChild(frag);
+
+    const bar = document.createElement("div");
+    bar.className = "nsc-dhj-sync-bar";
+    bar.innerHTML = `
+      <span class="nsc-dhj-sync-status"></span>
+      <button type="button" class="nsc-dhj-sync-btn" title="比对 GitHub 远端 stickers/dhj.txt 并增量同步最新表情">${ICONS.refresh || ""}<span>检查更新</span></button>
+    `;
+    const btn = bar.querySelector(".nsc-dhj-sync-btn");
+    if (btn) {
+      btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
         e.stopPropagation();
-        if (typeof onPick === "function") onPick(item, e);
+        if (typeof syncRemoteDhjStickers === "function") {
+          syncRemoteDhjStickers({ force: true, silent: false });
+        }
       });
-      hostEl.appendChild(b);
+    }
+
+    hostEl.appendChild(grid);
+    hostEl.appendChild(bar);
+    syncDhjSyncBarUi(hostEl);
+
+    if (typeof syncRemoteDhjStickers === "function") {
+      syncRemoteDhjStickers({ force: false, silent: true });
     }
   }
 
@@ -18514,7 +18966,7 @@
         src.includes("/sticker") ||
         src.includes("emoji") ||
         decodedSrc.includes("img.170705.xyz/images/小黄鸡/") ||
-        /^大黄鸡\d+$/.test(alt) ||
+        /^大黄鸡/.test(alt) ||
         img.classList.contains("emoji") ||
         (img.width > 0 && img.width <= 48 && img.height > 0 && img.height <= 48)
       ) {

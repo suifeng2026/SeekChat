@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { readCoreModule } from "../build.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
 
 const sources = ["02-utils-api", "07-post-chat"].map((file) => new vm.Script(
   readCoreModule(file), { filename: file },
@@ -1239,4 +1243,239 @@ test("callouts/alerts render custom titles, extended types (info/danger/tip/succ
   assert.match(stylesSrc, /\.markdown-alert-danger\b/);
   assert.match(stylesSrc, /\.markdown-alert-success\b/);
   assert.match(stylesSrc, /\.markdown-alert-title\b/);
+});
+
+test("remote stickers/dhj.txt parses 360 unique items, syncs via SHA fingerprint with permanent cache & incremental DOM append, and scopes larger reading size to img.170705.xyz", async () => {
+  const dhjPanels = [];
+
+  const makeSimpleEl = (tag = "div") => {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      dataset: {},
+      style: {},
+      disabled: false,
+      scrollTop: 0,
+      _text: "",
+      _inner: "",
+      get className() { return Array.from(classes).join(" "); },
+      set className(v) { classes.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c, f) => {
+          const next = f === undefined ? !classes.has(c) : Boolean(f);
+          if (next) classes.add(c); else classes.delete(c);
+          return next;
+        },
+      },
+      get textContent() { return this._text; },
+      set textContent(v) { this._text = String(v ?? ""); },
+      get innerHTML() { return this._inner; },
+      set innerHTML(v) {
+        this._inner = String(v ?? "");
+        if (this._inner === "") this.children = [];
+        if (this._inner.includes("nsc-dhj-sync-status")) {
+          const stSpan = makeSimpleEl("span");
+          stSpan.className = "nsc-dhj-sync-status";
+          const btn = makeSimpleEl("button");
+          btn.className = "nsc-dhj-sync-btn";
+          const btnLbl = makeSimpleEl("span");
+          btnLbl.textContent = "检查更新";
+          btn.appendChild(btnLbl);
+          this.children = [stSpan, btn];
+        }
+      },
+      appendChild(c) {
+        if (c && c._isFrag) {
+          for (const ch of c.children) this.children.push(ch);
+          c.children = [];
+          return c;
+        }
+        this.children.push(c);
+        return c;
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      querySelector(sel) {
+        const queue = [...this.children];
+        while (queue.length > 0) {
+          const cur = queue.shift();
+          if (sel.startsWith(".") && cur.classList.contains(sel.slice(1))) return cur;
+          if (sel === "span" && cur.tagName === "SPAN") return cur;
+          if (Array.isArray(cur.children)) queue.push(...cur.children);
+        }
+        return null;
+      },
+    };
+    return el;
+  };
+
+  const cfgSrc = readCoreModule("01-config-icons");
+  const groupsMatch = cfgSrc.match(/const STICKER_GROUPS = \[\s*[\s\S]*?\n  \];/);
+  assert.ok(groupsMatch, "expected STICKER_GROUPS in 01-config-icons.js");
+  const realGroups = vm.runInNewContext(`(() => { ${groupsMatch[0]} return STICKER_GROUPS; })()`);
+
+  const lsMap = new Map();
+  const { ctx } = loadFullPreviewEnv({
+    STICKER_GROUPS: realGroups,
+    LS: { REMOTE_DHJ_STICKERS: "nsc_v7_remote_dhj_stickers" },
+    ICONS: { refresh: "<svg/>" },
+    localStorage: {
+      getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+      setItem: (k, v) => lsMap.set(k, String(v)),
+      removeItem: (k) => lsMap.delete(k),
+    },
+    document: {
+      body: { classList: { contains: () => true } },
+      createElement: (tag) => makeSimpleEl(tag),
+      createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(c) { this.children.push(c); return c; } }),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === ".exp-container.cur-sticker-group-dhj" ? dhjPanels : []),
+    },
+  });
+
+  // 1) Repo stickers/dhj.txt parses cleanly to 360 deduplicated HTTPS items matching all 172 seed items + 188 newly added
+  const dhjTxtPath = path.join(ROOT, "stickers", "dhj.txt");
+  assert.ok(fs.existsSync(dhjTxtPath), "stickers/dhj.txt must exist in repository");
+  const dhjTxt = fs.readFileSync(dhjTxtPath, "utf8");
+  const parsedRepo = ctx.parseRemoteStickerList(dhjTxt);
+  assert.equal(parsedRepo.items.length, 360, "stickers/dhj.txt should contain 360 unique stickers (172 seed + 188 new)");
+
+  const seedDhj = ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj");
+  assert.equal(seedDhj.items.length, 172);
+  const firstDiff = ctx.diffRemoteStickerItems(seedDhj.items, parsedRepo.items);
+  assert.equal(firstDiff.unchanged, false);
+  assert.equal(firstDiff.isAppendOnly, true, "migrating from 172 unencoded seed to 360 percent-encoded remote list must be pure append-only");
+  assert.equal(firstDiff.addedCount, 188);
+  assert.equal(firstDiff.removedCount, 0);
+  assert.equal(firstDiff.appendedSlice.length, 188);
+
+  // 2) Parser supports full URLs, Markdown with custom alt vs hash alt, bare filenames, comments, dedup, and blocks unsafe schemes
+  const mixedText = [
+    "# comment line",
+    "// another comment",
+    "",
+    "https://img.170705.xyz/images/小黄鸡/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png",
+    "https://img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png", // duplicate encoded
+    "![8d88cc44426eb3e901da5a3d2e3c093638d1fc64.png](https://img.170705.xyz/images/小黄鸡/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png)",
+    "![开心](https://cdn.example.com/happy.png)",
+    "cccccccccccccccccccccccccccccccccccccccc.png",
+    "javascript:alert(1)",
+    "data:image/png;base64,AAAA",
+  ].join("\n");
+  const parsedMixed = ctx.parseRemoteStickerList(mixedText);
+  assert.equal(parsedMixed.items.length, 4);
+  assert.equal(parsedMixed.items[0].name, "大黄鸡01");
+  assert.equal(parsedMixed.items[1].name, "大黄鸡02", "hash filename alt should normalize to sequential 大黄鸡XX");
+  assert.equal(parsedMixed.items[2].name, "大黄鸡_开心", "custom alt should get 大黄鸡_ prefix");
+  assert.equal(parsedMixed.items[3].name, "大黄鸡04");
+  assert.match(parsedMixed.items[3].url, /img\.170705\.xyz\/images\/%E5%B0%8F%E9%BB%84%E9%B8%A1\/c+\.png$/i);
+
+  // 3) Live panel incremental append, 1h cooldown 0-request check, SHA fingerprint short-circuit, and error/empty-file cache protection
+  const fetchCalls = [];
+  let mockedSha = "1111111111111111111111111111111111111111";
+  let mockedRawText = dhjTxt;
+  ctx.resolveLatestGithubSha = async () => {
+    fetchCalls.push("sha");
+    return mockedSha;
+  };
+  ctx.fetchRemoteMetaText = async (url) => {
+    fetchCalls.push(url);
+    if (mockedRawText instanceof Error) throw mockedRawText;
+    return mockedRawText;
+  };
+
+  // Mount an open 大黄鸡 panel starting with the 172 seed items
+  const pop = makeSimpleEl("div");
+  pop.className = "exp-container cur-sticker-group-dhj";
+  dhjPanels.push(pop);
+  // Render without firing auto-sync yet by setting initial sync fn to noop once, then restore
+  const realSync = ctx.syncRemoteDhjStickers;
+  ctx.syncRemoteDhjStickers = () => {};
+  ctx.renderStickerGroupButtons(pop, seedDhj, () => {});
+  ctx.syncRemoteDhjStickers = realSync;
+
+  const grid = pop.querySelector(".nsc-dhj-grid");
+  assert.ok(grid, "expected .nsc-dhj-grid inside dhj panel");
+  assert.equal(grid.children.length, 172);
+  const firstBtnBefore = grid.children[0];
+
+  // First sync: fetches SHA + raw@SHA -> appends ONLY 188 new buttons, preserving existing button #0!
+  const res1 = await ctx.syncRemoteDhjStickers({ force: false, silent: true });
+  assert.equal(res1.status, "appended");
+  assert.equal(res1.addedCount, 188);
+  assert.equal(res1.total, 360);
+  assert.equal(grid.children.length, 360);
+  assert.ok(grid.children[0] === firstBtnBefore, "incremental append must preserve existing DOM buttons without rebuild");
+  assert.equal(ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj").items.length, 360);
+  const persistedCache = JSON.parse(lsMap.get(ctx.LS.REMOTE_DHJ_STICKERS));
+  assert.equal(persistedCache.items.length, 360);
+  assert.equal(persistedCache.sha, mockedSha);
+  assert.equal(fetchCalls.length, 2, "expected 1 sha lookup + 1 raw@sha fetch");
+
+  // Second silent open within 1h cooldown: 0 network requests!
+  fetchCalls.length = 0;
+  const res2 = await ctx.syncRemoteDhjStickers({ force: false, silent: true });
+  assert.equal(res2.status, "cooldown");
+  assert.equal(fetchCalls.length, 0, "cooldown check must make ZERO network requests");
+
+  // Manual force sync with unchanged SHA: only checks SHA, NEVER downloads dhj.txt!
+  fetchCalls.length = 0;
+  const res3 = await ctx.syncRemoteDhjStickers({ force: true, silent: false });
+  assert.equal(res3.status, "up-to-date");
+  assert.equal(res3.shaMatched, true);
+  assert.deepEqual(fetchCalls, ["sha"], "matching SHA must short-circuit without downloading stickers/dhj.txt");
+
+  // Manual force sync when remote SHA changes and file is accidentally empty: preserves 360 cached items!
+  mockedSha = "2222222222222222222222222222222222222222";
+  mockedRawText = "# accidentally cleared file\n";
+  const res4 = await ctx.syncRemoteDhjStickers({ force: true, silent: false });
+  assert.equal(res4.status, "error");
+  assert.equal(ctx.state.dhjSyncStatus.syncing, false, "syncing lock must reset in finally");
+  assert.equal(ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj").items.length, 360, "empty remote file must NEVER wipe cached stickers");
+
+  // Manual force sync when remote SHA changes and removes 2 stickers: updates cache & preserves scrollTop
+  mockedSha = "3333333333333333333333333333333333333333";
+  mockedRawText = parsedRepo.items.slice(2).map((x) => x.url).join("\n");
+  grid.scrollTop = 240;
+  const res5 = await ctx.syncRemoteDhjStickers({ force: true, silent: false });
+  assert.equal(res5.status, "updated");
+  assert.equal(res5.removedCount, 2);
+  assert.equal(res5.total, 358);
+  assert.equal(grid.children.length, 358);
+  assert.equal(grid.scrollTop, 240, "grid rebuild on removal should preserve scrollTop");
+
+  // 4) Larger reading-area sizing is strictly scoped to img.170705.xyz/images/小黄鸡/ (not generic stickers or other hosts)
+  const stylesSrc = readCoreModule("03-styles");
+  assert.match(stylesSrc, /\.nsc-bubble img\[src\*="img\.170705\.xyz\/images\/小黄鸡\/"\][\s\S]{0,220}height:\s*60px\s*!important/);
+  assert.match(stylesSrc, /\.nsc-thread-content img\[src\*="img\.170705\.xyz\/images\/小黄鸡\/"\][\s\S]{0,220}height:\s*52px\s*!important/);
+  assert.match(stylesSrc, /\.nsc-u-preview img\[src\*="img\.170705\.xyz\/images\/小黄鸡\/"\][\s\S]{0,220}height:\s*48px\s*!important/);
+  assert.match(stylesSrc, /\.nsc-bubble img\[alt\^="大黄鸡"\][\s\S]{0,220}height:\s*34px\s*!important/);
+  assert.match(stylesSrc, /\.nsc-dhj-sync-bar\b/);
+
+  // 5) Custom-named 大黄鸡 alt (e.g. 大黄鸡_开心) also skips lightbox/gallery zoom
+  const customAltImg = {
+    width: 0,
+    height: 0,
+    getAttribute: (k) => (k === "src" ? "https://cdn.example.com/happy.png" : (k === "alt" ? "大黄鸡_开心" : "")),
+    closest: () => null,
+    classList: {
+      _s: new Set(),
+      add(c) { this._s.add(c); },
+      contains(c) { return this._s.has(c); },
+    },
+  };
+  ctx.processBubbleImages({
+    childNodes: [],
+    classList: { toggle() {} },
+    querySelectorAll: (sel) => (sel === "img" ? [customAltImg] : []),
+  });
+  assert.equal(customAltImg.classList.contains("nsc-zoomable-img"), false);
 });

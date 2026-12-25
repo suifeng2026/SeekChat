@@ -330,17 +330,30 @@
       .nsc-bubble img[src*="/emotion/"],
       .nsc-bubble img[src*="/sticker"],
       .nsc-bubble img[alt^="大黄鸡"],
-      .nsc-bubble img[src*="img.170705.xyz/images/小黄鸡/"],
-      .nsc-bubble img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"],
       .nsc-thread-content img[src*="/emotion/"],
       .nsc-thread-content img[src*="/sticker"],
-      .nsc-thread-content img[alt^="大黄鸡"],
-      .nsc-thread-content img[src*="img.170705.xyz/images/小黄鸡/"],
-      .nsc-thread-content img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"] {
+      .nsc-thread-content img[alt^="大黄鸡"] {
         height: 34px !important; width: auto !important;
         max-width: 48px !important; max-height: 36px !important;
         display: inline-block !important; vertical-align: middle !important;
         margin: 0 2px !important; border: none !important; border-radius: 0 !important;
+        background: transparent; cursor: default;
+      }
+      /* 仅放大 img.170705.xyz 图床的大黄鸡表情，使复杂动作在阅读区更清晰 */
+      .nsc-bubble img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-bubble img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/" i] {
+        height: 60px !important; width: auto !important;
+        max-width: 84px !important; max-height: 64px !important;
+        display: inline-block !important; vertical-align: middle !important;
+        margin: 2px 3px !important; border: none !important; border-radius: 4px !important;
+        background: transparent; cursor: default;
+      }
+      .nsc-thread-content img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-thread-content img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/" i] {
+        height: 52px !important; width: auto !important;
+        max-width: 72px !important; max-height: 56px !important;
+        display: inline-block !important; vertical-align: middle !important;
+        margin: 2px 3px !important; border: none !important; border-radius: 4px !important;
         background: transparent; cursor: default;
       }
       .nsc-bubble video.sticker,
@@ -1472,17 +1485,58 @@
         width: 48px !important; height: 48px !important; max-width: 48px !important; max-height: 48px !important;
         object-fit: contain !important; display: block !important;
       }
-      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *,
-      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app) > * {
+      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *,
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *,
+      #nsc-edit-editor-host .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *,
+      .nsc-dhj-grid > button {
         width: 54px !important; height: 54px !important; box-sizing: border-box !important;
         padding: 3px !important; margin: 0 !important; border-radius: 8px !important; cursor: pointer !important;
         scroll-snap-align: start !important;
       }
-      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app) > *:hover,
-      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app) > *:hover {
+      .nsc-composer-dock .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *:hover,
+      #nsc-np-editor-host .exp-container:not(.cur-sticker-group-app):not(.cur-sticker-group-dhj) > *:hover,
+      .nsc-dhj-grid > button:hover {
         background: var(--nsc-accent-soft) !important;
       }
+      .nsc-composer-dock .exp-container.cur-sticker-group-dhj,
+      #nsc-np-editor-host .exp-container.cur-sticker-group-dhj,
+      #nsc-edit-editor-host .exp-container.cur-sticker-group-dhj {
+        display: flex !important; flex-direction: column !important;
+        padding: 0 !important; gap: 0 !important;
+        height: 158px !important; min-height: 158px !important; max-height: 158px !important;
+        overflow: hidden !important; scroll-snap-type: none !important;
+      }
+      .nsc-dhj-grid {
+        flex: 1 1 auto; min-height: 0; height: 126px; width: 100%; box-sizing: border-box;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+        column-gap: 6px; row-gap: 6px; justify-items: center; align-items: center; align-content: start;
+        padding: 6px 8px; overflow-y: auto; overflow-x: hidden;
+        scroll-snap-type: y mandatory; scroll-padding-top: 6px;
+      }
+      .nsc-dhj-sync-bar {
+        flex: 0 0 30px; height: 30px; width: 100%; box-sizing: border-box;
+        padding: 0 10px; border-top: 1px solid var(--nsc-border);
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        background: var(--nsc-bg-elev, var(--nsc-bg-card));
+        font-size: 11px; color: var(--nsc-muted);
+      }
+      .nsc-dhj-sync-status {
+        min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .nsc-dhj-sync-status.is-error { color: var(--nsc-danger, #ff3b30); }
+      .nsc-dhj-sync-btn {
+        flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+        height: 21px; padding: 0 8px; border-radius: var(--nsc-control-radius, 6px);
+        border: 1px solid var(--nsc-border); background: var(--nsc-bg-card);
+        color: var(--nsc-text); font-size: 11px; font-weight: 500; cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      }
+      .nsc-dhj-sync-btn:hover:not(:disabled) {
+        border-color: var(--nsc-accent); color: var(--nsc-accent); background: var(--nsc-accent-soft);
+      }
+      .nsc-dhj-sync-btn:disabled { opacity: 0.6; cursor: default; }
+      .nsc-dhj-sync-btn svg { width: 12px !important; height: 12px !important; flex: 0 0 auto; }
+      .nsc-dhj-sync-btn.is-syncing svg { animation: nsc-spin 0.9s linear infinite; }
       /* 阅读区回复框五档高度（xs/sm/md/lg/xl，-/+ 步进）与自动紧凑态 */
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .CodeMirror,
       #nsc-composer-dock[data-nsc-csize="xs"]:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) .nsc-fallback-textarea,
@@ -1573,9 +1627,13 @@
       body.dark-layout .nsc-u-preview pre:not(.nsc-ansi-pre) { background: rgba(0,0,0,0.34); }
       .nsc-u-preview img { max-width: 100%; max-height: 110px; object-fit: contain; border-radius: 6px; }
       .nsc-u-preview img.sticker,
-      .nsc-u-preview img[alt^="大黄鸡"],
+      .nsc-u-preview img[alt^="大黄鸡"] { height: 30px; width: auto; vertical-align: middle; }
       .nsc-u-preview img[src*="img.170705.xyz/images/小黄鸡/"],
-      .nsc-u-preview img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"] { height: 30px; width: auto; vertical-align: middle; }
+      .nsc-u-preview img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/" i] {
+        height: 48px !important; width: auto !important;
+        max-width: 68px !important; max-height: 52px !important;
+        vertical-align: middle; margin: 1px 2px; border-radius: 4px;
+      }
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
       body.nsc-app-active .markHtml-wrapper:has(> .nsc-native-preview) > :not(.nsc-native-preview) { display: none !important; }
       .nsc-u-preview .nsc-table-wrap { max-width: 100%; overflow-x: auto; }

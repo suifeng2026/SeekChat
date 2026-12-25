@@ -838,20 +838,128 @@
     });
   }
 
+  function createStickerButtonEl(item, onPick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.style.cssText = "border:none;background:transparent;cursor:pointer;";
+    b.title = item.title;
+    b.innerHTML = `<img src="${escHtml(item.src)}" loading="lazy" alt="" />`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (typeof onPick === "function") onPick(item, e);
+    });
+    return b;
+  }
+
+  function formatDhjSyncStatusText(count) {
+    const st = state.dhjSyncStatus || {};
+    if (st.syncing) return st.text || "比对远端清单...";
+    if (st.text) return st.text;
+    const hasRemote = Boolean(state.remoteDhjStickers && Array.isArray(state.remoteDhjStickers.items) && state.remoteDhjStickers.items.length > 0);
+    return hasRemote ? `共 ${count} 枚 · 已缓存` : `共 ${count} 枚 · 内置兜底`;
+  }
+
+  function syncDhjSyncBarUi(hostEl) {
+    if (!hostEl || typeof hostEl.querySelector !== "function") return;
+    const bar = hostEl.querySelector(".nsc-dhj-sync-bar");
+    if (!bar) return;
+    const groups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+    const dhj = groups.find((g) => g && g.id === "dhj");
+    const count = Array.isArray(dhj?.items) ? dhj.items.length : 0;
+    const st = state.dhjSyncStatus || {};
+    const statusEl = bar.querySelector(".nsc-dhj-sync-status");
+    const btn = bar.querySelector(".nsc-dhj-sync-btn");
+    if (statusEl) {
+      statusEl.textContent = formatDhjSyncStatusText(count);
+      statusEl.classList.toggle("is-error", Boolean(st.error));
+    }
+    if (btn) {
+      btn.disabled = Boolean(st.syncing);
+      btn.classList.toggle("is-syncing", Boolean(st.syncing));
+      const lbl = btn.querySelector("span");
+      if (lbl) lbl.textContent = st.syncing ? "比对中..." : "检查更新";
+    }
+  }
+
+  function applyDhjSyncToOpenPanels(diff = null) {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    const groups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+    const dhj = groups.find((g) => g && g.id === "dhj");
+    const panels = Array.from(document.querySelectorAll(".exp-container.cur-sticker-group-dhj"));
+    for (const hostEl of panels) {
+      const grid = hostEl.querySelector(".nsc-dhj-grid");
+      const onPick = hostEl._nscDhjOnPick;
+      if (grid && dhj && diff && !diff.unchanged) {
+        if (diff.isAppendOnly && Array.isArray(diff.appendedSlice) && diff.appendedSlice.length > 0) {
+          const newItems = resolveStickerPickerItems({ id: "dhj", items: diff.appendedSlice });
+          const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+          const target = frag || grid;
+          for (const item of newItems) {
+            target.appendChild(createStickerButtonEl(item, onPick));
+          }
+          if (frag) grid.appendChild(frag);
+        } else {
+          const prevScroll = Number(grid.scrollTop) || 0;
+          grid.innerHTML = "";
+          const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+          const target = frag || grid;
+          for (const item of resolveStickerPickerItems(dhj)) {
+            target.appendChild(createStickerButtonEl(item, onPick));
+          }
+          if (frag) grid.appendChild(frag);
+          grid.scrollTop = prevScroll;
+        }
+      }
+      syncDhjSyncBarUi(hostEl);
+    }
+  }
+
   function renderStickerGroupButtons(hostEl, grp, onPick) {
     if (!hostEl || !grp) return;
     hostEl.innerHTML = "";
-    for (const item of resolveStickerPickerItems(grp)) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.style.cssText = "border:none;background:transparent;cursor:pointer;";
-      b.title = item.title;
-      b.innerHTML = `<img src="${escHtml(item.src)}" loading="lazy" alt="" />`;
-      b.addEventListener("click", (e) => {
+    const items = resolveStickerPickerItems(grp);
+    if (grp.id !== "dhj") {
+      delete hostEl._nscDhjOnPick;
+      for (const item of items) {
+        hostEl.appendChild(createStickerButtonEl(item, onPick));
+      }
+      return;
+    }
+
+    hostEl._nscDhjOnPick = onPick;
+    const grid = document.createElement("div");
+    grid.className = "nsc-dhj-grid";
+    const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const target = frag || grid;
+    for (const item of items) {
+      target.appendChild(createStickerButtonEl(item, onPick));
+    }
+    if (frag) grid.appendChild(frag);
+
+    const bar = document.createElement("div");
+    bar.className = "nsc-dhj-sync-bar";
+    bar.innerHTML = `
+      <span class="nsc-dhj-sync-status"></span>
+      <button type="button" class="nsc-dhj-sync-btn" title="比对 GitHub 远端 stickers/dhj.txt 并增量同步最新表情">${ICONS.refresh || ""}<span>检查更新</span></button>
+    `;
+    const btn = bar.querySelector(".nsc-dhj-sync-btn");
+    if (btn) {
+      btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
         e.stopPropagation();
-        if (typeof onPick === "function") onPick(item, e);
+        if (typeof syncRemoteDhjStickers === "function") {
+          syncRemoteDhjStickers({ force: true, silent: false });
+        }
       });
-      hostEl.appendChild(b);
+    }
+
+    hostEl.appendChild(grid);
+    hostEl.appendChild(bar);
+    syncDhjSyncBarUi(hostEl);
+
+    if (typeof syncRemoteDhjStickers === "function") {
+      syncRemoteDhjStickers({ force: false, silent: true });
     }
   }
 
