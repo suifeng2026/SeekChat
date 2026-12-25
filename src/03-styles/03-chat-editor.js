@@ -321,8 +321,14 @@
       .nsc-thread-content img[alt^=":"][alt$=":"],
       .nsc-bubble img[src*="/emotion/"],
       .nsc-bubble img[src*="/sticker"],
+      .nsc-bubble img[alt^="大黄鸡"],
+      .nsc-bubble img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-bubble img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"],
       .nsc-thread-content img[src*="/emotion/"],
-      .nsc-thread-content img[src*="/sticker"] {
+      .nsc-thread-content img[src*="/sticker"],
+      .nsc-thread-content img[alt^="大黄鸡"],
+      .nsc-thread-content img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-thread-content img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"] {
         height: 34px !important; width: auto !important;
         max-width: 48px !important; max-height: 36px !important;
         display: inline-block !important; vertical-align: middle !important;
@@ -1478,7 +1484,10 @@
       .nsc-u-preview pre:not(.nsc-ansi-pre) { position: relative; max-width: 100%; padding: 7px 9px; border-radius: 7px; background: rgba(0,0,0,0.06); overflow-x: auto; }
       body.dark-layout .nsc-u-preview pre:not(.nsc-ansi-pre) { background: rgba(0,0,0,0.34); }
       .nsc-u-preview img { max-width: 100%; max-height: 110px; object-fit: contain; border-radius: 6px; }
-      .nsc-u-preview img.sticker { height: 30px; width: auto; vertical-align: middle; }
+      .nsc-u-preview img.sticker,
+      .nsc-u-preview img[alt^="大黄鸡"],
+      .nsc-u-preview img[src*="img.170705.xyz/images/小黄鸡/"],
+      .nsc-u-preview img[src*="img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/"] { height: 30px; width: auto; vertical-align: middle; }
       .nsc-u-preview blockquote { margin: 3px 0; padding: 3px 9px; border-left: 3px solid var(--nsc-accent); background: var(--nsc-quote-bg); border-radius: 4px; }
       body.nsc-app-active .markHtml-wrapper:has(> .nsc-native-preview) > :not(.nsc-native-preview) { display: none !important; }
       .nsc-u-preview .nsc-table-wrap { max-width: 100%; overflow-x: auto; }

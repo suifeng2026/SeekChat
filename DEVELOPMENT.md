@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.34`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.35`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -432,6 +432,10 @@ body.nsc-app-active [.nsc-head-collapsed]
   1. **打通本地同步反查**：扩展 `02.findCachedUidByName`（在 `_uidMemLru` 与 `userCache` 之外同步复用 `state.currentRoom.op` / `flatComments`、`followData` / `fansData` / `blockListState` / `friends`、`notifications` 与 `channelData` 已知作者 UID 映射），楼内或已知用户点击 `@用户名` 即可 0 延迟识别 UID 与头像；
   2. **修复 `fetchUserProfile` 与 `resolveUidByUsername` 降级断链**：`08.fetchUserProfile` 改为默认启用 `allowHtmlFallback: true`；`02.resolveUidByUsername` 按 `allowHtmlFallback` 隔离 `_uidFailCooldown`（防止轻量预检失败误锁 5 分钟完整识别），并在 `/api/account/getInfo/:name` 未返回 UID 时依次回退 `/member?t=`、`/space/:name` 及官方 Vue CSR 隐身采集（`/member?t=` 跳转/卡片匹配 → `/member?q=` 精确卡片解析，并同步补写 `parseUserCardsFromDoc` 主题/评论/粉丝/简介字段作为兜底），随后拉取 `/api/account/getInfo/:uid?readme=1` 水合头像、鸡腿、星辰、主题、评论、最近发言与签名；
   3. **细节对齐**：`02.parseNodeSeekUrl` 与 `07.linkifyFloorReferences` 兼容 `/member/?t=` 并优先采读查询参数 `t` 作为精确用户名，`08.openUserProfileModal` 在异步解析出 UID 后同步补显已缓存角色徽章（离线 202 项测试与 6 项 Lint 全部通过，真实站内跨帖 `@用户名` 待更新后实机复验）。
+- `v7.29.35` 在表情栏「小黄鸡」右侧新增内置分组「大黄鸡」（99 枚表情）并打通双编辑器与气泡行内排版：
+  1. **新增「大黄鸡」分组**：在 `01-config-icons.js` 的 `STICKER_GROUPS` 中紧跟 `xhj`（小黄鸡）新增 `dhj`（`大黄鸡`），收录 99 张 `https://img.170705.xyz/images/小黄鸡/*.png`；
+  2. **双编辑器共享渲染与原生 `.expression` 注入**：`05.resolveStickerPickerItems` / `05.renderStickerGroupButtons` 下沉统一表情格渲染；统一编辑器直接经 `getEffectiveStickerGroups()` 在「小黄鸡」右侧渲染「大黄鸡」，原生 `.md-editor` 经 `05.syncNativeExpressionTabs` 在 `.sticker-group-xhj` 右侧幂等挂载 `.nsc-exp-item` 与独立互斥面板 `.nsc-custom-exp-container`（支持连续点选、失焦/点击原生页签关闭及 `cleanupNativeEditor` 销毁，并与 `refreshAllUnifiedComposerStickers` 联动）；
+  3. **气泡与预览行内表情保护**：`03-styles/03-chat-editor.js` 与 `05.processBubbleImages` 自动将 `alt^="大黄鸡"` 及对应图床目录（含 UTF-8 与 `%E5%B0%8F%E9%BB%84%E9%B8%A1` 编码路径）按行内 `.sticker` 尺寸展示并跳过画廊灯箱与宫格合并（离线 203 项测试与 6 项 Lint 全部通过，浏览器实机选帖插入与发评展示待覆盖安装后复验）。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

@@ -138,9 +138,14 @@
     if (nat && nat.style.display !== "none") {
       hasText = Boolean(getNativeEditorValue(nat).trim());
       if (nat.classList.contains("fullscreen") || nat.dataset.nscScreen) isNonWrite = true;
-      const exp = nat.querySelector(".exp-container");
-      if (exp && !exp.classList.contains("cur-sticker-group-null") && exp.children.length > 0) {
-        isNonWrite = true;
+      const exps = typeof nat.querySelectorAll === "function"
+        ? nat.querySelectorAll(".exp-container")
+        : [nat.querySelector(".exp-container")].filter(Boolean);
+      for (const exp of exps) {
+        if (exp && !exp.classList.contains("cur-sticker-group-null") && exp.children.length > 0) {
+          isNonWrite = true;
+          break;
+        }
       }
       const prevTab = nat.querySelector(".tab-select.window_header .tab-option-item-1");
       const splitTab = nat.querySelector(".tab-select.window_header .tab-option-item-2");
@@ -815,6 +820,174 @@
     setTimeout(() => bd.querySelector("#nsc-app-vote-title")?.focus(), 30);
   }
 
+  function resolveStickerPickerItems(grp) {
+    if (!grp) return [];
+    if (Array.isArray(grp.items)) {
+      return grp.items.reduce((acc, it) => {
+        const safeImg = it && typeof safeUrl === "function" ? safeUrl(it.url, false) : "";
+        if (!safeImg) return acc;
+        const cleanName = String(it.name || "sticker").replace(/[\[\]()\r\n]/g, "").trim() || "sticker";
+        acc.push({ src: safeImg, ins: `![${cleanName}](${safeImg})`, title: cleanName });
+        return acc;
+      }, []);
+    }
+    return (grp.files || []).slice(0, grp.id === "ac" ? 32 : 99).map((file) => {
+      const codeNum = file.replace(/\.[^.]+$/, "");
+      const sc = `:${grp.id}${codeNum}:`;
+      return { src: `/static/image/sticker/${grp.id}/${file}`, ins: sc, title: sc };
+    });
+  }
+
+  function renderStickerGroupButtons(hostEl, grp, onPick) {
+    if (!hostEl || !grp) return;
+    hostEl.innerHTML = "";
+    for (const item of resolveStickerPickerItems(grp)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.style.cssText = "border:none;background:transparent;cursor:pointer;";
+      b.title = item.title;
+      b.innerHTML = `<img src="${escHtml(item.src)}" loading="lazy" alt="" />`;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (typeof onPick === "function") onPick(item, e);
+      });
+      hostEl.appendChild(b);
+    }
+  }
+
+  function closeNativeCustomStickers(editor) {
+    if (!editor || typeof editor.querySelector !== "function") return;
+    editor.querySelectorAll?.(".expression .nsc-exp-item.active")?.forEach((el) => el.classList.remove("active"));
+    const pop = editor.querySelector(".nsc-custom-exp-container");
+    if (pop) {
+      pop.className = "exp-container nsc-custom-exp-container cur-sticker-group-null";
+      delete pop.dataset.activeGroup;
+    }
+  }
+
+  function syncNativeExpressionTabs(editor) {
+    if (!editor || typeof editor.querySelector !== "function") return;
+    const expr = editor.querySelector(".tab-select.window_header .expression, #editor-body > .expression, .expression");
+    if (!expr) return;
+    const allGroups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+    const extraGroups = (Array.isArray(allGroups) ? allGroups : []).filter(
+      (g) => g && g.id && g.label && Array.isArray(g.items) && g.items.length > 0
+    );
+    const extraIds = new Set(extraGroups.map((g) => g.id));
+
+    expr.querySelectorAll?.(".nsc-exp-item")?.forEach((node) => {
+      if (!extraIds.has(node.dataset.nscStickerGroup)) node.remove();
+    });
+    const customPop = editor.querySelector(".nsc-custom-exp-container");
+    if (customPop && customPop.dataset.activeGroup && !extraIds.has(customPop.dataset.activeGroup)) {
+      closeNativeCustomStickers(editor);
+    }
+
+    const appTab = expr.querySelector(".sticker-group-app");
+    const xhjTab = expr.querySelector(".sticker-group-xhj");
+    const emojiTab = expr.querySelector(".sticker-group-emoji");
+    for (const grp of extraGroups) {
+      let tab = expr.querySelector(`.nsc-exp-item[data-nsc-sticker-group="${grp.id}"]`);
+      if (!tab) {
+        tab = document.createElement("div");
+        tab.className = `exp-item nsc-exp-item sticker-group-${grp.id}`;
+        tab.dataset.nscStickerGroup = grp.id;
+        tab.setAttribute("role", "button");
+        tab.setAttribute("tabindex", "0");
+      }
+      if (tab.textContent !== grp.label) tab.textContent = grp.label;
+      if (grp.id === "dhj") {
+        if (xhjTab && xhjTab.parentNode === expr) {
+          if (xhjTab.nextElementSibling !== tab) expr.insertBefore(tab, xhjTab.nextSibling);
+        } else if (emojiTab && emojiTab.parentNode === expr) {
+          if (tab.nextElementSibling !== emojiTab) expr.insertBefore(tab, emojiTab);
+        } else if (appTab && appTab.parentNode === expr) {
+          if (tab.nextElementSibling !== appTab) expr.insertBefore(tab, appTab);
+        } else if (!expr.contains(tab)) {
+          expr.appendChild(tab);
+        }
+      } else if (appTab && appTab.parentNode === expr) {
+        if (tab.nextElementSibling !== appTab) expr.insertBefore(tab, appTab);
+      } else if (!expr.contains(tab)) {
+        expr.appendChild(tab);
+      }
+    }
+
+    if (expr.dataset.nscExtraExpBound !== "1") {
+      expr.dataset.nscExtraExpBound = "1";
+      const onExprClick = (e) => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        const raw = e.target;
+        const item = raw && raw.closest ? raw.closest(".exp-item") : null;
+        if (!item || !expr.contains(item)) return;
+        if (!item.classList.contains("nsc-exp-item")) {
+          closeNativeCustomStickers(editor);
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const gid = item.dataset.nscStickerGroup;
+        if (!gid) return;
+        let pop = editor.querySelector(".nsc-custom-exp-container");
+        if (!pop) {
+          const nativePop = editor.querySelector(".exp-container:not(.nsc-custom-exp-container)");
+          pop = document.createElement("div");
+          pop.className = "exp-container nsc-custom-exp-container cur-sticker-group-null";
+          if (nativePop && nativePop.parentNode) nativePop.parentNode.insertBefore(pop, nativePop.nextSibling);
+          else (editor.querySelector("#editor-body") || editor).appendChild(pop);
+        }
+        const wasSameOpen = pop.dataset.activeGroup === gid && !pop.classList.contains("cur-sticker-group-null");
+        if (wasSameOpen) {
+          closeNativeCustomStickers(editor);
+          if (editor.closest("#nsc-composer-dock")) syncComposerCompactState(false);
+          return;
+        }
+        if (typeof editor._nscCloseNativeExpOnly === "function") editor._nscCloseNativeExpOnly();
+        closeNativeCustomStickers(editor);
+        const curGroups = typeof getEffectiveStickerGroups === "function" ? getEffectiveStickerGroups() : STICKER_GROUPS;
+        const grp = curGroups.find((g) => g && g.id === gid);
+        if (!grp) return;
+        item.classList.add("active");
+        pop.dataset.activeGroup = gid;
+        pop.className = `exp-container nsc-custom-exp-container cur-sticker-group-${escHtml(gid)}`;
+        renderStickerGroupButtons(pop, grp, (picked) => {
+          if (typeof editor._nscKeepStickerFocusFrame === "function") editor._nscKeepStickerFocusFrame();
+          if (editor.closest("#nsc-composer-dock")) {
+            _composerEngaged = true;
+            syncComposerCompactState(true);
+          }
+          ensureNativeEditorWriteTab(editor);
+          const cm = getNativeCodeMirror(editor);
+          if (cm) {
+            insertSnippetIntoNativeCm(cm, picked.ins);
+          } else {
+            const ta = editor.querySelector("textarea");
+            if (ta) insertSnippetIntoTextarea(ta, picked.ins);
+          }
+        });
+        if (editor.closest("#nsc-composer-dock")) {
+          _composerEngaged = true;
+          syncComposerCompactState(true);
+        }
+      };
+      const onExprKeydown = (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const item = e.target && e.target.closest ? e.target.closest(".nsc-exp-item") : null;
+        if (!item || !expr.contains(item)) return;
+        e.preventDefault();
+        item.click();
+      };
+      expr.addEventListener("click", onExprClick);
+      expr.addEventListener("keydown", onExprKeydown);
+      const cleanups = Array.isArray(editor._nscCleanups) ? editor._nscCleanups : (editor._nscCleanups = []);
+      cleanups.push(() => {
+        expr.removeEventListener("click", onExprClick);
+        expr.removeEventListener("keydown", onExprKeydown);
+        delete expr.dataset.nscExtraExpBound;
+      });
+    }
+  }
+
   function buildUnifiedComposer(opts = {}) {
     const prefix = opts.prefix || "nsc";
     const box = document.createElement("div");
@@ -1109,37 +1282,14 @@
       const grp = getEffectiveStickerGroups().find((g) => g.id === gid);
       if (!grp) return;
       stickerPop.className = `exp-container cur-sticker-group-${escHtml(gid)}`;
-      stickerPop.innerHTML = "";
-      const list = Array.isArray(grp.items)
-        ? grp.items.reduce((acc, it) => {
-            const safeImg = it && typeof safeUrl === "function" ? safeUrl(it.url, false) : "";
-            if (!safeImg) return acc;
-            const cleanName = String(it.name || "sticker").replace(/[\[\]()\r\n]/g, "").trim() || "sticker";
-            acc.push({ src: safeImg, ins: `![${cleanName}](${safeImg})`, title: cleanName });
-            return acc;
-          }, [])
-        : (grp.files || []).slice(0, gid === "ac" ? 32 : 99).map((file) => {
-            const codeNum = file.replace(/\.[^.]+$/, "");
-            const sc = `:${grp.id}${codeNum}:`;
-            return { src: `/static/image/sticker/${grp.id}/${file}`, ins: sc, title: sc };
-          });
-      for (const item of list) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.style.cssText = "border:none;background:transparent;cursor:pointer;";
-        b.title = item.title;
-        b.innerHTML = `<img src="${escHtml(item.src)}" loading="lazy" alt="" />`;
-        b.addEventListener("click", (e) => {
-          e.stopPropagation();
-          pushSnap(ta.value);
-          const s = ta.selectionStart || 0;
-          const end = ta.selectionEnd || 0;
-          ta.setRangeText(item.ins, s, end, "end");
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
-          // 保持表情面板打开以便连续点选多个表情，直到焦点回到编辑器或点击外部
-        });
-        stickerPop.appendChild(b);
-      }
+      renderStickerGroupButtons(stickerPop, grp, (item) => {
+        pushSnap(ta.value);
+        const s = ta.selectionStart || 0;
+        const end = ta.selectionEnd || 0;
+        ta.setRangeText(item.ins, s, end, "end");
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        // 保持表情面板打开以便连续点选多个表情，直到焦点回到编辑器或点击外部
+      });
     };
 
     const expTabsEl = box.querySelector(".nsc-u-exp-tabs");
@@ -1396,6 +1546,7 @@
         else header.appendChild(expr);
       } catch (_) {}
     }
+    syncNativeExpressionTabs(editor);
     if (header && editor.closest("#nsc-composer-dock")) {
       let ctrlWrap = header.querySelector(".nsc-composer-ctrl-wrap");
       if (!ctrlWrap) ctrlWrap = createComposerCtrlWrap();
@@ -1730,7 +1881,9 @@
         fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
       }
     });
-    ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn").forEach((el) => el.remove());
+    ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn, .nsc-exp-item, .nsc-custom-exp-container").forEach((el) => el.remove());
+    delete ed._nscCloseNativeExpOnly;
+    delete ed._nscKeepStickerFocusFrame;
     const editorBody = ed.querySelector("#editor-body");
     const expr = ed.querySelector(".expression");
     if (editorBody && expr && !editorBody.contains(expr)) {
@@ -1769,11 +1922,13 @@
         });
       });
       const headerNode = editor.querySelector(".tab-select.window_header");
+      const exprNode = editor.querySelector(".expression");
       const mdeTbNode = editor.querySelector(".mde-toolbar");
       const bodyNode = editor.querySelector("#editor-body");
       const cmWrapNode = editor.querySelector("#cm-editor-wrapper");
       const cmHostNode = editor.querySelector("#code-mirror-editor");
       if (headerNode) tbObs.observe(headerNode, { childList: true });
+      if (exprNode) tbObs.observe(exprNode, { childList: true });
       if (mdeTbNode) tbObs.observe(mdeTbNode, { childList: true });
       if (bodyNode) tbObs.observe(bodyNode, { childList: true });
       if (cmWrapNode) tbObs.observe(cmWrapNode, { childList: true });
@@ -1849,14 +2004,19 @@
       if (editor._nscDocPointerDown) {
         document.removeEventListener("pointerdown", editor._nscDocPointerDown, true);
       }
-      const closeNativeExpressions = () => {
+      const closeNativeExpOnly = () => {
         if (!document.body.classList.contains("nsc-app-active") || !editor.isConnected || editor.style.display === "none") return;
         const group = (expContainer.className || "").match(/\bcur-sticker-group-([a-z0-9_-]+)/i)?.[1];
         if (!group || group === "null") return;
-        const activeTab = editor.querySelector(`.expression .exp-item.sticker-group-${group}`)
-          || editor.querySelector(".expression .exp-item.active");
+        const activeTab = editor.querySelector(`.expression .exp-item.sticker-group-${group}:not(.nsc-exp-item)`)
+          || editor.querySelector(".expression .exp-item.active:not(.nsc-exp-item)");
         activeTab?.click();
       };
+      const closeNativeExpressions = () => {
+        closeNativeCustomStickers(editor);
+        closeNativeExpOnly();
+      };
+      editor._nscCloseNativeExpOnly = closeNativeExpOnly;
       const onDocPointerDown = (e) => {
         if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
         const t = e.target;
@@ -1871,14 +2031,18 @@
         closeNativeExpressions();
       };
       let stickerClickFrame = 0;
+      const keepStickerFocusFrame = () => {
+        if (stickerClickFrame) cancelAnimationFrame(stickerClickFrame);
+        stickerClickFrame = requestAnimationFrame(() => { stickerClickFrame = 0; });
+      };
+      editor._nscKeepStickerFocusFrame = keepStickerFocusFrame;
       const onNativeEditorFocus = (e) => {
         if (!stickerClickFrame && e.target.closest?.(".CodeMirror, #cm-editor-wrapper, textarea")) closeNativeExpressions();
       };
       const onStickerClickCapture = () => {
         if (expContainer.classList.contains("cur-sticker-group-app")) return;
         // 原生插入表情可能顺带 focus CodeMirror；这不算用户主动回到编辑器。
-        if (stickerClickFrame) cancelAnimationFrame(stickerClickFrame);
-        stickerClickFrame = requestAnimationFrame(() => { stickerClickFrame = 0; });
+        keepStickerFocusFrame();
       };
       expContainer.addEventListener("click", onStickerClickCapture, true);
       cleanups.push(() => {

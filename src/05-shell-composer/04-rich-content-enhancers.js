@@ -23,6 +23,11 @@
         try { ed._nscRefreshStickerTabs(); } catch (_) {}
       }
     });
+    if (typeof syncNativeExpressionTabs === "function") {
+      document.querySelectorAll(".md-editor:not(.nsc-unified-editor)").forEach((ed) => {
+        try { syncNativeExpressionTabs(ed); } catch (_) {}
+      });
+    }
   }
 
   function showLightboxAt(idx) {
@@ -151,10 +156,15 @@
     for (const img of containerEl.querySelectorAll("img")) {
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
+      const alt = (img.getAttribute("alt") || "").trim();
+      let decodedSrc = src;
+      try { decodedSrc = decodeURIComponent(src); } catch (_) {}
       if (
         src.includes("/emotion/") ||
         src.includes("/sticker") ||
         src.includes("emoji") ||
+        decodedSrc.includes("img.170705.xyz/images/小黄鸡/") ||
+        /^大黄鸡\d+$/.test(alt) ||
         img.classList.contains("emoji") ||
         (img.width > 0 && img.width <= 48 && img.height > 0 && img.height <= 48)
       ) {

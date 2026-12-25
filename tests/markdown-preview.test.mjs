@@ -784,3 +784,220 @@ test("CSS avoids 0.01ms reduced-motion transitions on CodeMirror and keeps integ
   assert.ok(paneChatRule, "expected .nsc-pane-chat CSS block");
   assert.doesNotMatch(paneChatRule, /backdrop-filter:/);
 });
+
+test("STICKER_GROUPS places 大黄鸡 right after 小黄鸡 with 99 valid stickers, injects into native editor, and keeps bubble/gallery sizing inline", () => {
+  const cfgSrc = readCoreModule("01-config-icons");
+  const groupsMatch = cfgSrc.match(/const STICKER_GROUPS = \[\s*[\s\S]*?\n  \];/);
+  assert.ok(groupsMatch, "expected STICKER_GROUPS in 01-config-icons.js");
+  const realGroups = vm.runInNewContext(`(() => { ${groupsMatch[0]} return STICKER_GROUPS; })()`);
+
+  const { ctx } = loadFullPreviewEnv({
+    STICKER_GROUPS: realGroups,
+    document: {
+      body: { classList: { contains: () => true } },
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: (tag) => ({
+        tagName: String(tag || "div").toUpperCase(),
+        className: "",
+        title: "",
+        innerHTML: "",
+        textContent: "",
+        style: {},
+        dataset: {},
+        attributes: {},
+        children: [],
+        listeners: new Map(),
+        setAttribute(k, v) { this.attributes[k] = String(v); },
+        getAttribute(k) { return this.attributes[k] ?? null; },
+        addEventListener(ev, fn) {
+          if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+          this.listeners.get(ev).push(fn);
+        },
+        removeEventListener(ev, fn) {
+          const list = this.listeners.get(ev);
+          if (list) this.listeners.set(ev, list.filter((f) => f !== fn));
+        },
+        appendChild(node) {
+          node.parentNode = this;
+          this.children.push(node);
+          return node;
+        },
+        insertBefore(node, ref) {
+          node.parentNode = this;
+          const curIdx = this.children.indexOf(node);
+          if (curIdx >= 0) this.children.splice(curIdx, 1);
+          const idx = ref ? this.children.indexOf(ref) : -1;
+          if (idx >= 0) this.children.splice(idx, 0, node);
+          else this.children.push(node);
+          return node;
+        },
+        remove() {
+          if (this.parentNode && Array.isArray(this.parentNode.children)) {
+            this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+          }
+          this.parentNode = null;
+        },
+        querySelectorAll() { return []; },
+        querySelector() { return null; },
+        classList: {
+          add(...cls) {
+            const set = new Set(this._cls || []);
+            cls.forEach((c) => set.add(c));
+            this._cls = [...set];
+          },
+          remove(...cls) {
+            const rm = new Set(cls);
+            this._cls = (this._cls || []).filter((c) => !rm.has(c));
+          },
+          contains(c) { return (this._cls || []).includes(c); },
+        },
+      }),
+    },
+  });
+
+  // 1) STICKER_GROUPS order & 99 valid unique BigYellowChicken stickers right after xhj
+  const groups = ctx.getEffectiveStickerGroups();
+  const labels = groups.map((g) => g.label);
+  const xhjIdx = labels.indexOf("小黄鸡");
+  const dhjIdx = labels.indexOf("大黄鸡");
+  const emojiIdx = labels.indexOf("Fluent");
+  assert.ok(xhjIdx >= 0 && dhjIdx === xhjIdx + 1 && emojiIdx === dhjIdx + 1);
+  const dhj = groups[dhjIdx];
+  assert.equal(dhj.id, "dhj");
+  assert.equal(dhj.items.length, 99);
+  assert.equal(new Set(dhj.items.map((x) => x.url)).size, 99);
+  for (const it of dhj.items) {
+    assert.match(it.url, /^https:\/\/img\.170705\.xyz\/images\/小黄鸡\/[0-9a-f]+\.png$/);
+  }
+  const resolved = ctx.resolveStickerPickerItems(dhj);
+  assert.equal(resolved.length, 99);
+  assert.equal(resolved[0].ins, `![大黄鸡01](${encodeURI(dhj.items[0].url)})`);
+  assert.equal(ctx.resolveStickerPickerItems({ id: "bad", items: [{ name: "x", url: "javascript:alert(1)" }] }).length, 0);
+
+  // 2) syncNativeExpressionTabs inserts 大黄鸡 immediately after .sticker-group-xhj in native .expression
+  const makeNode = (cls, text = "") => {
+    const clsList = cls.split(/\s+/).filter(Boolean);
+    return {
+      className: cls,
+      textContent: text,
+      dataset: {},
+      style: {},
+      attributes: {},
+      children: [],
+      listeners: new Map(),
+      get nextSibling() {
+        const sibs = this.parentNode?.children || [];
+        return sibs[sibs.indexOf(this) + 1] || null;
+      },
+      get nextElementSibling() { return this.nextSibling; },
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getAttribute(k) { return this.attributes[k] ?? null; },
+      addEventListener(ev, fn) {
+        if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+        this.listeners.get(ev).push(fn);
+      },
+      removeEventListener() {},
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (sel.includes(".exp-item") && String(cur.className).includes("exp-item")) return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      classList: {
+        add(c) { if (!clsList.includes(c)) clsList.push(c); },
+        remove(c) { const i = clsList.indexOf(c); if (i >= 0) clsList.splice(i, 1); },
+        contains(c) { return clsList.includes(c); },
+      },
+      remove() {
+        if (this.parentNode && Array.isArray(this.parentNode.children)) {
+          this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        }
+      },
+    };
+  };
+  const xhjTab = makeNode("exp-item sticker-group-xhj", "小黄鸡");
+  const fluentTab = makeNode("exp-item sticker-group-emoji", "Fluent");
+  const appTab = makeNode("exp-item sticker-group-app", "App");
+  const expr = {
+    dataset: {},
+    children: [],
+    listeners: new Map(),
+    contains(n) { return this.children.includes(n); },
+    appendChild(n) { n.parentNode = this; this.children.push(n); return n; },
+    insertBefore(n, ref) {
+      n.parentNode = this;
+      const cur = this.children.indexOf(n);
+      if (cur >= 0) this.children.splice(cur, 1);
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, n);
+      else this.children.push(n);
+      return n;
+    },
+    addEventListener(ev, fn) {
+      if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+      this.listeners.get(ev).push(fn);
+    },
+    removeEventListener() {},
+    querySelector(sel) {
+      if (sel === ".sticker-group-xhj") return xhjTab;
+      if (sel === ".sticker-group-emoji") return fluentTab;
+      if (sel === ".sticker-group-app") return appTab;
+      if (sel.includes('data-nsc-sticker-group="dhj"')) {
+        return this.children.find((c) => c.dataset?.nscStickerGroup === "dhj") || null;
+      }
+      return null;
+    },
+    querySelectorAll() {
+      return this.children.filter((c) => String(c.className).includes("nsc-exp-item"));
+    },
+  };
+  for (const t of [xhjTab, fluentTab, appTab]) expr.appendChild(t);
+
+  const editor = {
+    _nscCleanups: [],
+    dataset: {},
+    querySelector(sel) {
+      if (sel.includes(".expression")) return expr;
+      if (sel === ".nsc-custom-exp-container") return null;
+      return null;
+    },
+  };
+  ctx.syncNativeExpressionTabs(editor);
+  assert.deepEqual(expr.children.map((c) => c.textContent), ["小黄鸡", "大黄鸡", "Fluent", "App"]);
+
+  // 3) processBubbleImages skips 大黄鸡 inline stickers and 03-chat-editor styles handle them inline
+  const makeMockImg = (attrs) => {
+    const classes = new Set();
+    return {
+      width: 0,
+      height: 0,
+      getAttribute: (k) => attrs[k] || "",
+      closest: () => null,
+      classList: {
+        add: (c) => classes.add(c),
+        contains: (c) => classes.has(c),
+      },
+    };
+  };
+  const stickerImg = makeMockImg({ src: dhj.items[0].url, alt: "大黄鸡01" });
+  const encodedStickerImg = makeMockImg({
+    src: "https://img.170705.xyz/images/%E5%B0%8F%E9%BB%84%E9%B8%A1/277cced07e1d05765b748c6a5f5306d1f45aef78.png",
+    alt: "",
+  });
+  const photoImg = makeMockImg({ src: "https://cdn.example.com/photo.png", alt: "photo" });
+  ctx.processBubbleImages({
+    childNodes: [],
+    classList: { toggle() {} },
+    querySelectorAll: (sel) => (sel === "img" ? [stickerImg, encodedStickerImg, photoImg] : []),
+  });
+  assert.equal(stickerImg.classList.contains("nsc-zoomable-img"), false);
+  assert.equal(encodedStickerImg.classList.contains("nsc-zoomable-img"), false);
+  assert.equal(photoImg.classList.contains("nsc-zoomable-img"), true);
+
+  const stylesSrc = readCoreModule("03-styles");
+  assert.match(stylesSrc, /\.nsc-bubble img\[alt\^="大黄鸡"\]/);
+});
