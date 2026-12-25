@@ -785,7 +785,7 @@ test("CSS avoids 0.01ms reduced-motion transitions on CodeMirror and keeps integ
   assert.doesNotMatch(paneChatRule, /backdrop-filter:/);
 });
 
-test("STICKER_GROUPS places 大黄鸡 right after 小黄鸡 with 99 valid stickers, injects into native editor, and keeps bubble/gallery sizing inline", () => {
+test("STICKER_GROUPS places 大黄鸡 right after 小黄鸡 with 172 valid stickers, injects into native editor, and keeps bubble/gallery sizing inline", () => {
   const cfgSrc = readCoreModule("01-config-icons");
   const groupsMatch = cfgSrc.match(/const STICKER_GROUPS = \[\s*[\s\S]*?\n  \];/);
   assert.ok(groupsMatch, "expected STICKER_GROUPS in 01-config-icons.js");
@@ -866,13 +866,13 @@ test("STICKER_GROUPS places 大黄鸡 right after 小黄鸡 with 99 valid sticke
   assert.ok(xhjIdx >= 0 && dhjIdx === xhjIdx + 1 && emojiIdx === dhjIdx + 1);
   const dhj = groups[dhjIdx];
   assert.equal(dhj.id, "dhj");
-  assert.equal(dhj.items.length, 99);
-  assert.equal(new Set(dhj.items.map((x) => x.url)).size, 99);
+  assert.equal(dhj.items.length, 172);
+  assert.equal(new Set(dhj.items.map((x) => x.url)).size, 172);
   for (const it of dhj.items) {
     assert.match(it.url, /^https:\/\/img\.170705\.xyz\/images\/小黄鸡\/[0-9a-f]+\.png$/);
   }
   const resolved = ctx.resolveStickerPickerItems(dhj);
-  assert.equal(resolved.length, 99);
+  assert.equal(resolved.length, 172);
   assert.equal(resolved[0].ins, `![大黄鸡01](${encodeURI(dhj.items[0].url)})`);
   assert.equal(ctx.resolveStickerPickerItems({ id: "bad", items: [{ name: "x", url: "javascript:alert(1)" }] }).length, 0);
 
