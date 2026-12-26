@@ -135,7 +135,7 @@
     let hasText = false;
     let isNonWrite = false;
 
-    if (nat && nat.style.display !== "none") {
+    if (isComposerVisible(nat)) {
       hasText = Boolean(getNativeEditorValue(nat).trim());
       if (nat.classList.contains("fullscreen") || nat.dataset.nscScreen) isNonWrite = true;
       const exps = typeof nat.querySelectorAll === "function"
@@ -155,7 +155,7 @@
       ) {
         isNonWrite = true;
       }
-    } else if (unified && unified.style.display !== "none") {
+    } else if (isComposerVisible(unified)) {
       const uTa = unified.querySelector("#nsc-unified-ta");
       hasText = Boolean(uTa && uTa.value.trim());
       if (unified.classList.contains("is-fullscreen") || unified.dataset.nscScreen) isNonWrite = true;
@@ -174,7 +174,7 @@
         focused = dock.matches(":focus-within");
       } catch (_) {}
     }
-    if (!focused && nat && nat.style.display !== "none") {
+    if (!focused && isComposerVisible(nat)) {
       const cm = getNativeCodeMirror(nat);
       if (cm && typeof cm.hasFocus === "function" && cm.hasFocus()) focused = true;
     }
@@ -226,7 +226,7 @@
     if (!text) return false;
     syncComposerCompactState(true);
     const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)");
-    if (nativeEditor && nativeEditor.style.display !== "none") {
+    if (isComposerVisible(nativeEditor)) {
       ensureNativeEditorWriteTab(nativeEditor);
       const cm = getNativeCodeMirror(nativeEditor);
       if (cm && typeof cm.getValue === "function") {
@@ -256,7 +256,7 @@
 
     const uBox = document.getElementById("nsc-unified-composer");
     const uTa = document.getElementById("nsc-unified-ta");
-    if (uBox && uTa && uBox.style.display !== "none") {
+    if (uTa && isComposerVisible(uBox)) {
       if (typeof uBox._ensureWriteMode === "function") uBox._ensureWriteMode();
       if (typeof uTa._nscPushSnap === "function") uTa._nscPushSnap(uTa.value || "");
       const curVal = uTa.value || "";
@@ -1106,7 +1106,7 @@
     const groups = getEffectiveStickerGroups();
     box.innerHTML = `
       <div class="tab-select window_header">
-        <div style="display:flex;align-items:center;">
+        <div style="display:flex;align-items:center;flex:0 0 auto;">
           <button type="button" class="nsc-u-tab is-active" data-umode="write">内容</button>
           <button type="button" class="nsc-u-tab" data-umode="preview">预览</button>
           <button type="button" class="nsc-u-tab" data-umode="split">对照</button>
@@ -1495,6 +1495,26 @@
     }
   }
 
+  function isComposerVisible(el) {
+    if (!el) return false;
+    if (el.hidden) return false;
+    if (el.classList && el.classList.contains("is-nsc-hidden")) return false;
+    if (el.style && el.style.display === "none") return false;
+    return true;
+  }
+
+  function setComposerVisibility(el, visible) {
+    if (!el) return;
+    const show = Boolean(visible);
+    el.hidden = !show;
+    if (el.classList) {
+      el.classList.toggle("is-nsc-hidden", !show);
+      if (!show) el.classList.remove("fullscreen", "is-fullscreen", "is-wide");
+    }
+    if (!show && el.dataset) delete el.dataset.nscScreen;
+    if (el.style) el.style.display = show ? "block" : "none";
+  }
+
   function syncComposerMode(modeOrNative) {
     document.getElementById("nsc-app-shell")?._nscSyncMobileReading?.();
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
@@ -1504,9 +1524,9 @@
       if (_activeComposerCtxKey && _activeComposerCtxKey !== "newpost") {
         const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
         const curUni = document.getElementById("nsc-unified-composer");
-        if (curNat && curNat.style.display !== "none") {
+        if (isComposerVisible(curNat)) {
           _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(curNat));
-        } else if (curUni && curUni.style.display !== "none") {
+        } else if (isComposerVisible(curUni)) {
           const uTa = curUni.querySelector("#nsc-unified-ta");
           if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
         }
@@ -1522,9 +1542,9 @@
 
     const nextCtxKey = getActiveComposerContextKey();
     if (_activeComposerCtxKey && nextCtxKey !== _activeComposerCtxKey) {
-      if (nativeEditor && nativeEditor.style.display !== "none") {
+      if (isComposerVisible(nativeEditor)) {
         _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(nativeEditor));
-      } else if (unified && unified.style.display !== "none") {
+      } else if (isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
         if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
       }
@@ -1533,16 +1553,27 @@
     _activeComposerCtxKey = nextCtxKey;
 
     if (nativeEditor) {
+      let carryUnifiedDraft = "";
+      if (!ctxChanged && isComposerVisible(unified)) {
+        const uTa = unified.querySelector("#nsc-unified-ta");
+        if (uTa && uTa.value) {
+          carryUnifiedDraft = uTa.value;
+          if (typeof unified._setValue === "function") unified._setValue("", true);
+          else uTa.value = "";
+        }
+      }
       if (!composerBody.contains(nativeEditor)) {
         composerBody.appendChild(nativeEditor);
       }
       enhanceNativeEditor(nativeEditor);
       ensureNativeToolbarEnhanced(nativeEditor);
-      nativeEditor.style.display = "block";
-      if (unified) unified.style.display = "none";
+      setComposerVisibility(nativeEditor, true);
+      if (unified) setComposerVisibility(unified, false);
       syncNativeEditorContextUi(nativeEditor);
       if (ctxChanged) {
         setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
+      } else if (carryUnifiedDraft && !getNativeEditorValue(nativeEditor).trim()) {
+        setNativeEditorValue(nativeEditor, carryUnifiedDraft, { resetHistory: false });
       }
       if (typeof refreshNativeCodeMirrorLayout === "function") {
         refreshNativeCodeMirrorLayout(nativeEditor, { settle: true });
@@ -1555,7 +1586,7 @@
       unified = buildUnifiedComposer();
       composerBody.appendChild(unified);
     }
-    unified.style.display = "block";
+    setComposerVisibility(unified, true);
     const uSend = unified.querySelector("#nsc-unified-send");
     const uStatus = unified.querySelector("#nsc-unified-status");
     const uTa = unified.querySelector("#nsc-unified-ta");

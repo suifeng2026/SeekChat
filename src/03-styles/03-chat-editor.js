@@ -1598,6 +1598,7 @@
       .nsc-u-tab {
         padding: 2px 7px; font-size: 11.5px; font-weight: 500; color: var(--nsc-muted);
         border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer;
+        white-space: nowrap; flex: 0 0 auto;
       }
       .nsc-u-tab:hover { color: var(--nsc-text); }
       .nsc-u-tab.is-active { color: var(--nsc-text); font-weight: 700; border-bottom-color: var(--nsc-text); }
@@ -1650,7 +1651,7 @@
         overflow: visible !important;
         z-index: 9350 !important;
       }
-      .nsc-composer-dock :is(.nsc-composer-box, .md-editor):not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) {
+      .nsc-composer-dock :is(.nsc-composer-box, .md-editor):not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]):not([hidden]):not(.is-nsc-hidden):not([style*="display: none"]) {
         position: relative !important;
         top: auto !important; bottom: auto !important; left: auto !important; right: auto !important;
         transform: none !important;
@@ -1702,6 +1703,13 @@
       .nsc-composer-dock .nsc-composer-box.is-fullscreen.is-wide,
       .nsc-composer-dock .md-editor.fullscreen.is-wide {
         height: min(78vh, 720px) !important;
+      }
+      /* 严格互斥隐藏置于中/宽/全屏规则之后，确保 PC 与移动端隐藏的兜底/原生编辑器绝不被 display:block/flex !important 覆写 */
+      .nsc-composer-dock :is(.nsc-composer-box, .md-editor)[hidden],
+      .nsc-composer-dock :is(.nsc-composer-box, .md-editor).is-nsc-hidden,
+      #nsc-np-editor-host :is(.nsc-composer-box, .md-editor)[hidden],
+      #nsc-np-editor-host :is(.nsc-composer-box, .md-editor).is-nsc-hidden {
+        display: none !important;
       }
       .nsc-composer-dock .md-editor.fullscreen #editor-body,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] #editor-body,

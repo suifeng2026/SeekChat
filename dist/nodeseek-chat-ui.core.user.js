@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.38
+// @version      7.29.39
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -720,7 +720,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.38",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.39",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -10275,6 +10275,7 @@
       .nsc-u-tab {
         padding: 2px 7px; font-size: 11.5px; font-weight: 500; color: var(--nsc-muted);
         border: none; border-bottom: 2px solid transparent; background: transparent; cursor: pointer;
+        white-space: nowrap; flex: 0 0 auto;
       }
       .nsc-u-tab:hover { color: var(--nsc-text); }
       .nsc-u-tab.is-active { color: var(--nsc-text); font-weight: 700; border-bottom-color: var(--nsc-text); }
@@ -10327,7 +10328,7 @@
         overflow: visible !important;
         z-index: 9350 !important;
       }
-      .nsc-composer-dock :is(.nsc-composer-box, .md-editor):not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) {
+      .nsc-composer-dock :is(.nsc-composer-box, .md-editor):not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]):not([hidden]):not(.is-nsc-hidden):not([style*="display: none"]) {
         position: relative !important;
         top: auto !important; bottom: auto !important; left: auto !important; right: auto !important;
         transform: none !important;
@@ -10379,6 +10380,13 @@
       .nsc-composer-dock .nsc-composer-box.is-fullscreen.is-wide,
       .nsc-composer-dock .md-editor.fullscreen.is-wide {
         height: min(78vh, 720px) !important;
+      }
+      /* 严格互斥隐藏置于中/宽/全屏规则之后，确保 PC 与移动端隐藏的兜底/原生编辑器绝不被 display:block/flex !important 覆写 */
+      .nsc-composer-dock :is(.nsc-composer-box, .md-editor)[hidden],
+      .nsc-composer-dock :is(.nsc-composer-box, .md-editor).is-nsc-hidden,
+      #nsc-np-editor-host :is(.nsc-composer-box, .md-editor)[hidden],
+      #nsc-np-editor-host :is(.nsc-composer-box, .md-editor).is-nsc-hidden {
+        display: none !important;
       }
       .nsc-composer-dock .md-editor.fullscreen #editor-body,
       .nsc-composer-dock .md-editor[data-nsc-screen="medium"] #editor-body,
@@ -11947,6 +11955,8 @@
         body.nsc-app-active {
           display: flex !important; flex-direction: column !important;
           height: 100vh !important; height: 100dvh !important;
+          height: var(--nsc-mobile-vh, 100dvh) !important;
+          max-height: var(--nsc-mobile-vh, 100dvh) !important;
         }
         body.nsc-app-active > header {
           flex: 0 0 auto !important; width: 100% !important;
@@ -11960,7 +11970,9 @@
           width: 100%; margin: 0; border-radius: 0;
           flex: 1 1 0% !important; height: auto !important; min-height: 0 !important;
         }
-        body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: 100vh; height: 100dvh; }
+        body.nsc-app-active.nsc-head-collapsed #nsc-app-shell {
+          height: 100vh; height: 100dvh; height: var(--nsc-mobile-vh, 100dvh) !important;
+        }
         .nsc-shell-panes { flex-direction: column; }
         #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-list, .nsc-pane-right, .nsc-pane-divider) { display: none; }
         #nsc-app-shell #nsc-shell-chat {
@@ -12033,13 +12045,32 @@
         #nsc-newpost-backdrop .nsc-newpost-row { flex-wrap: wrap; }
         #nsc-newpost-backdrop .nsc-newpost-title { flex: 1 0 100%; box-sizing: border-box; }
         #nsc-np-submit, #nsc-composer-dock :is(.topic-select .submit.btn, .nsc-composer-footer .nsc-send-btn) {
-          flex: 0 0 auto; white-space: nowrap; min-height: 40px;
+          flex: 0 0 auto; white-space: nowrap; min-height: 30px; height: 30px !important;
         }
         #nsc-newpost-backdrop .nsc-newpost-foot > :first-child { flex: 1 1 auto; min-width: 0; }
-        #nsc-composer-dock .topic-select { flex-wrap: wrap; }
+        #nsc-composer-dock { padding: 3px 6px 4px; }
+        #nsc-composer-dock .topic-select { flex-wrap: nowrap; gap: 6px; }
         body.nsc-app-active #nsc-composer-dock.is-compact :is(.topic-select, .nsc-composer-footer) { display: flex !important; }
-        #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
-        #nsc-composer-dock .topic-select > div:first-child { min-width: 0; }
+        #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #nsc-composer-dock .topic-select > div:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* 移动端收敛默认编辑区高度，避免点击聚焦时展开大片空白 */
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
+          height: 72px !important; min-height: 72px !important; max-height: 72px !important;
+        }
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xs"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea) {
+          height: 56px !important; min-height: 56px !important; max-height: 56px !important;
+        }
+        /* 软键盘弹出态：收紧输入区与工具栏为单行横滑，消除键盘上方多余留白 */
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-header { padding: 4px 8px; }
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-mobile-edge-handles { display: none !important; }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock { padding: 2px 5px 3px; }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock :is(.mde-toolbar, .nsc-mde-toolbar) {
+          flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
+          scrollbar-width: none !important; padding: 2px 5px !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
+          height: 64px !important; min-height: 64px !important; max-height: 64px !important;
+        }
       }
       @media (max-width: 720px) {
         .nsc-hub-kpi-strip { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
@@ -14980,21 +15011,85 @@
       lastReading = key;
       if (key) setDrawer("", true);
     };
+    let baseMobileVh = 0;
+    let baseMobileVw = 0;
+    const clearMobileViewport = () => {
+      try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+      document.body?.classList?.toggle?.("nsc-mobile-kbd-open", false);
+    };
+    const syncMobileViewport = (activeOverride = null) => {
+      const active = activeOverride === null ? isActive() : Boolean(activeOverride);
+      if (!active || !mobile.matches) {
+        baseMobileVh = 0;
+        baseMobileVw = 0;
+        clearMobileViewport();
+        return;
+      }
+      const vv = typeof window !== "undefined" ? window.visualViewport : null;
+      const innerW = Number(window?.innerWidth) || 0;
+      const innerH = Number(window?.innerHeight) || 0;
+      const vvW = vv && Number(vv.width) > 0 ? Math.round(vv.width) : innerW;
+      const vvH = vv && Number(vv.height) > 120 ? Math.round(vv.height) : 0;
+      const curH = vvH || innerH;
+      if (vvW > 0 && (!baseMobileVw || Math.abs(vvW - baseMobileVw) > 40)) {
+        baseMobileVw = vvW;
+        baseMobileVh = curH;
+      } else if (curH > baseMobileVh) {
+        baseMobileVh = curH;
+      }
+
+      const visualShrunk = Boolean(vvH && innerH && (innerH - vvH) > 24);
+      const kbdOpen = Boolean(
+        (vvH && innerH && (innerH - vvH) > 120) ||
+        (baseMobileVh > 0 && curH > 0 && (baseMobileVh - curH) > 120)
+      );
+      if (visualShrunk) {
+        try { document.documentElement?.style?.setProperty?.("--nsc-mobile-vh", `${vvH}px`); } catch (_) {}
+      } else {
+        try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+      }
+      const prevKbd = Boolean(document.body?.classList?.contains?.("nsc-mobile-kbd-open"));
+      document.body?.classList?.toggle?.("nsc-mobile-kbd-open", kbdOpen);
+
+      if (visualShrunk || kbdOpen) {
+        const hasGhostScroll = Boolean(
+          (vv && Number(vv.offsetTop) > 0) ||
+          Number(window?.scrollY) > 0 ||
+          Number(document.documentElement?.scrollTop) > 0
+        );
+        if (hasGhostScroll && typeof window?.scrollTo === "function") {
+          try { window.scrollTo(0, 0); } catch (_) {}
+        }
+      }
+      if (prevKbd !== kbdOpen && typeof refreshNativeCodeMirrorLayout === "function") {
+        const nat = document.querySelector?.("#nsc-composer-body .md-editor:not(.nsc-unified-editor):not([hidden]):not(.is-nsc-hidden)");
+        if (nat) refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true });
+      }
+    };
+
     shell._nscSyncMobileLayout = (active) => {
       if (!active || (!mobile.matches && !(drawer === "right" && isRightDrawerViewport()))) setDrawer("");
       syncMobileListPinned();
+      syncMobileViewport(active);
     };
 
     mobile.addEventListener("change", () => {
       setDrawer("");
       syncMobileListPinned();
+      syncMobileViewport();
       shell._nscSyncPaneToggles?.();
     });
     if (typeof window.addEventListener === "function") {
       window.addEventListener("resize", () => {
         if (drawer === "right" && !isRightDrawerViewport()) setDrawer("");
+        syncMobileViewport();
       }, { passive: true });
     }
+    if (typeof window !== "undefined" && window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+      window.visualViewport.addEventListener("resize", () => syncMobileViewport(), { passive: true });
+      window.visualViewport.addEventListener("scroll", () => syncMobileViewport(), { passive: true });
+    }
+    syncMobileViewport();
     nav.addEventListener("click", (e) => {
       if (drawer !== "nav" || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
       setDrawer("list");
@@ -15914,8 +16009,8 @@
           npHost.appendChild(nat);
           enhanceNativeEditor(nat);
         }
-        nat.style.display = "block";
-        if (npUni) npUni.style.display = "none";
+        setComposerVisibility(nat, true);
+        if (npUni) setComposerVisibility(npUni, false);
         ensureNativeEditorWriteTab(nat);
         setNativeEditorValue(nat, _composerDrafts.get("newpost") || "", { resetHistory: true });
         syncNativeEditorContextUi(nat);
@@ -15936,7 +16031,7 @@
         });
         npHost.appendChild(npUni);
       }
-      npUni.style.display = "block";
+      setComposerVisibility(npUni, true);
       if (typeof npUni._setMode === "function") npUni._setMode("write");
       const npDraft = _composerDrafts.get("newpost") || "";
       if (typeof npUni._setValue === "function") {
@@ -16550,7 +16645,7 @@
     let hasText = false;
     let isNonWrite = false;
 
-    if (nat && nat.style.display !== "none") {
+    if (isComposerVisible(nat)) {
       hasText = Boolean(getNativeEditorValue(nat).trim());
       if (nat.classList.contains("fullscreen") || nat.dataset.nscScreen) isNonWrite = true;
       const exps = typeof nat.querySelectorAll === "function"
@@ -16570,7 +16665,7 @@
       ) {
         isNonWrite = true;
       }
-    } else if (unified && unified.style.display !== "none") {
+    } else if (isComposerVisible(unified)) {
       const uTa = unified.querySelector("#nsc-unified-ta");
       hasText = Boolean(uTa && uTa.value.trim());
       if (unified.classList.contains("is-fullscreen") || unified.dataset.nscScreen) isNonWrite = true;
@@ -16589,7 +16684,7 @@
         focused = dock.matches(":focus-within");
       } catch (_) {}
     }
-    if (!focused && nat && nat.style.display !== "none") {
+    if (!focused && isComposerVisible(nat)) {
       const cm = getNativeCodeMirror(nat);
       if (cm && typeof cm.hasFocus === "function" && cm.hasFocus()) focused = true;
     }
@@ -16641,7 +16736,7 @@
     if (!text) return false;
     syncComposerCompactState(true);
     const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)");
-    if (nativeEditor && nativeEditor.style.display !== "none") {
+    if (isComposerVisible(nativeEditor)) {
       ensureNativeEditorWriteTab(nativeEditor);
       const cm = getNativeCodeMirror(nativeEditor);
       if (cm && typeof cm.getValue === "function") {
@@ -16671,7 +16766,7 @@
 
     const uBox = document.getElementById("nsc-unified-composer");
     const uTa = document.getElementById("nsc-unified-ta");
-    if (uBox && uTa && uBox.style.display !== "none") {
+    if (uTa && isComposerVisible(uBox)) {
       if (typeof uBox._ensureWriteMode === "function") uBox._ensureWriteMode();
       if (typeof uTa._nscPushSnap === "function") uTa._nscPushSnap(uTa.value || "");
       const curVal = uTa.value || "";
@@ -17521,7 +17616,7 @@
     const groups = getEffectiveStickerGroups();
     box.innerHTML = `
       <div class="tab-select window_header">
-        <div style="display:flex;align-items:center;">
+        <div style="display:flex;align-items:center;flex:0 0 auto;">
           <button type="button" class="nsc-u-tab is-active" data-umode="write">内容</button>
           <button type="button" class="nsc-u-tab" data-umode="preview">预览</button>
           <button type="button" class="nsc-u-tab" data-umode="split">对照</button>
@@ -17910,6 +18005,26 @@
     }
   }
 
+  function isComposerVisible(el) {
+    if (!el) return false;
+    if (el.hidden) return false;
+    if (el.classList && el.classList.contains("is-nsc-hidden")) return false;
+    if (el.style && el.style.display === "none") return false;
+    return true;
+  }
+
+  function setComposerVisibility(el, visible) {
+    if (!el) return;
+    const show = Boolean(visible);
+    el.hidden = !show;
+    if (el.classList) {
+      el.classList.toggle("is-nsc-hidden", !show);
+      if (!show) el.classList.remove("fullscreen", "is-fullscreen", "is-wide");
+    }
+    if (!show && el.dataset) delete el.dataset.nscScreen;
+    if (el.style) el.style.display = show ? "block" : "none";
+  }
+
   function syncComposerMode(modeOrNative) {
     document.getElementById("nsc-app-shell")?._nscSyncMobileReading?.();
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
@@ -17919,9 +18034,9 @@
       if (_activeComposerCtxKey && _activeComposerCtxKey !== "newpost") {
         const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
         const curUni = document.getElementById("nsc-unified-composer");
-        if (curNat && curNat.style.display !== "none") {
+        if (isComposerVisible(curNat)) {
           _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(curNat));
-        } else if (curUni && curUni.style.display !== "none") {
+        } else if (isComposerVisible(curUni)) {
           const uTa = curUni.querySelector("#nsc-unified-ta");
           if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
         }
@@ -17937,9 +18052,9 @@
 
     const nextCtxKey = getActiveComposerContextKey();
     if (_activeComposerCtxKey && nextCtxKey !== _activeComposerCtxKey) {
-      if (nativeEditor && nativeEditor.style.display !== "none") {
+      if (isComposerVisible(nativeEditor)) {
         _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(nativeEditor));
-      } else if (unified && unified.style.display !== "none") {
+      } else if (isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
         if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
       }
@@ -17948,16 +18063,27 @@
     _activeComposerCtxKey = nextCtxKey;
 
     if (nativeEditor) {
+      let carryUnifiedDraft = "";
+      if (!ctxChanged && isComposerVisible(unified)) {
+        const uTa = unified.querySelector("#nsc-unified-ta");
+        if (uTa && uTa.value) {
+          carryUnifiedDraft = uTa.value;
+          if (typeof unified._setValue === "function") unified._setValue("", true);
+          else uTa.value = "";
+        }
+      }
       if (!composerBody.contains(nativeEditor)) {
         composerBody.appendChild(nativeEditor);
       }
       enhanceNativeEditor(nativeEditor);
       ensureNativeToolbarEnhanced(nativeEditor);
-      nativeEditor.style.display = "block";
-      if (unified) unified.style.display = "none";
+      setComposerVisibility(nativeEditor, true);
+      if (unified) setComposerVisibility(unified, false);
       syncNativeEditorContextUi(nativeEditor);
       if (ctxChanged) {
         setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
+      } else if (carryUnifiedDraft && !getNativeEditorValue(nativeEditor).trim()) {
+        setNativeEditorValue(nativeEditor, carryUnifiedDraft, { resetHistory: false });
       }
       if (typeof refreshNativeCodeMirrorLayout === "function") {
         refreshNativeCodeMirrorLayout(nativeEditor, { settle: true });
@@ -17970,7 +18096,7 @@
       unified = buildUnifiedComposer();
       composerBody.appendChild(unified);
     }
-    unified.style.display = "block";
+    setComposerVisibility(unified, true);
     const uSend = unified.querySelector("#nsc-unified-send");
     const uStatus = unified.querySelector("#nsc-unified-status");
     const uTa = unified.querySelector("#nsc-unified-ta");
@@ -20519,7 +20645,8 @@
 
   function restoreNativeWidgets() {
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
-    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed");
+    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed", "nsc-mobile-kbd-open");
+    try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
     delete document.body.dataset.nscTheme;
     const ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ctStyle) ctStyle.remove();
@@ -20560,6 +20687,8 @@
           submitBtn.disabled = false;
           submitBtn.textContent = "发布评论";
         }
+        nativeEditor.hidden = false;
+        nativeEditor.classList.remove("is-nsc-hidden");
         nativeEditor.style.display = "block";
         commentContainer.appendChild(nativeEditor);
       }

@@ -732,6 +732,8 @@
         body.nsc-app-active {
           display: flex !important; flex-direction: column !important;
           height: 100vh !important; height: 100dvh !important;
+          height: var(--nsc-mobile-vh, 100dvh) !important;
+          max-height: var(--nsc-mobile-vh, 100dvh) !important;
         }
         body.nsc-app-active > header {
           flex: 0 0 auto !important; width: 100% !important;
@@ -745,7 +747,9 @@
           width: 100%; margin: 0; border-radius: 0;
           flex: 1 1 0% !important; height: auto !important; min-height: 0 !important;
         }
-        body.nsc-app-active.nsc-head-collapsed #nsc-app-shell { height: 100vh; height: 100dvh; }
+        body.nsc-app-active.nsc-head-collapsed #nsc-app-shell {
+          height: 100vh; height: 100dvh; height: var(--nsc-mobile-vh, 100dvh) !important;
+        }
         .nsc-shell-panes { flex-direction: column; }
         #nsc-app-shell .nsc-shell-panes > :is(.nsc-pane-nav, .nsc-pane-list, .nsc-pane-right, .nsc-pane-divider) { display: none; }
         #nsc-app-shell #nsc-shell-chat {
@@ -818,13 +822,32 @@
         #nsc-newpost-backdrop .nsc-newpost-row { flex-wrap: wrap; }
         #nsc-newpost-backdrop .nsc-newpost-title { flex: 1 0 100%; box-sizing: border-box; }
         #nsc-np-submit, #nsc-composer-dock :is(.topic-select .submit.btn, .nsc-composer-footer .nsc-send-btn) {
-          flex: 0 0 auto; white-space: nowrap; min-height: 40px;
+          flex: 0 0 auto; white-space: nowrap; min-height: 30px; height: 30px !important;
         }
         #nsc-newpost-backdrop .nsc-newpost-foot > :first-child { flex: 1 1 auto; min-width: 0; }
-        #nsc-composer-dock .topic-select { flex-wrap: wrap; }
+        #nsc-composer-dock { padding: 3px 6px 4px; }
+        #nsc-composer-dock .topic-select { flex-wrap: nowrap; gap: 6px; }
         body.nsc-app-active #nsc-composer-dock.is-compact :is(.topic-select, .nsc-composer-footer) { display: flex !important; }
-        #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
-        #nsc-composer-dock .topic-select > div:first-child { min-width: 0; }
+        #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #nsc-composer-dock .topic-select > div:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* 移动端收敛默认编辑区高度，避免点击聚焦时展开大片空白 */
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
+          height: 72px !important; min-height: 72px !important; max-height: 72px !important;
+        }
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xs"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea) {
+          height: 56px !important; min-height: 56px !important; max-height: 56px !important;
+        }
+        /* 软键盘弹出态：收紧输入区与工具栏为单行横滑，消除键盘上方多余留白 */
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-header { padding: 4px 8px; }
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-mobile-edge-handles { display: none !important; }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock { padding: 2px 5px 3px; }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock :is(.mde-toolbar, .nsc-mde-toolbar) {
+          flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
+          scrollbar-width: none !important; padding: 2px 5px !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
+          height: 64px !important; min-height: 64px !important; max-height: 64px !important;
+        }
       }
       @media (max-width: 720px) {
         .nsc-hub-kpi-strip { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }

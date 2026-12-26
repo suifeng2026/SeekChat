@@ -807,8 +807,8 @@
           npHost.appendChild(nat);
           enhanceNativeEditor(nat);
         }
-        nat.style.display = "block";
-        if (npUni) npUni.style.display = "none";
+        setComposerVisibility(nat, true);
+        if (npUni) setComposerVisibility(npUni, false);
         ensureNativeEditorWriteTab(nat);
         setNativeEditorValue(nat, _composerDrafts.get("newpost") || "", { resetHistory: true });
         syncNativeEditorContextUi(nat);
@@ -829,7 +829,7 @@
         });
         npHost.appendChild(npUni);
       }
-      npUni.style.display = "block";
+      setComposerVisibility(npUni, true);
       if (typeof npUni._setMode === "function") npUni._setMode("write");
       const npDraft = _composerDrafts.get("newpost") || "";
       if (typeof npUni._setValue === "function") {

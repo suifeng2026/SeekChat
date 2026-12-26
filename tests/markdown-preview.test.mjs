@@ -277,7 +277,7 @@ test("03-styles.js aligns .nsc-u-preview rules with bubbles and isolates ANSI da
   assert.ok(!/body\.dark-layout \.nsc-u-preview pre \{\s*background:\s*rgba\(0,0,0,0\.34\);/.test(styles), "dark-layout .nsc-u-preview pre rule must be scoped to :not(.nsc-ansi-pre)");
   assert.ok(/\.markHtml-wrapper\s*>\s*\.nsc-u-preview\.nsc-native-preview\s*\{[^}]*display:\s*block;[^}]*height:\s*auto;/.test(styles), "native editor preview must override .nsc-u-preview display:none and fixed 132px height");
   assert.ok(/\.nsc-composer-dock \.md-editor:not\(\.fullscreen\) \.markHtml-wrapper:not\(\[style\*="display: none"\]\)/.test(styles), "dock native preview wrapper needs default-mode sizing");
-  assert.ok(/\.nsc-composer-dock :is\(\.nsc-composer-box,\s*\.md-editor\):not\(\.fullscreen\):not\(\.is-fullscreen\):not\(\[data-nsc-screen="medium"\]\):not\(\[data-nsc-screen="wide"\]\)\s*\{[^}]*height:\s*auto\s*!important;[^}]*display:\s*block\s*!important;/.test(styles), "dock editor must reset height/display when switching back to default");
+  assert.ok(/\.nsc-composer-dock :is\(\.nsc-composer-box,\s*\.md-editor\):not\(\.fullscreen\):not\(\.is-fullscreen\):not\(\[data-nsc-screen="medium"\]\):not\(\[data-nsc-screen="wide"\]\):not\(\[hidden\]\):not\(\.is-nsc-hidden\):not\(\[style\*="display: none"\]\)\s*\{[^}]*height:\s*auto\s*!important;[^}]*display:\s*block\s*!important;/.test(styles), "dock editor must reset height/display when switching back to default without overriding hidden editors");
   assert.ok(/\.nsc-newpost-modal:not\(\[data-nsc-screen\]\)\s*\.nsc-newpost-body/.test(styles), "newpost modal must restore default body/editor flex sizing when switching back to default");
   assert.ok(/\.nsc-composer-dock \.md-editor:not\(\.fullscreen\):not\(\[data-nsc-screen="medium"\]\):not\(\[data-nsc-screen="wide"\]\) #editor-body[^}]*\{[^}]*height:\s*auto\s*!important;[^}]*flex:\s*0 0 auto\s*!important;[^}]*display:\s*block\s*!important;/.test(styles), "dock default mode must override native #editor-body.fullscreen-editor 100vh height");
   assert.ok(/\.nsc-composer-dock \.md-editor:not\(\.fullscreen\):not\(\[data-nsc-screen="medium"\]\):not\(\[data-nsc-screen="wide"\]\) \.content-area[^}]*\{[^}]*flex:\s*0 0 auto\s*!important;[^}]*height:\s*auto\s*!important;/.test(styles), "dock default mode must reset .content-area flex: 1 1 0% sizing");
@@ -1341,21 +1341,26 @@ test("remote stickers/dhj.txt parses 360 unique items, syncs via SHA fingerprint
     },
   });
 
-  // 1) Repo stickers/dhj.txt parses cleanly to 360 deduplicated HTTPS items matching all 172 seed items + 188 newly added
+  // 1) Repo stickers/dhj.txt exists and parses cleanly to deduplicated valid HTTPS items (allowing user live edits on GitHub)
   const dhjTxtPath = path.join(ROOT, "stickers", "dhj.txt");
   assert.ok(fs.existsSync(dhjTxtPath), "stickers/dhj.txt must exist in repository");
   const dhjTxt = fs.readFileSync(dhjTxtPath, "utf8");
   const parsedRepo = ctx.parseRemoteStickerList(dhjTxt);
-  assert.equal(parsedRepo.items.length, 360, "stickers/dhj.txt should contain 360 unique stickers (172 seed + 188 new)");
+  assert.ok(parsedRepo.items.length >= 172, `stickers/dhj.txt should contain valid stickers (got ${parsedRepo.items.length})`);
+  assert.equal(new Set(parsedRepo.items.map((x) => x.url)).size, parsedRepo.items.length, "stickers/dhj.txt must parse without duplicate URLs");
 
+  // Use deterministic fixture (172 seed + 5 appended URLs) so sync/diff tests stay resilient to user edits of stickers/dhj.txt
   const seedDhj = ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj");
   assert.equal(seedDhj.items.length, 172);
-  const firstDiff = ctx.diffRemoteStickerItems(seedDhj.items, parsedRepo.items);
+  const appendedFixtureUrls = Array.from({ length: 5 }, (_, idx) => `https://img.170705.xyz/images/小黄鸡/fixture_new_${idx + 1}.png`);
+  const fixtureTxt = [...seedDhj.items.map((x) => x.url), ...appendedFixtureUrls].join("\n");
+  const parsedFixture = ctx.parseRemoteStickerList(fixtureTxt);
+  const firstDiff = ctx.diffRemoteStickerItems(seedDhj.items, parsedFixture.items);
   assert.equal(firstDiff.unchanged, false);
-  assert.equal(firstDiff.isAppendOnly, true, "migrating from 172 unencoded seed to 360 percent-encoded remote list must be pure append-only");
-  assert.equal(firstDiff.addedCount, 188);
+  assert.equal(firstDiff.isAppendOnly, true, "migrating from 172 unencoded seed to percent-encoded remote list with tail additions must be pure append-only");
+  assert.equal(firstDiff.addedCount, 5);
   assert.equal(firstDiff.removedCount, 0);
-  assert.equal(firstDiff.appendedSlice.length, 188);
+  assert.equal(firstDiff.appendedSlice.length, 5);
 
   // 2) Parser supports full URLs, Markdown with custom alt vs hash alt, bare filenames, comments, dedup, and blocks unsafe schemes
   const mixedText = [
@@ -1381,7 +1386,7 @@ test("remote stickers/dhj.txt parses 360 unique items, syncs via SHA fingerprint
   // 3) Live panel incremental append, 1h cooldown 0-request check, SHA fingerprint short-circuit, and error/empty-file cache protection
   const fetchCalls = [];
   let mockedSha = "1111111111111111111111111111111111111111";
-  let mockedRawText = dhjTxt;
+  let mockedRawText = fixtureTxt;
   ctx.resolveLatestGithubSha = async () => {
     fetchCalls.push("sha");
     return mockedSha;
@@ -1407,16 +1412,16 @@ test("remote stickers/dhj.txt parses 360 unique items, syncs via SHA fingerprint
   assert.equal(grid.children.length, 172);
   const firstBtnBefore = grid.children[0];
 
-  // First sync: fetches SHA + raw@SHA -> appends ONLY 188 new buttons, preserving existing button #0!
+  // First sync: fetches SHA + raw@SHA -> appends ONLY 5 new buttons, preserving existing button #0!
   const res1 = await ctx.syncRemoteDhjStickers({ force: false, silent: true });
   assert.equal(res1.status, "appended");
-  assert.equal(res1.addedCount, 188);
-  assert.equal(res1.total, 360);
-  assert.equal(grid.children.length, 360);
+  assert.equal(res1.addedCount, 5);
+  assert.equal(res1.total, 177);
+  assert.equal(grid.children.length, 177);
   assert.ok(grid.children[0] === firstBtnBefore, "incremental append must preserve existing DOM buttons without rebuild");
-  assert.equal(ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj").items.length, 360);
+  assert.equal(ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj").items.length, 177);
   const persistedCache = JSON.parse(lsMap.get(ctx.LS.REMOTE_DHJ_STICKERS));
-  assert.equal(persistedCache.items.length, 360);
+  assert.equal(persistedCache.items.length, 177);
   assert.equal(persistedCache.sha, mockedSha);
   assert.equal(fetchCalls.length, 2, "expected 1 sha lookup + 1 raw@sha fetch");
 
@@ -1433,23 +1438,23 @@ test("remote stickers/dhj.txt parses 360 unique items, syncs via SHA fingerprint
   assert.equal(res3.shaMatched, true);
   assert.deepEqual(fetchCalls, ["sha"], "matching SHA must short-circuit without downloading stickers/dhj.txt");
 
-  // Manual force sync when remote SHA changes and file is accidentally empty: preserves 360 cached items!
+  // Manual force sync when remote SHA changes and file is accidentally empty: preserves 177 cached items!
   mockedSha = "2222222222222222222222222222222222222222";
   mockedRawText = "# accidentally cleared file\n";
   const res4 = await ctx.syncRemoteDhjStickers({ force: true, silent: false });
   assert.equal(res4.status, "error");
   assert.equal(ctx.state.dhjSyncStatus.syncing, false, "syncing lock must reset in finally");
-  assert.equal(ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj").items.length, 360, "empty remote file must NEVER wipe cached stickers");
+  assert.equal(ctx.getEffectiveStickerGroups().find((g) => g.id === "dhj").items.length, 177, "empty remote file must NEVER wipe cached stickers");
 
   // Manual force sync when remote SHA changes and removes 2 stickers: updates cache & preserves scrollTop
   mockedSha = "3333333333333333333333333333333333333333";
-  mockedRawText = parsedRepo.items.slice(2).map((x) => x.url).join("\n");
+  mockedRawText = parsedFixture.items.slice(2).map((x) => x.url).join("\n");
   grid.scrollTop = 240;
   const res5 = await ctx.syncRemoteDhjStickers({ force: true, silent: false });
   assert.equal(res5.status, "updated");
   assert.equal(res5.removedCount, 2);
-  assert.equal(res5.total, 358);
-  assert.equal(grid.children.length, 358);
+  assert.equal(res5.total, 175);
+  assert.equal(grid.children.length, 175);
   assert.equal(grid.scrollTop, 240, "grid rebuild on removal should preserve scrollTop");
 
   // 4) Larger reading-area sizing is strictly scoped to img.170705.xyz/images/小黄鸡/ (not generic stickers or other hosts)
@@ -1478,4 +1483,177 @@ test("remote stickers/dhj.txt parses 360 unique items, syncs via SHA fingerprint
     querySelectorAll: (sel) => (sel === "img" ? [customAltImg] : []),
   });
   assert.equal(customAltImg.classList.contains("nsc-zoomable-img"), false);
+});
+
+test("syncComposerMode keeps unified and native editors strictly mutually exclusive on late Vue mount and preserves in-progress draft", () => {
+  const makeEl = (tag = "div", id = "") => {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      dataset: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      isConnected: true,
+      get className() { return Array.from(classes).join(" "); },
+      set className(v) { classes.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => {
+          const next = force === undefined ? !classes.has(c) : Boolean(force);
+          if (next) classes.add(c); else classes.delete(c);
+          return next;
+        },
+      },
+      appendChild(c) {
+        if (c.parentNode) {
+          c.parentNode.children = c.parentNode.children.filter((x) => x !== c);
+        }
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+      },
+      contains(n) {
+        let cur = n;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      removeEventListener() {},
+      dispatchEvent() {},
+      setAttribute() {},
+      getAttribute: () => null,
+      matches: () => false,
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (sel === "#nsc-composer-dock" && cur.id === "nsc-composer-dock") return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      querySelector(sel) {
+        const q = [...this.children];
+        while (q.length > 0) {
+          const cur = q.shift();
+          if (sel === "#nsc-unified-ta" && cur.id === "nsc-unified-ta") return cur;
+          if (sel === "#nsc-unified-send" && cur.id === "nsc-unified-send") return cur;
+          if (sel === "#nsc-unified-status" && cur.id === "nsc-unified-status") return cur;
+          if (sel === ".md-editor:not(.nsc-unified-editor)" && cur.classList.contains("md-editor") && !cur.classList.contains("nsc-unified-editor")) return cur;
+          if (sel === "#nsc-unified-composer" && cur.id === "nsc-unified-composer") return cur;
+          if (sel === ".CodeMirror" && cur.classList.contains("CodeMirror")) return cur;
+          if (Array.isArray(cur.children)) q.push(...cur.children);
+        }
+        return null;
+      },
+      querySelectorAll: () => [],
+    };
+    return el;
+  };
+
+  const dock = makeEl("div", "nsc-composer-dock");
+  const composerBody = makeEl("div", "nsc-composer-body");
+  dock.appendChild(composerBody);
+
+  const unified = makeEl("div", "nsc-unified-composer");
+  unified.className = "nsc-composer-box md-editor nsc-unified-editor";
+  const uTa = makeEl("textarea", "nsc-unified-ta");
+  const uSend = makeEl("button", "nsc-unified-send");
+  const uStatus = makeEl("span", "nsc-unified-status");
+  unified.appendChild(uTa);
+  unified.appendChild(uSend);
+  unified.appendChild(uStatus);
+  unified._setValue = (v) => { uTa.value = String(v || ""); };
+
+  let nativeInFrame = null;
+  const cmState = { val: "", clearCalls: 0 };
+  const nativeEditor = makeEl("div");
+  nativeEditor.className = "md-editor";
+  const cmEl = makeEl("div");
+  cmEl.className = "CodeMirror";
+  cmEl.CodeMirror = {
+    getValue: () => cmState.val,
+    setValue: (v) => { cmState.val = String(v || ""); },
+    clearHistory: () => { cmState.clearCalls++; },
+    hasFocus: () => false,
+    refresh: () => {},
+  };
+  nativeEditor.appendChild(cmEl);
+
+  const doc = {
+    body: { classList: { contains: () => true } },
+    getElementById: (id) => {
+      if (id === "nsc-composer-dock") return dock;
+      if (id === "nsc-composer-body") return composerBody;
+      if (id === "nsc-unified-composer") return composerBody.contains(unified) ? unified : null;
+      return null;
+    },
+    querySelector: (sel) => {
+      if (sel === "#nsk-frame .md-editor") return nativeInFrame;
+      return null;
+    },
+    querySelectorAll: () => [],
+    createElement: (tag) => makeEl(tag),
+  };
+
+  const { ctx } = loadFullPreviewEnv({
+    document: doc,
+    state: {
+      enabled: true,
+      currentPostId: "12345",
+      activePmPeer: null,
+      composerPrefs: { pinned: false, size: "md" },
+      registry: { bubbleEnhancers: [] },
+      customStickers: [],
+    },
+  });
+  ctx.buildUnifiedComposer = () => unified;
+  ctx.enhanceNativeEditor = () => {};
+  ctx.ensureNativeToolbarEnhanced = () => {};
+  ctx.syncNativeEditorContextUi = () => {};
+  ctx.refreshNativeCodeMirrorLayout = () => {};
+
+  // Step 1: Post opens before Vue mounts native .md-editor -> fallback unified editor mounts
+  ctx.syncComposerMode("post");
+  assert.equal(composerBody.contains(unified), true);
+  assert.equal(unified.hidden, false);
+  assert.equal(unified.classList.contains("is-nsc-hidden"), false);
+
+  // User starts typing in unified fallback editor
+  uTa.value = "移动端正在输入一半的评论草稿";
+
+  // Step 2: Vue finishes mounting native .md-editor 450ms later -> mountNativeWidgetsIntoApp calls syncComposerMode("post")
+  nativeInFrame = nativeEditor;
+  ctx.syncComposerMode("post");
+
+  assert.equal(composerBody.contains(nativeEditor), true, "native editor should mount into #nsc-composer-body");
+  assert.equal(nativeEditor.hidden, false);
+  assert.equal(nativeEditor.classList.contains("is-nsc-hidden"), false);
+  assert.equal(nativeEditor.style.display, "block");
+  assert.equal(unified.hidden, true, "unified fallback must set hidden=true when native editor takes over");
+  assert.equal(unified.classList.contains("is-nsc-hidden"), true, "unified fallback must get .is-nsc-hidden so CSS never forces display:block");
+  assert.equal(unified.style.display, "none");
+  assert.equal(cmState.val, "移动端正在输入一半的评论草稿", "in-progress draft typed in unified fallback must transfer to late-mounted native editor");
+
+  // Step 3: CSS must NOT override hidden/.is-nsc-hidden/display:none with display:block !important
+  const stylesSrc = readCoreModule("03-styles");
+  assert.doesNotMatch(
+    stylesSrc,
+    /\.nsc-composer-dock :is\(\.nsc-composer-box,\s*\.md-editor\):not\(\.fullscreen\):not\(\.is-fullscreen\):not\(\[data-nsc-screen="medium"\]\):not\(\[data-nsc-screen="wide"\]\)\s*\{/,
+    "default composer display:block !important rule must exclude [hidden]/.is-nsc-hidden/[style*='display: none']"
+  );
+  assert.match(stylesSrc, /\.nsc-composer-dock :is\(\.nsc-composer-box,\s*\.md-editor\)\[hidden\][\s\S]{0,320}display:\s*none\s*!important/);
 });

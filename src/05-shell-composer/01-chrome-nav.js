@@ -1005,21 +1005,85 @@
       lastReading = key;
       if (key) setDrawer("", true);
     };
+    let baseMobileVh = 0;
+    let baseMobileVw = 0;
+    const clearMobileViewport = () => {
+      try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+      document.body?.classList?.toggle?.("nsc-mobile-kbd-open", false);
+    };
+    const syncMobileViewport = (activeOverride = null) => {
+      const active = activeOverride === null ? isActive() : Boolean(activeOverride);
+      if (!active || !mobile.matches) {
+        baseMobileVh = 0;
+        baseMobileVw = 0;
+        clearMobileViewport();
+        return;
+      }
+      const vv = typeof window !== "undefined" ? window.visualViewport : null;
+      const innerW = Number(window?.innerWidth) || 0;
+      const innerH = Number(window?.innerHeight) || 0;
+      const vvW = vv && Number(vv.width) > 0 ? Math.round(vv.width) : innerW;
+      const vvH = vv && Number(vv.height) > 120 ? Math.round(vv.height) : 0;
+      const curH = vvH || innerH;
+      if (vvW > 0 && (!baseMobileVw || Math.abs(vvW - baseMobileVw) > 40)) {
+        baseMobileVw = vvW;
+        baseMobileVh = curH;
+      } else if (curH > baseMobileVh) {
+        baseMobileVh = curH;
+      }
+
+      const visualShrunk = Boolean(vvH && innerH && (innerH - vvH) > 24);
+      const kbdOpen = Boolean(
+        (vvH && innerH && (innerH - vvH) > 120) ||
+        (baseMobileVh > 0 && curH > 0 && (baseMobileVh - curH) > 120)
+      );
+      if (visualShrunk) {
+        try { document.documentElement?.style?.setProperty?.("--nsc-mobile-vh", `${vvH}px`); } catch (_) {}
+      } else {
+        try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+      }
+      const prevKbd = Boolean(document.body?.classList?.contains?.("nsc-mobile-kbd-open"));
+      document.body?.classList?.toggle?.("nsc-mobile-kbd-open", kbdOpen);
+
+      if (visualShrunk || kbdOpen) {
+        const hasGhostScroll = Boolean(
+          (vv && Number(vv.offsetTop) > 0) ||
+          Number(window?.scrollY) > 0 ||
+          Number(document.documentElement?.scrollTop) > 0
+        );
+        if (hasGhostScroll && typeof window?.scrollTo === "function") {
+          try { window.scrollTo(0, 0); } catch (_) {}
+        }
+      }
+      if (prevKbd !== kbdOpen && typeof refreshNativeCodeMirrorLayout === "function") {
+        const nat = document.querySelector?.("#nsc-composer-body .md-editor:not(.nsc-unified-editor):not([hidden]):not(.is-nsc-hidden)");
+        if (nat) refreshNativeCodeMirrorLayout(nat, { skipHeightReset: true });
+      }
+    };
+
     shell._nscSyncMobileLayout = (active) => {
       if (!active || (!mobile.matches && !(drawer === "right" && isRightDrawerViewport()))) setDrawer("");
       syncMobileListPinned();
+      syncMobileViewport(active);
     };
 
     mobile.addEventListener("change", () => {
       setDrawer("");
       syncMobileListPinned();
+      syncMobileViewport();
       shell._nscSyncPaneToggles?.();
     });
     if (typeof window.addEventListener === "function") {
       window.addEventListener("resize", () => {
         if (drawer === "right" && !isRightDrawerViewport()) setDrawer("");
+        syncMobileViewport();
       }, { passive: true });
     }
+    if (typeof window !== "undefined" && window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+      window.visualViewport.addEventListener("resize", () => syncMobileViewport(), { passive: true });
+      window.visualViewport.addEventListener("scroll", () => syncMobileViewport(), { passive: true });
+    }
+    syncMobileViewport();
     nav.addEventListener("click", (e) => {
       if (drawer !== "nav" || !e.target.closest("#nsc-pane-nav .nsc-nav-item")) return;
       setDrawer("list");

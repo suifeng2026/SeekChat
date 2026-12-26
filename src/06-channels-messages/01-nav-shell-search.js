@@ -386,7 +386,8 @@
 
   function restoreNativeWidgets() {
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
-    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed");
+    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed", "nsc-mobile-kbd-open");
+    try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
     delete document.body.dataset.nscTheme;
     const ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ctStyle) ctStyle.remove();
@@ -427,6 +428,8 @@
           submitBtn.disabled = false;
           submitBtn.textContent = "发布评论";
         }
+        nativeEditor.hidden = false;
+        nativeEditor.classList.remove("is-nsc-hidden");
         nativeEditor.style.display = "block";
         commentContainer.appendChild(nativeEditor);
       }

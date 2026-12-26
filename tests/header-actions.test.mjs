@@ -534,3 +534,103 @@ test("mobile edge handles, scrim, pinned split list mode, and 769-860px right dr
   win._on_resize?.();
   assert.equal(shell.dataset.mobileDrawer, undefined);
 });
+
+test("bindMobileShell tracks visualViewport soft-keyboard height (--nsc-mobile-vh, .nsc-mobile-kbd-open), prevents ghost scroll gap, and cleans up on exit", () => {
+  const media = Object.assign(element(), { matches: true });
+  const body = element();
+  body.classList.toggle("nsc-app-active", true);
+  const docElStyles = {};
+  const docEl = {
+    scrollTop: 0,
+    style: {
+      setProperty: (k, v) => { docElStyles[k] = String(v); },
+      removeProperty: (k) => { delete docElStyles[k]; },
+    },
+  };
+  const ids = [
+    "shell-nav", "shell-list", "shell-right", "mobile-nav-btn", "mobile-list-btn", "mobile-right-btn",
+    "edge-nav-btn", "edge-list-btn", "edge-right-btn", "mobile-list-pin-btn", "mobile-scrim",
+    "chat-title", "chat-copy-tip", "chat-messages",
+  ];
+  const nodes = Object.fromEntries(ids.map((id) => [`#nsc-${id}`, element()]));
+  const shell = element();
+  shell.querySelector = (sel) => nodes[sel] || null;
+  shell.contains = (node) => Object.values(nodes).includes(node);
+
+  const vvListeners = new Map();
+  const visualViewport = {
+    height: 844,
+    width: 390,
+    offsetTop: 0,
+    addEventListener: (ev, cb) => {
+      if (!vvListeners.has(ev)) vvListeners.set(ev, []);
+      vvListeners.get(ev).push(cb);
+    },
+    removeEventListener: () => {},
+    fire: (ev) => { for (const cb of vvListeners.get(ev) || []) cb(); },
+  };
+  const scrollCalls = [];
+  const win = {
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollY: 0,
+    visualViewport,
+    matchMedia: () => media,
+    addEventListener: (ev, cb) => { win[`_on_${ev}`] = cb; },
+    scrollTo: (x, y) => { scrollCalls.push([x, y]); win.scrollY = y; docEl.scrollTop = y; },
+  };
+  const doc = Object.assign(element(), {
+    body,
+    documentElement: docEl,
+    activeElement: body,
+    getElementById: (id) => (id === "nsc-app-shell" ? shell : nodes[`#${id}`] || null),
+    querySelector: () => null,
+  });
+  doc.removeEventListener = () => {};
+
+  const ctx = load({
+    state: { chatViewSeq: 0, paneCollapsed: {} },
+    queueMicrotask,
+    LS: { MOBILE_LIST_PINNED: "nsc_v7_mobile_list_pinned" },
+    safeGetLs: () => "",
+    safeSetLs: () => {},
+    document: doc,
+    window: win,
+  });
+
+  ctx.bindMobileShell(shell);
+  assert.equal(body.classList.contains("nsc-mobile-kbd-open"), false);
+  assert.equal(docElStyles["--nsc-mobile-vh"], undefined, "when keyboard closed, native 100dvh applies without locking --nsc-mobile-vh");
+
+  // 1) Android Edge / Chrome / iOS Safari resizes-visual keyboard open (vv.height shrinks from 844 -> 460 while innerHeight stays 844)
+  visualViewport.height = 460;
+  visualViewport.offsetTop = 120;
+  win.scrollY = 120;
+  visualViewport.fire("resize");
+  assert.equal(docElStyles["--nsc-mobile-vh"], "460px", "must lock --nsc-mobile-vh to exact visualViewport.height when keyboard opens");
+  assert.equal(body.classList.contains("nsc-mobile-kbd-open"), true, "must toggle .nsc-mobile-kbd-open when keyboard opens");
+  assert.deepEqual(scrollCalls.at(-1), [0, 0], "must reset ghost window scroll offset when visualViewport shifts");
+
+  // 2) Keyboard closes -> releases --nsc-mobile-vh and removes .nsc-mobile-kbd-open
+  visualViewport.height = 844;
+  visualViewport.offsetTop = 0;
+  visualViewport.fire("resize");
+  assert.equal(docElStyles["--nsc-mobile-vh"], undefined);
+  assert.equal(body.classList.contains("nsc-mobile-kbd-open"), false);
+
+  // 3) Android resizes-content keyboard open (BOTH innerHeight & vv.height drop from 844 -> 460 at same width 390)
+  win.innerHeight = 460;
+  visualViewport.height = 460;
+  visualViewport.fire("resize");
+  assert.equal(body.classList.contains("nsc-mobile-kbd-open"), true, "resizes-content keyboard open must also activate .nsc-mobile-kbd-open");
+
+  // 4) Switching back to Native Mode cleans up mobile keyboard state and CSS var
+  shell._nscSyncMobileLayout(false);
+  assert.equal(docElStyles["--nsc-mobile-vh"], undefined);
+  assert.equal(body.classList.contains("nsc-mobile-kbd-open"), false);
+
+  // 5) CSS rules wire var(--nsc-mobile-vh, 100dvh), compact mobile composer height, single-row keyboard toolbar, and nowrap .nsc-u-tab
+  assert.match(styles, /height:\s*var\(--nsc-mobile-vh,\s*100dvh\)\s*!important/);
+  assert.match(styles, /body\.nsc-app-active\.nsc-mobile-kbd-open/);
+  assert.match(styles, /\.nsc-u-tab\s*\{[^}]*white-space:\s*nowrap/);
+});
