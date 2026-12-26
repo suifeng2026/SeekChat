@@ -68,4 +68,4 @@ node build.mjs && npm test && npm run lint
 
 - 提供给用户覆盖安装的 `dev` 构建必须递增补丁版本。同批同步 `package.json`、`src/00-meta.js`、`src/01-config-icons.js` 回退值、README 徽章及 `DEVELOPMENT.md` 基线，再由构建生成两个 `dist` 产物；重复构建不升版。
 - 以实际可核对的实现、行为和证据同步内容，写清未验证项；如果核对后无文档影响，在交付说明或由用户提交时的说明中记下核对过的文档和无影响理由，不要求空改 Markdown。
-- 提交前用 `git diff --cached --name-status` 和 `git diff --cached` 核对暂存中的实现与相关文档确属同批、内容一致，无遗漏或夹带。用户未授权暂存时只读检查与说明，不替用户暂存、提交或推送。
+- 提交前先 `git fetch origin` 同步远端最新提交（例如用户在线编辑的 `stickers/dhj.txt`），用 `git diff --cached --name-status` 和 `git diff --cached` 核对暂存中的实现与相关文档确属同批、内容一致，无遗漏或夹带本地未跟踪文件（严禁 `git add -A`）。除非用户明确要求暂不提交，**每次完成构建、测试与静态门禁校验后直接自动提交并推送至 GitHub 的 `dev` 与 `main` 分支**（供用户直接拉取覆盖测试，不再额外询问）。

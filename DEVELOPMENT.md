@@ -37,7 +37,7 @@
 4. **本地迭代与构建校验**：
    - 本地魔改测试执行 `node build.mjs --local`，输出 `dist/nodeseek-chat-ui.local.user.js`（已 gitignore，不触发上游更新覆写）；
    - 正式发布构建执行 `node build.mjs && npm test && npm run lint`，确保 0 error / 0 warning。
-5. **变更收尾**：按 `AGENTS.md` §6 同批核对并实质同步相关 Markdown，明确证据与未验证项。只有明确的发布任务才同步调整版本元数据与发布状态；产物由构建生成，不替用户提交推送。
+5. **变更收尾**：按 `AGENTS.md` §6 同批核对并实质同步相关 Markdown 与补丁版本元数据，明确证据与未验证项；代码构建、测试与 Lint 门禁全部通过并核对暂存无误后，除非用户明确说明暂不提交，直接同步提交并推送至 GitHub `dev` 与 `main` 分支以便及时拉取覆盖测试。
 
 ---
 
