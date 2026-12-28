@@ -263,7 +263,6 @@
 
   let _nscMdParser = null;
   const _MARKDOWN_ALERT_RE = /^\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|QUESTION|HELP|FAQ|WARNING|WARN|ATTENTION|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG|EXAMPLE|QUOTE|CITE)\]([+-])?(?=[ \t\r\n]|$)[ \t]*/i;
-  const _PREVIEW_ALERT = _MARKDOWN_ALERT_RE;
   const _PREVIEW_TASK = /^\[( |x)\]\s+/i;
 
   function _renderPreviewInline(raw, depth = 0, allowLink = true) {
@@ -752,7 +751,8 @@
       s = s.replace(/\\([^0-9a-fA-F\r\n])/g, "$1");
     }
     s = s.replace(/\/\*|\*\//g, "").replace(/\\/g, "");
-    // 2. 拦截危险指令与外部侧信道资源加载（含 @font-face、src:、image()、cross-fade() 与厂商前缀 image-set）
+    // 2. 拦截危险指令与外部侧信道资源加载（含未闭合 EOF url(、src(、@font-face、image()、cross-fade() 与厂商前缀 image-set）
+    const safeDataUrls = [];
     s = s
       .replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, "/* blocked-at-rule */")
       .replace(/@font-face\b[^{;]*(?:\{[^}]*\}|;|$)/gi, "/* blocked-at-rule */")
@@ -760,10 +760,13 @@
       .replace(/url\s*\(\s*(?:(["'])(.*?)\1|([^)]*?))\s*\)/gi, (_, __, qUrl, uUrl) => {
         const inner = String(qUrl !== undefined ? qUrl : uUrl || "").trim();
         if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(inner)) {
-          return `url("${inner}")`;
+          const idx = safeDataUrls.push(`url("${inner}")`) - 1;
+          return `__NSC_SAFE_DATA_URL_${idx}__`;
         }
         return "/* blocked-url */none";
       })
+      .replace(/url\s*\(/gi, "/* blocked-url */(")
+      .replace(/\bsrc\s*\(/gi, "/* blocked-url */(")
       .replace(/expression\s*\(/gi, "/* blocked */(")
       .replace(/(?:behavior|-moz-binding|\bsrc)\s*:/gi, "/* blocked */:")
       .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:")
@@ -772,6 +775,9 @@
       .replace(/\bimage\s*\([^)]*\)/gi, "none")
       .replace(/\bimage\s*\(/gi, "/* blocked */(")
       .replace(/\bcross-fade\s*\(/gi, "/* blocked */(");
+    if (safeDataUrls.length > 0) {
+      s = s.replace(/__NSC_SAFE_DATA_URL_(\d+)__/g, (_, i) => safeDataUrls[Number(i)] || "none");
+    }
     return s;
   }
 
@@ -790,6 +796,21 @@
     "player.twitch.tv",
   ];
 
+  const _VIDEO_IFRAME_PATH_PREFIXES = {
+    "player.bilibili.com": ["/player.html", "/"],
+    "www.bilibili.com": ["/blackboard/", "/player/", "/embed/"],
+    "www.youtube.com": ["/embed/"],
+    "youtube.com": ["/embed/"],
+    "www.youtube-nocookie.com": ["/embed/"],
+    "youtube-nocookie.com": ["/embed/"],
+    "player.vimeo.com": ["/video/"],
+    "v.qq.com": ["/txp/iframe/", "/iframe/"],
+    "open.iqiyi.com": ["/developer/player_js/", "/player"],
+    "player.youku.com": ["/embed/"],
+    "www.dailymotion.com": ["/embed/"],
+    "player.twitch.tv": ["/"],
+  };
+
   function resolveSafeVideoIframeUrl(rawSrc) {
     let cleaned = String(rawSrc || "").replace(_CTRL_CHARS_RE, "").trim();
     if (!cleaned) return "";
@@ -802,8 +823,12 @@
       if (parsed.protocol !== "https:") return "";
       const host = parsed.hostname.toLowerCase();
       if (!host) return "";
-      const isAllowed = ALLOWED_VIDEO_IFRAME_HOSTS.includes(host);
-      return isAllowed ? parsed.toString() : "";
+      if (!ALLOWED_VIDEO_IFRAME_HOSTS.includes(host)) return "";
+      const prefixes = Object.prototype.hasOwnProperty.call(_VIDEO_IFRAME_PATH_PREFIXES, host)
+        ? _VIDEO_IFRAME_PATH_PREFIXES[host]
+        : null;
+      if (prefixes && !prefixes.some((p) => parsed.pathname.startsWith(p))) return "";
+      return parsed.toString();
     } catch (_) {
       return "";
     }

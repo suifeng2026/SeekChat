@@ -61,16 +61,61 @@
       .nsc-right-user .user-card .user-head .Username {
         font-size: 14.5px !important; font-weight: 700 !important; color: var(--nsc-text) !important;
         text-decoration: none !important; line-height: 1.2;
+        display: inline-block; max-width: 100%; position: relative;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
+        color: transparent !important;
+        text-shadow: 0 0 8px var(--nsc-text) !important;
+        user-select: none !important;
+        border-radius: 6px; padding: 1px 5px; overflow: hidden;
+        background: color-mix(in srgb, var(--nsc-muted) 16%, transparent);
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before,
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
+        content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
+        backdrop-filter: blur(4px);
+        background-image:
+          radial-gradient(circle, var(--nsc-text) 0.9px, transparent 1.1px),
+          radial-gradient(circle, var(--nsc-muted) 0.8px, transparent 1.0px);
+        background-size: 8px 8px, 11px 11px;
+        background-position: 0 0, 4px 5px;
+        opacity: 0.42;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
+        background-image:
+          radial-gradient(circle, var(--nsc-accent) 0.85px, transparent 1.1px),
+          radial-gradient(circle, var(--nsc-text) 0.7px, transparent 1.0px);
+        background-size: 13px 10px, 9px 13px;
+        background-position: 2px 3px, 6px 1px;
+        opacity: 0.30;
+      }
+      @keyframes nscSpoilerDrift {
+        0% { background-position: 0 0, 4px 5px; }
+        50% { background-position: 6px -4px, -3px 9px; }
+        100% { background-position: 0 0, 4px 5px; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
+          animation: nscSpoilerDrift 3.6s linear infinite;
+        }
+        #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
+          animation: nscSpoilerDrift 4.8s linear infinite reverse;
+        }
       }
       .nsc-right-user .user-card .user-head .menu > div {
         display: flex !important; align-items: center !important; flex-wrap: wrap !important; gap: 5px !important;
         margin: 0 !important; padding: 0 !important;
       }
-      .nsc-right-user .user-card .user-head .menu > div > a[title="切换主题模式"] {
+      .nsc-right-user .user-card .user-head .menu > div > a[title="切换主题模式"],
+      .nsc-right-user .user-card .user-head .menu > div > :is(a, span, button)[title*="Block" i],
+      .nsc-right-user .user-card .user-head .menu > div > :is(a, span, button)[title*="临时显示"] {
         display: none !important;
       }
       .nsc-right-user .user-card .user-head .menu > div > a,
-      .nsc-right-user .user-card .user-head .menu > div > span {
+      .nsc-right-user .user-card .user-head .menu > div > span,
+      .nsc-right-user .user-card .user-head .menu > div > button {
         width: 24px !important; height: 24px !important; border-radius: 7px !important;
         border: 1px solid var(--nsc-border) !important; background: var(--nsc-bg-card) !important;
         display: inline-flex !important; align-items: center !important; justify-content: center !important;
@@ -81,14 +126,17 @@
         transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease, transform 0.13s ease !important;
       }
       .nsc-right-user .user-card .user-head .menu > div > a:hover,
-      .nsc-right-user .user-card .user-head .menu > div > span:hover {
+      .nsc-right-user .user-card .user-head .menu > div > span:hover,
+      .nsc-right-user .user-card .user-head .menu > div > button:hover,
+      .nsc-right-user .user-card .user-head .menu > div > button.is-active {
         border-color: var(--nsc-accent) !important; color: var(--nsc-accent) !important;
         background: var(--nsc-accent-soft) !important; transform: translateY(-1px);
       }
       .nsc-right-user .user-card .user-head .menu > div svg { width: 13px !important; height: 13px !important; }
       .nsc-right-user .user-card .user-head .menu > div svg,
       .nsc-right-user .user-card .user-head .menu > div > a > *,
-      .nsc-right-user .user-card .user-head .menu > div > span > * {
+      .nsc-right-user .user-card .user-head .menu > div > span > *,
+      .nsc-right-user .user-card .user-head .menu > div > button > * {
         display: block !important; margin: 0 !important; padding: 0 !important;
         position: static !important; top: auto !important; left: auto !important;
         transform: none !important; flex: 0 0 auto !important;
@@ -111,6 +159,7 @@
         background: linear-gradient(135deg, #ff5e7e, #ff2d55) !important; color: #fff !important;
         border-radius: 5px !important; padding: 0 5px !important; font-size: 10px !important;
         font-weight: 700 !important; line-height: 16px !important; height: 16px !important;
+        white-space: nowrap !important; flex: 0 0 auto !important; font-variant-numeric: tabular-nums;
       }
 
       .nsc-right-quickbar {
@@ -545,7 +594,7 @@
       .nsc-hub-tab-cnt {
         font-size: 10px; padding: 0 4px; border-radius: 4px;
         background: rgba(255, 59, 48, 0.15); color: #ff3b30; font-weight: 700;
-        font-variant-numeric: tabular-nums;
+        white-space: nowrap; flex: 0 0 auto; font-variant-numeric: tabular-nums;
       }
       .nsc-hub-tab.is-active .nsc-hub-tab-cnt { background: var(--nsc-accent-soft); color: var(--nsc-accent); }
       .nsc-hub-subbar {
@@ -735,6 +784,14 @@
           height: var(--nsc-mobile-vh, 100dvh) !important;
           max-height: var(--nsc-mobile-vh, 100dvh) !important;
         }
+        body.nsc-app-active.nsc-mobile-vv-locked {
+          position: fixed !important;
+          top: var(--nsc-mobile-vt, 0px) !important;
+          left: 0 !important; right: 0 !important;
+          width: 100% !important;
+          height: var(--nsc-mobile-vh, 100dvh) !important;
+          max-height: var(--nsc-mobile-vh, 100dvh) !important;
+        }
         body.nsc-app-active > header {
           flex: 0 0 auto !important; width: 100% !important;
           height: auto !important; min-height: 40px !important; z-index: 70 !important;
@@ -827,26 +884,41 @@
         #nsc-newpost-backdrop .nsc-newpost-foot > :first-child { flex: 1 1 auto; min-width: 0; }
         #nsc-composer-dock { padding: 3px 6px 4px; }
         #nsc-composer-dock .topic-select { flex-wrap: nowrap; gap: 6px; }
+        #nsc-composer-dock :is(.nsc-composer-ctrl-wrap, .nsc-screen-seg, .nsc-mde-screen-seg) { display: none !important; }
+        #nsc-composer-dock :is(.window_header, .nsc-u-bar) {
+          flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
+          scrollbar-width: none !important;
+        }
+        #nsc-composer-dock :is(.mde-toolbar, .nsc-mde-toolbar) {
+          flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
+          scrollbar-width: none !important; padding: 2px 5px !important;
+        }
+        #nsc-composer-dock :is(.window_header, .nsc-u-bar, .mde-toolbar, .nsc-mde-toolbar)::-webkit-scrollbar {
+          display: none !important;
+        }
+        #nsc-composer-dock :is(.nsc-fallback-textarea, .CodeMirror) {
+          font-size: 16px !important; line-height: 1.45 !important;
+        }
         body.nsc-app-active #nsc-composer-dock.is-compact :is(.topic-select, .nsc-composer-footer) { display: flex !important; }
         #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #nsc-composer-dock .topic-select > div:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         /* 移动端收敛默认编辑区高度，避免点击聚焦时展开大片空白 */
         body.nsc-app-active #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
-          height: 72px !important; min-height: 72px !important; max-height: 72px !important;
+          height: 68px !important; min-height: 68px !important; max-height: 68px !important;
         }
         body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xs"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea) {
-          height: 56px !important; min-height: 56px !important; max-height: 56px !important;
+          height: 54px !important; min-height: 54px !important; max-height: 54px !important;
         }
-        /* 软键盘弹出态：收紧输入区与工具栏为单行横滑，消除键盘上方多余留白 */
-        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-header { padding: 4px 8px; }
-        body.nsc-app-active.nsc-mobile-kbd-open .nsc-mobile-edge-handles { display: none !important; }
+        /* 软键盘弹出态：隐藏置顶分栏并压缩顶栏，消除键盘上方多余留白与上弹过高 */
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-app-shell.is-mobile-list-pinned #nsc-shell-list { display: none !important; }
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-header { padding: 3px 8px; }
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-title {
+          white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open :is(.nsc-chat-subtitle, .nsc-chat-actions, .nsc-mobile-edge-handles) { display: none !important; }
         body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock { padding: 2px 5px 3px; }
-        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock :is(.mde-toolbar, .nsc-mde-toolbar) {
-          flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
-          scrollbar-width: none !important; padding: 2px 5px !important;
-        }
         body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
-          height: 64px !important; min-height: 64px !important; max-height: 64px !important;
+          height: 58px !important; min-height: 58px !important; max-height: 58px !important;
         }
       }
       @media (max-width: 720px) {
@@ -1340,9 +1412,16 @@
         display: flex; flex-direction: column;
       }
       .nsc-ana-feeder-list {
-        flex: 1 1 auto; min-height: 0; overflow-y: auto;
+        flex: 1 1 auto; min-height: 0; max-height: 360px; overflow-y: auto;
         display: flex; flex-direction: column; gap: 6px;
       }
+      .nsc-space-star-link {
+        border: none; background: transparent; padding: 0 2px; margin: 0;
+        color: var(--nsc-accent); font: inherit; font-weight: 600; cursor: pointer;
+        text-decoration: none; border-radius: 4px;
+      }
+      .nsc-space-star-link:hover { text-decoration: underline; background: var(--nsc-accent-soft); }
+      .nsc-space-star-link:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: 1px; }
       .nsc-ana-card-title {
         font-size: 13px; font-weight: 700; color: var(--nsc-text);
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -1621,6 +1700,7 @@
       document.head.appendChild(st);
     }
     const rules = [];
+    const activeThemeId = String(document.body?.dataset?.nscTheme || state.themeMode || "").replace(/[^a-z0-9_-]/gi, "");
     for (const theme of state.registry.themes || []) {
       const safeId = String(theme.id || "").replace(/[^a-z0-9_-]/gi, "");
       if (!safeId) continue;
@@ -1629,7 +1709,7 @@
         const decls = entries.map(([k, v]) => `${k}: ${v};`).join(" ");
         rules.push(`body.nsc-app-active[data-nsc-theme="${safeId}"] { ${decls} }`);
       }
-      if (theme.extraCss) {
+      if (theme.extraCss && safeId === activeThemeId) {
         const cleanExtra = typeof sanitizePluginCss === "function" ? sanitizePluginCss(theme.extraCss) : "";
         if (cleanExtra) rules.push(cleanExtra);
       }

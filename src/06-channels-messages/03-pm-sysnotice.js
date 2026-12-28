@@ -112,13 +112,29 @@
     return markCategoryNotificationsRead("pm", "all");
   }
 
+  let _pmConvCtrl = null;
+  function abortPmConversationFetch() {
+    if (_pmConvCtrl) {
+      try { _pmConvCtrl.abort(); } catch (_) {}
+      _pmConvCtrl = null;
+    }
+  }
+
   function clearPostRoomState() {
+    abortPmConversationFetch();
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
     const msgsEl = typeof document !== "undefined" && typeof document.getElementById === "function"
       ? document.getElementById("nsc-chat-messages")
       : null;
     if (msgsEl && msgsEl.classList) msgsEl.classList.remove("is-tall-thread");
+    const rankBadgeEl = typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-chat-rank-badge")
+      : null;
+    if (rankBadgeEl) {
+      rankBadgeEl.innerHTML = "";
+      rankBadgeEl.style.display = "none";
+    }
     state.currentRoom = null;
     state.loadedPages.clear();
     state.loadingNextPage = false;
@@ -133,17 +149,20 @@
 
   async function openPmConversation(peer, { silent = false } = {}) {
     if (!peer || !peer.uid) return;
+    const peerUid = String(peer.uid).trim();
+    if (!/^[1-9]\d*$/.test(peerUid)) return;
     detectCurrentUser();
     const uid = notificationAccountId();
     const reqSeq = ++state.chatViewSeq;
-    const peerUid = String(peer.uid);
     const current = () => uid === notificationAccountId() && reqSeq === state.chatViewSeq && state.activePmPeer?.uid === peerUid;
     const samePeer = Boolean(state.activePmPeer && state.activePmPeer.uid === peerUid);
     clearPostRoomState();
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    _pmConvCtrl = ctrl;
     state.activePmPeer = {
       uid: peerUid,
       name: peer.name || peer.author || `用户 ${peerUid}`,
-      avatar: peer.avatar || `/avatar/${peerUid}.png`,
+      avatar: (typeof safeUrl === "function" ? safeUrl(peer.avatar, true) : "") || `/avatar/${peerUid}.png`,
     };
     if (!silent) renderTopicList();
     syncComposerMode("pm");
@@ -190,7 +209,8 @@
     }
 
     try {
-      const json = await apiGetJson(`/api/notification/message/with/${peerUid}`);
+      const json = await apiGetJson(`/api/notification/message/with/${encodeURIComponent(peerUid)}`, ctrl ? { signal: ctrl.signal } : {});
+      if (_pmConvCtrl === ctrl) _pmConvCtrl = null;
       if (!current()) return;
       if (json.talkTo && json.talkTo.member_name) {
         state.activePmPeer.name = json.talkTo.member_name;

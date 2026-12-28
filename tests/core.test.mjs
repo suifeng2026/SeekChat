@@ -936,32 +936,41 @@ test("SEC-3: sanitizePluginCss blocks >6 nested comments, @font-face, src:, imag
   const dirty = [
     `@im${nested}port url("https://evil.test/deep.css");`,
     `@font-face { font-family: Evil; src: url("https://evil.test/f.woff2"); }`,
-    `div { background: image("https://evil.test/a.png"); mask: cross-fade(url("https://evil.test/b.png"), url("https://evil.test/c.png")); color: green; }`,
+    `div { background: image("https://evil.test/a.png"); mask: cross-fade(url("https://evil.test/b.png"), url("https://evil.test/c.png")); src("https://evil.test/s.png"); color: green; }`,
+    `.eof { background: url(https://evil.test/unclosed-eof`,
   ].join(" ");
   const clean = ctx.sanitizePluginCss(dirty);
   assert.equal(/@import/i.test(clean), false, "8-layer nested comment @import must be blocked");
   assert.equal(/\/\*|\*\//.test(clean.replace(/\/\*[^*]*\*\//g, "")), false, "no residual comment tokens");
   assert.equal(/@font-face/i.test(clean), false, "@font-face must be blocked");
-  assert.equal(/\bsrc\s*:/i.test(clean), false, "src: must be blocked");
+  assert.equal(/\bsrc\s*[:(]/i.test(clean), false, "src: and src() must be blocked");
   assert.equal(/\bimage\s*\(/i.test(clean), false, "image() must be blocked");
   assert.equal(/\bcross-fade\s*\(/i.test(clean), false, "cross-fade() must be blocked");
-  assert.equal(/evil\.test/i.test(clean), false);
+  assert.equal(/url\s*\(\s*https?:/i.test(clean), false, "unclosed EOF url( must be blocked");
+  assert.equal(/evil\.test/i.test(clean.replace(/\/\*[^*]*\*\//g, "").replace(/url\s*\([^)]*\)/gi, "")) && /url\s*\(/i.test(clean), false);
   assert.ok(clean.includes("color: green"));
+  const safeDataCss = ctx.sanitizePluginCss(`.ok { background: url("data:image/png;base64,iVBORw0KGgo="); }`);
+  assert.ok(safeDataCss.includes(`url("data:image/png;base64,iVBORw0KGgo=")`), "valid base64 raster data URL must be preserved");
 
   const stylesSrc = readCoreModule("03-styles");
   const headNodes = [];
   const themeSbox = {
     ...ctx,
     document: {
+      body: { dataset: { nscTheme: "evil-t" } },
       head: { appendChild: (n) => headNodes.push(n) },
       getElementById: (id) => headNodes.find((n) => n.id === id) || null,
       createElement: () => ({ id: "", textContent: "" }),
     },
     state: {
       ...ctx.state,
+      themeMode: "evil-t",
       registry: {
         ...ctx.state.registry,
-        themes: [{ id: "evil-t", tokens: {}, extraCss: `@font-face { src: url("https://evil.test/t.woff"); } .safe { color: red; }` }],
+        themes: [
+          { id: "evil-t", tokens: {}, extraCss: `@font-face { src: url("https://evil.test/t.woff"); } .safe { color: red; }` },
+          { id: "inactive-t", tokens: {}, extraCss: `.leaked { color: purple; }` },
+        ],
       },
     },
   };
@@ -972,6 +981,7 @@ test("SEC-3: sanitizePluginCss blocks >6 nested comments, @font-face, src:, imag
   assert.equal(/@font-face/i.test(stEl.textContent), false);
   assert.equal(/evil\.test/i.test(stEl.textContent), false);
   assert.ok(stEl.textContent.includes("color: red"));
+  assert.equal(stEl.textContent.includes(".leaked"), false, "inactive theme extraCss must not leak globally");
 });
 
 test("SEC-2: registerHubTab & sdk.registerHubTab reject unsafe nativeHref while keeping omitted nativeHref undefined", () => {
@@ -1695,7 +1705,7 @@ test("fetchPostPageDoc, resolveUidByPostUrl, and standalone _sanitizeHtmlWithWhi
   assert.ok(removedAttrs.includes("id"));
 });
 
-test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) and defaults to 7", () => {
+test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) and defaults to 50", () => {
   const cfgSrc = readCoreModule("01-config-icons");
   const utilsSrc = readCoreModule("02-utils-api");
 
@@ -1740,11 +1750,11 @@ test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) an
 
   // Default when empty or invalid
   const defRes = runCfg({});
-  assert.equal(defRes.state.nodeImagePageSize, 7);
+  assert.equal(defRes.state.nodeImagePageSize, 50);
   assert.equal(defRes.safeSetCalls.length, 0);
 
   const badRes = runCfg({ nsc_v7_nodeimage_page_size: "invalid" });
-  assert.equal(badRes.state.nodeImagePageSize, 7);
+  assert.equal(badRes.state.nodeImagePageSize, 50);
   assert.equal(badRes.safeSetCalls.length, 0);
 
   // Legacy migration 6->7, 9->11, 12->17
@@ -1756,7 +1766,7 @@ test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) an
   }
 
   // Already-migrated tiers stay untouched without extra write
-  for (const validVal of ["7", "11", "17"]) {
+  for (const validVal of ["7", "11", "17", "50"]) {
     const res = runCfg({ nsc_v7_nodeimage_page_size: validVal });
     assert.equal(res.state.nodeImagePageSize, Number(validVal));
     assert.equal(res.safeSetCalls.length, 0);
@@ -1981,7 +1991,7 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   assert.equal(niBackdrop.querySelector("#nsc-ni-pick-btn"), null, "#nsc-ni-pick-btn must be removed");
 
   const segBtns = niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]");
-  assert.deepEqual(segBtns.map((b) => b.dataset.nisize), ["7", "11", "17"]);
+  assert.deepEqual(segBtns.map((b) => b.dataset.nisize), ["7", "11", "17", "50"]);
   assert.equal(segBtns[0].classList.contains("is-active"), true);
 
   const grid = niBackdrop.querySelector("#nsc-ni-grid");
@@ -2516,4 +2526,138 @@ test("v7.29.32: StockPing events gallops/binary-searches to true 50k live tail a
   assert.ok(loadMoreBtn && loadMoreBtn.textContent.includes("60 / 共 1200"));
   loadMoreBtn.click();
   assert.equal(listHost.querySelectorAll(".nsc-rs-card").length, 120, "clicking load-more appends next 60 cards incrementally");
+});
+
+test("v7.29.40: P0-1 update installUrl allowlist, P1-1 normalizePostUrl, P1-3 safeJsonParse/hubSubView, and P2-2 iframe path prefix", () => {
+  const trusted = "https://raw.githubusercontent.com/juju225/nodeseek-seekchat/main/dist/nodeseek-chat-ui.user.js";
+  assert.equal(ctx.isTrustedUpdateInstallUrl(trusted, trusted), true);
+  assert.equal(
+    ctx.isTrustedUpdateInstallUrl("https://raw.githubusercontent.com/juju225/nodeseek-seekchat/v7.29.40/dist/nodeseek-chat-ui.user.js", trusted),
+    true
+  );
+  assert.equal(
+    ctx.isTrustedUpdateInstallUrl("https://raw.githubusercontent.com/juju225/nodeseek-seekchat/0123456789abcdef0123456789abcdef01234567/dist/nodeseek-chat-ui.user.js", trusted),
+    true
+  );
+  assert.equal(ctx.isTrustedUpdateInstallUrl("https://evil.example.com/fake.user.js", trusted), false);
+  assert.equal(ctx.isTrustedUpdateInstallUrl("https://raw.githubusercontent.com/other/nodeseek-seekchat/main/dist/nodeseek-chat-ui.user.js", trusted), false);
+  assert.equal(ctx.isTrustedUpdateInstallUrl("https://raw.githubusercontent.com/juju225/nodeseek-seekchat/main/dist/../evil.user.js", trusted), false);
+  assert.equal(ctx.isTrustedUpdateInstallUrl("javascript:alert(1)", trusted), false);
+  assert.equal(ctx.isTrustedUpdateInstallUrl(`${trusted}?poison=1`, trusted), false);
+
+  assert.equal(ctx.normalizePostUrl("/post-12345-2"), "/post-12345-2");
+  assert.equal(ctx.normalizePostUrl("https://www.nodeseek.com/post-999"), "/post-999-1");
+  assert.equal(ctx.normalizePostUrl("12345"), "/post-12345-1");
+  assert.equal(ctx.normalizePostUrl("javascript:alert(1)", "88"), "/post-88-1");
+  assert.equal(ctx.normalizePostUrl("https://evil.test/post-1-1"), "");
+  assert.equal(ctx.normalizePostUrl("/api/account/signOut"), "");
+
+  const parsed = ctx.safeJsonParse('{"ok":1,"__proto__":{"polluted":true},"constructor":{"bad":1}}', null);
+  assert.equal(parsed.ok, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, "constructor"), false);
+
+  ctx.registerHubSubView("__proto__", { render() {} });
+  assert.equal(Object.prototype.hasOwnProperty.call(ctx.state.registry.hubSubViews, "__proto__"), false);
+
+  assert.equal(ctx.resolveSafeVideoIframeUrl("https://www.youtube.com/embed/dQw4w9WgXcQ"), "https://www.youtube.com/embed/dQw4w9WgXcQ");
+  assert.equal(ctx.resolveSafeVideoIframeUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "");
+  assert.equal(ctx.resolveSafeVideoIframeUrl("https://www.bilibili.com/video/BV1xx"), "");
+});
+
+test("v7.29.40: resolveEffectiveLevel formula (N*10)^2, extractPostTitleAndRank, exact readMap recalibration, and getTotalUnreadCount", () => {
+  assert.deepEqual(
+    { eff: ctx.resolveEffectiveLevel("Lv 6", 3599).effectiveLv, ext: ctx.resolveEffectiveLevel("Lv 6", 3599).isExtended },
+    { eff: 6, ext: false }
+  );
+  assert.deepEqual(
+    { eff: ctx.resolveEffectiveLevel("Lv 6", 3600).effectiveLv, ext: ctx.resolveEffectiveLevel("Lv 6", 3600).isExtended },
+    { eff: 6, ext: false }
+  );
+  assert.deepEqual(
+    { eff: ctx.resolveEffectiveLevel("Lv 6", 4899).effectiveLv, ext: ctx.resolveEffectiveLevel("Lv 6", 4899).isExtended },
+    { eff: 6, ext: false }
+  );
+  const lv7 = ctx.resolveEffectiveLevel("Lv 6", 4900);
+  assert.equal(lv7.effectiveLv, 7);
+  assert.equal(lv7.isExtended, true);
+  assert.equal(lv7.label, "Lv 7");
+  assert.equal(lv7.tier, 7);
+  assert.equal(lv7.nextReq, 6400);
+  const lv8 = ctx.resolveEffectiveLevel("Lv 6", 6400);
+  assert.equal(lv8.effectiveLv, 8);
+  assert.equal(lv8.tier, 8);
+  const lv10 = ctx.resolveEffectiveLevel("Lv 6", 10000);
+  assert.equal(lv10.effectiveLv, 10);
+  assert.equal(lv10.tier, 8);
+  const lv5HighLegs = ctx.resolveEffectiveLevel("Lv 5", 9000);
+  assert.equal(lv5HighLegs.effectiveLv, 5);
+  assert.equal(lv5HighLegs.isExtended, false);
+  assert.equal(ctx.getLevelTierNumber("Lv 7"), 7);
+  assert.equal(ctx.getLevelTierNumber("Lv 9"), 8);
+
+  // extractPostTitleAndRank strips badge element without corrupting user prose
+  const mkNode = (tag, text, cls = "", children = []) => {
+    const node = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      className: cls,
+      children,
+      parentNode: null,
+      get childNodes() { return this.children; },
+      get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : text; },
+      getAttribute: () => "",
+      remove() {
+        if (this.parentNode) {
+          const i = this.parentNode.children.indexOf(this);
+          if (i >= 0) this.parentNode.children.splice(i, 1);
+        }
+      },
+      querySelectorAll() {
+        const out = [];
+        const walk = (n) => {
+          for (const ch of n.children || []) {
+            if (ch.nodeType === 1) { out.push(ch); walk(ch); }
+          }
+        };
+        walk(this);
+        return out;
+      },
+      cloneNode() {
+        const clonedChildren = this.children.map((c) => (c.nodeType === 1 ? c.cloneNode(true) : { ...c }));
+        const c = mkNode(tag, text, cls, clonedChildren);
+        clonedChildren.forEach((ch) => { ch.parentNode = c; });
+        return c;
+      },
+    };
+    children.forEach((ch) => { ch.parentNode = node; });
+    return node;
+  };
+  const badgeEl = mkNode("span", "Lv.4", "rank-badge");
+  const titleWithBadge = mkNode("a", "", "", [{ nodeType: 3, textContent: "出鸡记录 " }, badgeEl]);
+  const res1 = ctx.extractPostTitleAndRank(titleWithBadge, titleWithBadge, null);
+  assert.equal(res1.title, "出鸡记录");
+  assert.equal(res1.rank, 4);
+
+  const proseTitle = mkNode("a", "如何快速从 Lv.1 升到 Lv.6 经验分享");
+  const res2 = ctx.extractPostTitleAndRank(proseTitle, proseTitle, null);
+  assert.equal(res2.title, "如何快速从 Lv.1 升到 Lv.6 经验分享");
+  assert.equal(res2.rank, 0);
+
+  const badgeHtml = ctx.renderPostRankBadgeHtml(4);
+  assert.ok(badgeHtml.includes("nsc-rank-badge") && badgeHtml.includes("Lv.4"));
+  assert.ok(ctx.renderPostRankBadgeHtml(255).includes("私有"));
+  assert.equal(ctx.renderPostRankBadgeHtml(0), "");
+
+  // Exact readMap calibration fixes inflated maxFloor baselines so +N deltas show accurately
+  ctx.state.readMap = { "777": { postId: "777", replies: 18, ts: Date.now() - 5000 } };
+  ctx.markPostOpenedAsRead({ postId: "777", title: "测试帖", replies: 12, rank: 3 }, { exact: true });
+  assert.equal(ctx.state.readMap["777"].replies, 12);
+  assert.equal(ctx.state.readMap["777"].rank, 3);
+  assert.deepEqual({ ...ctx.getReadStatus("777", 15) }, { status: "updated", delta: 3 });
+
+  // Exact unread total past 99
+  ctx.state.unreadCounts = { atMe: 120, reply: 500, message: 100, sysNotice: 122 };
+  ctx.state.totalMessageUnread = 222;
+  assert.equal(ctx.getTotalUnreadCount(), 842);
 });

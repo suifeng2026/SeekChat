@@ -372,7 +372,11 @@
       const m = href.match(/\/post-(\d+)/);
       if (!m) continue;
       const postId = m[1];
-      const title = titleLink.textContent.trim();
+      const extracted = typeof extractPostTitleAndRank === "function"
+        ? extractPostTitleAndRank(li, titleLink, null)
+        : { title: titleLink.textContent.trim(), rank: 0 };
+      const title = extracted.title || titleLink.textContent.trim();
+      const rank = extracted.rank || 0;
 
       const img = li.querySelector("img[src*='/avatar/'], img.avatar-normal, img");
       const avatar = img ? img.getAttribute("src") : "";
@@ -395,32 +399,64 @@
       const timeEl = li.querySelector("time");
       const { text: timeText } = getTimeFromEl(timeEl);
 
+      const parseNumText = (txt) => {
+        const nm = String(txt || "").match(/(\d[\d,]*)/);
+        if (!nm) return NaN;
+        const n = Number(nm[1].replace(/,/g, ""));
+        return Number.isFinite(n) && n >= 0 ? n : NaN;
+      };
       let replies = 0;
       let views = 0;
+      let hasExplicitReplies = false;
       const infoEl = li.querySelector(".post-info") || li;
-      const commentUse = infoEl.querySelector('use[href*="comment"], use[xlink\\:href*="comment"]');
-      if (commentUse) {
-        const sp = commentUse.closest("span, div, a");
-        if (sp) {
-          const nm = sp.textContent.match(/(\d+)/);
-          if (nm) replies = Number(nm[1]);
+      const directCommentsEl = infoEl.querySelector(".info-comments-count, .comments-count");
+      if (directCommentsEl) {
+        const n = parseNumText(directCommentsEl.textContent);
+        if (Number.isFinite(n)) {
+          replies = n;
+          hasExplicitReplies = true;
         }
       }
-      const viewUse = infoEl.querySelector('use[href*="eye"], use[href*="preview"], use[xlink\\:href*="eye"]');
-      if (viewUse) {
-        const sp = viewUse.closest("span, div, a");
-        if (sp) {
-          const nm = sp.textContent.match(/(\d+)/);
-          if (nm) views = Number(nm[1]);
+      const directViewsEl = infoEl.querySelector(".info-views-count, .views-count");
+      if (directViewsEl) {
+        const n = parseNumText(directViewsEl.textContent);
+        if (Number.isFinite(n)) views = n;
+      }
+      let viewSpanEl = directViewsEl || null;
+      if (!hasExplicitReplies) {
+        const commentUse = infoEl.querySelector('use[href*="comment"], use[xlink\\:href*="comment"]');
+        if (commentUse) {
+          const sp = commentUse.closest("span, div, a");
+          if (sp) {
+            const n = parseNumText(sp.textContent);
+            if (Number.isFinite(n)) {
+              replies = n;
+              hasExplicitReplies = true;
+            }
+          }
         }
       }
-      if (replies === 0 && views === 0) {
-        const nums = Array.from(infoEl.querySelectorAll("span")).map((s) => s.textContent.trim()).filter((t) => /^\d+$/.test(t));
-        if (nums.length >= 2) {
+      if (views === 0) {
+        const viewUse = infoEl.querySelector('use[href*="eye"], use[href*="preview"], use[xlink\\:href*="eye"]');
+        if (viewUse) {
+          const sp = viewUse.closest("span, div, a");
+          if (sp) {
+            viewSpanEl = sp;
+            const n = parseNumText(sp.textContent);
+            if (Number.isFinite(n)) views = n;
+          }
+        }
+      }
+      if (!hasExplicitReplies) {
+        const nums = Array.from(infoEl.querySelectorAll("span"))
+          .filter((s) => s !== viewSpanEl && !(viewSpanEl && viewSpanEl.contains(s)))
+          .map((s) => s.textContent.trim().replace(/,/g, ""))
+          .filter((t) => /^\d+$/.test(t));
+        if (views === 0 && nums.length >= 2) {
           views = Number(nums[0]);
           replies = Number(nums[1]);
-        } else if (nums.length === 1) {
-          replies = Number(nums[0]);
+        } else if (nums.length >= 1) {
+          replies = Number(nums[nums.length - 1]);
         }
       }
 
@@ -428,6 +464,7 @@
         postId,
         url: href,
         title,
+        ...(rank > 0 ? { rank } : {}),
         avatar: avatar || (uid ? `/avatar/${uid}.png` : ""),
         author: author || "Seeker",
         uid,
@@ -485,7 +522,8 @@
       if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted)) return;
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const htmlText = await resp.text();
-      if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted) || state.activeChannel !== channelId) return;
+      const allowBackgroundHistory = silent && channelId === "home" && state.activeChannel === "history";
+      if (fetchSeq !== cur._fetchSeq || (ctrl && ctrl.signal.aborted) || (state.activeChannel !== channelId && !allowBackgroundHistory)) return;
       const doc = new DOMParser().parseFromString(htmlText, "text/html");
       const parsed = parsePostListFromDoc(doc);
       if (parsed.length === 0) cur.noMore = true;
@@ -504,6 +542,7 @@
         if (added === 0) cur.noMore = true;
       }
       cur.page = page;
+      cur.fetchedAt = Date.now();
     } catch (err) {
       if ((err && err.name === "AbortError") || fetchSeq !== cur._fetchSeq) return;
       cur.error = err.message;
@@ -515,6 +554,8 @@
         renderLeftNav();
         if (state.activeChannel === channelId) {
           renderListToolbar();
+          renderTopicList();
+        } else if (silent && channelId === "home" && state.activeChannel === "history") {
           renderTopicList();
         }
       }
@@ -551,7 +592,8 @@
   const _hotPostsGuard = typeof createLatestGuard === "function" ? createLatestGuard() : null;
 
   async function fetchHotPosts(tabType = state.hotTab, force = false) {
-    const cached = state.hotCache[tabType];
+    const safeTab = ["realtime", "daily", "weekly"].includes(tabType) ? tabType : "realtime";
+    const cached = Object.prototype.hasOwnProperty.call(state.hotCache, safeTab) ? state.hotCache[safeTab] : null;
     if (!force && cached && cached.fetchedAt && Date.now() - cached.fetchedAt < 5 * 60 * 1000) {
       if (state.rightTab === "hot") renderRightBody();
       return;
@@ -568,7 +610,7 @@
     };
 
     try {
-      const url = `${apiMap[tabType] || apiMap.realtime}?t=${Date.now()}`;
+      const url = `${apiMap[safeTab]}?t=${Date.now()}`;
       const json = await fetchJsonWithTimeout(url, { timeoutMs: 8000, signal: guardTok.signal });
       if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
       if (json && Array.isArray(json.posts)) {
@@ -586,7 +628,7 @@
             score: Math.floor(Number(item.score) || 0),
           };
         });
-        state.hotCache[tabType] = { items, updatedAt: json.updated_at || Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
+        state.hotCache[safeTab] = { items, updatedAt: json.updated_at || Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
         scheduleSaveJson(LS.HOT_CACHE, state.hotCache);
       } else {
         throw new Error("Invalid hot json");
@@ -610,7 +652,7 @@
         }
         if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
         const items = Array.from(map.values()).sort((a, b) => b.score - a.score);
-        state.hotCache[tabType] = { items, updatedAt: Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
+        state.hotCache[safeTab] = { items, updatedAt: Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
         scheduleSaveJson(LS.HOT_CACHE, state.hotCache);
       } catch (fbErr) {
         if (fbErr && fbErr.name === "AbortError") return;
@@ -734,9 +776,38 @@
     );
   }
 
+  function buildLatestRepliesIndex() {
+    const idx = new Map();
+    const ingest = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const it of list) {
+        if (!it || !it.postId) continue;
+        const pid = String(it.postId);
+        const replies = Number(it.replies) || 0;
+        const rank = typeof normalizePostRank === "function" ? normalizePostRank(it.rank) : (Number(it.rank) || 0);
+        const prev = idx.get(pid);
+        if (!prev) {
+          idx.set(pid, { replies, rank, timeText: it.timeText || "" });
+        } else {
+          if (replies > prev.replies) prev.replies = replies;
+          if (rank > 0 && !prev.rank) prev.rank = rank;
+          if (it.timeText && !prev.timeText) prev.timeText = it.timeText;
+        }
+      }
+    };
+    for (const store of Object.values(state.channelData || {})) {
+      if (store && Array.isArray(store.items)) ingest(store.items);
+    }
+    for (const hKey of ["realtime", "daily", "weekly"]) {
+      const hc = state.hotCache && Object.prototype.hasOwnProperty.call(state.hotCache, hKey) ? state.hotCache[hKey] : null;
+      if (hc && Array.isArray(hc.items)) ingest(hc.items);
+    }
+    return idx;
+  }
+
   function createTopicRowElement(it, ctx) {
     const { isHistoryChannel, isBoardReadView, kw, terms, bindClick = true, vidx = -1 } = ctx;
-    const rs = (isHistoryChannel || isBoardReadView) ? { status: "read", delta: 0 } : getReadStatus(it.postId, it.replies);
+    const rs = getReadStatus(it.postId, it.replies);
     const row = document.createElement("div");
     if (row.dataset) {
       row.dataset.postId = it.postId;
@@ -754,7 +825,10 @@
 
     let badgeHtml = "";
     if (isHistoryChannel || isBoardReadView) {
-      badgeHtml = `<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span>`;
+      const deltaHtml = rs.delta > 0
+        ? `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`
+        : "";
+      badgeHtml = `<span class="nsc-topic-badges">${deltaHtml}<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span></span>`;
     } else if (rs.status === "unread") {
       badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
     } else if (rs.status === "updated") {
@@ -764,6 +838,9 @@
     }
 
     const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+    const rankBadgeHtml = typeof renderPostRankBadgeHtml === "function"
+      ? renderPostRankBadgeHtml(it.rank, { compact: true })
+      : "";
 
     row.innerHTML = `
       ${avatarHtml}
@@ -781,10 +858,11 @@
     const titleNode = row.querySelector(".nsc-topic-title");
     const metaAuthorNode = row.querySelector(".nsc-topic-meta span:first-child");
     if (kw && typeof highlightSearchMatch === "function") {
-      titleNode.innerHTML = highlightSearchMatch(it.title, terms);
+      titleNode.innerHTML = `${highlightSearchMatch(it.title, terms)}${rankBadgeHtml}`;
       metaAuthorNode.innerHTML = `${highlightSearchMatch(it.author || "Seeker", terms)}${it.category ? " · " + escHtml(it.category) : ""}`;
     } else {
-      titleNode.textContent = it.title;
+      if (rankBadgeHtml) titleNode.innerHTML = `${escHtml(it.title)}${rankBadgeHtml}`;
+      else titleNode.textContent = it.title;
       metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
     }
     if (bindClick) row.addEventListener("click", () => openPostInChat(it));
@@ -807,14 +885,20 @@
     const srcBadge = it._source === "remote"
       ? `<span class="nsc-search-source-badge">${escHtml(it.category || (sess.scope === "all" ? "全站" : "分区"))}</span>`
       : `<span class="nsc-search-source-badge is-local">本地</span>`;
+    const deltaBadge = rs.delta > 0
+      ? `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`
+      : "";
+    const rankBadgeHtml = typeof renderPostRankBadgeHtml === "function"
+      ? renderPostRankBadgeHtml(it.rank, { compact: true })
+      : "";
     const titleHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.title, terms) : escHtml(it.title);
     const authorHtml = typeof highlightSearchMatch === "function" ? highlightSearchMatch(it.author || "Seeker", terms) : escHtml(it.author || "Seeker");
     row.innerHTML = `
       ${avatarHtml}
       <div class="nsc-topic-body">
         <div class="nsc-topic-top">
-          <div class="nsc-topic-title">${titleHtml}</div>
-          ${srcBadge}
+          <div class="nsc-topic-title">${titleHtml}${rankBadgeHtml}</div>
+          <span class="nsc-topic-badges">${deltaBadge}${srcBadge}</span>
         </div>
         <div class="nsc-topic-meta">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;">${authorHtml}${it.category ? " · " + escHtml(it.category) : ""}</span>
@@ -961,6 +1045,13 @@
     const checkIndices = [0, Math.floor(oldLen / 2), oldLen - 1];
     for (const ci of checkIndices) {
       if (String(curItems[ci]?.postId || "") !== String(nextItems[ci]?.postId || "")) return false;
+      if (Number(curItems[ci]?.replies || 0) !== Number(nextItems[ci]?.replies || 0)) return false;
+      if (Number(curItems[ci]?.rank || 0) !== Number(nextItems[ci]?.rank || 0)) return false;
+    }
+    if (nextItems.length === oldLen) {
+      for (let i = 0; i < oldLen; i++) {
+        if (Number(curItems[i]?.replies || 0) !== Number(nextItems[i]?.replies || 0)) return false;
+      }
     }
     v.renderRow = renderRow;
     if (nextItems.length > oldLen) {
@@ -1357,6 +1448,11 @@
             }
             const copyTipEl = document.getElementById("nsc-chat-copy-tip");
             if (copyTipEl) copyTipEl.classList.remove("is-show");
+            const rankBadgeEl = document.getElementById("nsc-chat-rank-badge");
+            if (rankBadgeEl) {
+              rankBadgeEl.innerHTML = "";
+              rankBadgeEl.style.display = "none";
+            }
             if (subChat) subChat.textContent = it.timeText || "UID 5230";
             if (actionsEl) actionsEl.innerHTML = "";
             if (msgsEl) {
@@ -1447,7 +1543,10 @@
           : `<span class="nsc-search-source-badge is-local">缓存</span>`;
         const metaParts = [];
         if (u.uid) metaParts.push(`UID ${u.uid}`);
-        if (u.level && u.level !== "--") metaParts.push(u.level);
+        if (u.level && u.level !== "--") {
+          const eff = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(u.level, u.legs) : null;
+          metaParts.push((eff && eff.label) || u.level);
+        }
         if (u.legs && u.legs !== "--") metaParts.push(`鸡腿 ${u.legs}`);
         if (u.stars && u.stars !== "--") metaParts.push(`星辰 ${u.stars}`);
         if (u.bio) metaParts.push(u.bio);
@@ -1544,23 +1643,42 @@
     const isBoardReadView = !isHistoryChannel && state.readFilterMode === "read";
 
     if (isHistoryChannel) {
-      items = Object.values(state.readMap).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      const latestIdx = buildLatestRepliesIndex();
+      items = Object.values(state.readMap)
+        .filter((rec) => rec && rec.postId)
+        .map((rec) => {
+          const live = latestIdx.get(String(rec.postId));
+          if (!live) return rec;
+          const liveReplies = Math.max(Number(rec.replies) || 0, Number(live.replies) || 0);
+          return {
+            ...rec,
+            replies: liveReplies,
+            ...(live.rank && !rec.rank ? { rank: live.rank } : {}),
+            ...(live.timeText ? { timeText: live.timeText } : {}),
+          };
+        })
+        .sort((a, b) => (b.ts || 0) - (a.ts || 0));
     } else if (isBoardReadView) {
+      const latestIdx = buildLatestRepliesIndex();
       const curCh = CHANNELS.find((c) => c.id === state.activeChannel);
       const data = state.channelData[state.activeChannel];
       const byPid = new Map();
       if (data && Array.isArray(data.items)) {
         for (const it of data.items) {
-          const rec = state.readMap[it.postId];
+          const rec = Object.prototype.hasOwnProperty.call(state.readMap, it.postId) ? state.readMap[it.postId] : null;
           if (rec) {
-            byPid.set(it.postId, { ...it, ts: rec.ts || 0 });
+            const live = latestIdx.get(String(it.postId));
+            const liveReplies = Math.max(Number(it.replies) || 0, Number(live?.replies) || 0);
+            byPid.set(it.postId, { ...it, replies: liveReplies, ts: rec.ts || 0 });
           }
         }
       }
       for (const rec of Object.values(state.readMap)) {
         if (!rec || !rec.postId || byPid.has(rec.postId)) continue;
         if (state.activeChannel === "home" || state.activeChannel === "award" || (curCh && rec.category === curCh.name)) {
-          byPid.set(rec.postId, rec);
+          const live = latestIdx.get(String(rec.postId));
+          const liveReplies = Math.max(Number(rec.replies) || 0, Number(live?.replies) || 0);
+          byPid.set(rec.postId, live ? { ...rec, replies: liveReplies, ...(live.rank && !rec.rank ? { rank: live.rank } : {}) } : rec);
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));

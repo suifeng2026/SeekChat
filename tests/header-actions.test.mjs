@@ -608,15 +608,25 @@ test("bindMobileShell tracks visualViewport soft-keyboard height (--nsc-mobile-v
   win.scrollY = 120;
   visualViewport.fire("resize");
   assert.equal(docElStyles["--nsc-mobile-vh"], "460px", "must lock --nsc-mobile-vh to exact visualViewport.height when keyboard opens");
+  assert.equal(docElStyles["--nsc-mobile-vt"], "120px", "must lock --nsc-mobile-vt to visualViewport.offsetTop when browser does not reset visual pan");
   assert.equal(body.classList.contains("nsc-mobile-kbd-open"), true, "must toggle .nsc-mobile-kbd-open when keyboard opens");
+  assert.equal(body.classList.contains("nsc-mobile-vv-locked"), true, "must lock body to visualViewport when keyboard opens");
   assert.deepEqual(scrollCalls.at(-1), [0, 0], "must reset ghost window scroll offset when visualViewport shifts");
 
-  // 2) Keyboard closes -> releases --nsc-mobile-vh and removes .nsc-mobile-kbd-open
+  // 1b) Pinch-zoom (vv.scale > 1.05) must not falsely lock keyboard viewport
+  visualViewport.scale = 1.25;
+  visualViewport.fire("resize");
+  assert.equal(body.classList.contains("nsc-mobile-vv-locked"), false, "pinch-zoom must not trigger keyboard viewport lock");
+  visualViewport.scale = 1;
+
+  // 2) Keyboard closes -> releases --nsc-mobile-vh, --nsc-mobile-vt and removes keyboard classes
   visualViewport.height = 844;
   visualViewport.offsetTop = 0;
   visualViewport.fire("resize");
   assert.equal(docElStyles["--nsc-mobile-vh"], undefined);
+  assert.equal(docElStyles["--nsc-mobile-vt"], undefined);
   assert.equal(body.classList.contains("nsc-mobile-kbd-open"), false);
+  assert.equal(body.classList.contains("nsc-mobile-vv-locked"), false);
 
   // 3) Android resizes-content keyboard open (BOTH innerHeight & vv.height drop from 844 -> 460 at same width 390)
   win.innerHeight = 460;

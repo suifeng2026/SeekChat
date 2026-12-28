@@ -120,6 +120,7 @@
         text-decoration: none !important;
       }
       .nsc-nav-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+      .nsc-nav-left > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .nsc-nav-item svg { width: 15px; height: 15px; flex: 0 0 15px; }
       .nsc-nav-item:hover { background: var(--nsc-hover); color: var(--nsc-text); }
       .nsc-nav-item.is-active { background: var(--nsc-accent); color: #fff; font-weight: 600; box-shadow: 0 2px 8px rgba(0,122,255,0.28); }
@@ -128,7 +129,7 @@
         min-width: 17px; height: 15px; padding: 0 5px; border-radius: 5px;
         background: var(--nsc-accent); color: #fff; font-size: 9.5px; font-weight: 700;
         display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
-        font-variant-numeric: tabular-nums;
+        white-space: nowrap; font-variant-numeric: tabular-nums;
       }
       /* macOS 分区色彩搭配：支持四分区变量与自定义微调 */
       .nsc-nav-item.group-browse { color: var(--nsc-nav-browse-fg, #007aff); }
@@ -479,8 +480,30 @@
         background: var(--nsc-unread-dot-bg, #38bdf8);
         box-shadow: 0 0 6px var(--nsc-unread-dot-glow, rgba(56, 189, 248, 0.58));
       }
-      .nsc-badge-delta { padding: 1px 5px; border-radius: 5px; background: var(--nsc-accent); color: #fff; font-size: 10px; font-weight: 700; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
-      .nsc-badge-read { padding: 0 5px; border-radius: 4px; border: 1px solid var(--nsc-border); color: var(--nsc-muted); font-size: 10px; flex: 0 0 auto; }
+      .nsc-badge-delta { padding: 1px 5px; border-radius: 5px; background: var(--nsc-accent); color: #fff; font-size: 10px; font-weight: 700; flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .nsc-badge-read { padding: 0 5px; border-radius: 4px; border: 1px solid var(--nsc-border); color: var(--nsc-muted); font-size: 10px; flex: 0 0 auto; white-space: nowrap; }
+      .nsc-topic-badges { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+      .nsc-rank-badge {
+        display: inline-flex; align-items: center; gap: 2.5px; vertical-align: middle;
+        margin-left: 5px; padding: 1px 5px; border-radius: 5px;
+        font-size: 10px; font-weight: 700; line-height: 1.3; letter-spacing: 0.1px;
+        white-space: nowrap; flex: 0 0 auto; font-variant-numeric: tabular-nums;
+        background: rgba(245, 158, 11, 0.14); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.34);
+      }
+      .nsc-rank-badge svg { width: 10px; height: 10px; flex: 0 0 10px; }
+      .nsc-rank-badge.is-compact { padding: 0 4px; font-size: 9.5px; margin-left: 4px; }
+      .nsc-rank-badge.is-compact svg { width: 9px; height: 9px; flex: 0 0 9px; }
+      .nsc-rank-badge.is-private {
+        background: rgba(239, 68, 68, 0.13); color: #dc2626; border-color: rgba(239, 68, 68, 0.34);
+      }
+      body.dark-layout .nsc-rank-badge {
+        background: rgba(251, 191, 36, 0.18); color: #fcd34d; border-color: rgba(251, 191, 36, 0.36);
+      }
+      body.dark-layout .nsc-rank-badge.is-private {
+        background: rgba(248, 113, 113, 0.18); color: #fca5a5; border-color: rgba(248, 113, 113, 0.36);
+      }
+      .nsc-chat-rank-host { display: inline-flex; align-items: center; flex: 0 0 auto; }
+      .nsc-chat-rank-host .nsc-rank-badge { margin-left: 0; }
       .nsc-load-more-btn {
         width: 100%; margin: 6px 0; padding: 6px; border-radius: 8px;
         border: 1px dashed var(--nsc-border); background: transparent;

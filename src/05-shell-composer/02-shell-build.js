@@ -85,6 +85,7 @@
         <div class="nsc-chat-header">
           <div class="nsc-chat-title-row">
             <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
+            <span class="nsc-chat-rank-host" id="nsc-chat-rank-badge" style="display:none;"></span>
             <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-head-native-fallback-btn" aria-label="切回原版" title="切回原版" hidden>${ICONS.doorOut}</button>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden></button>
@@ -567,12 +568,6 @@
             ed.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
               if (typeof s.syncMode === "function") s.syncMode("default");
             });
-            const btn = ed.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
-            if (btn) {
-              delete btn.dataset.nscScreen;
-              btn.title = "切换中屏（当前默认）";
-              btn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
-            }
           });
         }
       } else if (lightbox.classList.contains("is-open")) {
@@ -791,12 +786,13 @@
       _composerDrafts.delete("newpost");
     };
     const mountNpEditor = () => {
+      const preferUnified = typeof isMobileComposerViewport === "function" && isMobileComposerViewport();
       const nat =
         document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor)") ||
         document.querySelector("#nsk-frame .md-editor:not(.nsc-unified-editor)") ||
         npHost.querySelector(".md-editor:not(.nsc-unified-editor)");
       let npUni = npHost.querySelector("#nsc-np-unified-composer");
-      if (nat) {
+      if (nat && !preferUnified) {
         if (!npHost.contains(nat)) {
           const curCtx = getActiveComposerContextKey();
           if (curCtx) _composerDrafts.set(curCtx, getNativeEditorValue(nat));
@@ -818,6 +814,7 @@
         refreshNativeCodeMirrorLayout(nat, { settle: true });
         return;
       }
+      if (nat && npHost.contains(nat)) setComposerVisibility(nat, false);
       if (!npUni) {
         npUni = buildUnifiedComposer({
           prefix: "nsc-np",
@@ -882,12 +879,9 @@
       if (nat) {
         nat.classList.remove("fullscreen", "is-wide");
         delete nat.dataset.nscScreen;
-        const sBtn = nat.querySelector('.editor-top-button[data-nsc-screen-bound="1"]');
-        if (sBtn) {
-          delete sBtn.dataset.nscScreen;
-          sBtn.title = "切换中屏（当前默认）";
-          sBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
-        }
+        nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
+          if (typeof s.syncMode === "function") s.syncMode("default");
+        });
         _composerDrafts.set("newpost", getNativeEditorValue(nat));
         const composerBody = document.getElementById("nsc-composer-body");
         if (composerBody) composerBody.appendChild(nat);

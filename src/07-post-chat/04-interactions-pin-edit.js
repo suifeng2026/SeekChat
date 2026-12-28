@@ -1040,7 +1040,11 @@
       return;
     }
 
-    if (state.currentPostUrl) {
-      location.href = `${state.currentPostUrl}#${obj.floorId}`;
+    const safePostUrl = typeof normalizePostUrl === "function"
+      ? normalizePostUrl(state.currentPostUrl, state.currentPostId)
+      : (typeof safeUrl === "function" ? safeUrl(state.currentPostUrl, true) : "");
+    if (safePostUrl) {
+      const safeFloor = String(obj.floorId || "").replace(/[^a-zA-Z0-9_-]/g, "");
+      location.href = safeFloor ? `${safePostUrl}#${safeFloor}` : safePostUrl;
     }
   }

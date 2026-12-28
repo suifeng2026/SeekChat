@@ -802,7 +802,7 @@
   }
 
   function abortAllPostPageRequests() {
-    for (const key of ["_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
+    for (const key of ["_openPostAbortCtrl", "_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
       if (state[key]) {
         try { state[key].abort(); } catch (_) {}
         state[key] = null;

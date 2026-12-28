@@ -781,6 +781,7 @@
         document.body.classList.toggle("light-layout", !wantDark);
       }
     }
+    if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
     syncThemeButtons();
     if (typeof renderUserHubIfOpen === "function" && state.hubTab === "workbench") {
@@ -1007,9 +1008,18 @@
     };
     let baseMobileVh = 0;
     let baseMobileVw = 0;
+    let mobileVvSettleTimer = 0;
     const clearMobileViewport = () => {
-      try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+      if (mobileVvSettleTimer) {
+        clearTimeout(mobileVvSettleTimer);
+        mobileVvSettleTimer = 0;
+      }
+      try {
+        document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh");
+        document.documentElement?.style?.removeProperty?.("--nsc-mobile-vt");
+      } catch (_) {}
       document.body?.classList?.toggle?.("nsc-mobile-kbd-open", false);
+      document.body?.classList?.toggle?.("nsc-mobile-vv-locked", false);
     };
     const syncMobileViewport = (activeOverride = null) => {
       const active = activeOverride === null ? isActive() : Boolean(activeOverride);
@@ -1022,37 +1032,56 @@
       const vv = typeof window !== "undefined" ? window.visualViewport : null;
       const innerW = Number(window?.innerWidth) || 0;
       const innerH = Number(window?.innerHeight) || 0;
+      const vvScale = vv && Number(vv.scale) > 0 ? Number(vv.scale) : 1;
+      const isZoomed = vvScale > 1.05;
       const vvW = vv && Number(vv.width) > 0 ? Math.round(vv.width) : innerW;
       const vvH = vv && Number(vv.height) > 120 ? Math.round(vv.height) : 0;
+      const vvOffsetTop = vv && Number.isFinite(Number(vv.offsetTop)) ? Math.max(0, Math.round(Number(vv.offsetTop))) : 0;
       const curH = vvH || innerH;
-      if (vvW > 0 && (!baseMobileVw || Math.abs(vvW - baseMobileVw) > 40)) {
-        baseMobileVw = vvW;
-        baseMobileVh = curH;
-      } else if (curH > baseMobileVh) {
-        baseMobileVh = curH;
+      if (!isZoomed) {
+        if (vvW > 0 && (!baseMobileVw || Math.abs(vvW - baseMobileVw) > 40)) {
+          baseMobileVw = vvW;
+          baseMobileVh = curH;
+        } else if (curH > baseMobileVh) {
+          baseMobileVh = curH;
+        }
       }
 
-      const visualShrunk = Boolean(vvH && innerH && (innerH - vvH) > 24);
+      const visualShrunk = Boolean(!isZoomed && vvH && innerH && (innerH - vvH) > 24);
       const kbdOpen = Boolean(
-        (vvH && innerH && (innerH - vvH) > 120) ||
-        (baseMobileVh > 0 && curH > 0 && (baseMobileVh - curH) > 120)
+        !isZoomed && (
+          (vvH && innerH && (innerH - vvH) > 120) ||
+          (baseMobileVh > 0 && curH > 0 && (baseMobileVh - curH) > 120)
+        )
       );
-      if (visualShrunk) {
-        try { document.documentElement?.style?.setProperty?.("--nsc-mobile-vh", `${vvH}px`); } catch (_) {}
+      const lockVisualViewport = Boolean(!isZoomed && (visualShrunk || kbdOpen || vvOffsetTop > 0));
+      if (lockVisualViewport && vvH) {
+        try {
+          document.documentElement?.style?.setProperty?.("--nsc-mobile-vh", `${vvH}px`);
+          document.documentElement?.style?.setProperty?.("--nsc-mobile-vt", `${vvOffsetTop}px`);
+        } catch (_) {}
       } else {
-        try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+        try {
+          document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh");
+          document.documentElement?.style?.removeProperty?.("--nsc-mobile-vt");
+        } catch (_) {}
       }
       const prevKbd = Boolean(document.body?.classList?.contains?.("nsc-mobile-kbd-open"));
       document.body?.classList?.toggle?.("nsc-mobile-kbd-open", kbdOpen);
+      document.body?.classList?.toggle?.("nsc-mobile-vv-locked", Boolean(lockVisualViewport && vvH));
 
       if (visualShrunk || kbdOpen) {
         const hasGhostScroll = Boolean(
-          (vv && Number(vv.offsetTop) > 0) ||
+          vvOffsetTop > 0 ||
           Number(window?.scrollY) > 0 ||
           Number(document.documentElement?.scrollTop) > 0
         );
         if (hasGhostScroll && typeof window?.scrollTo === "function") {
           try { window.scrollTo(0, 0); } catch (_) {}
+        }
+        const postTop = vv && Number.isFinite(Number(vv.offsetTop)) ? Math.max(0, Math.round(Number(vv.offsetTop))) : 0;
+        if (lockVisualViewport && vvH) {
+          try { document.documentElement?.style?.setProperty?.("--nsc-mobile-vt", `${postTop}px`); } catch (_) {}
         }
       }
       if (prevKbd !== kbdOpen && typeof refreshNativeCodeMirrorLayout === "function") {
@@ -1072,7 +1101,28 @@
       syncMobileListPinned();
       syncMobileViewport();
       shell._nscSyncPaneToggles?.();
+      if (isActive() && typeof syncComposerMode === "function") {
+        const onPost = typeof isPostPath === "function" && typeof location !== "undefined" && isPostPath(location.pathname);
+        const dockMode = state.activePmPeer
+          ? "pm"
+          : (state.currentPostId || onPost) ? "post" : "none";
+        syncComposerMode(dockMode);
+      }
     });
+    if (typeof shell.addEventListener === "function") {
+      shell.addEventListener("focusin", (e) => {
+        if (!mobile.matches || !isActive()) return;
+        if (!e.target || !e.target.closest || !e.target.closest("#nsc-composer-dock")) return;
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => syncMobileViewport());
+        }
+        if (mobileVvSettleTimer) clearTimeout(mobileVvSettleTimer);
+        mobileVvSettleTimer = setTimeout(() => {
+          mobileVvSettleTimer = 0;
+          syncMobileViewport();
+        }, 220);
+      });
+    }
     if (typeof window.addEventListener === "function") {
       window.addEventListener("resize", () => {
         if (drawer === "right" && !isRightDrawerViewport()) setDrawer("");

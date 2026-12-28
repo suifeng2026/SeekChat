@@ -439,22 +439,36 @@
   function buildOfficialProgressBars(info, quotaResp, scopeMap, scrapedBars, extras) {
     const byKey = new Map();
 
-    // 1. 等级进度 (deterministic fallback from info.legs & info.level)
+    // 1. 等级进度 (deterministic fallback from info.legs & info.level; supports extended Lv.6+ via (N×10)²)
     const lvMatch = String((info && info.level) || "").match(/(\d+)/);
     const curLv = lvMatch ? Number(lvMatch[1]) : 0;
     const LV_NEXT_REQ = { 0: 100, 1: 300, 2: 600, 3: 1200, 4: 2000, 5: 3600, 6: 3600 };
-    const targetLegs = LV_NEXT_REQ[curLv] || 3600;
     const legsNum = info && info.legs !== undefined && info.legs !== "--"
       ? Number(String(info.legs).replace(/[^\d.-]/g, ""))
       : NaN;
+    const effLvInfo = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info && info.level, legsNum) : null;
+    const hasExtendedProgress = Boolean(curLv >= 6 && Number.isFinite(legsNum) && legsNum >= 3600);
     if (Number.isFinite(legsNum)) {
-      byKey.set("level", {
-        label: "等级进度",
-        used: legsNum,
-        max: targetLegs,
-        leftLabel: `Lv${curLv}`,
-        rightLabel: curLv >= 6 ? "已满级" : `Lv${curLv + 1}`,
-      });
+      if (hasExtendedProgress) {
+        const effLv = Math.max(6, (effLvInfo && effLvInfo.effectiveLv) || 6);
+        const nextExtReq = ((effLv + 1) * 10) ** 2;
+        byKey.set("level", {
+          label: effLv > 6 ? `真实等级进度（官方上限 Lv6 · (N×10)²）` : "真实等级进度（超 Lv6 扩展）",
+          used: Math.floor(legsNum),
+          max: nextExtReq,
+          leftLabel: `Lv${effLv}`,
+          rightLabel: `Lv${effLv + 1}`,
+        });
+      } else {
+        const targetLegs = LV_NEXT_REQ[curLv] || 3600;
+        byKey.set("level", {
+          label: "等级进度",
+          used: legsNum,
+          max: targetLegs,
+          leftLabel: `Lv${curLv}`,
+          rightLabel: curLv >= 6 ? "已满级" : `Lv${curLv + 1}`,
+        });
+      }
     }
 
     // 2. 发帖奖励：官方奖励条是鸡腿；原有发帖额度适配只接受与契约相符的数值对。
@@ -554,6 +568,7 @@
     for (const sb of scrapedBars || []) {
       const k = classifyProgressBarKey(sb.label);
       if (k === "post") continue;
+      if (k === "level" && hasExtendedProgress) continue;
       if (k) {
         const prev = byKey.get(k) || {};
         byKey.set(k, {
@@ -1183,10 +1198,11 @@
     detectCurrentUser();
     const uid = state.currentUserId || "";
     const avatarUrl = uid ? `/avatar/${uid}.png` : "/static/image/favicon/android-chrome-192x192.png";
-    const totalNotif =
-      (Number(state.unreadCounts.atMe) || 0) +
-      (Number(state.unreadCounts.reply) || 0) +
-      (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
+    const totalNotif = typeof getTotalUnreadCount === "function"
+      ? getTotalUnreadCount()
+      : ((Number(state.unreadCounts.atMe) || 0) +
+        (Number(state.unreadCounts.reply) || 0) +
+        (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0))));
     const unassignedHubNotice = typeof unassignedMessageNotice === "function" ? unassignedMessageNotice() : "";
 
     const nativeHrefMap = {
@@ -1219,7 +1235,10 @@
     const tabs = [...baseTabs, ...(state.registry.hubTabs || [])].sort((a, b) => (a.order ?? 80) - (b.order ?? 80));
     const tabSig = tabs.map((t) => t.id).join(",");
 
-    const uInfo = uid && state.userCache[String(uid)];
+    const uidKey = uid ? String(uid) : "";
+    const uInfo = (uidKey && (typeof isSafeDictKey !== "function" || isSafeDictKey(uidKey)) && Object.prototype.hasOwnProperty.call(state.userCache, uidKey))
+      ? state.userCache[uidKey]
+      : null;
     if (!modal.dataset.nscShellInit) {
       modal.dataset.nscShellInit = "1";
       modal.innerHTML = `
@@ -1305,13 +1324,18 @@
     const uLvEl = modal.querySelector("#nsc-hub-ulv");
     if (uLvEl) {
       if (uInfo && uInfo.level && uInfo.level !== "--") {
-        const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(uInfo.level) : 0;
-        uLvEl.textContent = uInfo.level;
+        const eff = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(uInfo.level, uInfo.legs) : null;
+        const lvLabel = (eff && eff.label) || uInfo.level;
+        const lvNum = eff && eff.tier > 0 ? eff.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(lvLabel) : 0);
+        uLvEl.textContent = lvLabel;
         if (lvNum > 0) uLvEl.dataset.lv = String(lvNum);
         else delete uLvEl.dataset.lv;
+        if (eff && eff.tooltip) uLvEl.title = eff.tooltip;
+        else uLvEl.removeAttribute("title");
         uLvEl.style.display = "inline-block";
       } else {
         delete uLvEl.dataset.lv;
+        uLvEl.removeAttribute("title");
         uLvEl.style.display = "none";
       }
     }
@@ -1320,7 +1344,11 @@
     const nativeLnk = modal.querySelector("#nsc-hub-native-link");
     const customHubTab = (state.registry.hubTabs || []).find((t) => t.id === state.hubTab);
     const viewingPm = state.hubTab === "notif" && state.hubNotifSub === "pm";
-    const nativeHref = viewingPm ? "/notification#/message?mode=list" : customHubTab?.nativeHref || nativeHrefMap[state.hubTab];
+    const sdSubView = state.hubTab === "stardust" && state.hubStardustView === "analytics"
+      ? (state.registry.hubSubViews && state.registry.hubSubViews.stardust)
+      : null;
+    const subNativeHref = sdSubView && typeof sdSubView.getNativeHref === "function" ? sdSubView.getNativeHref() : "";
+    const nativeHref = viewingPm ? "/notification#/message?mode=list" : (subNativeHref || customHubTab?.nativeHref || nativeHrefMap[state.hubTab]);
     const nativeTabLabel = viewingPm ? "私信" : nativeHref && tabs.find((tab) => tab.id === state.hubTab)?.label;
     setNativeViewDestination(nativeLnk, nativeHref || "/notification", nativeTabLabel || (nativeHref ? "当前页面" : "通知"), !viewingPm);
 
@@ -1346,7 +1374,7 @@
           }
         }
         if (cntVal > 0) {
-          cntEl.textContent = cntVal > 99 ? "99+" : String(cntVal);
+          cntEl.textContent = String(cntVal);
           cntEl.style.display = "inline-block";
         } else {
           cntEl.style.display = "none";
@@ -1498,8 +1526,9 @@
         sortedNotifs.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
+          const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
           row.innerHTML = `
-            <img src="${escHtml(it.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+            <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
               <div class="nsc-hub-row-sub">
@@ -1553,8 +1582,9 @@
         sortedPms.forEach((it) => {
           const row = document.createElement("div");
           row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
+          const safePmAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
           row.innerHTML = `
-            <img src="${escHtml(it.avatar || "/static/image/favicon/android-chrome-192x192.png")}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+            <img src="${escHtml(safePmAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
             <div class="nsc-hub-row-main">
               <div class="nsc-hub-row-title">${escHtml(it.name)}</div>
               <div class="nsc-hub-row-sub"><span>${escHtml(it.content || "(无正文)")}</span><span>${escHtml(it.timeText || "")}</span></div>
@@ -1594,7 +1624,7 @@
         }
         grouped.slice(0, 100).forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
-          const actorAvatar = it.actorAvatar || "/avatar/5230.png";
+          const actorAvatar = (it.actorAvatar && typeof safeUrl === "function" ? safeUrl(it.actorAvatar, true) : "") || "/avatar/5230.png";
           const actorName = it.actorName || "系统通知";
           const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
           const badgesHtml = isMergedLikeLeg
@@ -1669,7 +1699,7 @@
               switchChannel("sys-notice", false);
               openPostInChat({
                 postId: it.firstPost.postId,
-                url: it.firstPost.url,
+                url: safeFirstUrl,
                 title: it.firstPost.title,
                 targetFloor: it.floorId ? String(it.floorId) : "",
               });
@@ -2182,7 +2212,9 @@
         const rawType = String(it.type || "").toLowerCase();
         const refId = parseInt(it.ref_id || it.refId || 0, 10);
         const isUpvote = refId === 10 || rawType.includes("upvote") || rawType.includes("like") || Boolean(it.comment_id);
-        const cachedPeer = peerId && state.userCache ? state.userCache[peerId] : null;
+        const cachedPeer = (peerId && (typeof isSafeDictKey !== "function" || isSafeDictKey(peerId)) && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, peerId))
+          ? state.userCache[peerId]
+          : null;
         const resolvedName = (isRecv ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
         if (peerId && !resolvedName) unresolvedUids.add(peerId);
 
@@ -2223,7 +2255,8 @@
         if (avEl && peerId) {
           avEl.addEventListener("click", (e) => {
             e.stopPropagation();
-            const curName = (state.userCache[peerId] && state.userCache[peerId].name) || displayName;
+            const livePeer = (typeof isSafeDictKey !== "function" || isSafeDictKey(peerId)) && Object.prototype.hasOwnProperty.call(state.userCache, peerId) ? state.userCache[peerId] : null;
+            const curName = (livePeer && livePeer.name) || displayName;
             openUserProfileModal({ uid: peerId, name: curName });
           });
         }
@@ -2232,7 +2265,8 @@
             closeHub();
             openPostInChat({ postId: String(it.post_id), url: `/post-${it.post_id}-1`, title: `帖子 #${it.post_id}` });
           } else if (peerId) {
-            const curName = (state.userCache[peerId] && state.userCache[peerId].name) || displayName;
+            const livePeer = (typeof isSafeDictKey !== "function" || isSafeDictKey(peerId)) && Object.prototype.hasOwnProperty.call(state.userCache, peerId) ? state.userCache[peerId] : null;
+            const curName = (livePeer && livePeer.name) || displayName;
             openUserProfileModal({ uid: peerId, name: curName });
           }
         });
@@ -2335,23 +2369,28 @@
       }
       let items = [...store.items];
       if (state._hubFansSortByActive) {
-        items.sort((a, b) => {
-          const ta = (a.uid && state.lastSpeakCache[a.uid] && state.lastSpeakCache[a.uid].timestampMs) || 0;
-          const tb = (b.uid && state.lastSpeakCache[b.uid] && state.lastSpeakCache[b.uid].timestampMs) || 0;
-          return tb - ta;
-        });
+        const readSpeakTs = (uObj) => {
+          const k = uObj && uObj.uid ? String(uObj.uid) : "";
+          if (!k || (typeof isSafeDictKey === "function" && !isSafeDictKey(k)) || !Object.prototype.hasOwnProperty.call(state.lastSpeakCache, k)) return 0;
+          return (state.lastSpeakCache[k] && state.lastSpeakCache[k].timestampMs) || 0;
+        };
+        items.sort((a, b) => readSpeakTs(b) - readSpeakTs(a));
       }
       const grid = document.createElement("div");
       grid.className = "nsc-hub-fan-grid";
       items.forEach((u) => {
-        const cachedSpeak = u.uid ? state.lastSpeakCache[u.uid] : null;
+        const uKey = u.uid ? String(u.uid) : "";
+        const cachedSpeak = (uKey && (typeof isSafeDictKey !== "function" || isSafeDictKey(uKey)) && Object.prototype.hasOwnProperty.call(state.lastSpeakCache, uKey))
+          ? state.lastSpeakCache[uKey]
+          : null;
         const card = document.createElement("div");
         card.className = "nsc-hub-row";
         card.style.marginBottom = "0";
         card.style.flexDirection = "column";
         card.style.alignItems = "stretch";
         card.style.gap = "6px";
-        const avatarSrc = u.avatar || (u.uid ? `/avatar/${u.uid}.png` : "/static/image/favicon/android-chrome-192x192.png");
+        const avFallback = u.uid ? `/avatar/${u.uid}.png` : "/static/image/favicon/android-chrome-192x192.png";
+        const avatarSrc = (u.avatar && typeof safeUrl === "function" ? safeUrl(u.avatar, true) : "") || avFallback;
         card.innerHTML = `
           <div style="display:flex;align-items:center;gap:10px;min-width:0;">
             <img src="${escHtml(avatarSrc)}" loading="lazy" decoding="async" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex:0 0 36px;" />
@@ -2372,7 +2411,7 @@
           const authGen = _profileAuthGen;
           eyeBtn.classList.add("is-loading");
           try {
-            delete state.lastSpeakCache[u.uid];
+            if (uKey && (typeof isSafeDictKey !== "function" || isSafeDictKey(uKey))) delete state.lastSpeakCache[uKey];
             await fetchUserLastSpeak(u.uid);
           } finally {
             eyeBtn.classList.remove("is-loading");
@@ -2737,7 +2776,7 @@
       ensureHubContentLoaded(tab);
     } else if (tab === "credit" && state.hubData.credit.items.length === 0) {
       loadHubCredit(true);
-    } else if (tab === "stardust" && state.hubData.stardust.items.length === 0) {
+    } else if (tab === "stardust" && state.hubStardustView !== "analytics" && state.hubData.stardust.items.length === 0) {
       loadHubStardust(true);
     } else if (tab === "fans") {
       if (!state.fansData.loaded && !state.fansData.loading) fetchFansOrFollow("fans").then(() => renderUserHubIfOpen());
@@ -2755,6 +2794,28 @@
     }
 
     renderUserHub();
+  }
+
+  function canOpenStardustAnalytics() {
+    const sv = state.registry && state.registry.hubSubViews && state.registry.hubSubViews.stardust;
+    if (!sv || typeof sv.openForTarget !== "function") return false;
+    if (typeof isPluginEnabled === "function") {
+      if (!isPluginEnabled("plugins/core-hub-analytics.js") || !isPluginEnabled("feature:hub-analytics")) return false;
+    }
+    return true;
+  }
+
+  function openStardustAnalyticsForUser(target) {
+    const cleanUid = String((target && target.uid) || "").trim();
+    if (!/^[1-9]\d*$/.test(cleanUid) || !canOpenStardustAnalytics()) return false;
+    const sv = state.registry.hubSubViews.stardust;
+    if (typeof closeUserProfileModal === "function") closeUserProfileModal();
+    if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
+    const ok = sv.openForTarget({ uid: cleanUid, name: (target && target.name) || "" });
+    if (!ok) return false;
+    state.hubStardustView = "analytics";
+    openUserHubModal("stardust");
+    return true;
   }
 
   if (typeof registerAuthResetHook === "function") {

@@ -163,7 +163,7 @@
       if (uBody && (uBody.classList.contains("is-preview-only") || uBody.classList.contains("is-split"))) {
         isNonWrite = true;
       }
-      if (unified.querySelector(".nsc-fb-exp-pop.is-open, .nsc-u-app-pop.is-open")) {
+      if (unified.querySelector(".exp-container:not(.cur-sticker-group-null)")) {
         isNonWrite = true;
       }
     }
@@ -403,9 +403,12 @@
             ? group.files.find((f) => String(f).replace(/\.[^.]+$/, "") === match[2])
             : "";
           if (!file) continue;
+          const safeGrpId = String(group.id || "");
+          const safeFile = String(file || "");
+          if (!/^[a-zA-Z0-9_-]+$/.test(safeGrpId) || !/^[a-zA-Z0-9._-]+$/.test(safeFile) || safeFile.includes("..")) continue;
           const img = document.createElement("img");
           img.className = "sticker";
-          img.src = `/static/image/sticker/${group.id}/${file}`;
+          img.src = `/static/image/sticker/${safeGrpId}/${safeFile}`;
           img.alt = match[0];
           frag.append(text.slice(offset, match.index), img);
           offset = match.index + match[0].length;
@@ -831,11 +834,16 @@
         return acc;
       }, []);
     }
-    return (grp.files || []).slice(0, grp.id === "ac" ? 32 : 99).map((file) => {
-      const codeNum = file.replace(/\.[^.]+$/, "");
-      const sc = `:${grp.id}${codeNum}:`;
-      return { src: `/static/image/sticker/${grp.id}/${file}`, ins: sc, title: sc };
-    });
+    const safeGrpId = String(grp.id || "");
+    if (!/^[a-zA-Z0-9_-]+$/.test(safeGrpId)) return [];
+    return (grp.files || []).slice(0, safeGrpId === "ac" ? 32 : 99).reduce((acc, file) => {
+      const safeFile = String(file || "");
+      if (!/^[a-zA-Z0-9._-]+$/.test(safeFile) || safeFile.includes("..")) return acc;
+      const codeNum = safeFile.replace(/\.[^.]+$/, "");
+      const sc = `:${safeGrpId}${codeNum}:`;
+      acc.push({ src: `/static/image/sticker/${safeGrpId}/${safeFile}`, ins: sc, title: sc });
+      return acc;
+    }, []);
   }
 
   function createStickerButtonEl(item, onPick) {
@@ -995,10 +1003,14 @@
     const xhjTab = expr.querySelector(".sticker-group-xhj");
     const emojiTab = expr.querySelector(".sticker-group-emoji");
     for (const grp of extraGroups) {
-      let tab = expr.querySelector(`.nsc-exp-item[data-nsc-sticker-group="${grp.id}"]`);
+      const escGrpAttr = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(String(grp.id))
+        : String(grp.id).replace(/["\\]/g, "\\$&");
+      const safeClsId = String(grp.id).replace(/[^a-zA-Z0-9_-]/g, "");
+      let tab = expr.querySelector(`.nsc-exp-item[data-nsc-sticker-group="${escGrpAttr}"]`);
       if (!tab) {
         tab = document.createElement("div");
-        tab.className = `exp-item nsc-exp-item sticker-group-${grp.id}`;
+        tab.className = `exp-item nsc-exp-item${safeClsId ? ` sticker-group-${safeClsId}` : ""}`;
         tab.dataset.nscStickerGroup = grp.id;
         tab.setAttribute("role", "button");
         tab.setAttribute("tabindex", "0");
@@ -1232,7 +1244,8 @@
       ta.focus({ preventScroll: true });
     });
 
-    let tbHiddenByUser = false;
+    let tbHiddenByUser = prefix === "nsc" && isMobileComposerViewport();
+    if (tbHiddenByUser) toolbarEl.classList.add("is-toolbar-hidden");
     const setMode = (mode) => {
       if (mode === "preview") closePopovers();
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));
@@ -1495,6 +1508,14 @@
     }
   }
 
+  function isMobileComposerViewport() {
+    try {
+      return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 768px)").matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function isComposerVisible(el) {
     if (!el) return false;
     if (el.hidden) return false;
@@ -1537,6 +1558,7 @@
     }
     if (dock) dock.style.display = "";
 
+    const preferUnified = isMobileComposerViewport();
     const nativeEditor = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)") || document.querySelector("#nsk-frame .md-editor");
     let unified = document.getElementById("nsc-unified-composer");
 
@@ -1552,7 +1574,7 @@
     const ctxChanged = nextCtxKey !== _activeComposerCtxKey;
     _activeComposerCtxKey = nextCtxKey;
 
-    if (nativeEditor) {
+    if (nativeEditor && !preferUnified) {
       let carryUnifiedDraft = "";
       if (!ctxChanged && isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
@@ -1582,6 +1604,17 @@
       return;
     }
 
+    let carryNativeDraft = "";
+    if (nativeEditor) {
+      if (!ctxChanged && isComposerVisible(nativeEditor)) {
+        carryNativeDraft = getNativeEditorValue(nativeEditor) || "";
+        if (carryNativeDraft) setNativeEditorValue(nativeEditor, "", { resetHistory: true });
+      }
+      if (composerBody.contains(nativeEditor)) {
+        setComposerVisibility(nativeEditor, false);
+      }
+    }
+
     if (!unified) {
       unified = buildUnifiedComposer();
       composerBody.appendChild(unified);
@@ -1603,6 +1636,13 @@
         unified._setValue(nextDraft, true);
       } else if (uTa) {
         uTa.value = nextDraft;
+        uTa.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } else if (carryNativeDraft && uTa && !uTa.value.trim()) {
+      if (typeof unified._setValue === "function") {
+        unified._setValue(carryNativeDraft, false);
+      } else {
+        uTa.value = carryNativeDraft;
         uTa.dispatchEvent(new Event("input", { bubbles: true }));
       }
     }
@@ -2015,7 +2055,6 @@
       delete fsBtn.dataset.nscScreen;
       fsBtn.title = "全屏";
       fsBtn.style.cssText = "";
-      fsBtn.querySelectorAll(".nsc-screen-badge").forEach((b) => b.remove());
       if (typeof ICONS === "object" && ICONS.fullscreen) {
         fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
       }

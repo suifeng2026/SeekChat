@@ -7,7 +7,9 @@
     if (!uidKey && nameFallback && nameFallback !== "Seeker" && typeof resolveUidByUsername === "function") {
       uidKey = String(await resolveUidByUsername(nameFallback, { allowHtmlFallback }).catch(() => "") || "").trim();
     }
-    const cached = uidKey ? state.userCache[uidKey] : null;
+    const cached = (uidKey && isSafeDictKey(uidKey) && Object.prototype.hasOwnProperty.call(state.userCache, uidKey))
+      ? state.userCache[uidKey]
+      : null;
     const isCompleteCache = Boolean(
       cached &&
       cached.v >= 2 &&
@@ -479,7 +481,7 @@
 
   function observeSpaceTimes(body, meta = null) {
     if (typeof IntersectionObserver !== "function") return;
-    const backdrop = body.closest(".nsc-modal-backdrop, #nsc-space-backdrop, #nsc-hub-backdrop");
+    const backdrop = body.closest("#nsc-space-backdrop, #nsc-hub-backdrop");
     const visible = new Set();
     const scope = { visible, meta, _grace: true, _graceTimer: 0 };
     const live = row => _spaceTimeScopes.get(body) === scope && visible.has(row) && body.contains(row) && (!backdrop || backdrop.classList.contains("is-open"));

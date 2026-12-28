@@ -15,7 +15,7 @@
         btn._nscChannelItem = ch;
         let badge = btn.querySelector?.(".nsc-nav-badge");
         if (unread > 0) {
-          const text = unread > 99 ? "99+" : String(unread);
+          const text = String(unread);
           if (!badge && typeof document.createElement === "function") {
             badge = document.createElement("span");
             badge.className = "nsc-nav-badge";
@@ -52,7 +52,7 @@
         : (ch.icon || ICONS.layers);
       btn.innerHTML = `
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
-        ${unread > 0 ? `<span class="nsc-nav-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
+        ${unread > 0 ? `<span class="nsc-nav-badge">${unread}</span>` : ""}
       `;
       btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
@@ -206,6 +206,91 @@
       });
   }
 
+  function syncRightNickPrivacyUi(rootEl = null) {
+    const host = rootEl || document.getElementById("nsc-right-user");
+    const masked = Boolean(state.nickPrivacy);
+    if (host && host.classList) {
+      host.classList.toggle("is-nick-privacy", masked);
+    }
+    const btns = (host || document).querySelectorAll ? (host || document).querySelectorAll(".nsc-menu-privacy-btn") : [];
+    for (const btn of btns) {
+      btn.classList.toggle("is-active", masked);
+      btn.setAttribute("aria-pressed", masked ? "true" : "false");
+      const label = masked ? "显示用户名（当前隐私打码）" : "隐藏用户名（隐私打码）";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;
+    }
+  }
+
+  function toggleRightNickPrivacy() {
+    state.nickPrivacy = !state.nickPrivacy;
+    if (typeof safeSetLs === "function") safeSetLs(LS.NICK_PRIVACY, state.nickPrivacy ? "1" : "0");
+    else try { localStorage.setItem(LS.NICK_PRIVACY, state.nickPrivacy ? "1" : "0"); } catch (_) {}
+    syncRightNickPrivacyUi();
+  }
+
+  function ensureUserCardMenuButtons(userCard) {
+    if (!userCard) return;
+    const menuRow = userCard.querySelector(".user-head .menu > div");
+    if (!menuRow) return;
+    if (!menuRow.querySelector(".nsc-menu-mail-btn")) {
+      const mailBtn = document.createElement("a");
+      mailBtn.className = "nsc-menu-mail-btn";
+      mailBtn.href = "https://seek.li/";
+      mailBtn.target = "_blank";
+      mailBtn.rel = "noopener noreferrer";
+      mailBtn.title = "Seek.li 邮箱";
+      mailBtn.setAttribute("aria-label", "Seek.li 邮箱");
+      mailBtn.innerHTML = ICONS.pm;
+      const signSpan = menuRow.querySelector('span[title="签到"]');
+      if (signSpan) menuRow.insertBefore(mailBtn, signSpan);
+      else menuRow.appendChild(mailBtn);
+    }
+    if (!menuRow.querySelector(".nsc-menu-privacy-btn")) {
+      const privBtn = document.createElement("button");
+      privBtn.type = "button";
+      privBtn.className = "nsc-menu-privacy-btn";
+      privBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleRightNickPrivacy();
+      });
+      const blockBtn = menuRow.querySelector(':scope > [title*="Block" i], :scope > [title*="临时显示"]');
+      const signSpan = menuRow.querySelector('span[title="签到"]');
+      if (blockBtn && blockBtn.parentNode === menuRow) {
+        menuRow.insertBefore(privBtn, blockBtn.nextSibling);
+      } else if (signSpan && signSpan.parentNode === menuRow) {
+        menuRow.insertBefore(privBtn, signSpan);
+      } else {
+        menuRow.appendChild(privBtn);
+      }
+    }
+    syncRightNickPrivacyUi();
+    syncNativeUserCardExtendedLevel(userCard);
+  }
+
+  function syncNativeUserCardExtendedLevel(userCard) {
+    if (!userCard || typeof resolveEffectiveLevel !== "function") return;
+    if (userCard.classList && userCard.classList.contains("nsc-synth-user-card")) return;
+    const lvLink = userCard.querySelector('.user-stat a[href*="/progress"]');
+    const legLink = userCard.querySelector('.user-stat a[href*="/credit"]');
+    if (!lvLink || !legLink) return;
+    const legMatch = (legLink.textContent || "").match(/(\d[\d,]*)/);
+    if (!legMatch) return;
+    const legsNum = Number(legMatch[1].replace(/,/g, ""));
+    const lvTextNodes = Array.from(lvLink.querySelectorAll("span"));
+    const targetEl = lvTextNodes.find((sp) => /Lv\.?\s*\d+/i.test(sp.textContent || "")) || null;
+    if (!targetEl) return;
+    const origText = targetEl.dataset.nscOrigLv || targetEl.textContent || "";
+    const eff = resolveEffectiveLevel(origText, legsNum);
+    if (eff && eff.isExtended) {
+      if (!targetEl.dataset.nscOrigLv) targetEl.dataset.nscOrigLv = origText;
+      targetEl.textContent = origText.replace(/Lv\.?\s*\d+/i, eff.label);
+      targetEl.title = eff.tooltip;
+    }
+  }
+
   function mountNativeWidgetsIntoApp() {
     const rightUserHost = document.getElementById("nsc-right-user");
     const nativeUserCard = document.querySelector("#nsk-right-panel-container .user-card");
@@ -256,20 +341,7 @@
     const activeUserCard = mountedUserCard || document.querySelector("#nsc-right-user .user-card");
     if (activeUserCard) {
       bindUserCardStatLinks(activeUserCard);
-      const menuRow = activeUserCard.querySelector(".user-head .menu > div");
-      if (menuRow && !menuRow.querySelector(".nsc-menu-mail-btn")) {
-        const mailBtn = document.createElement("a");
-        mailBtn.className = "nsc-menu-mail-btn";
-        mailBtn.href = "https://seek.li/";
-        mailBtn.target = "_blank";
-        mailBtn.rel = "noopener noreferrer";
-        mailBtn.title = "Seek.li 邮箱";
-        mailBtn.setAttribute("aria-label", "Seek.li 邮箱");
-        mailBtn.innerHTML = ICONS.pm;
-        const signSpan = menuRow.querySelector('span[title="签到"]');
-        if (signSpan) menuRow.insertBefore(mailBtn, signSpan);
-        else menuRow.appendChild(mailBtn);
-      }
+      ensureUserCardMenuButtons(activeUserCard);
     } else if (rightUserHost && !state.currentUserId) {
       if (typeof renderUnloggedRightCard === "function") {
         renderUnloggedRightCard(rightUserHost);
@@ -366,10 +438,11 @@
     const rightScroll = document.getElementById("nsc-right-scroll");
     const rightHasContent = Boolean(rightScroll && rightScroll.children.length > 0);
     if (state.rightTab === "hot") {
-      const hc = state.hotCache[state.hotTab];
+      const hotKey = ["realtime", "daily", "weekly"].includes(state.hotTab) ? state.hotTab : "realtime";
+      const hc = Object.prototype.hasOwnProperty.call(state.hotCache, hotKey) ? state.hotCache[hotKey] : null;
       const hotFresh = Boolean(hc && hc.fetchedAt && Date.now() - hc.fetchedAt < 5 * 60 * 1000);
       if (hc && hc.items && !rightHasContent) renderRightBody();
-      if (!hotFresh) fetchHotPosts(state.hotTab, false);
+      if (!hotFresh) fetchHotPosts(hotKey, false);
     } else if (state.rightTab === "friends" && !state.followData.loaded) {
       if (state.currentUserId > 0) fetchFansOrFollow("follow");
       else if (!rightHasContent) renderRightBody();
@@ -386,8 +459,11 @@
 
   function restoreNativeWidgets() {
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
-    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed", "nsc-mobile-kbd-open");
-    try { document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh"); } catch (_) {}
+    document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed", "nsc-mobile-kbd-open", "nsc-mobile-vv-locked");
+    try {
+      document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh");
+      document.documentElement?.style?.removeProperty?.("--nsc-mobile-vt");
+    } catch (_) {}
     delete document.body.dataset.nscTheme;
     const ctStyle = document.getElementById("nsc-custom-theme-style");
     if (ctStyle) ctStyle.remove();
@@ -395,12 +471,19 @@
     else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
 
     disconnectRightUserObserver();
+    const rightUserHost = document.getElementById("nsc-right-user");
+    if (rightUserHost && rightUserHost.classList) rightUserHost.classList.remove("is-nick-privacy");
     document.querySelectorAll("#nsc-right-user .nsc-synth-user-card").forEach((el) => el.remove());
 
     const rightPanel = document.getElementById("nsk-right-panel-container");
     const userCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
     if (userCard) {
-      userCard.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
+      userCard.querySelectorAll(".nsc-menu-mail-btn, .nsc-menu-privacy-btn").forEach((el) => el.remove());
+      userCard.querySelectorAll('[data-nsc-orig-lv]').forEach((el) => {
+        el.textContent = el.dataset.nscOrigLv;
+        delete el.dataset.nscOrigLv;
+        el.removeAttribute("title");
+      });
     }
     if (rightPanel && userCard) {
       const legacyThemeBtn = userCard.querySelector('a[title="切换主题模式"][data-nsc-theme-fixed="1"]');
@@ -411,7 +494,7 @@
       rightPanel.insertBefore(userCard, rightPanel.firstChild);
     }
     if (rightPanel) {
-      rightPanel.querySelectorAll(".nsc-menu-mail-btn").forEach((el) => el.remove());
+      rightPanel.querySelectorAll(".nsc-menu-mail-btn, .nsc-menu-privacy-btn").forEach((el) => el.remove());
     }
 
     if (typeof destroyTopicVirtualList === "function") destroyTopicVirtualList();
@@ -859,8 +942,6 @@
     }
     state.activeChannel = channelId;
     state._readListLimit = 100;
-    if (typeof safeSetLs === "function") safeSetLs(LS.ACTIVE_CHANNEL, channelId);
-    else try { localStorage.setItem(LS.ACTIVE_CHANNEL, channelId); } catch (_) {}
     syncListSearchHeaderUi();
     renderSearchHistoryBar();
     renderLeftNav();
@@ -875,6 +956,10 @@
 
     if (channelId === "history") {
       renderTopicList();
+      const homeStore = state.channelData.home;
+      if (!homeStore || !homeStore.fetchedAt || Date.now() - homeStore.fetchedAt > 45000) {
+        fetchChannelData("home", 1, true, true);
+      }
       return;
     }
 
@@ -919,6 +1004,7 @@
         page: 1,
         loading: false,
         error: null,
+        fetchedAt: Date.now(),
       };
       saveHomeSwrSnapshot(parsed);
       renderLeftNav();
@@ -934,10 +1020,11 @@
           page: 1,
           loading: false,
           error: null,
+          fetchedAt: Number(snap.ts) || 0,
         };
         renderLeftNav();
         renderTopicList();
-        if (Date.now() - snap.ts >= 60 * 1000) {
+        if (Date.now() - snap.ts >= 45 * 1000) {
           fetchChannelData("home", 1, true, true);
         }
         return;
@@ -948,5 +1035,9 @@
       fetchChannelData(channelId, 1, true, false);
     } else {
       renderTopicList();
+      const existing = state.channelData[channelId];
+      if (!existing.loading && (!existing.fetchedAt || Date.now() - existing.fetchedAt > 45000)) {
+        fetchChannelData(channelId, 1, true, true);
+      }
     }
   }

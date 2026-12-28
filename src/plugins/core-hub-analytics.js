@@ -2,22 +2,45 @@
   (function initHubAnalyticsPlugin() {
     const CREDIT_MAX_PAGES = 100;
     const STARDUST_PAGE_SIZE = 50;
-    const STARDUST_BATCH_CONCURRENCY = 5;
 
     // =========================================================================
     // 1. 鸡腿 100 页账簿统计
     // =========================================================================
     function extractCreditRows(json) {
       if (!json || json.success === false) return [];
-      if (Array.isArray(json.data)) return json.data;
-      if (json.data && Array.isArray(json.data.list)) return json.data.list;
-      if (json.data && Array.isArray(json.data.records)) return json.data.records;
-      if (Array.isArray(json.list)) return json.list;
-      if (Array.isArray(json.records)) return json.records;
-      return [];
+      const cand = [json.data, json.data?.list, json.data?.records, json.list, json.records];
+      return cand.find(Array.isArray) || [];
     }
 
+    function parseCreditRow(row) {
+      if (!row) return null;
+      if (Array.isArray(row)) {
+        return {
+          id: "",
+          amount: Number(row[0]),
+          balance: row[1] ?? "",
+          reason: String(row[2] ?? "").trim(),
+          ts: row[3] ?? "",
+        };
+      }
+      return {
+        id: row.id !== undefined && row.id !== null && row.id !== "" ? String(row.id) : "",
+        amount: Number(row.amount ?? row.change ?? row.delta),
+        balance: row.balance ?? row.remain ?? "",
+        reason: String(row.reason ?? row.description ?? row.note ?? "").trim(),
+        ts: row.created_at ?? row.time ?? row.timestamp ?? "",
+      };
+    }
+
+    let _creditMemoItems = null;
+    let _creditMemoLen = -1;
+    let _creditMemoStats = null;
+
     function aggregateCreditStats(items) {
+      const list = Array.isArray(items) ? items : [];
+      if (_creditMemoItems === list && _creditMemoLen === list.length && _creditMemoStats) {
+        return _creditMemoStats;
+      }
       const stats = {
         totalGain: 0,
         totalSpend: 0,
@@ -29,27 +52,17 @@
         signReward: 0,
         signDays: 0,
         avgSign: "0",
-        signAmounts: {},
+        signAmounts: Object.create(null),
         feedReceived: 0,
         feedSent: 0,
         otherGain: 0,
-        feeders: {},
+        feeders: Object.create(null),
       };
 
-      for (const item of items || []) {
-        const val = Number(
-          Array.isArray(item)
-            ? item[0]
-            : (item && (item.amount ?? item.change ?? item.delta))
-        );
-        const reason = String(
-          Array.isArray(item)
-            ? (item[2] ?? "")
-            : ((item && (item.reason ?? item.description ?? item.note)) ?? "")
-        ).trim();
-
-        if (Number.isNaN(val)) continue;
-
+      for (const raw of list) {
+        const parsed = parseCreditRow(raw);
+        if (!parsed || Number.isNaN(parsed.amount)) continue;
+        const { amount: val, reason } = parsed;
         if (val > 0) {
           stats.totalGain += val;
           if (reason.includes("回帖")) {
@@ -74,28 +87,33 @@
           }
         } else {
           stats.totalSpend += Math.abs(val);
-          if (reason.includes("投喂")) {
-            stats.feedSent += Math.abs(val);
-          }
+          if (reason.includes("投喂")) stats.feedSent += Math.abs(val);
         }
       }
 
       stats.net = stats.totalGain - stats.totalSpend;
       stats.avgSign = stats.signDays > 0 ? (stats.signReward / stats.signDays).toFixed(2) : "0";
+      _creditMemoItems = list;
+      _creditMemoLen = list.length;
+      _creditMemoStats = stats;
       return stats;
     }
 
     const creditRowKey = (row) => {
-      if (!row) return "";
-      if (!Array.isArray(row) && (row.id !== undefined && row.id !== null && row.id !== "")) {
-        return `id:${row.id}`;
-      }
-      const val = Array.isArray(row) ? row[0] : (row.amount ?? row.change ?? row.delta ?? "");
-      const bal = Array.isArray(row) ? row[1] : (row.balance ?? row.remain ?? "");
-      const rsn = Array.isArray(row) ? row[2] : (row.reason ?? row.description ?? row.note ?? "");
-      const ts = Array.isArray(row) ? row[3] : (row.created_at ?? row.time ?? row.timestamp ?? "");
-      return `sig:${val}|${bal}|${rsn}|${ts}`;
+      const p = parseCreditRow(row);
+      if (!p) return "";
+      if (p.id) return `id:${p.id}`;
+      return `sig:${p.amount}|${p.balance}|${p.reason}|${p.ts}`;
     };
+
+    function formatCreditStatusTitle(snap) {
+      const items = snap.items || [];
+      const donePages = snap.progress ? snap.progress.done : snap.page;
+      const totalPages = (snap.progress && snap.progress.total) || CREDIT_MAX_PAGES;
+      if (snap.running) return `正在拉取第 ${donePages} / ${totalPages} 页...（已获取 ${items.length} 条明细）`;
+      if (items.length > 0) return `已汇总 ${snap.page} 页 · 共 ${items.length} 条明细`;
+      return "点击右侧按钮拉取最多 100 页鸡腿账簿明细并生成统计报告";
+    }
 
     const creditEngine = createFeedEngine({
       key: "hub-credit-100p",
@@ -108,17 +126,30 @@
           credentials: "include",
           signal,
         });
-        if (!resp.ok) return { rows: [], hasMore: false };
+        if (!resp.ok) {
+          throw new Error(resp.status === 429 ? "请求频率受限 (HTTP 429)，请稍后再试" : `第 ${page} 页拉取失败 (HTTP ${resp.status})`);
+        }
         const json = await resp.json().catch(() => null);
-        if (!json || json.success === false) return { rows: [], hasMore: false };
+        if (!json || json.success === false) {
+          throw new Error((json && (json.message || json.error)) || `第 ${page} 页数据响应无效`);
+        }
         const rows = extractCreditRows(json);
-        if (!rows || rows.length === 0) return { rows: [], hasMore: false };
         return { rows, hasMore: rows.length >= 15 };
       },
       onUpdate() {
-        if (state.hubTab === "credit" && state.hubCreditView === "analytics") {
-          renderUserHubIfOpen();
+        if (state.hubTab !== "credit" || state.hubCreditView !== "analytics") return;
+        const snap = creditEngine.getState();
+        const statusEl = document.getElementById("nsc-credit-ana-status");
+        const fillEl = document.getElementById("nsc-credit-ana-fill");
+        if (snap.running && statusEl && fillEl) {
+          const donePages = snap.progress ? snap.progress.done : snap.page;
+          const totalPages = (snap.progress && snap.progress.total) || CREDIT_MAX_PAGES;
+          const pct = totalPages > 0 ? Math.min(100, Math.round((donePages / totalPages) * 100)) : 0;
+          statusEl.textContent = formatCreditStatusTitle(snap);
+          fillEl.style.width = `${pct}%`;
+          return;
         }
+        renderUserHubIfOpen();
       },
     });
 
@@ -131,47 +162,20 @@
 
       const banner = document.createElement("div");
       banner.className = "nsc-ana-banner";
-
-      const leftInfo = document.createElement("div");
-      leftInfo.style.cssText = "flex:1;min-width:220px;";
-      const statusTitle = snap.running
-        ? `正在拉取第 ${donePages} / ${totalPages} 页...（已获取 ${items.length} 条明细）`
-        : items.length > 0
-          ? `已汇总 ${snap.page} 页 · 共 ${items.length} 条明细`
-          : "点击右侧按钮拉取最多 100 页鸡腿账簿明细并生成统计报告";
-      leftInfo.innerHTML = `
-        <div style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(statusTitle)}</div>
-        ${snap.error ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:4px;">${escHtml(snap.error)}</div>` : ""}
-        ${snap.running ? `
-          <div class="nsc-ana-progress-track">
-            <div class="nsc-ana-progress-fill" style="width:${pct}%;"></div>
-          </div>
-        ` : ""}
+      banner.innerHTML = `
+        <div style="flex:1;min-width:220px;">
+          <div id="nsc-credit-ana-status" style="font-size:13px;font-weight:700;color:var(--nsc-text);">${escHtml(formatCreditStatusTitle(snap))}</div>
+          ${snap.error ? `<div style="font-size:11.5px;color:var(--nsc-danger, #ff3b30);margin-top:4px;">${escHtml(snap.error)}</div>` : ""}
+          ${snap.running ? `<div class="nsc-ana-progress-track"><div class="nsc-ana-progress-fill" id="nsc-credit-ana-fill" style="width:${pct}%;"></div></div>` : ""}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="nsc-mac-btn${snap.running ? "" : " primary"}" id="nsc-credit-ana-act"${snap.running ? ' style="color:var(--nsc-danger, #ff3b30);"' : ""}>${snap.running ? "停止" : (items.length > 0 ? "重新统计" : "开始 100 页统计")}</button>
+        </div>
       `;
-
-      const actions = document.createElement("div");
-      actions.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
-      if (snap.running) {
-        const stopBtn = document.createElement("button");
-        stopBtn.type = "button";
-        stopBtn.className = "nsc-mac-btn";
-        stopBtn.style.color = "var(--nsc-danger, #ff3b30)";
-        stopBtn.textContent = "停止";
-        stopBtn.addEventListener("click", () => creditEngine.abort());
-        actions.appendChild(stopBtn);
-      } else {
-        const startBtn = document.createElement("button");
-        startBtn.type = "button";
-        startBtn.className = "nsc-mac-btn primary";
-        startBtn.textContent = items.length > 0 ? "重新统计" : "开始 100 页统计";
-        startBtn.addEventListener("click", () => {
-          creditEngine.runBatch({ maxPages: CREDIT_MAX_PAGES, delayMs: 150 });
-        });
-        actions.appendChild(startBtn);
-      }
-
-      banner.appendChild(leftInfo);
-      banner.appendChild(actions);
+      banner.querySelector("#nsc-credit-ana-act").addEventListener("click", () => {
+        if (snap.running) creditEngine.abort();
+        else creditEngine.runBatch({ maxPages: CREDIT_MAX_PAGES, delayMs: 150 });
+      });
       body.appendChild(banner);
 
       if (items.length === 0) {
@@ -185,49 +189,24 @@
       }
 
       const stats = aggregateCreditStats(items);
-      const netColor = stats.net >= 0 ? "var(--nsc-success, #16a34a)" : "var(--nsc-danger, #ff3b30)";
-      const netText = stats.net >= 0 ? `+${stats.net}` : String(stats.net);
-
+      const green = "var(--nsc-success, #16a34a)";
+      const red = "var(--nsc-danger, #ff3b30)";
+      const kpiDefs = [
+        ["总计获得鸡腿", `+${stats.totalGain}`, green],
+        ["总计消耗鸡腿", `-${stats.totalSpend}`, red],
+        ["净增鸡腿", stats.net >= 0 ? `+${stats.net}` : String(stats.net), stats.net >= 0 ? green : red],
+        [`回帖奖励 (${stats.replyCount}次)`, `+${stats.replyReward}`, ""],
+        [`发帖奖励 (${stats.postCount}次)`, `+${stats.postReward}`, ""],
+        [`签到累计 (${stats.signDays}天 · 均${stats.avgSign})`, `+${stats.signReward}`, ""],
+        ["被投喂总计", `+${stats.feedReceived}`, green],
+        ["投喂支出总计", `-${stats.feedSent}`, red],
+        ["其他收入", `+${stats.otherGain}`, ""],
+      ];
       const kpi = document.createElement("div");
       kpi.className = "nsc-hub-kpi-grid";
-      kpi.innerHTML = `
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">总计获得鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${stats.totalGain}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">总计消耗鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${stats.totalSpend}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">净增鸡腿</div>
-          <div class="nsc-hub-kpi-val" style="color:${netColor};">${escHtml(netText)}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">回帖奖励 (${stats.replyCount}次)</div>
-          <div class="nsc-hub-kpi-val">+${stats.replyReward}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">发帖奖励 (${stats.postCount}次)</div>
-          <div class="nsc-hub-kpi-val">+${stats.postReward}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">签到累计 (${stats.signDays}天 · 均${escHtml(stats.avgSign)})</div>
-          <div class="nsc-hub-kpi-val">+${stats.signReward}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">被投喂总计</div>
-          <div class="nsc-hub-kpi-val" style="color:var(--nsc-success, #16a34a);">+${stats.feedReceived}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">投喂支出总计</div>
-          <div class="nsc-hub-kpi-val" style="color:var(--nsc-danger, #ff3b30);">-${stats.feedSent}</div>
-        </div>
-        <div class="nsc-hub-kpi">
-          <div class="nsc-hub-kpi-lbl">其他收入</div>
-          <div class="nsc-hub-kpi-val">+${stats.otherGain}</div>
-        </div>
-      `;
+      kpi.innerHTML = kpiDefs
+        .map(([lbl, val, color]) => `<div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">${escHtml(lbl)}</div><div class="nsc-hub-kpi-val"${color ? ` style="color:${color};"` : ""}>${escHtml(val)}</div></div>`)
+        .join("");
       body.appendChild(kpi);
 
       const split = document.createElement("div");
@@ -238,111 +217,66 @@
       signCard.className = "nsc-ana-card";
       const signEntries = Object.entries(stats.signAmounts).sort((a, b) => Number(b[0]) - Number(a[0]));
       const maxSignTimes = signEntries.reduce((mx, [, t]) => Math.max(mx, t), 1);
-
-      let signBodyHtml = "";
-      if (signEntries.length === 0) {
-        signBodyHtml = `<div style="font-size:12px;color:var(--nsc-muted);padding:12px 0;">暂无签到记录</div>`;
-      } else {
-        signBodyHtml = signEntries.map(([legs, times]) => {
-          const sharePct = stats.signDays > 0 ? ((times / stats.signDays) * 100).toFixed(1) : "0.0";
-          const barPct = Math.max(4, Math.round((times / maxSignTimes) * 100));
-          return `
-            <div class="nsc-ana-bar-row">
-              <div class="nsc-ana-bar-top">
-                <span style="font-weight:600;color:var(--nsc-text);">+${escHtml(legs)} 鸡腿</span>
-                <span style="color:var(--nsc-muted);font-variant-numeric:tabular-nums;">${times} 天 (${sharePct}%)</span>
-              </div>
-              <div class="nsc-ana-bar-track">
-                <div class="nsc-ana-bar-fill" style="width:${barPct}%;"></div>
-              </div>
-            </div>
-          `;
-        }).join("");
-      }
-
+      const signBodyHtml = signEntries.length === 0
+        ? `<div style="font-size:12px;color:var(--nsc-muted);padding:12px 0;">暂无签到记录</div>`
+        : signEntries.map(([legs, times]) => {
+            const sharePct = stats.signDays > 0 ? ((times / stats.signDays) * 100).toFixed(1) : "0.0";
+            const barPct = Math.max(4, Math.round((times / maxSignTimes) * 100));
+            return `<div class="nsc-ana-bar-row"><div class="nsc-ana-bar-top"><span style="font-weight:600;color:var(--nsc-text);">+${escHtml(legs)} 鸡腿</span><span style="color:var(--nsc-muted);font-variant-numeric:tabular-nums;">${times} 天 (${sharePct}%)</span></div><div class="nsc-ana-bar-track"><div class="nsc-ana-bar-fill" style="width:${barPct}%;"></div></div></div>`;
+          }).join("");
       signCard.innerHTML = `
         <div class="nsc-ana-card-title">
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.leg}</span>
-            <span>签到手气分布</span>
-          </span>
+          <span style="display:inline-flex;align-items:center;gap:6px;"><span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.leg}</span><span>签到手气分布</span></span>
           <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">共 ${stats.signDays} 天 · 均 ${escHtml(stats.avgSign)}/天</span>
         </div>
         <div>${signBodyHtml}</div>
       `;
 
-      // 右卡片：投喂大佬排行榜
+      // 右卡片：投喂大佬排行榜（单次事件委托）
       const feederCard = document.createElement("div");
       feederCard.className = "nsc-ana-card";
       const sortedFeeders = Object.entries(stats.feeders).sort((a, b) => b[1] - a[1]);
       const topFeeders = sortedFeeders.slice(0, 20);
-
+      const feederRowsHtml = topFeeders.length === 0
+        ? `<div style="font-size:12px;color:var(--nsc-muted);padding:12px 0;">暂无投喂收入记录</div>`
+        : topFeeders.map(([user, count], idx) => {
+            const rank = idx + 1;
+            const rankCls = rank <= 3 ? `rank${rank}` : "";
+            const cachedUid = findCachedUidByName(user);
+            const avatarHtml = cachedUid
+              ? `<img src="/avatar/${escHtml(cachedUid)}.png" loading="lazy" decoding="async" style="width:26px;height:26px;border-radius:7px;object-fit:cover;flex:0 0 26px;background:var(--nsc-hover);" />`
+              : `<span style="width:26px;height:26px;border-radius:7px;background:var(--nsc-accent-soft);color:var(--nsc-accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;">${escHtml((user || "S").slice(0, 1).toUpperCase())}</span>`;
+            return `<div class="nsc-hub-row" data-feeder-user="${escHtml(user)}" data-feeder-uid="${escHtml(cachedUid || "")}" style="margin-bottom:0;padding:7px 10px;" title="${cachedUid ? "点击查看个人名片" : "点击复制用户名"}"><span class="nsc-board-rank ${rankCls}">${rank}</span>${avatarHtml}<div class="nsc-hub-row-main"><div class="nsc-hub-row-title">${escHtml(user)}</div></div><span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : green};" data-feeder-amt>+${count}</span></div>`;
+          }).join("");
       feederCard.innerHTML = `
         <div class="nsc-ana-card-title">
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-            <span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.award}</span>
-            <span>投喂大佬排行榜</span>
-          </span>
+          <span style="display:inline-flex;align-items:center;gap:6px;"><span style="display:inline-flex;width:14px;height:14px;color:var(--nsc-accent);">${ICONS.award}</span><span>投喂大佬排行榜</span></span>
           <span style="font-size:11.5px;font-weight:500;color:var(--nsc-muted);font-variant-numeric:tabular-nums;">共 ${sortedFeeders.length} 位${sortedFeeders.length > 20 ? " (Top 20)" : ""}</span>
         </div>
-        <div class="nsc-ana-feeder-list"></div>
+        <div class="nsc-ana-feeder-list">${feederRowsHtml}</div>
       `;
-
-      const feederListEl = feederCard.querySelector(".nsc-ana-feeder-list");
-      if (topFeeders.length === 0) {
-        feederListEl.innerHTML = `<div style="font-size:12px;color:var(--nsc-muted);padding:12px 0;">暂无投喂收入记录</div>`;
-      } else {
-        topFeeders.forEach(([user, count], idx) => {
-          const rank = idx + 1;
-          const rankCls = rank === 1 ? "rank1" : rank === 2 ? "rank2" : rank === 3 ? "rank3" : "";
-          const cachedUid = findCachedUidByName(user);
-          const avatarHtml = cachedUid
-            ? `<img src="/avatar/${escHtml(cachedUid)}.png" loading="lazy" decoding="async" style="width:26px;height:26px;border-radius:7px;object-fit:cover;flex:0 0 26px;background:var(--nsc-hover);" />`
-            : `<span style="width:26px;height:26px;border-radius:7px;background:var(--nsc-accent-soft);color:var(--nsc-accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;">${escHtml((user || "S").slice(0, 1).toUpperCase())}</span>`;
-          const row = document.createElement("div");
-          row.className = "nsc-hub-row";
-          row.style.marginBottom = "0";
-          row.style.padding = "7px 10px";
-          row.title = cachedUid ? "点击查看个人名片" : "点击复制用户名";
-          row.innerHTML = `
-            <span class="nsc-board-rank ${rankCls}">${rank}</span>
-            ${avatarHtml}
-            <div class="nsc-hub-row-main">
-              <div class="nsc-hub-row-title">${escHtml(user)}</div>
-            </div>
-            <span class="nsc-board-gain ${rankCls}" style="color:${rank <= 3 ? "" : "var(--nsc-success, #16a34a)"};" data-feeder-amt>+${count}</span>
-          `;
-          row.addEventListener("click", async () => {
-            if (cachedUid && typeof openUserProfileModal === "function") {
-              openUserProfileModal({ uid: cachedUid, name: user });
-              return;
-            }
-            const ok = await copyTextToClipboard(user);
-            if (ok) {
-              const badge = row.querySelector("[data-feeder-amt]");
-              if (badge) {
-                const orig = badge.textContent;
-                badge.textContent = "已复制";
-                setTimeout(() => {
-                  badge.textContent = orig;
-                }, 1400);
-              }
-            }
-          });
-          feederListEl.appendChild(row);
-        });
-      }
+      feederCard.querySelector(".nsc-ana-feeder-list").addEventListener("click", async (e) => {
+        const row = e.target && e.target.closest ? e.target.closest(".nsc-hub-row[data-feeder-user]") : null;
+        if (!row) return;
+        const user = row.dataset.feederUser || "";
+        const uid = row.dataset.feederUid || "";
+        if (uid && typeof openUserProfileModal === "function") {
+          openUserProfileModal({ uid, name: user });
+          return;
+        }
+        if (user && await copyTextToClipboard(user)) {
+          const badge = row.querySelector("[data-feeder-amt]");
+          if (badge) {
+            const orig = badge.textContent;
+            badge.textContent = "已复制";
+            setTimeout(() => { if (badge.isConnected) badge.textContent = orig; }, 1400);
+          }
+        }
+      });
 
       split.appendChild(signCard);
       split.appendChild(feederCard);
       body.appendChild(split);
-
-      requestAnimationFrame(() => {
-        const h = signCard.clientHeight;
-        if (h > 180) {
-          feederListEl.style.maxHeight = `${Math.max(240, h - 54)}px`;
-        }
-      });
     }
 
     registerHubSubView("credit", {
@@ -644,27 +578,20 @@
     }
 
     async function ensureStardustUid(signal) {
-      detectCurrentUser();
-      if (state.currentUserId) {
-        stardustUi.myUid = Number(state.currentUserId);
-        return stardustUi.myUid;
-      }
-      if (stardustUi.myUid) return stardustUi.myUid;
-
-      const req = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
-      const resp = await req("/api/account/getInfo", { credentials: "include", signal });
-      if (resp.ok) {
-        const data = await resp.json().catch(() => null);
-        if (data && data.success && data.detail) {
-          const parsed = parseInt(data.detail.member_id || data.detail.id || data.detail.uid, 10);
-          if (parsed) {
-            stardustUi.myUid = parsed;
-            state.currentUserId = parsed;
-            if (data.detail.member_name) state.currentUser = data.detail.member_name;
-            return parsed;
-          }
+      if (typeof ensureCurrentUserId === "function") {
+        const uid = await ensureCurrentUserId({ signal });
+        if (uid) {
+          stardustUi.myUid = Number(uid);
+          return stardustUi.myUid;
+        }
+      } else {
+        detectCurrentUser();
+        if (state.currentUserId) {
+          stardustUi.myUid = Number(state.currentUserId);
+          return stardustUi.myUid;
         }
       }
+      if (stardustUi.myUid) return stardustUi.myUid;
       throw new Error("未能识别当前登录 UID，请先登录或刷新页面");
     }
 
@@ -2058,6 +1985,31 @@
     registerHubSubView("stardust", {
       render(body) {
         renderStardustAnalytics(body);
+      },
+      openForTarget(target) {
+        const cleanUid = String(target && target.uid !== undefined ? target.uid : "").trim();
+        if (!/^[1-9]\d*$/.test(cleanUid)) return false;
+        if (stardustUi.runCtx && stardustUi.runCtx.uid !== cleanUid) {
+          stardustEngine.abort();
+          stardustUi.runCtx = null;
+        }
+        stardustUi.resolvingTarget = false;
+        stardustUi.targetError = "";
+        stardustUi.targetUid = cleanUid;
+        stardustUi.targetInput = cleanUid;
+        stardustUi.visibleCount = STARDUST_PAGE_SIZE;
+        closeStardustDrawer();
+        loadStardustCacheFromIdb(cleanUid);
+        if (!getResolvedStardustUserName(cleanUid) && typeof fetchUserProfile === "function") {
+          fetchUserProfile(cleanUid, (target && target.name) || "").then(() => {
+            if (state.hubTab === "stardust" && state.hubStardustView === "analytics") renderUserHubIfOpen();
+          }).catch(() => {});
+        }
+        return true;
+      },
+      getNativeHref() {
+        const activeUid = getActiveStardustUid() || String(state.currentUserId || "");
+        return activeUid ? `/stardust/list?member_id=${encodeURIComponent(activeUid)}` : "/stardust/list";
       },
       onScrollEnd() {
         if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") return;

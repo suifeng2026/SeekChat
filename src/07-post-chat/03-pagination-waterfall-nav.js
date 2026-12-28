@@ -208,6 +208,24 @@
     const newObjs = [];
     const added = mergePostPageComments(room, doc, pageNum, newObjs, { updateExisting: refreshExisting });
     const updated = Number(room._lastMergeUpdated) || 0;
+    if (added > 0 && room.pid && typeof markPostOpenedAsRead === "function") {
+      const cfg = typeof parseTempScriptConfig === "function" ? parseTempScriptConfig(doc) : null;
+      const pd = cfg && cfg.postData;
+      const pdCnt = Number(pd?.comments_count ?? pd?.commentCount ?? pd?.replyCount ?? pd?.repliesCount);
+      const nextCount = Number.isFinite(pdCnt) && pdCnt >= 0
+        ? Math.floor(pdCnt)
+        : Math.max(Number(room.replyCount) || 0, room.flatComments.length);
+      room.replyCount = nextCount;
+      markPostOpenedAsRead({
+        postId: room.pid,
+        url: room.url,
+        title: room.title,
+        author: room.opAuthor,
+        category: room.catName,
+        rank: room.rank,
+        replies: nextCount,
+      });
+    }
     if (added <= 0 && updated <= 0) {
       syncChatSubtitleStats(room);
       syncChatPagerUi(room);
@@ -1089,14 +1107,83 @@
     }
   }
 
+  function classifyPostAccessFailure(err, doc = null) {
+    const status = Number(err?.status) || 0;
+    const rawBody = String(err?.bodyText || (doc && doc.body ? doc.body.textContent : "") || "");
+    const rawTitle = String((doc && doc.title) || "");
+    const sample = `${rawTitle}\n${rawBody.slice(0, 1200)}`;
+    if (status === 404 || /404|页面不存在|帖子不存在|已被删除|找不到该帖子|not found/i.test(sample)) {
+      const maybePrivate = /私有|私密|仅作者|权限/i.test(sample);
+      return {
+        kind: "private_or_404",
+        title: maybePrivate ? "该帖子为私有或权限受限" : "该帖子不可访问（私有或已 404）",
+        desc: "原帖可能已被作者设为私有、移入内版或删除，当前无法读取内容。",
+      };
+    }
+    if (status === 403 || status === 401 || /无权查看|没有权限|权限不足|等级不足|需\s*Lv\.?\s*\d+|请先登录/i.test(sample)) {
+      return {
+        kind: "permission",
+        title: "访问权限受限",
+        desc: "当前账号等级或登录状态不足，无法查看该帖子内容。",
+      };
+    }
+    return null;
+  }
+
+  function renderPostAccessNotice(msgsEl, subEl, info, { pid, url, itemMeta }) {
+    if (typeof syncComposerMode === "function") syncComposerMode("none");
+    hideChatPager();
+    hidePageRail();
+    const titleEl = document.getElementById("nsc-chat-title");
+    if (titleEl && itemMeta?.title) {
+      titleEl.textContent = itemMeta.title;
+      titleEl.classList.add("is-copyable");
+    }
+    const rankHost = document.getElementById("nsc-chat-rank-badge");
+    if (rankHost) {
+      const rankHtml = typeof renderPostRankBadgeHtml === "function"
+        ? renderPostRankBadgeHtml(info.kind === "private_or_404" ? 255 : (itemMeta?.rank || 0))
+        : "";
+      rankHost.innerHTML = rankHtml;
+      rankHost.style.display = rankHtml ? "inline-flex" : "none";
+    }
+    if (subEl) subEl.innerHTML = `<span>${escHtml(info.title)}</span>`;
+    if (!msgsEl) return;
+    const safeOrig = typeof normalizePostUrl === "function" ? normalizePostUrl(url, pid) : "";
+    const isPrivate = info.kind === "private_or_404";
+    msgsEl.classList.remove("is-switching");
+    msgsEl.innerHTML = `
+      <div class="nsc-post-notice-card">
+        <div class="nsc-post-notice-ico${isPrivate ? " is-private" : ""}">${ICONS.lock || ICONS.expose}</div>
+        <div class="nsc-post-notice-title">${escHtml(info.title)}</div>
+        <div class="nsc-post-notice-desc">${escHtml(info.desc)}</div>
+        <div class="nsc-post-notice-actions">
+          <button type="button" class="nsc-mac-btn" id="nsc-notice-retry-btn">重新检测</button>
+          ${safeOrig ? `<a class="nsc-mac-btn primary" href="${escHtml(safeOrig)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">去原帖确认${ICONS.external || ""}</a>` : ""}
+        </div>
+      </div>
+    `;
+    const retryBtn = msgsEl.querySelector("#nsc-notice-retry-btn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => {
+        openPostInChat({ ...(itemMeta || {}), postId: pid, url: safeOrig || url, forceRefresh: true });
+      });
+    }
+  }
+
   async function openPostInChat(itemMeta) {
     saveCurrentRoomToCache();
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     const prevPid = state.currentPostId;
     const reqSeq = ++state.chatViewSeq;
     state.activePmPeer = null;
-    const url = itemMeta.url || `/post-${itemMeta.postId}-1`;
-    const pid = String(itemMeta.postId || getPostIdFromPath(url) || "");
+    const safeUrlNorm = typeof normalizePostUrl === "function"
+      ? normalizePostUrl(itemMeta?.url, itemMeta?.postId)
+      : (itemMeta?.url || (itemMeta?.postId ? `/post-${itemMeta.postId}-1` : ""));
+    if (!safeUrlNorm) return;
+    const url = safeUrlNorm;
+    const pid = String(itemMeta?.postId || getPostIdFromPath(url) || "");
+    if (!pid) return;
     if (pid !== prevPid) _expandedThreadFloors.clear();
     const reqPage = parsePageNumFromUrl(url);
     state.currentRoom = null;
@@ -1111,22 +1198,26 @@
       syncBrowserUrl(`/post-${pid}-${reqPage}`, { replace: false });
     }
 
-    markPostOpenedAsRead({
-      postId: pid,
-      url,
-      title: itemMeta.title,
-      author: itemMeta.author,
-      avatar: itemMeta.avatar,
-      category: itemMeta.category,
-      replies: itemMeta.replies || 0,
-    });
+    const openCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._openPostAbortCtrl = openCtrl;
+
     if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
 
     const msgsEl = document.getElementById("nsc-chat-messages");
     const subEl = document.getElementById("nsc-chat-subtitle");
 
-    const cached = !itemMeta.forceRefresh && !itemMeta.targetFloor && pid ? _postRoomCache.get(pid) : null;
+    const cached = !itemMeta?.forceRefresh && !itemMeta?.targetFloor && pid ? _postRoomCache.get(pid) : null;
     if (cached && cached.room && cached.loadedPages.includes(reqPage)) {
+      markPostOpenedAsRead({
+        postId: pid,
+        url,
+        title: cached.room.title || itemMeta?.title,
+        author: cached.room.opAuthor || itemMeta?.author,
+        avatar: itemMeta?.avatar,
+        category: cached.room.catName || itemMeta?.category,
+        rank: cached.room.rank || itemMeta?.rank || 0,
+        replies: Math.max(Number(itemMeta?.replies) || 0, Number(cached.room.replyCount) || 0),
+      });
       _postRoomCache.delete(pid);
       _postRoomCache.set(pid, cached);
       cached.room.isNativePage = (pid === state.nativePostId);
@@ -1142,8 +1233,8 @@
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       if (Date.now() - cached.ts > 20000) {
         const lastPage = getRoomTotalPages(cached.room);
-        fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store" }).then((pDoc) => {
-          if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
+        fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store", ...(openCtrl ? { signal: openCtrl.signal } : {}) }).then((pDoc) => {
+          if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
           appendRoomCommentsIncrementally(cached.room, pDoc, lastPage);
           cached.ts = Date.now();
           cached.loadedPages = Array.from(state.loadedPages);
@@ -1165,11 +1256,17 @@
     }
 
     try {
-      const doc = await fetchPostPageDoc(url);
-      if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      const doc = await fetchPostPageDoc(url, {
+        ...(openCtrl ? { signal: openCtrl.signal } : {}),
+        includeErrorBody: true,
+        throwOnError: true,
+      });
+      if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
+      if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
       if (msgsEl) msgsEl.classList.remove("is-switching");
-      renderPostDocument(doc, url, pid === state.nativePostId, itemMeta, { bumpSeq: false });
-      if (itemMeta.targetFloor && state.currentRoom) {
+      const rendered = renderPostDocument(doc, url, pid === state.nativePostId, itemMeta, { bumpSeq: false });
+      if (rendered === false) return;
+      if (itemMeta?.targetFloor && state.currentRoom) {
         state._suppressWaterfallUntil = Date.now() + 900;
         const beforePages = state.loadedPages.size;
         await ensureThreadParentLoadedForFloor(state.currentRoom, itemMeta.targetFloor, reqSeq);
@@ -1181,7 +1278,13 @@
       }
       saveCurrentRoomToCache();
     } catch (err) {
-      if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
+      if ((err && err.name === "AbortError") || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      const accessInfo = classifyPostAccessFailure(err, null);
+      if (accessInfo) {
+        renderPostAccessNotice(msgsEl, subEl, accessInfo, { pid, url, itemMeta });
+        return;
+      }
       if (msgsEl) {
         msgsEl.classList.remove("is-switching");
         msgsEl.innerHTML = `<div class="nsc-empty-state">加载失败：${escHtml(err.message)}</div>`;
@@ -1196,16 +1299,34 @@
     }
     if ((!state.currentUser || !state.currentUserId) && typeof detectCurrentUser === "function") detectCurrentUser();
     state.activePmPeer = null;
-    const pid = getPostIdFromPath(url);
-    const pageNum = parsePageNumFromUrl(url);
+    const safeUrlNorm = typeof normalizePostUrl === "function" ? normalizePostUrl(url, itemHint?.postId) : url;
+    const pid = getPostIdFromPath(safeUrlNorm || url);
+    const pageNum = parsePageNumFromUrl(safeUrlNorm || url);
     state.currentPostId = pid;
-    state.currentPostUrl = url;
+    state.currentPostUrl = safeUrlNorm || url;
     state.loadedPages = new Set([pageNum]);
     state.loadingNextPage = false;
     state.loadingPrevPage = false;
 
+    const titleWrap = doc.querySelector(".nsk-post .post-title");
     const titleEl = doc.querySelector(".nsk-post .post-title h1 a, .nsk-post .post-title h1");
-    const title = titleEl ? titleEl.textContent.trim() : (itemHint && itemHint.title) || doc.title || "帖子详情";
+    const opNode = doc.querySelector(".nsk-post .content-item");
+    const allCommentEls = Array.from(doc.querySelectorAll("ul.comments li.content-item"));
+    if (!opNode && allCommentEls.length === 0) {
+      const accessInfo = classifyPostAccessFailure(null, doc);
+      if (accessInfo) {
+        const msgsEl = document.getElementById("nsc-chat-messages");
+        const subEl = document.getElementById("nsc-chat-subtitle");
+        renderPostAccessNotice(msgsEl, subEl, accessInfo, { pid, url: safeUrlNorm || url, itemMeta: itemHint });
+        return false;
+      }
+    }
+
+    const extractedTitleRank = typeof extractPostTitleAndRank === "function"
+      ? extractPostTitleAndRank(titleWrap || doc, titleEl, doc)
+      : { title: titleEl ? titleEl.textContent.trim() : "", rank: typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0 };
+    const title = extractedTitleRank.title || (itemHint && itemHint.title) || doc.title || "帖子详情";
+    const rank = extractedTitleRank.rank || (typeof normalizePostRank === "function" ? normalizePostRank(itemHint?.rank) : 0);
     const catEl = doc.querySelector(".nsk-post .content-category a");
     const catName = catEl ? catEl.textContent.trim() : (itemHint && itemHint.category) || "";
 
@@ -1223,7 +1344,6 @@
     const pdUidRaw = pd && (pd.author?.member_id ?? pd.member_id ?? pd.uid);
     const pdUid = pdUidRaw !== undefined && pdUidRaw !== null && /^[1-9]\d*$/.test(String(pdUidRaw).trim()) ? String(pdUidRaw).trim() : "";
 
-    const opNode = doc.querySelector(".nsk-post .content-item");
     const opObj = opNode ? extractCommentObject(opNode, true, 1, tempMetaMap) : null;
     let opAuthor = "";
     let opUid = pdUid;
@@ -1237,7 +1357,6 @@
     }
     state.opAuthor = opAuthor;
 
-    const allCommentEls = Array.from(doc.querySelectorAll("ul.comments li.content-item"));
     const flatComments = [];
     const seenFloors = new Set();
     for (const el of allCommentEls) {
@@ -1256,21 +1375,34 @@
       if (state.opAuthor && c.author === state.opAuthor) c.isOp = true;
     }
 
-    let maxFloor = (itemHint && itemHint.replies) || 0;
-    for (const c of flatComments) {
-      const n = Number(c.floorId);
-      if (!Number.isNaN(n) && n > maxFloor) maxFloor = n;
+    const pdReplyRaw = pd?.comments_count ?? pd?.commentCount ?? pd?.replyCount ?? pd?.repliesCount;
+    const pdReplyNum = pdReplyRaw !== undefined && pdReplyRaw !== null && pdReplyRaw !== "" ? Number(pdReplyRaw) : NaN;
+    const isSinglePageComplete = pages.length <= 1 && pageNum === 1;
+    let exactReplyCount = false;
+    let liveReplies = 0;
+    if (Number.isFinite(pdReplyNum) && pdReplyNum >= 0) {
+      liveReplies = Math.floor(pdReplyNum);
+      exactReplyCount = true;
+    } else if (isSinglePageComplete) {
+      liveReplies = flatComments.length;
+      exactReplyCount = true;
+    } else if (itemHint && Number.isFinite(Number(itemHint.replies)) && Number(itemHint.replies) > 0) {
+      liveReplies = Math.max(Math.floor(Number(itemHint.replies)), flatComments.length);
+      exactReplyCount = true;
+    } else {
+      liveReplies = flatComments.length;
     }
 
     markPostOpenedAsRead({
       postId: pid,
-      url,
+      url: safeUrlNorm || url,
       title,
       author: (opObj && opObj.author) || state.opAuthor || (itemHint && itemHint.author) || "",
       avatar: (opObj && opObj.avatar) || (itemHint && itemHint.avatar) || "",
       category: catName,
-      replies: maxFloor,
-    });
+      rank,
+      replies: liveReplies,
+    }, { exact: exactReplyCount });
     if (typeof updateTopicListSelection === "function") {
       updateTopicListSelection(pid);
     }
@@ -1278,8 +1410,7 @@
       try { document.title = `${title} - NodeSeek`; } catch (_) {}
     }
 
-    const rank = typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0;
-    state.currentRoom = { pid, url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank };
+    state.currentRoom = { pid, url: safeUrlNorm || url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank, replyCount: liveReplies };
     renderChatRoom(state.currentRoom);
     if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
       ensureCurrentUserId().then((resolved) => {
@@ -1288,6 +1419,7 @@
         }
       });
     }
+    return true;
   }
 
   async function tryAutoLoadNextPage() {

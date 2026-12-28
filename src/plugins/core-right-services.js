@@ -401,8 +401,6 @@
     products: [],
     productsLoading: false,
     productsError: "",
-    productsLoaded: false,
-    productsScope: "",
     productsFullLoaded: false,
     productsInstockLoaded: false,
     productsInFlightPromise: null,
@@ -546,10 +544,8 @@
         if (seq !== restockState.productsRequestSeq) return;
         const list = Array.isArray(res?.products) ? res.products : Array.isArray(res) ? res : [];
         restockState.products = list;
-        restockState.productsScope = scope;
         if (scope === "full") {
           restockState.productsFullLoaded = true;
-          restockState.productsLoaded = true;
         } else {
           restockState.productsInstockLoaded = true;
         }
@@ -988,7 +984,6 @@
         if (restockState.subTab === "events") {
           req = fetchRestockEvents(true);
         } else {
-          restockState.productsLoaded = false;
           restockState.productsFullLoaded = false;
           restockState.productsInstockLoaded = false;
           req = fetchRestockProducts(true);
@@ -2220,7 +2215,6 @@
     signKey: null, // { kid, cryptoKey, skewMs, isMs }
     me: null,
     cauthTarget: "",
-    authChecked: false,
     authBusy: false,
     authError: "",
     agents: [],
@@ -2356,8 +2350,6 @@
       }
     } catch (err) {
       agentState.authError = err.message || "";
-    } finally {
-      agentState.authChecked = true;
     }
   }
 
@@ -2379,7 +2371,6 @@
     agentState.me = null;
     agentState.signKey = null;
     agentState.cauthTarget = "";
-    agentState.authChecked = false;
     agentState.authBusy = false;
     agentState.authError = "";
     agentState.conversations = [];
@@ -2410,7 +2401,7 @@
       cleanupAuthListener();
       _activeAuthMessageHandler = async (e) => {
         if (e.source !== popup) return;
-        if (!/^https:\/\/([a-z0-9-]+\.)*nodeseek\.com$/.test(e.origin)) return;
+        if (e.origin !== "https://www.nodeseek.com") return;
         if (!e.data || e.data.source !== "ns-connect") return;
 
         cleanupAuthListener();

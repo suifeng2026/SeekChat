@@ -861,22 +861,37 @@
     }
     const unameEl = modal.querySelector("#nsc-space-uname");
     if (unameEl) unameEl.textContent = info.name || `用户 #${uid}`;
+    const effSpaceLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
+    const spaceLvLabel = (effSpaceLv && effSpaceLv.label) || info.level || "";
+    const spaceLvNum = effSpaceLv && effSpaceLv.tier > 0 ? effSpaceLv.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(spaceLvLabel) : 0);
     const ulvEl = modal.querySelector("#nsc-space-ulv");
     if (ulvEl) {
-      if (info.level && info.level !== "--") {
-        const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
-        ulvEl.textContent = info.level;
-        if (lvNum > 0) ulvEl.dataset.lv = String(lvNum);
+      if (spaceLvLabel && spaceLvLabel !== "--") {
+        ulvEl.textContent = spaceLvLabel;
+        if (spaceLvNum > 0) ulvEl.dataset.lv = String(spaceLvNum);
         else delete ulvEl.dataset.lv;
+        if (effSpaceLv && effSpaceLv.tooltip) ulvEl.title = effSpaceLv.tooltip;
+        else ulvEl.removeAttribute("title");
         ulvEl.style.display = "inline-block";
       } else {
         delete ulvEl.dataset.lv;
+        ulvEl.removeAttribute("title");
         ulvEl.style.display = "none";
       }
     }
+    const canJumpStar = Boolean(uid && typeof canOpenStardustAnalytics === "function" && canOpenStardustAnalytics());
     const usubEl = modal.querySelector("#nsc-space-usub");
     if (usubEl) {
-      usubEl.textContent = `UID: ${uid} · 加入 ${info.days || "--"} · 鸡腿 ${info.legs || "--"} · 星辰 ${info.stars || "--"}`;
+      const starPart = canJumpStar
+        ? `<button type="button" class="nsc-space-star-link" id="nsc-space-head-stars" title="点击进入 TA 的星辰全量分析">星辰 ${escHtml(info.stars || "--")} ↗</button>`
+        : `星辰 ${escHtml(info.stars || "--")}`;
+      usubEl.innerHTML = `UID: ${escHtml(uid)} · 加入 ${escHtml(info.days || "--")} · 鸡腿 ${escHtml(info.legs || "--")} · ${starPart}`;
+      const headStarBtn = usubEl.querySelector("#nsc-space-head-stars");
+      if (headStarBtn) {
+        headStarBtn.addEventListener("click", () => {
+          if (typeof openStardustAnalyticsForUser === "function") openStardustAnalyticsForUser({ uid, name: info.name });
+        });
+      }
     }
     const nativeHrefMap = {
       overview: `/space/${uid}#/general`,
@@ -1009,11 +1024,14 @@
       ops.appendChild(bkBtn);
       subbar.appendChild(ops);
 
+      const starKpiHtml = canJumpStar
+        ? `<button type="button" class="nsc-space-star-link" id="nsc-space-kpi-stars" title="点击进入 TA 的星辰全量分析">${escHtml(info.stars || "--")} ↗</button>`
+        : escHtml(info.stars || "--");
       bodyEl.innerHTML = `
         <div class="nsc-hub-kpi-grid">
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">等级</div><div class="nsc-hub-kpi-val">${escHtml(info.level || "--")}</div></div>
+          <div class="nsc-hub-kpi"${effSpaceLv && effSpaceLv.tooltip ? ` title="${escHtml(effSpaceLv.tooltip)}"` : ""}><div class="nsc-hub-kpi-lbl">等级</div><div class="nsc-hub-kpi-val">${escHtml(spaceLvLabel || "--")}</div></div>
           <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">加入天数</div><div class="nsc-hub-kpi-val">${escHtml(info.days || "--")}</div></div>
-          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">鸡腿 / 星辰</div><div class="nsc-hub-kpi-val">${escHtml(info.legs || "--")} / ${escHtml(info.stars || "--")}</div></div>
+          <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">鸡腿 / 星辰</div><div class="nsc-hub-kpi-val">${escHtml(info.legs || "--")} / ${starKpiHtml}</div></div>
           <div class="nsc-hub-kpi"><div class="nsc-hub-kpi-lbl">粉丝数</div><div class="nsc-hub-kpi-val">${escHtml(info.fans || "--")}</div></div>
         </div>
         ${info.bio ? `<div class="nsc-space-overview-card"><div class="nsc-profile-sig-label">个人简介</div><div style="font-size:13px;line-height:1.6;">${escHtml(info.bio)}</div></div>` : ""}
@@ -1024,6 +1042,12 @@
         ${apiReadme && (domSig || apiSig) ? `<div class="nsc-space-overview-card"><div class="nsc-profile-sig-label">个人主页 README</div><div style="font-size:13px;line-height:1.6;">${apiReadme}</div></div>` : ""}
         ${lastSp ? `<div class="nsc-space-overview-card"><div class="nsc-profile-sig-label">最后发言记录</div><div style="font-size:12.5px;color:var(--nsc-accent);">${escHtml(lastSp.timeStr)}${lastSp.title ? ` · ${escHtml(lastSp.title)}` : ""}</div></div>` : ""}
       `;
+      const kpiStarBtn = bodyEl.querySelector("#nsc-space-kpi-stars");
+      if (kpiStarBtn) {
+        kpiStarBtn.addEventListener("click", () => {
+          if (typeof openStardustAnalyticsForUser === "function") openStardustAnalyticsForUser({ uid, name: info.name });
+        });
+      }
       return;
     }
 
@@ -1877,7 +1901,10 @@
         ? (typeof renderSimpleMarkdown === "function" ? renderSimpleMarkdown(info.readme) : escHtml(info.readme))
         : "";
       const sigContent = domSig || apiSig || apiReadme;
-      const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+      const effProfLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
+      const profLvLabel = (effProfLv && effProfLv.label) || info.level || "";
+      const lvNum = effProfLv && effProfLv.tier > 0 ? effProfLv.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(profLvLabel) : 0);
+      const canProfileStarJump = Boolean(info.uid && typeof canOpenStardustAnalytics === "function" && canOpenStardustAnalytics());
       const roleBadgesHtml = typeof renderRoleBadgesHtml === "function"
         ? renderRoleBadgesHtml(effectiveBadges)
         : effectiveBadges
@@ -1899,7 +1926,7 @@
             <img src="${escHtml(safeAvatar)}" loading="lazy" decoding="async" />
             <div>
               <div class="nsc-profile-name">${escHtml(info.name)}${roleBadgesHtml}</div>
-              <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${info.level && info.level !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}>${escHtml(info.level)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
+              <div class="nsc-profile-identity">ID: ${escHtml(info.uid || "-")} · ${profLvLabel && profLvLabel !== "--" ? `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}${effProfLv && effProfLv.tooltip ? ` title="${escHtml(effProfLv.tooltip)}"` : ""}>${escHtml(profLvLabel)}</span>` : "--"} · 加入 ${escHtml(info.days)}${loading ? " (读取中...)" : ""}</div>
             </div>
           </div>
           ${previousInfo ? "" : `<div class="nsc-profile-actions" role="group" aria-label="名片操作">
@@ -1926,7 +1953,9 @@
           <div class="nsc-ruling-strip" id="nsc-p-ruling-strip"></div>
           <div class="nsc-profile-stats" role="group" aria-label="用户指标">
             <div><strong>${escHtml(info.legs)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.leg}</span>鸡腿</span></div>
-            <div><strong>${escHtml(info.stars)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.award}</span>星辰</span></div>
+            ${canProfileStarJump
+              ? `<button type="button" id="nsc-p-stat-stars" title="进入 TA 的星辰全量分析"><strong>${escHtml(info.stars)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.award}</span>星辰</span></button>`
+              : `<div><strong>${escHtml(info.stars)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.award}</span>星辰</span></div>`}
             <button type="button" id="nsc-p-stat-posts" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.posts)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.edit}</span>主题</span></button>
             <button type="button" id="nsc-p-stat-comments" ${info.uid ? "" : "disabled"}><strong>${escHtml(info.comments)}</strong><span><span class="nsc-stat-ico" aria-hidden="true">${ICONS.replyMe}</span>评论</span></button>
           </div>
@@ -2011,6 +2040,14 @@
         if (profileCurrent() && info.uid) openUserSpaceModal(info, tab, cachedSigHtml);
       };
       spaceBtn.onclick = () => openSpace("posts");
+      const starStatBtn = modal.querySelector("#nsc-p-stat-stars");
+      if (starStatBtn) {
+        starStatBtn.onclick = () => {
+          if (profileCurrent() && info.uid && typeof openStardustAnalyticsForUser === "function") {
+            openStardustAnalyticsForUser(info);
+          }
+        };
+      }
       modal.querySelector("#nsc-p-stat-posts").onclick = () => openSpace("posts");
       modal.querySelector("#nsc-p-stat-comments").onclick = () => openSpace("comments");
       const followBtn = modal.querySelector("#nsc-p-follow");

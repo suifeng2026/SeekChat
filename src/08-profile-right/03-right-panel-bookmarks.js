@@ -252,8 +252,12 @@
     }
 
     for (const u of items) {
-      const cachedSpeak = u.uid ? state.lastSpeakCache[u.uid] : null;
-      const avatarSrc = u.avatar || (u.uid ? `/avatar/${u.uid}.png` : "/static/image/favicon/android-chrome-192x192.png");
+      const uidKey = u.uid ? String(u.uid) : "";
+      const cachedSpeak = (uidKey && (typeof isSafeDictKey !== "function" || isSafeDictKey(uidKey)) && Object.prototype.hasOwnProperty.call(state.lastSpeakCache, uidKey))
+        ? state.lastSpeakCache[uidKey]
+        : null;
+      const fallbackAvatar = u.uid ? `/avatar/${u.uid}.png` : "/static/image/favicon/android-chrome-192x192.png";
+      const avatarSrc = (u.avatar && typeof safeUrl === "function" ? safeUrl(u.avatar, true) : "") || fallbackAvatar;
       const row = document.createElement("div");
       row.className = "nsc-qq-item";
       row.innerHTML = `
@@ -369,7 +373,10 @@
       : (state.collectedSet && (state.collectionsLoaded || state.collectedSet.size > 0) ? String(state.collectedSet.size) : "--");
     const unreadTotal = typeof getTotalUnreadCount === "function"
       ? getTotalUnreadCount()
-      : ((Number(state.unreadCounts?.atMe) || 0) + (Number(state.unreadCounts?.reply) || 0) + (Number(state.unreadCounts?.message) || 0) + (Number(state.unreadCounts?.sysNotice) || 0));
+      : ((Number(state.unreadCounts?.atMe) || 0) + (Number(state.unreadCounts?.reply) || 0) + (state.totalMessageUnread ?? ((Number(state.unreadCounts?.message) || 0) + (Number(state.unreadCounts?.sysNotice) || 0))));
+    const effLevelInfo = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(level, legs) : null;
+    const displayLevel = effLevelInfo && effLevelInfo.label ? effLevelInfo.label : level;
+    const levelTipAttr = effLevelInfo && effLevelInfo.tooltip ? ` title="${escHtml(effLevelInfo.tooltip)}"` : "";
 
     let card = containerEl.querySelector(".user-card.nsc-synth-user-card");
     if (!card || card.dataset.uid !== uid) {
@@ -388,6 +395,7 @@
             <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
             <div>
               <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${mailIcon}</a>
+              <button type="button" class="nsc-menu-privacy-btn" title="隐藏用户名（隐私打码）" aria-label="隐藏用户名（隐私打码）">${state.nickPrivacy ? (ICONS.eyeOff || ICONS.eye || "") : (ICONS.eye || "")}</button>
               <span title="签到" role="button" tabindex="0" aria-label="每日签到">${checkinIcon}</span>
               <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust || ""}</a>
               <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools || ""}</a>
@@ -397,10 +405,10 @@
         </div>
         <div class="user-stat">
           <div class="stat-block">
-            <a href="/progress" data-nsc-stat="level">${ICONS.award || ""}<span>等级 ${escHtml(level)}</span></a>
+            <a href="/progress" data-nsc-stat="level"${levelTipAttr}>${ICONS.award || ""}<span>等级 ${escHtml(displayLevel)}</span></a>
             <a href="/credit" data-nsc-stat="legs">${ICONS.leg || ""}<span>鸡腿 ${escHtml(legs)}</span></a>
             <a href="/stardust/list?member_id=${escHtml(uid)}" data-nsc-stat="stars">${ICONS.stardust || ""}<span>星辰 ${escHtml(stars)}</span></a>
-            <a href="/notification" data-nsc-stat="notif">${ICONS.bell || ""}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal > 99 ? "99+" : unreadTotal}</span></a>
+            <a href="/notification" data-nsc-stat="notif">${ICONS.bell || ""}<span>通知</span><span class="notify-count" style="display:${unreadTotal > 0 ? "inline-flex" : "none"};">${unreadTotal}</span></a>
           </div>
           <div class="stat-block">
             <a href="/space/${escHtml(uid)}#discussions" data-nsc-stat="posts">${ICONS.home || ""}<span>主题帖 ${escHtml(posts)}</span></a>
@@ -419,8 +427,17 @@
           }
         });
       }
+      const privBtn = card.querySelector(".nsc-menu-privacy-btn");
+      if (privBtn && typeof privBtn.addEventListener === "function") {
+        privBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof toggleRightNickPrivacy === "function") toggleRightNickPrivacy();
+        });
+      }
       containerEl.appendChild(card);
       if (typeof bindUserCardStatLinks === "function") bindUserCardStatLinks(card);
+      if (typeof syncRightNickPrivacyUi === "function") syncRightNickPrivacyUi(containerEl);
     } else {
       const nameLink = card.querySelector(".Username");
       if (nameLink && name && !/^用户#/.test(name)) nameLink.textContent = name;
@@ -428,7 +445,14 @@
         const sp = card.querySelector(`[data-nsc-stat="${key}"] > span`);
         if (sp) sp.textContent = text;
       };
-      if (level !== "--") setStat("level", `等级 ${level}`);
+      if (displayLevel !== "--") {
+        setStat("level", `等级 ${displayLevel}`);
+        const lvLink = card.querySelector('[data-nsc-stat="level"]');
+        if (lvLink) {
+          if (effLevelInfo && effLevelInfo.tooltip) lvLink.title = effLevelInfo.tooltip;
+          else lvLink.removeAttribute("title");
+        }
+      }
       if (legs !== "--") setStat("legs", `鸡腿 ${legs}`);
       if (stars !== "--") setStat("stars", `星辰 ${stars}`);
       if (posts !== "--") setStat("posts", `主题帖 ${posts}`);
@@ -766,7 +790,8 @@
       toolbar.appendChild(refBtn);
       container.appendChild(toolbar);
 
-      const cached = state.hotCache[state.hotTab];
+      const hotKey = ["realtime", "daily", "weekly"].includes(state.hotTab) ? state.hotTab : "realtime";
+      const cached = Object.prototype.hasOwnProperty.call(state.hotCache, hotKey) ? state.hotCache[hotKey] : null;
       if (state.hotLoading && !cached) {
         const tip = document.createElement("div");
         tip.style.cssText = "padding:20px 8px;text-align:center;font-size:12px;color:var(--nsc-muted);";
@@ -898,7 +923,8 @@
       return;
     }
     for (const b of state.blacklist) {
-      const bAvatar = b.avatar || (b.uid ? `/avatar/${b.uid}.png` : "/static/image/favicon/android-chrome-192x192.png");
+      const bFallback = b.uid ? `/avatar/${b.uid}.png` : "/static/image/favicon/android-chrome-192x192.png";
+      const bAvatar = (b.avatar && typeof safeUrl === "function" ? safeUrl(b.avatar, true) : "") || bFallback;
       const row = document.createElement("div");
       row.className = "nsc-qq-item";
       row.innerHTML = `

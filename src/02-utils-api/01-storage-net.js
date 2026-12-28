@@ -137,7 +137,7 @@
   function safeJsonParse(text, fallback = null) {
     if (typeof text !== "string" || !text.trim()) return fallback;
     try {
-      return JSON.parse(text);
+      return JSON.parse(text, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
     } catch (_) {
       return fallback;
     }
@@ -393,19 +393,28 @@
     return nscIdbDelete(`pane_skin_img_${id}`);
   }
 
+  function _isSafeLocalImageData(val) {
+    const s = String(val || "").trim();
+    if (!s) return false;
+    if (typeof isSafePaneSkinUrl === "function") return isSafePaneSkinUrl(s);
+    return /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(s);
+  }
+
   let _baseOrbLocalCache = "";
   async function saveBaseOrbLocalImage(dataUrl) {
-    const val = String(dataUrl || "");
+    const val = String(dataUrl || "").trim();
     if (!val) return deleteBaseOrbLocalImage();
+    if (!_isSafeLocalImageData(val)) return false;
     const ok = await nscIdbSet("base_orb_local_img", val);
     if (ok) _baseOrbLocalCache = val;
     return ok;
   }
 
   async function getBaseOrbLocalImage() {
-    if (_baseOrbLocalCache) return _baseOrbLocalCache;
+    if (_baseOrbLocalCache && _isSafeLocalImageData(_baseOrbLocalCache)) return _baseOrbLocalCache;
     const val = await nscIdbGet("base_orb_local_img");
-    if (typeof val === "string" && val) _baseOrbLocalCache = val;
+    if (typeof val === "string" && _isSafeLocalImageData(val)) _baseOrbLocalCache = val;
+    else _baseOrbLocalCache = "";
     return _baseOrbLocalCache;
   }
 
@@ -885,7 +894,7 @@
         headers: opts.headers || {},
         data: opts.data,
         timeout: opts.timeout || 12000,
-        anonymous: Boolean(opts.anonymous),
+        anonymous: opts.anonymous !== false,
         onload: (res) => resolve(res),
         onerror: () => reject(new Error("网络请求失败")),
         ontimeout: () => reject(new Error("请求超时")),
@@ -978,10 +987,38 @@
     });
   }
 
+  function normalizePostUrl(rawUrl, fallbackPostId = "", opts = {}) {
+    const raw = String(rawUrl ?? "").replace(_CTRL_CHARS_RE, "").trim();
+    const fallbackPid = String(fallbackPostId ?? "").trim();
+    const buildFallback = () => (/^[1-9]\d*$/.test(fallbackPid) ? `/post-${fallbackPid}-1` : "");
+    if (!raw) return buildFallback();
+    if (/^[1-9]\d*$/.test(raw)) return `/post-${raw}-1`;
+    if (/^(?:javascript|data|vbscript|file|blob):/i.test(raw) || raw.startsWith("//") || raw.startsWith("/\\")) {
+      return buildFallback();
+    }
+    try {
+      const origin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
+      const parsed = new URL(raw, origin);
+      const allowedHost = parsed.origin === origin || (parsed.protocol === "https:" && parsed.hostname === "www.nodeseek.com");
+      if (!allowedHost) return buildFallback();
+      const m = parsed.pathname.match(/^\/post-([1-9]\d*)(?:-([1-9]\d*))?\/?$/);
+      if (!m) return buildFallback();
+      const base = `/post-${m[1]}-${m[2] || "1"}`;
+      if (opts && opts.keepHash && /^#[a-zA-Z0-9_-]{1,32}$/.test(parsed.hash)) {
+        return `${base}${parsed.hash}`;
+      }
+      return base;
+    } catch (_) {
+      return buildFallback();
+    }
+  }
+
   async function fetchPostPageDoc(target, opts = {}) {
     const raw = String(target ?? "").trim();
-    const isPid = /^\d+$/.test(raw);
-    const url = isPid ? `/post-${raw}-1` : raw;
+    const isPid = /^[1-9]\d*$/.test(raw);
+    const url = normalizePostUrl(raw);
     if (!url) return null;
     const fetchOpts = { credentials: "include" };
     if (opts && opts.signal) fetchOpts.signal = opts.signal;
@@ -989,7 +1026,12 @@
     const resp = await fetchWithTimeout(url, fetchOpts);
     if (!resp.ok) {
       if (isPid && opts?.throwOnError !== true) return null;
-      throw new Error(`HTTP ${resp.status}`);
+      const err = new Error(`HTTP ${resp.status}`);
+      err.status = resp.status;
+      if (opts?.includeErrorBody) {
+        try { err.bodyText = await resp.text(); } catch (_) { err.bodyText = ""; }
+      }
+      throw err;
     }
     return new DOMParser().parseFromString(await resp.text(), "text/html");
   }
@@ -1104,22 +1146,35 @@
     });
   }
 
+  function normalizePostRank(raw) {
+    if (raw === undefined || raw === null || raw === "") return 0;
+    const n = Number(raw);
+    if (Number.isInteger(n) && ((n >= 0 && n <= 6) || n === 255)) return n;
+    const s = String(raw).trim();
+    if (!s) return 0;
+    if (s.includes("私有") || /private/i.test(s)) return 255;
+    const m = s.match(/Lv\.?\s*(\d+)/i);
+    if (m) {
+      const lv = Number(m[1]);
+      if (Number.isInteger(lv) && ((lv >= 0 && lv <= 6) || lv === 255)) return lv;
+    }
+    return 0;
+  }
+
   function extractPostRankFromDoc(doc) {
     if (!doc) return 0;
     const cfg = parseTempScriptConfig(doc);
     const rawRank = cfg?.postData?.rank ?? cfg?.postData?.readRank ?? cfg?.postData?.readLevel;
-    if (rawRank !== undefined && rawRank !== null && rawRank !== "") {
-      const n = Number(rawRank);
-      if (Number.isInteger(n) && ((n >= 0 && n <= 6) || n === 255)) {
-        return n;
-      }
-    }
+    const cfgRank = normalizePostRank(rawRank);
+    if (cfgRank > 0) return cfgRank;
     const titleWrap = doc.querySelector && doc.querySelector(".nsk-post .post-title");
     if (titleWrap) {
       const candidates = [];
-      titleWrap.querySelectorAll('span, [class*="lock"], [class*="rank"], [class*="badge"]').forEach((el) => {
+      titleWrap.querySelectorAll('span, small, [class*="lock"], [class*="rank"], [class*="badge"], [title]').forEach((el) => {
         const t = (el.textContent || "").trim();
         if (t) candidates.push(t);
+        const ti = (el.getAttribute && el.getAttribute("title")) || "";
+        if (ti) candidates.push(ti);
       });
       for (const node of Array.from(titleWrap.childNodes || [])) {
         if (node.nodeType === 1 && node.tagName === "H1") continue;
@@ -1127,15 +1182,104 @@
         if (t) candidates.push(t);
       }
       for (const text of candidates) {
-        if (text.includes("私有")) return 255;
-        const m = text.match(/Lv\.?\s*(\d+)/i);
-        if (m) {
-          const lv = Number(m[1]);
-          if (Number.isInteger(lv) && ((lv >= 0 && lv <= 6) || lv === 255)) return lv;
-        }
+        const parsed = normalizePostRank(text);
+        if (parsed > 0) return parsed;
       }
     }
     return 0;
+  }
+
+  function extractPostTitleAndRank(containerEl, titleEl, doc = null) {
+    let rank = doc ? extractPostRankFromDoc(doc) : 0;
+    let title = "";
+    const inspectNodeForRank = (el) => {
+      if (!el || rank > 0) return;
+      const cls = String(el.className || "");
+      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
+      const txt = (el.textContent || "").trim();
+      const cand = normalizePostRank(txt) || normalizePostRank(titleAttr);
+      if (cand > 0) {
+        rank = cand;
+        return;
+      }
+      if (/lock|private|permission|restrict/i.test(cls) && txt) {
+        const m = txt.match(/(\d+)/);
+        if (m) rank = normalizePostRank(`Lv.${m[1]}`);
+      }
+    };
+    const isRankBadgeNode = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      const tag = String(el.tagName || "").toUpperCase();
+      const cls = String(el.className || "");
+      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
+      const txt = (el.textContent || "").trim();
+      if (tag === "SVG" || tag === "I") {
+        if (/lock|rank|perm|restrict/i.test(cls) || /权限|等级|私有|Lv\.?\s*\d+/i.test(titleAttr)) return true;
+      }
+      if (/(?:^|\s)(?:nsc-rank-badge|rank-badge|lock-badge|read-rank|post-rank|permission-badge|post-lock|info-rank)(?:\s|$)/i.test(cls)) {
+        return true;
+      }
+      if (/(?:lock|rank|badge|perm|restrict)/i.test(cls) && (normalizePostRank(txt) > 0 || normalizePostRank(titleAttr) > 0 || !txt)) {
+        return true;
+      }
+      if ((tag === "SPAN" || tag === "SMALL" || tag === "SUP" || tag === "EM") && /^(?:🔒\s*)?(?:Lv\.?\s*[1-6]|仅\s*Lv\.?\s*[1-6]\+?可见|Lv\.?\s*[1-6]\+?\s*可见|私有|仅作者可见)$/i.test(txt)) {
+        return true;
+      }
+      return false;
+    };
+
+    if (titleEl && typeof titleEl.cloneNode === "function") {
+      const clone = titleEl.cloneNode(true);
+      const badgeNodes = clone.querySelectorAll
+        ? Array.from(clone.querySelectorAll("span, small, sup, em, i, svg, [class*='lock'], [class*='rank'], [class*='badge'], [title]"))
+        : [];
+      for (const node of badgeNodes) {
+        if (!node.parentNode) continue;
+        if (isRankBadgeNode(node)) {
+          inspectNodeForRank(node);
+          node.remove();
+        }
+      }
+      title = (clone.textContent || "").replace(/\s+/g, " ").trim();
+    } else if (titleEl) {
+      title = String(titleEl.textContent || "").replace(/\s+/g, " ").trim();
+    }
+
+    if (rank === 0 && containerEl && containerEl.querySelectorAll) {
+      const extraNodes = containerEl.querySelectorAll(
+        '.post-title span, .post-title small, .post-title [class*="lock"], .post-title [class*="rank"], .post-title [class*="badge"], .post-title [title], .post-info [class*="lock"], .post-info [class*="rank"], .post-info [title]'
+      );
+      for (const el of extraNodes) {
+        if (el === titleEl) continue;
+        inspectNodeForRank(el);
+        if (rank > 0) break;
+      }
+      if (rank === 0) {
+        const wrap = (titleEl && titleEl.parentElement) || containerEl;
+        for (const node of Array.from(wrap.childNodes || [])) {
+          if (node === titleEl || (node.contains && titleEl && node.contains(titleEl))) continue;
+          if (node.nodeType === 1) inspectNodeForRank(node);
+          else if (node.nodeType === 3) {
+            const parsed = normalizePostRank(node.textContent || "");
+            if (parsed > 0) rank = parsed;
+          }
+          if (rank > 0) break;
+        }
+      }
+    }
+
+    return { title, rank };
+  }
+
+  function renderPostRankBadgeHtml(rank, opts = {}) {
+    const r = normalizePostRank(rank);
+    if (r <= 0) return "";
+    const isPrivate = r === 255;
+    const label = isPrivate ? "私有" : `Lv.${r}`;
+    const tip = isPrivate ? "私有帖子（仅作者或特定权限可见）" : `阅读等级限制：需 Lv.${r} 及以上`;
+    const cls = `nsc-rank-badge${isPrivate ? " is-private" : ""}${opts && opts.compact ? " is-compact" : ""}`;
+    const lockSvg = typeof ICONS !== "undefined" && ICONS && ICONS.lock ? ICONS.lock : "";
+    return `<span class="${cls}" data-rank="${r}" title="${escHtml(tip)}">${lockSvg}<span>${label}</span></span>`;
   }
 
   function getNodeSeekPostHeaders() {
@@ -1271,5 +1415,40 @@
     const m = String(levelText || "").match(/(\d+)/);
     if (!m) return 0;
     const n = Number(m[1]);
-    return Number.isInteger(n) && n >= 1 && n <= 6 ? n : (n > 6 ? 6 : 0);
+    if (!Number.isInteger(n) || n < 1) return 0;
+    return n >= 8 ? 8 : n;
+  }
+
+  function resolveEffectiveLevel(levelText, legs) {
+    const rawText = String(levelText || "").trim();
+    const lvMatch = rawText.match(/(\d+)/);
+    const officialLv = lvMatch ? Number(lvMatch[1]) : 0;
+    const numLegs = Number(String(legs ?? "").replace(/,/g, "").trim());
+    const hasLegs = Number.isFinite(numLegs) && numLegs >= 0;
+    const calcLv = hasLegs && numLegs >= 100 ? Math.floor(Math.sqrt(numLegs) / 10) : 0;
+    const isExtended = officialLv >= 6 && calcLv > 6;
+    const effectiveLv = isExtended ? calcLv : (Number.isInteger(officialLv) && officialLv > 0 ? officialLv : 0);
+    const label = effectiveLv > 0 ? `Lv ${effectiveLv}` : (rawText && rawText !== "--" ? rawText : "");
+    const nextReq = isExtended ? ((effectiveLv + 1) * 10) ** 2 : 0;
+    const tooltip = isExtended
+      ? `官方上限 Lv 6 · 按鸡腿公式 (N×10)² 换算真实等级 Lv ${effectiveLv}（当前 ${Math.floor(numLegs)} 鸡腿，升至 Lv ${effectiveLv + 1} 需 ${nextReq} 鸡腿）`
+      : "";
+    return {
+      officialLv: Number.isInteger(officialLv) && officialLv >= 0 ? officialLv : 0,
+      effectiveLv,
+      isExtended,
+      label,
+      tier: effectiveLv >= 8 ? 8 : effectiveLv,
+      nextReq,
+      tooltip,
+    };
+  }
+
+  function getTotalUnreadCount() {
+    const counts = (typeof state !== "undefined" && state && state.unreadCounts) ? state.unreadCounts : {};
+    const msgTotal =
+      typeof state !== "undefined" && state && state.totalMessageUnread !== null && state.totalMessageUnread !== undefined
+        ? Number(state.totalMessageUnread) || 0
+        : (Number(counts.message) || 0) + (Number(counts.sysNotice) || 0);
+    return (Number(counts.atMe) || 0) + (Number(counts.reply) || 0) + msgTotal;
   }

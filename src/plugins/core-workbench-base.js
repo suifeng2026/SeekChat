@@ -2248,13 +2248,11 @@ sdk.registerUserAction({
         saveCreditUidPersistentEntry(lower, selfUid);
         return selfUid;
       }
-      if (!forceRefresh && state.userCache && typeof state.userCache === "object") {
-        for (const [k, v] of Object.entries(state.userCache)) {
-          if (v && v.name && String(v.name).trim().toLowerCase() === lower && /^\d+$/.test(String(v.uid || k))) {
-            const hit = String(v.uid || k);
-            saveCreditUidPersistentEntry(lower, hit);
-            return hit;
-          }
+      if (!forceRefresh && typeof findCachedUidByName === "function") {
+        const hit = findCachedUidByName(author);
+        if (hit) {
+          saveCreditUidPersistentEntry(lower, hit);
+          return hit;
         }
       }
       if (_creditUidInFlight.has(lower)) return _creditUidInFlight.get(lower);
@@ -2637,11 +2635,14 @@ sdk.registerUserAction({
       } else if (app.mode === "url") {
         if (app.hasLocalImg && typeof getBaseOrbLocalImage === "function") {
           getBaseOrbLocalImage().then((localData) => {
-            if (!localData || !orb.isConnected) return;
+            const safeLocal = typeof isSafePaneSkinUrl === "function"
+              ? (isSafePaneSkinUrl(localData) ? localData : "")
+              : (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(String(localData || "")) ? localData : "");
+            if (!safeLocal || !orb.isConnected) return;
             const curApp = state.baseOrbAppearance || {};
             if (curApp.mode !== "url" || !curApp.hasLocalImg) return;
             orb.classList.add("has-custom-avatar");
-            orb.innerHTML = `<img class="nsc-orb-avatar" src="${escHtml(localData)}" alt="工作台" />`;
+            orb.innerHTML = `<img class="nsc-orb-avatar" src="${escHtml(safeLocal)}" alt="工作台" />`;
           }).catch(() => {});
           return;
         }

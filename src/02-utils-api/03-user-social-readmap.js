@@ -775,13 +775,21 @@
     nscIdbDelete(READ_MAP_IDB_KEY);
   }
 
-  function markPostOpenedAsRead(meta) {
+  function markPostOpenedAsRead(meta, opts = {}) {
     if (!meta || !isSafeDictKey(meta.postId)) return;
+    if (!state.readMap || typeof state.readMap !== "object") state.readMap = {};
     const postId = String(meta.postId);
     const hadPrev = Object.prototype.hasOwnProperty.call(state.readMap, postId) && Boolean(state.readMap[postId]);
     const prev = hadPrev ? state.readMap[postId] : {};
     const prevReplies = Number(prev.replies) || 0;
-    const replies = Math.max(prevReplies, Number(meta.replies) || 0);
+    const incomingReplies = Number(meta.replies);
+    const validIncoming = Number.isFinite(incomingReplies) && incomingReplies >= 0 ? Math.floor(incomingReplies) : 0;
+    const replies = opts && opts.exact && Number.isFinite(incomingReplies) && incomingReplies >= 0
+      ? validIncoming
+      : Math.max(prevReplies, validIncoming);
+    const nextRank = typeof normalizePostRank === "function"
+      ? (normalizePostRank(meta.rank) || normalizePostRank(prev.rank))
+      : (Number(meta.rank) || Number(prev.rank) || 0);
     const prevTs = Number(prev.ts) || 0;
     const now = Date.now();
     state.readMap[postId] = {
@@ -792,6 +800,7 @@
       avatar: meta.avatar || prev.avatar || "",
       category: meta.category || prev.category || "",
       replies,
+      ...(nextRank > 0 ? { rank: nextRank } : {}),
       ts: now,
     };
     _readMapWritesSincePrune += 1;
@@ -799,8 +808,8 @@
     scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 500);
     scheduleSaveReadMapIdb();
     // 同帖刚打开后的二次元数据补全且回复数未增加时，跳过重复全频道未读扫描
-    if (!hadPrev || replies > prevReplies || now - prevTs > 4000) {
-      renderLeftNav();
+    if (!hadPrev || replies !== prevReplies || now - prevTs > 4000) {
+      if (typeof renderLeftNav === "function") renderLeftNav();
     }
   }
 

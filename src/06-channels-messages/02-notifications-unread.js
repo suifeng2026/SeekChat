@@ -323,10 +323,11 @@
   function syncNotificationUserBadge() {
     const notice = unassignedMessageNotice();
     if (!notice) syncUserCardNotifyBadge();
-    const total =
-      (Number(state.unreadCounts.atMe) || 0) +
-      (Number(state.unreadCounts.reply) || 0) +
-      (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
+    const total = typeof getTotalUnreadCount === "function"
+      ? getTotalUnreadCount()
+      : (Number(state.unreadCounts.atMe) || 0) +
+        (Number(state.unreadCounts.reply) || 0) +
+        (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
     for (const el of (document.querySelectorAll?.(".user-card .notify-count") || [])) {
       el.textContent = String(total);
       el.style.display = total > 0 ? "inline" : "none";

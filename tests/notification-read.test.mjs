@@ -98,7 +98,7 @@ function harness(savedReads = {}, cold = false) {
     state,
     CHANNELS,
     AbortController,
-    LS: { READ_NOTIFS: "readNotifs", ACTIVE_CHANNEL: "activeChannel", SYS_NOTICE_FILTER: "sysFilter" },
+    LS: { READ_NOTIFS: "readNotifs", SYS_NOTICE_FILTER: "sysFilter" },
     ICONS: { check: "<chk/>", refresh: "<ref/>", layers: "<l/>", doorOut: "<d/>", close: "<x/>" },
     document: {
       visibilityState: "visible",

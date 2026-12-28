@@ -482,6 +482,12 @@
     titleEl.textContent = room.title;
     titleEl.classList.add("is-copyable");
     titleEl.title = `复制帖子链接 (${location.origin}/post-${room.pid}-1)`;
+    const rankBadgeHost = document.getElementById("nsc-chat-rank-badge");
+    if (rankBadgeHost) {
+      const rankHtml = typeof renderPostRankBadgeHtml === "function" ? renderPostRankBadgeHtml(room.rank) : "";
+      rankBadgeHost.innerHTML = rankHtml;
+      rankBadgeHost.style.display = rankHtml ? "inline-flex" : "none";
+    }
     const copyTipEl = document.getElementById("nsc-chat-copy-tip");
     if (copyTipEl) copyTipEl.classList.remove("is-show");
     const totalPages = getRoomTotalPages(room);
@@ -848,8 +854,10 @@
 
   function syncUserBadgeToChatDom(uid, info) {
     if (!uid || !info || !info.level || info.level === "--") return;
-    const text = info.days && info.days !== "--" ? `${info.level} · ${info.days}` : info.level;
-    const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+    const eff = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
+    const lvLabel = (eff && eff.label) || info.level;
+    const text = info.days && info.days !== "--" ? `${lvLabel} · ${info.days}` : lvLabel;
+    const lvNum = eff && eff.tier > 0 ? eff.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(lvLabel) : 0);
     for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${CSS.escape(String(uid))}"], .nsc-thread-item[data-uid="${CSS.escape(String(uid))}"]`)) {
       const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
       if (!meta) continue;
@@ -864,6 +872,8 @@
       pill.textContent = text;
       if (lvNum > 0) pill.dataset.lv = String(lvNum);
       else delete pill.dataset.lv;
+      if (eff && eff.tooltip) pill.title = eff.tooltip;
+      else pill.removeAttribute("title");
     }
   }
 

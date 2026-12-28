@@ -26,12 +26,6 @@
         --nsc-hover: rgba(0, 0, 0, 0.045);
         --nsc-active-item: rgba(0, 122, 255, 0.13);
         --nsc-shadow: 0 20px 60px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
-        --nsc-switch-track: #8b9098;
-        --nsc-switch-border: rgba(0, 0, 0, 0.24);
-        --nsc-switch-inactive: #ffffff;
-        --nsc-switch-active-bg: #ffffff;
-        --nsc-switch-active-text: #1d1d1f;
-        --nsc-switch-divider: rgba(255, 255, 255, 0.25);
         --nsc-seg-bg: rgba(118, 118, 128, 0.12);
         --nsc-seg-border: rgba(0, 0, 0, 0.06);
         --nsc-seg-fg: var(--nsc-muted);
@@ -71,12 +65,6 @@
         --nsc-hover: rgba(255, 255, 255, 0.075);
         --nsc-active-item: rgba(10, 132, 255, 0.24);
         --nsc-shadow: 0 26px 74px rgba(0, 0, 0, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-        --nsc-switch-track: #1c1f26;
-        --nsc-switch-border: rgba(255, 255, 255, 0.16);
-        --nsc-switch-inactive: #9ca3af;
-        --nsc-switch-active-bg: #3a3f4b;
-        --nsc-switch-active-text: #f5f5f7;
-        --nsc-switch-divider: rgba(255, 255, 255, 0.12);
         --nsc-seg-bg: rgba(255, 255, 255, 0.09);
         --nsc-seg-border: rgba(255, 255, 255, 0.09);
         --nsc-seg-fg: #a8abb4;
@@ -161,12 +149,6 @@
         --nsc-hover: rgba(120, 88, 52, 0.075);
         --nsc-active-item: rgba(184, 98, 28, 0.15);
         --nsc-shadow: 0 22px 60px rgba(72, 48, 24, 0.15), 0 0 0 1px rgba(115, 86, 52, 0.12);
-        --nsc-switch-track: #8c7b67;
-        --nsc-switch-border: rgba(90, 68, 42, 0.28);
-        --nsc-switch-inactive: #faf4e8;
-        --nsc-switch-active-bg: #faf4e8;
-        --nsc-switch-active-text: #3a3025;
-        --nsc-switch-divider: rgba(250, 244, 232, 0.25);
         --nsc-seg-bg: rgba(88, 72, 52, 0.10);
         --nsc-seg-border: rgba(0, 0, 0, 0.06);
         --nsc-seg-fg: var(--nsc-muted);
@@ -279,8 +261,6 @@
 
 
       .nsc-empty-state.is-danger { color: var(--nsc-danger); }
-      .nsc-text-danger { color: var(--nsc-danger); }
-      .nsc-text-success { color: var(--nsc-success); }
       .nsc-inline-err { display: none; font-size: 11.5px; color: var(--nsc-danger); }
       .nsc-mini-btn.is-danger { color: var(--nsc-danger); }
   `);

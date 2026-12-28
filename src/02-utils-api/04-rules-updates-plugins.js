@@ -245,11 +245,12 @@
   }
 
   function syncUserCardNotifyBadge() {
-    const total =
-      (Number(state.unreadCounts.atMe) || 0) +
-      (Number(state.unreadCounts.reply) || 0) +
-      (Number(state.unreadCounts.message) || 0) +
-      (Number(state.unreadCounts.sysNotice) || 0);
+    const total = typeof getTotalUnreadCount === "function"
+      ? getTotalUnreadCount()
+      : (Number(state.unreadCounts.atMe) || 0) +
+        (Number(state.unreadCounts.reply) || 0) +
+        (Number(state.unreadCounts.message) || 0) +
+        (Number(state.unreadCounts.sysNotice) || 0);
     for (const el of document.querySelectorAll(".user-card .notify-count")) {
       el.textContent = String(total);
       el.style.display = total > 0 ? "inline" : "none";
@@ -354,12 +355,46 @@
     } catch (_) {}
 
     try {
-      const apiText = await fetchRemoteMetaText(`https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(branch)}`);
+      const apiText = await fetchRemoteMetaText(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(branch)}`);
       const json = safeJsonParse(apiText, null);
       return (json && json.sha) ? String(json.sha) : "";
     } catch (_) {
       return "";
     }
+  }
+
+  function isTrustedUpdateInstallUrl(candidateUrl, trustedDownloadUrl) {
+    const cand = String(candidateUrl || "").trim();
+    const base = String(trustedDownloadUrl || "").trim();
+    if (!cand || !base) return false;
+    let candParsed;
+    let baseParsed;
+    try {
+      candParsed = new URL(cand);
+      baseParsed = new URL(base);
+    } catch (_) {
+      return false;
+    }
+    if (candParsed.protocol !== "https:" || baseParsed.protocol !== "https:") return false;
+    if (candParsed.username || candParsed.password || candParsed.search || candParsed.hash) return false;
+    if (candParsed.pathname.includes("..") || decodeURIComponent(candParsed.pathname).includes("..")) return false;
+    if (cand === base) return true;
+    const parsedBase = parseRawGithubUrl(base);
+    const parsedCand = parseRawGithubUrl(cand);
+    if (!parsedBase || !parsedCand) return false;
+    if (
+      parsedCand.owner !== parsedBase.owner ||
+      parsedCand.repo !== parsedBase.repo ||
+      parsedCand.restPath !== parsedBase.restPath
+    ) {
+      return false;
+    }
+    const ref = parsedCand.branch;
+    return (
+      ref === parsedBase.branch ||
+      /^[0-9a-f]{40}$/i.test(ref) ||
+      /^v?\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?$/.test(ref)
+    );
   }
 
   async function resolveFreshGithubInstallUrl(downloadUrl, latestVersion, knownSha = "") {
@@ -368,13 +403,15 @@
     const parsed = parseRawGithubUrl(rawUrl);
     if (!parsed) return rawUrl;
     const { owner, repo, branch, restPath } = parsed;
+    const encOwner = encodeURIComponent(owner);
+    const encRepo = encodeURIComponent(repo);
     const cleanVer = String(latestVersion || "").replace(/^v/i, "").trim();
 
     if (/^\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?$/.test(cleanVer)) {
       const probePath = /\.user\.js$/i.test(restPath) ? restPath.replace(/\.user\.js$/i, ".meta.js") : restPath;
       for (const tagRef of [`v${cleanVer}`, cleanVer]) {
-        const probeUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${probePath}`;
-        const tagUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${tagRef}/${restPath}`;
+        const probeUrl = `https://raw.githubusercontent.com/${encOwner}/${encRepo}/${encodeURIComponent(tagRef)}/${probePath}`;
+        const tagUrl = `https://raw.githubusercontent.com/${encOwner}/${encRepo}/${encodeURIComponent(tagRef)}/${restPath}`;
         try {
           const text = await fetchRemoteMetaText(probeUrl);
           const vm = text.match(/\/\/\s*@version\s+([^\s]+)/i);
@@ -386,8 +423,8 @@
     }
 
     const sha = knownSha || await resolveLatestGithubSha(owner, repo, branch);
-    if (sha) {
-      return `https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${restPath}`;
+    if (sha && /^[0-9a-f]{40}$/i.test(sha)) {
+      return `https://raw.githubusercontent.com/${encOwner}/${encRepo}/${sha}/${restPath}`;
     }
 
     return rawUrl;
@@ -397,12 +434,13 @@
     const targets = getScriptUpdateTargets();
     if (!targets.downloadUrl) return;
     const u = state.updateInfo;
-    let url = u.installUrl || "";
+    let url = isTrustedUpdateInstallUrl(u.installUrl, targets.downloadUrl) ? u.installUrl : "";
     if (!url || url === targets.downloadUrl) {
       url = await resolveFreshGithubInstallUrl(targets.downloadUrl, u.latest);
+      if (!isTrustedUpdateInstallUrl(url, targets.downloadUrl)) url = targets.downloadUrl;
       u.installUrl = url;
     }
-    if (!url) url = targets.downloadUrl;
+    if (!isTrustedUpdateInstallUrl(url, targets.downloadUrl)) url = targets.downloadUrl;
     try {
       if (typeof GM_openInTab === "function") {
         GM_openInTab(url, { active: true, insert: true, setParent: true });
@@ -449,7 +487,9 @@
     }
     if (u.checking) return;
     if (!manual) {
-      const cached = loadJson(LS.UPDATE_CHECK, null);
+      safeRemoveLs(LS.UPDATE_CHECK);
+      const rawCached = secureGet(LS.UPDATE_CHECK, null);
+      const cached = typeof rawCached === "string" ? safeJsonParse(rawCached, null) : rawCached;
       if (
         cached &&
         cached.ts &&
@@ -457,9 +497,9 @@
         Date.now() - cached.ts < UPDATE_CHECK_INTERVAL_MS &&
         cached.latest
       ) {
-        u.latest = cached.latest;
-        u.installUrl = cached.installUrl || "";
-        u.hasUpdate = compareSemver(cached.latest, u.current) > 0;
+        u.latest = String(cached.latest || "");
+        u.installUrl = isTrustedUpdateInstallUrl(cached.installUrl, targets.downloadUrl) ? cached.installUrl : "";
+        u.hasUpdate = compareSemver(u.latest, u.current) > 0;
         renderUpdateButton();
         return;
       }
@@ -474,8 +514,8 @@
       const ghMeta = parseRawGithubUrl(targets.metaUrl);
       if (manual && ghMeta) {
         knownSha = await resolveLatestGithubSha(ghMeta.owner, ghMeta.repo, ghMeta.branch);
-        if (knownSha) {
-          const shaMetaUrl = `https://raw.githubusercontent.com/${ghMeta.owner}/${ghMeta.repo}/${knownSha}/${ghMeta.restPath}`;
+        if (knownSha && /^[0-9a-f]{40}$/i.test(knownSha)) {
+          const shaMetaUrl = `https://raw.githubusercontent.com/${encodeURIComponent(ghMeta.owner)}/${encodeURIComponent(ghMeta.repo)}/${knownSha}/${ghMeta.restPath}`;
           try {
             text = await fetchRemoteMetaText(shaMetaUrl);
           } catch (_) {
@@ -493,11 +533,13 @@
       if (!latest) throw new Error("未解析到版本号");
       u.latest = latest;
       u.hasUpdate = compareSemver(latest, u.current) > 0;
-      u.installUrl = u.hasUpdate
+      const resolvedInstall = u.hasUpdate
         ? await resolveFreshGithubInstallUrl(targets.downloadUrl, latest, knownSha)
         : targets.downloadUrl;
+      u.installUrl = isTrustedUpdateInstallUrl(resolvedInstall, targets.downloadUrl) ? resolvedInstall : targets.downloadUrl;
       u.justChecked = manual && !u.hasUpdate;
-      saveJson(LS.UPDATE_CHECK, { latest, metaUrl: targets.metaUrl, installUrl: u.installUrl, ts: Date.now() });
+      safeRemoveLs(LS.UPDATE_CHECK);
+      secureSet(LS.UPDATE_CHECK, { latest, metaUrl: targets.metaUrl, installUrl: u.installUrl, ts: Date.now() });
       if (u.justChecked) {
         setTimeout(() => {
           u.justChecked = false;
@@ -583,7 +625,7 @@
   }
 
   function registerHubSubView(tabId, handler) {
-    if (!tabId || !handler) return;
+    if (!tabId || !handler || !isSafeDictKey(tabId)) return;
     state.registry.hubSubViews[tabId] = handler;
   }
 
@@ -1132,10 +1174,10 @@
       }
 
       let rawText = "";
-      if (latestSha) {
+      if (latestSha && /^[0-9a-f]{40}$/i.test(latestSha)) {
         try {
           rawText = await fetchRemoteMetaText(
-            `https://raw.githubusercontent.com/${src.owner}/${src.repo}/${latestSha}/${src.path}`
+            `https://raw.githubusercontent.com/${encodeURIComponent(src.owner)}/${encodeURIComponent(src.repo)}/${latestSha}/${src.path}`
           );
         } catch (_) {
           rawText = "";

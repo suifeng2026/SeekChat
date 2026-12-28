@@ -253,7 +253,9 @@
     let level = "";
     if (uid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) {
       const uc = state.userCache[uid];
-      level = uc.days && uc.days !== "--" ? `${uc.level} · ${uc.days}` : uc.level;
+      const effLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(uc.level, uc.legs) : null;
+      const lvLabel = (effLv && effLv.label) || uc.level;
+      level = uc.days && uc.days !== "--" ? `${lvLabel} · ${uc.days}` : lvLabel;
     }
 
     const hasOpBadge = meta && typeof meta.querySelectorAll === "function"
@@ -594,7 +596,6 @@
 
   function applyFloorRefMeta(linkEl, num, floorColorMap) {
     if (!linkEl || !num) return;
-    linkEl.querySelectorAll(".nsc-floor-ref-dot").forEach((dot) => dot.remove());
     if (linkEl.querySelector("img, video, svg")) {
       return;
     }
