@@ -377,6 +377,7 @@
         : { title: titleLink.textContent.trim(), rank: 0 };
       const title = extracted.title || titleLink.textContent.trim();
       const rank = extracted.rank || 0;
+      if (typeof reconcileReadMapRank === "function") reconcileReadMapRank(postId, rank);
 
       const img = li.querySelector("img[src*='/avatar/'], img.avatar-normal, img");
       const avatar = img ? img.getAttribute("src") : "";
@@ -778,7 +779,7 @@
 
   function buildLatestRepliesIndex() {
     const idx = new Map();
-    const ingest = (list) => {
+    const ingest = (list, fromHtml = false) => {
       if (!Array.isArray(list)) return;
       for (const it of list) {
         if (!it || !it.postId) continue;
@@ -787,20 +788,25 @@
         const rank = typeof normalizePostRank === "function" ? normalizePostRank(it.rank) : (Number(it.rank) || 0);
         const prev = idx.get(pid);
         if (!prev) {
-          idx.set(pid, { replies, rank, timeText: it.timeText || "" });
+          idx.set(pid, { replies, rank, rankKnown: fromHtml, timeText: it.timeText || "" });
         } else {
           if (replies > prev.replies) prev.replies = replies;
-          if (rank > 0 && !prev.rank) prev.rank = rank;
+          if (fromHtml) {
+            prev.rank = rank;
+            prev.rankKnown = true;
+          } else if (rank > 0 && !prev.rankKnown && !prev.rank) {
+            prev.rank = rank;
+          }
           if (it.timeText && !prev.timeText) prev.timeText = it.timeText;
         }
       }
     };
     for (const store of Object.values(state.channelData || {})) {
-      if (store && Array.isArray(store.items)) ingest(store.items);
+      if (store && Array.isArray(store.items)) ingest(store.items, true);
     }
     for (const hKey of ["realtime", "daily", "weekly"]) {
       const hc = state.hotCache && Object.prototype.hasOwnProperty.call(state.hotCache, hKey) ? state.hotCache[hKey] : null;
-      if (hc && Array.isArray(hc.items)) ingest(hc.items);
+      if (hc && Array.isArray(hc.items)) ingest(hc.items, false);
     }
     return idx;
   }
@@ -1648,12 +1654,14 @@
         .filter((rec) => rec && rec.postId)
         .map((rec) => {
           const live = latestIdx.get(String(rec.postId));
-          if (!live) return rec;
+          const verifiedRecRank = rec.rankV === 2 ? (Number(rec.rank) || 0) : 0;
+          if (!live) return { ...rec, rank: verifiedRecRank };
           const liveReplies = Math.max(Number(rec.replies) || 0, Number(live.replies) || 0);
+          const effectiveRank = live.rankKnown ? live.rank : (live.rank || verifiedRecRank);
           return {
             ...rec,
             replies: liveReplies,
-            ...(live.rank && !rec.rank ? { rank: live.rank } : {}),
+            rank: effectiveRank,
             ...(live.timeText ? { timeText: live.timeText } : {}),
           };
         })
@@ -1678,7 +1686,9 @@
         if (state.activeChannel === "home" || state.activeChannel === "award" || (curCh && rec.category === curCh.name)) {
           const live = latestIdx.get(String(rec.postId));
           const liveReplies = Math.max(Number(rec.replies) || 0, Number(live?.replies) || 0);
-          byPid.set(rec.postId, live ? { ...rec, replies: liveReplies, ...(live.rank && !rec.rank ? { rank: live.rank } : {}) } : rec);
+          const verifiedRecRank = rec.rankV === 2 ? (Number(rec.rank) || 0) : 0;
+          const effectiveRank = live ? (live.rankKnown ? live.rank : (live.rank || verifiedRecRank)) : verifiedRecRank;
+          byPid.set(rec.postId, live ? { ...rec, replies: liveReplies, rank: effectiveRank } : { ...rec, rank: effectiveRank });
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));

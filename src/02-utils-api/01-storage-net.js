@@ -1161,68 +1161,128 @@
     return 0;
   }
 
-  function extractPostRankFromDoc(doc) {
-    if (!doc) return 0;
-    const cfg = parseTempScriptConfig(doc);
-    const rawRank = cfg?.postData?.rank ?? cfg?.postData?.readRank ?? cfg?.postData?.readLevel;
-    const cfgRank = normalizePostRank(rawRank);
-    if (cfgRank > 0) return cfgRank;
-    const titleWrap = doc.querySelector && doc.querySelector(".nsk-post .post-title");
-    if (titleWrap) {
-      const candidates = [];
-      titleWrap.querySelectorAll('span, small, [class*="lock"], [class*="rank"], [class*="badge"], [title]').forEach((el) => {
-        const t = (el.textContent || "").trim();
-        if (t) candidates.push(t);
-        const ti = (el.getAttribute && el.getAttribute("title")) || "";
-        if (ti) candidates.push(ti);
-      });
-      for (const node of Array.from(titleWrap.childNodes || [])) {
-        if (node.nodeType === 1 && node.tagName === "H1") continue;
-        const t = (node.textContent || "").trim();
-        if (t) candidates.push(t);
+  function _hasLockIconInNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    const cls = String(el.className || "");
+    if (tag === "USE") {
+      const href = (el.getAttribute && (el.getAttribute("href") || el.getAttribute("xlink:href"))) || "";
+      if (/#lock\b/i.test(href)) return true;
+    }
+    if ((tag === "SVG" || tag === "I") && /\block\b|icon-lock|post-lock/i.test(cls)) return true;
+    if (typeof el.querySelector === "function") {
+      try {
+        if (el.querySelector('use[href="#lock"], use[xlink\\:href="#lock"], svg[class*="lock"], i[class*="lock"]')) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    if (typeof el.querySelectorAll === "function") {
+      try {
+        for (const ch of el.querySelectorAll("use, svg, i")) {
+          const ct = String(ch.tagName || "").toUpperCase();
+          if (ct === "USE") {
+            const href = (ch.getAttribute && (ch.getAttribute("href") || ch.getAttribute("xlink:href"))) || "";
+            if (/#lock\b/i.test(href)) return true;
+          } else if (/\block\b|icon-lock|post-lock/i.test(String(ch.className || ""))) {
+            return true;
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function _hasExplicitRankClass(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const cls = String(el.className || "");
+    return /(?:^|\s)(?:nsc-rank-badge|rank-badge|lock-badge|read-rank|post-rank|permission-badge|post-lock|info-rank)(?:\s|$)/i.test(cls);
+  }
+
+  function _parseExplicitRankPhrase(txt, titleAttr = "") {
+    const s = String(txt || "").trim();
+    if (s) {
+      if (/^(?:🔒\s*)?(?:私有|仅作者可见|私密帖子|private)$/i.test(s)) return 255;
+      const m = s.match(/^(?:🔒\s*)?(?:Lv\.?\s*([1-6])\+?|仅\s*Lv\.?\s*([1-6])\+?\s*可见|Lv\.?\s*([1-6])\+?\s*可见|需\s*Lv\.?\s*([1-6])\+?(?:\s*及以上)?|阅读(?:等级|权限)(?:限制)?\s*[:：]?\s*(?:需\s*)?(?:Lv\.?\s*)?([1-6])\+?)[\s]*$/i);
+      if (m) {
+        const lv = Number(m[1] || m[2] || m[3] || m[4] || m[5]);
+        if (Number.isInteger(lv) && lv >= 1 && lv <= 6) return lv;
       }
-      for (const text of candidates) {
-        const parsed = normalizePostRank(text);
-        if (parsed > 0) return parsed;
+    }
+    const t = String(titleAttr || "").trim();
+    if (t && /(?:阅读(?:等级|权限)|需\s*Lv\.?\s*[1-6]|仅\s*Lv\.?\s*[1-6]|私有帖子|仅作者可见)/i.test(t)) {
+      if (/私有|仅作者可见|private/i.test(t)) return 255;
+      const tm = t.match(/Lv\.?\s*([1-6])/i);
+      if (tm) {
+        const lv = Number(tm[1]);
+        if (Number.isInteger(lv) && lv >= 1 && lv <= 6) return lv;
       }
     }
     return 0;
   }
 
+  function extractRankFromDomBadge(el) {
+    if (!el || el.nodeType !== 1) return 0;
+    const txt = (el.textContent || "").trim();
+    const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
+    const explicit = _parseExplicitRankPhrase(txt, titleAttr);
+    if (explicit > 0) return explicit;
+    if (_hasLockIconInNode(el) || _hasExplicitRankClass(el)) {
+      if (/私有|仅作者可见|private/i.test(txt) || /私有|仅作者可见|private/i.test(titleAttr)) return 255;
+      const lvM = txt.match(/Lv\.?\s*([1-6])/i) || titleAttr.match(/Lv\.?\s*([1-6])/i);
+      if (lvM) return Number(lvM[1]);
+      const bareM = txt.match(/^([1-6])$/);
+      if (bareM) return Number(bareM[1]);
+    }
+    return 0;
+  }
+
+  function extractAuthoritativePostRankFromDoc(doc) {
+    if (!doc) return { known: false, rank: 0 };
+    const cfg = parseTempScriptConfig(doc);
+    const pd = cfg && cfg.postData;
+    if (pd && typeof pd === "object") {
+      const rawRank = pd.rank ?? pd.readRank ?? pd.readLevel;
+      if (rawRank !== undefined && rawRank !== null && rawRank !== "") {
+        return { known: true, rank: normalizePostRank(rawRank) };
+      }
+    }
+    const titleWrap = doc.querySelector && doc.querySelector(".nsk-post .post-title");
+    if (titleWrap) {
+      const nodes = titleWrap.querySelectorAll
+        ? Array.from(titleWrap.querySelectorAll("span, small, sup, em, a, i, svg, [class*='lock'], [class*='rank'], [class*='badge'], [title]"))
+        : [];
+      for (const el of nodes) {
+        if (String(el.tagName || "").toUpperCase() === "H1") continue;
+        const parsed = extractRankFromDomBadge(el);
+        if (parsed > 0) return { known: true, rank: parsed };
+      }
+    }
+    return { known: false, rank: 0 };
+  }
+
+  function extractPostRankFromDoc(doc) {
+    return extractAuthoritativePostRankFromDoc(doc).rank;
+  }
+
   function extractPostTitleAndRank(containerEl, titleEl, doc = null) {
-    let rank = doc ? extractPostRankFromDoc(doc) : 0;
+    const docRes = doc ? extractAuthoritativePostRankFromDoc(doc) : { known: false, rank: 0 };
+    let rank = docRes.rank;
+    const rankKnown = Boolean(docRes.known);
     let title = "";
     const inspectNodeForRank = (el) => {
-      if (!el || rank > 0) return;
-      const cls = String(el.className || "");
-      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
-      const txt = (el.textContent || "").trim();
-      const cand = normalizePostRank(txt) || normalizePostRank(titleAttr);
-      if (cand > 0) {
-        rank = cand;
-        return;
-      }
-      if (/lock|private|permission|restrict/i.test(cls) && txt) {
-        const m = txt.match(/(\d+)/);
-        if (m) rank = normalizePostRank(`Lv.${m[1]}`);
-      }
+      if (!el || rankKnown || rank > 0) return;
+      const cand = extractRankFromDomBadge(el);
+      if (cand > 0) rank = cand;
     };
     const isRankBadgeNode = (el) => {
       if (!el || el.nodeType !== 1) return false;
+      if (_hasLockIconInNode(el)) return true;
+      if (_hasExplicitRankClass(el)) return true;
       const tag = String(el.tagName || "").toUpperCase();
-      const cls = String(el.className || "");
-      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
       const txt = (el.textContent || "").trim();
-      if (tag === "SVG" || tag === "I") {
-        if (/lock|rank|perm|restrict/i.test(cls) || /权限|等级|私有|Lv\.?\s*\d+/i.test(titleAttr)) return true;
-      }
-      if (/(?:^|\s)(?:nsc-rank-badge|rank-badge|lock-badge|read-rank|post-rank|permission-badge|post-lock|info-rank)(?:\s|$)/i.test(cls)) {
-        return true;
-      }
-      if (/(?:lock|rank|badge|perm|restrict)/i.test(cls) && (normalizePostRank(txt) > 0 || normalizePostRank(titleAttr) > 0 || !txt)) {
-        return true;
-      }
-      if ((tag === "SPAN" || tag === "SMALL" || tag === "SUP" || tag === "EM") && /^(?:🔒\s*)?(?:Lv\.?\s*[1-6]|仅\s*Lv\.?\s*[1-6]\+?可见|Lv\.?\s*[1-6]\+?\s*可见|私有|仅作者可见)$/i.test(txt)) {
+      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
+      if ((tag === "SPAN" || tag === "SMALL" || tag === "SUP" || tag === "EM") && _parseExplicitRankPhrase(txt, titleAttr) > 0) {
         return true;
       }
       return false;
@@ -1245,30 +1305,32 @@
       title = String(titleEl.textContent || "").replace(/\s+/g, " ").trim();
     }
 
-    if (rank === 0 && containerEl && containerEl.querySelectorAll) {
-      const extraNodes = containerEl.querySelectorAll(
-        '.post-title span, .post-title small, .post-title [class*="lock"], .post-title [class*="rank"], .post-title [class*="badge"], .post-title [title], .post-info [class*="lock"], .post-info [class*="rank"], .post-info [title]'
-      );
-      for (const el of extraNodes) {
-        if (el === titleEl) continue;
-        inspectNodeForRank(el);
-        if (rank > 0) break;
-      }
-      if (rank === 0) {
-        const wrap = (titleEl && titleEl.parentElement) || containerEl;
-        for (const node of Array.from(wrap.childNodes || [])) {
-          if (node === titleEl || (node.contains && titleEl && node.contains(titleEl))) continue;
-          if (node.nodeType === 1) inspectNodeForRank(node);
-          else if (node.nodeType === 3) {
-            const parsed = normalizePostRank(node.textContent || "");
-            if (parsed > 0) rank = parsed;
-          }
+    // 仅扫描标题容器 .post-title 内部（严禁扫描 .post-info，避免把 1~6 条评论数/浏览量误判为阅读等级限制）
+    if (!rankKnown && rank === 0 && containerEl) {
+      const titleWrap =
+        (typeof containerEl.querySelector === "function" && containerEl.querySelector(".post-title")) ||
+        (titleEl && titleEl.parentElement) ||
+        (containerEl !== titleEl ? containerEl : null);
+      if (titleWrap) {
+        const extraNodes = typeof titleWrap.querySelectorAll === "function"
+          ? Array.from(titleWrap.querySelectorAll("span, small, sup, em, [class*='lock'], [class*='rank'], [class*='badge'], [title]"))
+          : [];
+        for (const el of extraNodes) {
+          if (el === titleEl) continue;
+          inspectNodeForRank(el);
           if (rank > 0) break;
+        }
+        if (rank === 0) {
+          for (const node of Array.from(titleWrap.childNodes || [])) {
+            if (node === titleEl || (node.contains && titleEl && node.contains(titleEl))) continue;
+            if (node.nodeType === 1) inspectNodeForRank(node);
+            if (rank > 0) break;
+          }
         }
       }
     }
 
-    return { title, rank };
+    return { title, rank, rankKnown };
   }
 
   function renderPostRankBadgeHtml(rank, opts = {}) {

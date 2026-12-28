@@ -267,14 +267,14 @@
 
   function _renderPreviewInline(raw, depth = 0, allowLink = true) {
     if (depth >= 8) return escHtml(raw);
-    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
+    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~|(?<=^|[\s\u4e00-\u9fff（【「『《])(?<autolink>https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g;
     const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
     let out = "";
     let end = 0;
     for (const match of raw.matchAll(tokens)) {
       out += escHtml(raw.slice(end, match.index));
       end = match.index + match[0].length;
-      const { code, img, label, url, strong, em, del } = match.groups;
+      const { code, img, label, url, strong, em, del, autolink } = match.groups;
       if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
       else if (img) {
         const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
@@ -284,7 +284,18 @@
         out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
       } else if (strong) out += `<strong>${inline(strong)}</strong>`;
       else if (em) out += `<em>${inline(em)}</em>`;
-      else out += `<del>${inline(del)}</del>`;
+      else if (del !== undefined) out += `<del>${inline(del)}</del>`;
+      else if (autolink) {
+        let cleanAuto = autolink;
+        let suffix = "";
+        while (/[.,;:!?)\]】》」』'"。，；：！？]$/.test(cleanAuto)) {
+          if (cleanAuto.endsWith(")") && (cleanAuto.match(/\(/g) || []).length >= (cleanAuto.match(/\)/g) || []).length) break;
+          suffix = cleanAuto.slice(-1) + suffix;
+          cleanAuto = cleanAuto.slice(0, -1);
+        }
+        const href = allowLink && _sanitizeHtmlUrl(cleanAuto, { allowMailto: false, allowNsapp: false, allowHash: false });
+        out += (href ? `<a href="${escHtml(href)}">${escHtml(cleanAuto)}</a>` : escHtml(cleanAuto)) + escHtml(suffix);
+      }
     }
     return out + escHtml(raw.slice(end));
   }
@@ -298,7 +309,7 @@
   function _renderFallbackMarkdown(lines, depth = 0) {
     if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
     const fences = _previewFenceInfo(lines);
-    const heading = /^(#{1,6})\s+(.+)$/;
+    const heading = /^\s{0,3}(#{1,6})\s+(.+)$/;
     const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
     const quote = /^\s*>[ \t]?/;
     const list = /^\s*(?:(\d+)\.|[-*+])\s+/;

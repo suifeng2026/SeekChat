@@ -1314,9 +1314,11 @@
 
     const extractedTitleRank = typeof extractPostTitleAndRank === "function"
       ? extractPostTitleAndRank(titleWrap || doc, titleEl, doc)
-      : { title: titleEl ? titleEl.textContent.trim() : "", rank: typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0 };
+      : { title: titleEl ? titleEl.textContent.trim() : "", rank: typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0, rankKnown: false };
     const title = extractedTitleRank.title || (itemHint && itemHint.title) || doc.title || "帖子详情";
-    const rank = extractedTitleRank.rank || (typeof normalizePostRank === "function" ? normalizePostRank(itemHint?.rank) : 0);
+    const rank = extractedTitleRank.rankKnown
+      ? extractedTitleRank.rank
+      : (extractedTitleRank.rank || (typeof normalizePostRank === "function" ? normalizePostRank(itemHint?.rank) : 0));
     const catEl = doc.querySelector(".nsk-post .content-category a");
     const catName = catEl ? catEl.textContent.trim() : (itemHint && itemHint.category) || "";
 

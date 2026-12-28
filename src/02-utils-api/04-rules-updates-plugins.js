@@ -1432,6 +1432,8 @@
       "--nsc-accent-soft", "--nsc-active-item", "--nsc-thread-bg", "--nsc-quote-bg",
       "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
       "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
+      "--nsc-bubble-self-heading", "--nsc-bubble-self-link", "--nsc-bubble-self-link-bg",
+      "--nsc-bubble-self-link-hover-bg", "--nsc-bubble-self-link-ul",
       "--nsc-code-bg", "--nsc-code-text",
       "--nsc-sel-bg", "--nsc-sel-fg", "--nsc-sel-self-bg", "--nsc-sel-self-fg",
       "--nsc-sel-code-bg", "--nsc-sel-code-fg",
@@ -1473,6 +1475,11 @@
       const selfChipBg = selfIsLight ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.20)";
       const selfQuoteBg = selfIsLight ? "rgba(0, 0, 0, 0.065)" : "rgba(0, 0, 0, 0.18)";
       const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
+      const selfHeading = selfIsLight ? "#0e8a4d" : "#bbf7d0";
+      const selfLink = selfIsLight ? "#047857" : "#bbf7d0";
+      const selfLinkBg = selfIsLight ? "rgba(16, 185, 129, 0.14)" : "rgba(6, 78, 59, 0.42)";
+      const selfLinkHoverBg = selfIsLight ? "rgba(16, 185, 129, 0.22)" : "rgba(6, 78, 59, 0.56)";
+      const selfLinkUl = selfIsLight ? "rgba(4, 120, 87, 0.55)" : "rgba(187, 247, 208, 0.85)";
       const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       const blendRgb = (baseRgb, topRgb, alpha) =>
@@ -1538,6 +1545,11 @@
             --nsc-bubble-self-chip-bg: ${selfChipBg};
             --nsc-bubble-self-quote-bg: ${selfQuoteBg};
             --nsc-bubble-self-border: ${selfBorder};
+            --nsc-bubble-self-heading: ${selfHeading};
+            --nsc-bubble-self-link: ${selfLink};
+            --nsc-bubble-self-link-bg: ${selfLinkBg};
+            --nsc-bubble-self-link-hover-bg: ${selfLinkHoverBg};
+            --nsc-bubble-self-link-ul: ${selfLinkUl};
             --nsc-code-bg: ${codeBg};
             --nsc-code-text: ${codeText};
             --nsc-sel-bg: ${selBg};

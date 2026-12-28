@@ -2675,3 +2675,123 @@ test("v7.29.40: resolveEffectiveLevel formula (N*10)^2, extractPostTitleAndRank,
   ctx.state.totalMessageUnread = 222;
   assert.equal(ctx.getTotalUnreadCount(), 842);
 });
+
+test("v7.29.43: strict post rank extraction ignores .post-info comment counts, detects real #lock spans, heals readMap, and keeps green headings & underlined links across reading/self/preview", () => {
+  const mkDom = (tag, text = "", attrs = {}, children = []) => {
+    const node = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      className: attrs.class || "",
+      attrs,
+      children,
+      parentNode: null,
+      get parentElement() { return this.parentNode; },
+      get childNodes() { return this.children; },
+      get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : text; },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : ""; },
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => c.nodeType === 1 && c.contains(target));
+      },
+      remove() {
+        if (this.parentNode) {
+          const i = this.parentNode.children.indexOf(this);
+          if (i >= 0) this.parentNode.children.splice(i, 1);
+        }
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const parts = String(sel || "").split(",").map((s) => s.trim()).filter(Boolean);
+        const matchOne = (el, p) => {
+          if (p === ".post-title") return el.className.split(/\s+/).includes("post-title");
+          if (p === ".nsk-post .post-title") return el.className.split(/\s+/).includes("post-title");
+          if (p === 'use[href="#lock"]') return el.tagName === "USE" && el.getAttribute("href") === "#lock";
+          if (p.includes("[title]")) return Boolean(el.getAttribute("title"));
+          if (/^[a-z0-9]+$/i.test(p)) return el.tagName === p.toUpperCase();
+          return true;
+        };
+        const walk = (n) => {
+          for (const ch of n.children || []) {
+            if (ch.nodeType === 1) {
+              if (parts.some((p) => matchOne(ch, p))) out.push(ch);
+              walk(ch);
+            }
+          }
+        };
+        walk(this);
+        return out;
+      },
+      cloneNode() {
+        const clonedChildren = this.children.map((c) => (c.nodeType === 1 ? c.cloneNode(true) : { ...c }));
+        const c = mkDom(tag, text, { ...attrs }, clonedChildren);
+        clonedChildren.forEach((ch) => { ch.parentNode = c; });
+        return c;
+      },
+    };
+    children.forEach((ch) => { if (ch.nodeType === 1) ch.parentNode = node; });
+    return node;
+  };
+
+  // 1) Normal unrestricted post with 3 comments (<span title="4 comments">3</span> in .post-info) + 只读 + 置顶 MUST return rank = 0
+  const normalTitleLink = mkDom("a", "出一台zouterjp28月付优惠鸡，216段", { href: "/post-1164338-1" });
+  const pinSpan = mkDom("span", "", { title: "置顶" }, [mkDom("svg", "", { class: "iconpark-icon pined" }, [mkDom("use", "", { href: "#pin" })])]);
+  const readOnlySpan = mkDom("span", "只读", { class: "nsk-badge read-only" });
+  const normalTitleDiv = mkDom("div", "", { class: "post-title" }, [normalTitleLink, pinSpan, readOnlySpan]);
+  const commentsCountSpan = mkDom("span", "3", { title: "4 comments" });
+  const viewsCountSpan = mkDom("span", "5", { title: "5 views" });
+  const postInfoDiv = mkDom("div", "", { class: "post-info" }, [commentsCountSpan, viewsCountSpan]);
+  const normalLi = mkDom("li", "", { class: "post-list-item" }, [normalTitleDiv, postInfoDiv]);
+  const normalRes = ctx.extractPostTitleAndRank(normalLi, normalTitleLink, null);
+  assert.equal(normalRes.rank, 0, "comment/view counts 1..6 in .post-info and read-only/pin badges must NEVER trigger rank restriction");
+  assert.equal(normalRes.title, "出一台zouterjp28月付优惠鸡，216段");
+
+  // 2) Real NodeSeek restricted post with <svg><use href="#lock"></use></svg>1 in .post-title MUST return rank = 1
+  const lockedTitleLink = mkDom("a", "仅一级可见的福利帖", { href: "/post-1164999-1" });
+  const lockSpan = mkDom("span", "", { style: "color: rgb(255 152 152);" }, [
+    mkDom("svg", "", { class: "iconpark-icon" }, [mkDom("use", "", { href: "#lock" })]),
+    { nodeType: 3, textContent: "1\n" },
+  ]);
+  const lockedTitleDiv = mkDom("div", "", { class: "post-title" }, [lockedTitleLink, lockSpan]);
+  const lockedLi = mkDom("li", "", { class: "post-list-item" }, [lockedTitleDiv, postInfoDiv]);
+  const lockedRes = ctx.extractPostTitleAndRank(lockedLi, lockedTitleLink, null);
+  assert.equal(lockedRes.rank, 1, "official #lock SVG span with digit 1 in .post-title must parse as Lv.1");
+  assert.equal(lockedRes.title, "仅一级可见的福利帖");
+
+  // 3) Authoritative cfg.postData.rank === 0 in post detail doc overrides stale hints
+  const b64Cfg = Buffer.from(JSON.stringify({ postData: { rank: 0, title: "公开帖" } }), "utf8").toString("base64");
+  const mockDetailDoc = {
+    querySelector: (sel) => (sel === "#temp-script" ? { textContent: b64Cfg } : null),
+  };
+  const authRes = ctx.extractAuthoritativePostRankFromDoc(mockDetailDoc);
+  assert.deepEqual({ ...authRes }, { known: true, rank: 0 });
+
+  // 4) markPostOpenedAsRead with rank: 0 clears stale poisoned rank; reconcileReadMapRank clears legacy unverified ranks
+  ctx.state.readMap = { "888": { postId: "888", title: "旧毒化记录", replies: 3, rank: 3, ts: Date.now() - 1000 } };
+  ctx.reconcileReadMapRank("888", 0);
+  assert.equal(ctx.state.readMap["888"].rank, undefined);
+  ctx.markPostOpenedAsRead({ postId: "888", title: "真实等级帖", replies: 3, rank: 2 }, { exact: true });
+  assert.equal(ctx.state.readMap["888"].rank, 2);
+  assert.equal(ctx.state.readMap["888"].rankV, 2);
+  ctx.markPostOpenedAsRead({ postId: "888", title: "取消限制帖", replies: 3, rank: 0 }, { exact: true });
+  assert.equal(ctx.state.readMap["888"].rank, undefined);
+
+  // 5) Fallback markdown supports leading spaces on # headings and auto-linkifies bare URLs (without rewriting raw HTML attributes)
+  const mdHtml = ctx._renderFallbackMarkdown([
+    "  # 绿色大标题",
+    '访问 https://example.com/test，欢迎体验',
+    '<iframe src="https://raw-attr.example"></iframe>',
+  ]);
+  assert.ok(mdHtml.includes("<h1>绿色大标题</h1>"), "fallback markdown must render # heading");
+  assert.ok(mdHtml.includes('<a href="https://example.com/test">https://example.com/test</a>，欢迎体验'), "fallback markdown must auto-linkify bare URLs without swallowing trailing Chinese punctuation");
+  assert.ok(mdHtml.includes("&lt;iframe src=&quot;https://raw-attr.example&quot;&gt;&lt;/iframe&gt;"), "fallback markdown must NOT linkify URLs inside escaped HTML attributes");
+
+  // 6) Reading area, self bubbles, nested containers & preview all preserve green h1-h3 and green underlined links
+  const chatEditorCss = fs.readFileSync(path.join(process.cwd(), "src/03-styles/03-chat-editor.js"), "utf8");
+  assert.ok(chatEditorCss.includes(".nsc-u-preview a[href]"), "editor preview must share green underlined link styles");
+  assert.ok(chatEditorCss.includes("--nsc-bubble-self-heading, #bbf7d0"), "self-bubble h1-h3 must preserve readable green heading color");
+  assert.ok(chatEditorCss.includes("--nsc-bubble-self-link, #bbf7d0"), "self-bubble links must preserve readable green underlined link color");
+  assert.ok(chatEditorCss.includes("text-decoration: underline !important;"), "body hyperlinks must enforce underline styling");
+});

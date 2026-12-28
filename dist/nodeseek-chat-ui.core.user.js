@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.42
+// @version      7.29.43
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -726,7 +726,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.42",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.43",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1913,68 +1913,128 @@
     return 0;
   }
 
-  function extractPostRankFromDoc(doc) {
-    if (!doc) return 0;
-    const cfg = parseTempScriptConfig(doc);
-    const rawRank = cfg?.postData?.rank ?? cfg?.postData?.readRank ?? cfg?.postData?.readLevel;
-    const cfgRank = normalizePostRank(rawRank);
-    if (cfgRank > 0) return cfgRank;
-    const titleWrap = doc.querySelector && doc.querySelector(".nsk-post .post-title");
-    if (titleWrap) {
-      const candidates = [];
-      titleWrap.querySelectorAll('span, small, [class*="lock"], [class*="rank"], [class*="badge"], [title]').forEach((el) => {
-        const t = (el.textContent || "").trim();
-        if (t) candidates.push(t);
-        const ti = (el.getAttribute && el.getAttribute("title")) || "";
-        if (ti) candidates.push(ti);
-      });
-      for (const node of Array.from(titleWrap.childNodes || [])) {
-        if (node.nodeType === 1 && node.tagName === "H1") continue;
-        const t = (node.textContent || "").trim();
-        if (t) candidates.push(t);
+  function _hasLockIconInNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    const cls = String(el.className || "");
+    if (tag === "USE") {
+      const href = (el.getAttribute && (el.getAttribute("href") || el.getAttribute("xlink:href"))) || "";
+      if (/#lock\b/i.test(href)) return true;
+    }
+    if ((tag === "SVG" || tag === "I") && /\block\b|icon-lock|post-lock/i.test(cls)) return true;
+    if (typeof el.querySelector === "function") {
+      try {
+        if (el.querySelector('use[href="#lock"], use[xlink\\:href="#lock"], svg[class*="lock"], i[class*="lock"]')) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    if (typeof el.querySelectorAll === "function") {
+      try {
+        for (const ch of el.querySelectorAll("use, svg, i")) {
+          const ct = String(ch.tagName || "").toUpperCase();
+          if (ct === "USE") {
+            const href = (ch.getAttribute && (ch.getAttribute("href") || ch.getAttribute("xlink:href"))) || "";
+            if (/#lock\b/i.test(href)) return true;
+          } else if (/\block\b|icon-lock|post-lock/i.test(String(ch.className || ""))) {
+            return true;
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function _hasExplicitRankClass(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const cls = String(el.className || "");
+    return /(?:^|\s)(?:nsc-rank-badge|rank-badge|lock-badge|read-rank|post-rank|permission-badge|post-lock|info-rank)(?:\s|$)/i.test(cls);
+  }
+
+  function _parseExplicitRankPhrase(txt, titleAttr = "") {
+    const s = String(txt || "").trim();
+    if (s) {
+      if (/^(?:🔒\s*)?(?:私有|仅作者可见|私密帖子|private)$/i.test(s)) return 255;
+      const m = s.match(/^(?:🔒\s*)?(?:Lv\.?\s*([1-6])\+?|仅\s*Lv\.?\s*([1-6])\+?\s*可见|Lv\.?\s*([1-6])\+?\s*可见|需\s*Lv\.?\s*([1-6])\+?(?:\s*及以上)?|阅读(?:等级|权限)(?:限制)?\s*[:：]?\s*(?:需\s*)?(?:Lv\.?\s*)?([1-6])\+?)[\s]*$/i);
+      if (m) {
+        const lv = Number(m[1] || m[2] || m[3] || m[4] || m[5]);
+        if (Number.isInteger(lv) && lv >= 1 && lv <= 6) return lv;
       }
-      for (const text of candidates) {
-        const parsed = normalizePostRank(text);
-        if (parsed > 0) return parsed;
+    }
+    const t = String(titleAttr || "").trim();
+    if (t && /(?:阅读(?:等级|权限)|需\s*Lv\.?\s*[1-6]|仅\s*Lv\.?\s*[1-6]|私有帖子|仅作者可见)/i.test(t)) {
+      if (/私有|仅作者可见|private/i.test(t)) return 255;
+      const tm = t.match(/Lv\.?\s*([1-6])/i);
+      if (tm) {
+        const lv = Number(tm[1]);
+        if (Number.isInteger(lv) && lv >= 1 && lv <= 6) return lv;
       }
     }
     return 0;
   }
 
+  function extractRankFromDomBadge(el) {
+    if (!el || el.nodeType !== 1) return 0;
+    const txt = (el.textContent || "").trim();
+    const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
+    const explicit = _parseExplicitRankPhrase(txt, titleAttr);
+    if (explicit > 0) return explicit;
+    if (_hasLockIconInNode(el) || _hasExplicitRankClass(el)) {
+      if (/私有|仅作者可见|private/i.test(txt) || /私有|仅作者可见|private/i.test(titleAttr)) return 255;
+      const lvM = txt.match(/Lv\.?\s*([1-6])/i) || titleAttr.match(/Lv\.?\s*([1-6])/i);
+      if (lvM) return Number(lvM[1]);
+      const bareM = txt.match(/^([1-6])$/);
+      if (bareM) return Number(bareM[1]);
+    }
+    return 0;
+  }
+
+  function extractAuthoritativePostRankFromDoc(doc) {
+    if (!doc) return { known: false, rank: 0 };
+    const cfg = parseTempScriptConfig(doc);
+    const pd = cfg && cfg.postData;
+    if (pd && typeof pd === "object") {
+      const rawRank = pd.rank ?? pd.readRank ?? pd.readLevel;
+      if (rawRank !== undefined && rawRank !== null && rawRank !== "") {
+        return { known: true, rank: normalizePostRank(rawRank) };
+      }
+    }
+    const titleWrap = doc.querySelector && doc.querySelector(".nsk-post .post-title");
+    if (titleWrap) {
+      const nodes = titleWrap.querySelectorAll
+        ? Array.from(titleWrap.querySelectorAll("span, small, sup, em, a, i, svg, [class*='lock'], [class*='rank'], [class*='badge'], [title]"))
+        : [];
+      for (const el of nodes) {
+        if (String(el.tagName || "").toUpperCase() === "H1") continue;
+        const parsed = extractRankFromDomBadge(el);
+        if (parsed > 0) return { known: true, rank: parsed };
+      }
+    }
+    return { known: false, rank: 0 };
+  }
+
+  function extractPostRankFromDoc(doc) {
+    return extractAuthoritativePostRankFromDoc(doc).rank;
+  }
+
   function extractPostTitleAndRank(containerEl, titleEl, doc = null) {
-    let rank = doc ? extractPostRankFromDoc(doc) : 0;
+    const docRes = doc ? extractAuthoritativePostRankFromDoc(doc) : { known: false, rank: 0 };
+    let rank = docRes.rank;
+    const rankKnown = Boolean(docRes.known);
     let title = "";
     const inspectNodeForRank = (el) => {
-      if (!el || rank > 0) return;
-      const cls = String(el.className || "");
-      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
-      const txt = (el.textContent || "").trim();
-      const cand = normalizePostRank(txt) || normalizePostRank(titleAttr);
-      if (cand > 0) {
-        rank = cand;
-        return;
-      }
-      if (/lock|private|permission|restrict/i.test(cls) && txt) {
-        const m = txt.match(/(\d+)/);
-        if (m) rank = normalizePostRank(`Lv.${m[1]}`);
-      }
+      if (!el || rankKnown || rank > 0) return;
+      const cand = extractRankFromDomBadge(el);
+      if (cand > 0) rank = cand;
     };
     const isRankBadgeNode = (el) => {
       if (!el || el.nodeType !== 1) return false;
+      if (_hasLockIconInNode(el)) return true;
+      if (_hasExplicitRankClass(el)) return true;
       const tag = String(el.tagName || "").toUpperCase();
-      const cls = String(el.className || "");
-      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
       const txt = (el.textContent || "").trim();
-      if (tag === "SVG" || tag === "I") {
-        if (/lock|rank|perm|restrict/i.test(cls) || /权限|等级|私有|Lv\.?\s*\d+/i.test(titleAttr)) return true;
-      }
-      if (/(?:^|\s)(?:nsc-rank-badge|rank-badge|lock-badge|read-rank|post-rank|permission-badge|post-lock|info-rank)(?:\s|$)/i.test(cls)) {
-        return true;
-      }
-      if (/(?:lock|rank|badge|perm|restrict)/i.test(cls) && (normalizePostRank(txt) > 0 || normalizePostRank(titleAttr) > 0 || !txt)) {
-        return true;
-      }
-      if ((tag === "SPAN" || tag === "SMALL" || tag === "SUP" || tag === "EM") && /^(?:🔒\s*)?(?:Lv\.?\s*[1-6]|仅\s*Lv\.?\s*[1-6]\+?可见|Lv\.?\s*[1-6]\+?\s*可见|私有|仅作者可见)$/i.test(txt)) {
+      const titleAttr = (typeof el.getAttribute === "function" && el.getAttribute("title")) || "";
+      if ((tag === "SPAN" || tag === "SMALL" || tag === "SUP" || tag === "EM") && _parseExplicitRankPhrase(txt, titleAttr) > 0) {
         return true;
       }
       return false;
@@ -1997,30 +2057,32 @@
       title = String(titleEl.textContent || "").replace(/\s+/g, " ").trim();
     }
 
-    if (rank === 0 && containerEl && containerEl.querySelectorAll) {
-      const extraNodes = containerEl.querySelectorAll(
-        '.post-title span, .post-title small, .post-title [class*="lock"], .post-title [class*="rank"], .post-title [class*="badge"], .post-title [title], .post-info [class*="lock"], .post-info [class*="rank"], .post-info [title]'
-      );
-      for (const el of extraNodes) {
-        if (el === titleEl) continue;
-        inspectNodeForRank(el);
-        if (rank > 0) break;
-      }
-      if (rank === 0) {
-        const wrap = (titleEl && titleEl.parentElement) || containerEl;
-        for (const node of Array.from(wrap.childNodes || [])) {
-          if (node === titleEl || (node.contains && titleEl && node.contains(titleEl))) continue;
-          if (node.nodeType === 1) inspectNodeForRank(node);
-          else if (node.nodeType === 3) {
-            const parsed = normalizePostRank(node.textContent || "");
-            if (parsed > 0) rank = parsed;
-          }
+    // 仅扫描标题容器 .post-title 内部（严禁扫描 .post-info，避免把 1~6 条评论数/浏览量误判为阅读等级限制）
+    if (!rankKnown && rank === 0 && containerEl) {
+      const titleWrap =
+        (typeof containerEl.querySelector === "function" && containerEl.querySelector(".post-title")) ||
+        (titleEl && titleEl.parentElement) ||
+        (containerEl !== titleEl ? containerEl : null);
+      if (titleWrap) {
+        const extraNodes = typeof titleWrap.querySelectorAll === "function"
+          ? Array.from(titleWrap.querySelectorAll("span, small, sup, em, [class*='lock'], [class*='rank'], [class*='badge'], [title]"))
+          : [];
+        for (const el of extraNodes) {
+          if (el === titleEl) continue;
+          inspectNodeForRank(el);
           if (rank > 0) break;
+        }
+        if (rank === 0) {
+          for (const node of Array.from(titleWrap.childNodes || [])) {
+            if (node === titleEl || (node.contains && titleEl && node.contains(titleEl))) continue;
+            if (node.nodeType === 1) inspectNodeForRank(node);
+            if (rank > 0) break;
+          }
         }
       }
     }
 
-    return { title, rank };
+    return { title, rank, rankKnown };
   }
 
   function renderPostRankBadgeHtml(rank, opts = {}) {
@@ -2477,14 +2539,14 @@
 
   function _renderPreviewInline(raw, depth = 0, allowLink = true) {
     if (depth >= 8) return escHtml(raw);
-    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~/g;
+    const tokens = /(?<!`)(?<ticks>`+)(?!`)(?<code>[^\n]*?)(?<!`)\k<ticks>(?!`)|(?<img>!)?\[(?<label>[^\]\n]*)\]\((?<url>[^)\s]+)\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|~~(?<del>[^~\n]+)~~|(?<=^|[\s\u4e00-\u9fff（【「『《])(?<autolink>https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g;
     const inline = (text, links = allowLink) => _renderPreviewInline(text, depth + 1, links);
     let out = "";
     let end = 0;
     for (const match of raw.matchAll(tokens)) {
       out += escHtml(raw.slice(end, match.index));
       end = match.index + match[0].length;
-      const { code, img, label, url, strong, em, del } = match.groups;
+      const { code, img, label, url, strong, em, del, autolink } = match.groups;
       if (code !== undefined) out += `<code>${escHtml(code)}</code>`;
       else if (img) {
         const src = /^https?:\/\//i.test(url) && _sanitizeHtmlUrl(url);
@@ -2494,7 +2556,18 @@
         out += href ? `<a href="${escHtml(href)}">${inline(label, false)}</a>` : inline(label, false);
       } else if (strong) out += `<strong>${inline(strong)}</strong>`;
       else if (em) out += `<em>${inline(em)}</em>`;
-      else out += `<del>${inline(del)}</del>`;
+      else if (del !== undefined) out += `<del>${inline(del)}</del>`;
+      else if (autolink) {
+        let cleanAuto = autolink;
+        let suffix = "";
+        while (/[.,;:!?)\]】》」』'"。，；：！？]$/.test(cleanAuto)) {
+          if (cleanAuto.endsWith(")") && (cleanAuto.match(/\(/g) || []).length >= (cleanAuto.match(/\)/g) || []).length) break;
+          suffix = cleanAuto.slice(-1) + suffix;
+          cleanAuto = cleanAuto.slice(0, -1);
+        }
+        const href = allowLink && _sanitizeHtmlUrl(cleanAuto, { allowMailto: false, allowNsapp: false, allowHash: false });
+        out += (href ? `<a href="${escHtml(href)}">${escHtml(cleanAuto)}</a>` : escHtml(cleanAuto)) + escHtml(suffix);
+      }
     }
     return out + escHtml(raw.slice(end));
   }
@@ -2508,7 +2581,7 @@
   function _renderFallbackMarkdown(lines, depth = 0) {
     if (depth >= 24) return `<p>${lines.map(escHtml).join("<br>")}</p>`;
     const fences = _previewFenceInfo(lines);
-    const heading = /^(#{1,6})\s+(.+)$/;
+    const heading = /^\s{0,3}(#{1,6})\s+(.+)$/;
     const rule = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
     const quote = /^\s*>[ \t]?/;
     const list = /^\s*(?:(\d+)\.|[-*+])\s+/;
@@ -4356,9 +4429,13 @@
     const replies = opts && opts.exact && Number.isFinite(incomingReplies) && incomingReplies >= 0
       ? validIncoming
       : Math.max(prevReplies, validIncoming);
-    const nextRank = typeof normalizePostRank === "function"
-      ? (normalizePostRank(meta.rank) || normalizePostRank(prev.rank))
-      : (Number(meta.rank) || Number(prev.rank) || 0);
+    const hasIncomingRank = meta.rank !== undefined && meta.rank !== null;
+    const prevVerifiedRank = prev.rankV === 2 && typeof normalizePostRank === "function"
+      ? normalizePostRank(prev.rank)
+      : 0;
+    const nextRank = hasIncomingRank
+      ? (typeof normalizePostRank === "function" ? normalizePostRank(meta.rank) : (Number(meta.rank) || 0))
+      : prevVerifiedRank;
     const prevTs = Number(prev.ts) || 0;
     const now = Date.now();
     state.readMap[postId] = {
@@ -4369,7 +4446,7 @@
       avatar: meta.avatar || prev.avatar || "",
       category: meta.category || prev.category || "",
       replies,
-      ...(nextRank > 0 ? { rank: nextRank } : {}),
+      ...(nextRank > 0 ? { rank: nextRank, rankV: 2 } : {}),
       ts: now,
     };
     _readMapWritesSincePrune += 1;
@@ -4380,6 +4457,26 @@
     if (!hadPrev || replies !== prevReplies || now - prevTs > 4000) {
       if (typeof renderLeftNav === "function") renderLeftNav();
     }
+  }
+
+  function reconcileReadMapRank(postId, rank) {
+    if (!isSafeDictKey(postId) || !state.readMap || typeof state.readMap !== "object") return;
+    const pid = String(postId);
+    if (!Object.prototype.hasOwnProperty.call(state.readMap, pid) || !state.readMap[pid]) return;
+    const rec = state.readMap[pid];
+    const norm = typeof normalizePostRank === "function" ? normalizePostRank(rank) : (Number(rank) || 0);
+    const cur = rec.rankV === 2 && typeof normalizePostRank === "function" ? normalizePostRank(rec.rank) : 0;
+    const hadStaleUnverified = Boolean(rec.rank && rec.rankV !== 2);
+    if (!hadStaleUnverified && cur === norm) return;
+    if (norm > 0) {
+      rec.rank = norm;
+      rec.rankV = 2;
+    } else {
+      delete rec.rank;
+      delete rec.rankV;
+    }
+    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 800);
+    scheduleSaveReadMapIdb();
   }
 
   function getReadStatus(postId, repliesCount) {
@@ -6005,6 +6102,8 @@
       "--nsc-accent-soft", "--nsc-active-item", "--nsc-thread-bg", "--nsc-quote-bg",
       "--nsc-bubble-self", "--nsc-bubble-self-text", "--nsc-bubble-self-chip-bg",
       "--nsc-bubble-self-quote-bg", "--nsc-bubble-self-border",
+      "--nsc-bubble-self-heading", "--nsc-bubble-self-link", "--nsc-bubble-self-link-bg",
+      "--nsc-bubble-self-link-hover-bg", "--nsc-bubble-self-link-ul",
       "--nsc-code-bg", "--nsc-code-text",
       "--nsc-sel-bg", "--nsc-sel-fg", "--nsc-sel-self-bg", "--nsc-sel-self-fg",
       "--nsc-sel-code-bg", "--nsc-sel-code-fg",
@@ -6046,6 +6145,11 @@
       const selfChipBg = selfIsLight ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.20)";
       const selfQuoteBg = selfIsLight ? "rgba(0, 0, 0, 0.065)" : "rgba(0, 0, 0, 0.18)";
       const selfBorder = selfIsLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.28)";
+      const selfHeading = selfIsLight ? "#0e8a4d" : "#bbf7d0";
+      const selfLink = selfIsLight ? "#047857" : "#bbf7d0";
+      const selfLinkBg = selfIsLight ? "rgba(16, 185, 129, 0.14)" : "rgba(6, 78, 59, 0.42)";
+      const selfLinkHoverBg = selfIsLight ? "rgba(16, 185, 129, 0.22)" : "rgba(6, 78, 59, 0.56)";
+      const selfLinkUl = selfIsLight ? "rgba(4, 120, 87, 0.55)" : "rgba(187, 247, 208, 0.85)";
       const codeBg = safeColor(ct.codeBg, schemeDefaults.codeBg);
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       const blendRgb = (baseRgb, topRgb, alpha) =>
@@ -6111,6 +6215,11 @@
             --nsc-bubble-self-chip-bg: ${selfChipBg};
             --nsc-bubble-self-quote-bg: ${selfQuoteBg};
             --nsc-bubble-self-border: ${selfBorder};
+            --nsc-bubble-self-heading: ${selfHeading};
+            --nsc-bubble-self-link: ${selfLink};
+            --nsc-bubble-self-link-bg: ${selfLinkBg};
+            --nsc-bubble-self-link-hover-bg: ${selfLinkHoverBg};
+            --nsc-bubble-self-link-ul: ${selfLinkUl};
             --nsc-code-bg: ${codeBg};
             --nsc-code-text: ${codeText};
             --nsc-sel-bg: ${selBg};
@@ -9193,33 +9302,35 @@
         box-shadow: 0 2px 8px rgba(0, 122, 255, 0.22);
       }
 
-      /* 帖子/评论正文超链接绿色高亮（排除楼层引用、卡片与图片链接） */
+      /* 帖子/评论/预览正文超链接绿色下划线高亮（排除楼层引用、@提及、卡片与图片链接） */
       .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
-      .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
-        color: #047857;
+      .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      .nsc-u-preview a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
+        color: #047857 !important;
         background: rgba(16, 185, 129, 0.11);
         padding: 0 4px;
         border-radius: 5px;
-        text-decoration: underline;
+        text-decoration: underline !important;
         text-underline-offset: 2px;
-        text-decoration-color: rgba(4, 120, 87, 0.45);
+        text-decoration-color: rgba(4, 120, 87, 0.55) !important;
         font-weight: 500;
         transition: background 0.12s ease, color 0.12s ease;
       }
       .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
-      .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
-        color: #065f46;
+      .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      .nsc-u-preview a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
+      body.nsc-app-active :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
+        color: #065f46 !important;
         background: rgba(16, 185, 129, 0.18);
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
-        color: #34d399;
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
+        color: #34d399 !important;
         background: rgba(52, 211, 153, 0.14);
-        text-decoration-color: rgba(52, 211, 153, 0.45);
+        text-decoration-color: rgba(52, 211, 153, 0.58) !important;
       }
-      body.nsc-app-active.dark-layout .nsc-bubble a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
-      body.nsc-app-active.dark-layout .nsc-thread-content a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
-        color: #6ee7b7;
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
+        color: #6ee7b7 !important;
         background: rgba(52, 211, 153, 0.24);
       }
       .nsc-bubble a.nsc-mention-link,
@@ -9252,27 +9363,35 @@
       body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
       body.nsc-app-active.dark-layout .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
       body.nsc-app-active.dark-layout .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
-        color: var(--nsc-bubble-self-text, #ffffff);
-        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.18));
-        text-decoration-color: currentColor;
+        color: var(--nsc-bubble-self-link, #bbf7d0) !important;
+        background: var(--nsc-bubble-self-link-bg, rgba(6, 78, 59, 0.42)) !important;
+        text-decoration: underline !important;
+        text-decoration-color: var(--nsc-bubble-self-link-ul, rgba(187, 247, 208, 0.85)) !important;
       }
       body.nsc-app-active .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
       body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
       body.nsc-app-active.dark-layout .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover,
       body.nsc-app-active.dark-layout .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)):hover {
-        color: var(--nsc-bubble-self-text, #ffffff);
-        background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.28));
+        color: var(--nsc-bubble-self-link, #bbf7d0) !important;
+        background: var(--nsc-bubble-self-link-hover-bg, rgba(6, 78, 59, 0.56)) !important;
       }
-      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
-      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
-      body.nsc-app-active.dark-layout .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href],
-      body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href] {
-        color: var(--nsc-accent);
-        background: var(--nsc-accent-soft);
-        text-decoration-color: currentColor;
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
+        color: #047857 !important;
+        background: rgba(16, 185, 129, 0.11) !important;
+        text-decoration: underline !important;
+        text-decoration-color: rgba(4, 120, 87, 0.55) !important;
+      }
+      body.nsc-app-active.dark-layout .nsc-msg.is-self .nsc-bubble :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)),
+      body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread .nsc-thread-content :is(.nsc-table-wrap, details, .markdown-alert, .nsk-magic-tabs, .nsc-sd-card, .nsc-vote-card) a[href]:where(:not(.nsc-floor-ref):not(.nsc-mention-link):not(.nsc-sn-post):not(.nsc-sd-link):not(.nsc-decoded-email)) {
+        color: #34d399 !important;
+        background: rgba(52, 211, 153, 0.14) !important;
+        text-decoration: underline !important;
+        text-decoration-color: rgba(52, 211, 153, 0.58) !important;
       }
       .nsc-bubble a:has(> img),
-      .nsc-thread-content a:has(> img) {
+      .nsc-thread-content a:has(> img),
+      .nsc-u-preview a:has(> img) {
         background: transparent !important;
         padding: 0 !important;
         text-decoration: none !important;
@@ -9786,41 +9905,36 @@
       .nsc-u-preview h4, .nsc-u-preview h5, .nsc-u-preview h6 {
         font-size: 1em; color: var(--nsc-text);
       }
+      body.nsc-app-active :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) :is(h1, h2, h3),
       .nsc-bubble h1, .nsc-bubble h2, .nsc-bubble h3,
       .nsc-thread-content h1, .nsc-thread-content h2, .nsc-thread-content h3,
-      .nsc-u-preview h1, .nsc-u-preview h2, .nsc-u-preview h3 { color: #0e8a4d; }
-      body.nsc-app-active.nsc-theme-dusk .nsc-bubble h1,
-      body.nsc-app-active.nsc-theme-dusk .nsc-bubble h2,
-      body.nsc-app-active.nsc-theme-dusk .nsc-bubble h3,
-      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h1,
-      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h2,
-      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content h3,
-      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview h1,
-      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview h2,
-      body.nsc-app-active.nsc-theme-dusk .nsc-u-preview h3 { color: #15803d; }
-      body.nsc-app-active.dark-layout .nsc-bubble h1,
-      body.nsc-app-active.dark-layout .nsc-bubble h2,
-      body.nsc-app-active.dark-layout .nsc-bubble h3,
-      body.nsc-app-active.dark-layout .nsc-thread-content h1,
-      body.nsc-app-active.dark-layout .nsc-thread-content h2,
-      body.nsc-app-active.dark-layout .nsc-thread-content h3,
-      body.nsc-app-active.dark-layout .nsc-u-preview h1,
-      body.nsc-app-active.dark-layout .nsc-u-preview h2,
-      body.nsc-app-active.dark-layout .nsc-u-preview h3 { color: #34d399; }
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h2,
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h3,
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h4,
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h5,
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h6,
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h1,
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h2,
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h3,
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h4,
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h5,
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) h6 { color: var(--nsc-bubble-self-text, #ffffff) !important; }
-      .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6),
-      .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3, h4, h5, h6) {
+      .nsc-u-preview h1, .nsc-u-preview h2, .nsc-u-preview h3 { color: #0e8a4d !important; }
+      body.nsc-app-active.nsc-theme-dusk :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) :is(h1, h2, h3) { color: #15803d !important; }
+      body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) :is(h1, h2, h3) { color: #34d399 !important; }
+      body.nsc-app-active .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) :is(h1, h2, h3),
+      body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) :is(h1, h2, h3),
+      body.nsc-app-active.dark-layout .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) :is(h1, h2, h3),
+      body.nsc-app-active.dark-layout .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) :is(h1, h2, h3) {
+        color: var(--nsc-bubble-self-heading, #bbf7d0) !important;
+      }
+      body.nsc-app-active .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) :is(h4, h5, h6),
+      body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) :is(h4, h5, h6) {
+        color: var(--nsc-bubble-self-text, #ffffff) !important;
+      }
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3),
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3) {
+        color: #0e8a4d !important;
+      }
+      body.nsc-app-active.nsc-theme-dusk .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3),
+      body.nsc-app-active.nsc-theme-dusk .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3) {
+        color: #15803d !important;
+      }
+      body.nsc-app-active.dark-layout .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3),
+      body.nsc-app-active.dark-layout .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h1, h2, h3) {
+        color: #34d399 !important;
+      }
+      body.nsc-app-active .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h4, h5, h6),
+      body.nsc-app-active .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs, .nsc-table-wrap) :is(h4, h5, h6) {
         color: var(--nsc-text) !important;
       }
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) h1,
@@ -10062,7 +10176,7 @@
         background: linear-gradient(180deg, color-mix(in srgb, var(--nsc-bubble-self) 86%, #ffffff) 0%, var(--nsc-bubble-self) 100%);
         color: var(--nsc-bubble-self-text, #fff); border-color: transparent;
       }
-      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a { color: var(--nsc-bubble-self-text, #ffffff); }
+      :where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) a:not([href]) { color: var(--nsc-bubble-self-text, #ffffff); }
       .nsc-thread-content p { margin: 3px 0; }
       .nsc-thread-content > p:first-child { margin-top: 0; }
       .nsc-thread-content > p:last-child { margin-bottom: 0; }
@@ -23667,6 +23781,7 @@
         : { title: titleLink.textContent.trim(), rank: 0 };
       const title = extracted.title || titleLink.textContent.trim();
       const rank = extracted.rank || 0;
+      if (typeof reconcileReadMapRank === "function") reconcileReadMapRank(postId, rank);
 
       const img = li.querySelector("img[src*='/avatar/'], img.avatar-normal, img");
       const avatar = img ? img.getAttribute("src") : "";
@@ -24068,7 +24183,7 @@
 
   function buildLatestRepliesIndex() {
     const idx = new Map();
-    const ingest = (list) => {
+    const ingest = (list, fromHtml = false) => {
       if (!Array.isArray(list)) return;
       for (const it of list) {
         if (!it || !it.postId) continue;
@@ -24077,20 +24192,25 @@
         const rank = typeof normalizePostRank === "function" ? normalizePostRank(it.rank) : (Number(it.rank) || 0);
         const prev = idx.get(pid);
         if (!prev) {
-          idx.set(pid, { replies, rank, timeText: it.timeText || "" });
+          idx.set(pid, { replies, rank, rankKnown: fromHtml, timeText: it.timeText || "" });
         } else {
           if (replies > prev.replies) prev.replies = replies;
-          if (rank > 0 && !prev.rank) prev.rank = rank;
+          if (fromHtml) {
+            prev.rank = rank;
+            prev.rankKnown = true;
+          } else if (rank > 0 && !prev.rankKnown && !prev.rank) {
+            prev.rank = rank;
+          }
           if (it.timeText && !prev.timeText) prev.timeText = it.timeText;
         }
       }
     };
     for (const store of Object.values(state.channelData || {})) {
-      if (store && Array.isArray(store.items)) ingest(store.items);
+      if (store && Array.isArray(store.items)) ingest(store.items, true);
     }
     for (const hKey of ["realtime", "daily", "weekly"]) {
       const hc = state.hotCache && Object.prototype.hasOwnProperty.call(state.hotCache, hKey) ? state.hotCache[hKey] : null;
-      if (hc && Array.isArray(hc.items)) ingest(hc.items);
+      if (hc && Array.isArray(hc.items)) ingest(hc.items, false);
     }
     return idx;
   }
@@ -24938,12 +25058,14 @@
         .filter((rec) => rec && rec.postId)
         .map((rec) => {
           const live = latestIdx.get(String(rec.postId));
-          if (!live) return rec;
+          const verifiedRecRank = rec.rankV === 2 ? (Number(rec.rank) || 0) : 0;
+          if (!live) return { ...rec, rank: verifiedRecRank };
           const liveReplies = Math.max(Number(rec.replies) || 0, Number(live.replies) || 0);
+          const effectiveRank = live.rankKnown ? live.rank : (live.rank || verifiedRecRank);
           return {
             ...rec,
             replies: liveReplies,
-            ...(live.rank && !rec.rank ? { rank: live.rank } : {}),
+            rank: effectiveRank,
             ...(live.timeText ? { timeText: live.timeText } : {}),
           };
         })
@@ -24968,7 +25090,9 @@
         if (state.activeChannel === "home" || state.activeChannel === "award" || (curCh && rec.category === curCh.name)) {
           const live = latestIdx.get(String(rec.postId));
           const liveReplies = Math.max(Number(rec.replies) || 0, Number(live?.replies) || 0);
-          byPid.set(rec.postId, live ? { ...rec, replies: liveReplies, ...(live.rank && !rec.rank ? { rank: live.rank } : {}) } : rec);
+          const verifiedRecRank = rec.rankV === 2 ? (Number(rec.rank) || 0) : 0;
+          const effectiveRank = live ? (live.rankKnown ? live.rank : (live.rank || verifiedRecRank)) : verifiedRecRank;
+          byPid.set(rec.postId, live ? { ...rec, replies: liveReplies, rank: effectiveRank } : { ...rec, rank: effectiveRank });
         }
       }
       items = Array.from(byPid.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -28655,9 +28779,11 @@
 
     const extractedTitleRank = typeof extractPostTitleAndRank === "function"
       ? extractPostTitleAndRank(titleWrap || doc, titleEl, doc)
-      : { title: titleEl ? titleEl.textContent.trim() : "", rank: typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0 };
+      : { title: titleEl ? titleEl.textContent.trim() : "", rank: typeof extractPostRankFromDoc === "function" ? extractPostRankFromDoc(doc) : 0, rankKnown: false };
     const title = extractedTitleRank.title || (itemHint && itemHint.title) || doc.title || "帖子详情";
-    const rank = extractedTitleRank.rank || (typeof normalizePostRank === "function" ? normalizePostRank(itemHint?.rank) : 0);
+    const rank = extractedTitleRank.rankKnown
+      ? extractedTitleRank.rank
+      : (extractedTitleRank.rank || (typeof normalizePostRank === "function" ? normalizePostRank(itemHint?.rank) : 0));
     const catEl = doc.querySelector(".nsk-post .content-category a");
     const catName = catEl ? catEl.textContent.trim() : (itemHint && itemHint.category) || "";
 

@@ -787,9 +787,13 @@
     const replies = opts && opts.exact && Number.isFinite(incomingReplies) && incomingReplies >= 0
       ? validIncoming
       : Math.max(prevReplies, validIncoming);
-    const nextRank = typeof normalizePostRank === "function"
-      ? (normalizePostRank(meta.rank) || normalizePostRank(prev.rank))
-      : (Number(meta.rank) || Number(prev.rank) || 0);
+    const hasIncomingRank = meta.rank !== undefined && meta.rank !== null;
+    const prevVerifiedRank = prev.rankV === 2 && typeof normalizePostRank === "function"
+      ? normalizePostRank(prev.rank)
+      : 0;
+    const nextRank = hasIncomingRank
+      ? (typeof normalizePostRank === "function" ? normalizePostRank(meta.rank) : (Number(meta.rank) || 0))
+      : prevVerifiedRank;
     const prevTs = Number(prev.ts) || 0;
     const now = Date.now();
     state.readMap[postId] = {
@@ -800,7 +804,7 @@
       avatar: meta.avatar || prev.avatar || "",
       category: meta.category || prev.category || "",
       replies,
-      ...(nextRank > 0 ? { rank: nextRank } : {}),
+      ...(nextRank > 0 ? { rank: nextRank, rankV: 2 } : {}),
       ts: now,
     };
     _readMapWritesSincePrune += 1;
@@ -811,6 +815,26 @@
     if (!hadPrev || replies !== prevReplies || now - prevTs > 4000) {
       if (typeof renderLeftNav === "function") renderLeftNav();
     }
+  }
+
+  function reconcileReadMapRank(postId, rank) {
+    if (!isSafeDictKey(postId) || !state.readMap || typeof state.readMap !== "object") return;
+    const pid = String(postId);
+    if (!Object.prototype.hasOwnProperty.call(state.readMap, pid) || !state.readMap[pid]) return;
+    const rec = state.readMap[pid];
+    const norm = typeof normalizePostRank === "function" ? normalizePostRank(rank) : (Number(rank) || 0);
+    const cur = rec.rankV === 2 && typeof normalizePostRank === "function" ? normalizePostRank(rec.rank) : 0;
+    const hadStaleUnverified = Boolean(rec.rank && rec.rankV !== 2);
+    if (!hadStaleUnverified && cur === norm) return;
+    if (norm > 0) {
+      rec.rank = norm;
+      rec.rankV = 2;
+    } else {
+      delete rec.rank;
+      delete rec.rankV;
+    }
+    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 800);
+    scheduleSaveReadMapIdb();
   }
 
   function getReadStatus(postId, repliesCount) {
