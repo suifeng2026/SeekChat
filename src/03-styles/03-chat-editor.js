@@ -126,17 +126,20 @@
       .nsc-lv-pill[data-lv="6"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="6"] { background: transparent !important; color: #7c3aed !important; }
       .nsc-lv-pill[data-lv="7"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="7"] { background: transparent !important; color: #db2777 !important; font-weight: 700; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="7"] { background: transparent !important; color: #0e7490 !important; }
       .nsc-lv-pill[data-lv="8"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="8"] { background: transparent !important; color: #e11d48 !important; font-weight: 800; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="8"] { background: transparent !important; color: #a21caf !important; }
+      .nsc-lv-pill[data-lv="9"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="9"] { background: transparent !important; color: #be185d !important; }
       body.dark-layout .nsc-lv-pill[data-lv="1"] { color: #f87171 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="2"] { color: #fb923c !important; }
       body.dark-layout .nsc-lv-pill[data-lv="3"] { color: #34d399 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="4"] { color: #60a5fa !important; }
       body.dark-layout .nsc-lv-pill[data-lv="5"] { color: #fbbf24 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="6"] { color: #a78bfa !important; }
-      body.dark-layout .nsc-lv-pill[data-lv="7"] { color: #f472b6 !important; }
-      body.dark-layout .nsc-lv-pill[data-lv="8"] { color: #fb7185 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="7"] { color: #22d3ee !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="8"] { color: #e879f9 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="9"] { color: #f472b6 !important; }
       .nsc-op-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(245, 158, 11, 0.14); color: #d97706; font-weight: 700; }
       .nsc-role-pill {
         display: inline-flex; align-items: center; font-size: 10px; line-height: 1.35;

@@ -2619,9 +2619,14 @@
       const info = (st.data && st.data.info) || {};
       const quotaBars = st.data?.bars || [];
 
-      const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+      const effProgressLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
+      const progressLvLabel = (effProgressLv && effProgressLv.label) || info.level || "--";
+      const lvNum = effProgressLv && effProgressLv.tier > 0
+        ? effProgressLv.tier
+        : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(progressLvLabel) : 0);
+      const lvTipAttr = effProgressLv && effProgressLv.tooltip ? ` title="${escHtml(effProgressLv.tooltip)}"` : "";
       const kpis = [
-        { lbl: "当前等级", valHtml: `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""} style="font-size:12.5px;padding:2px 9px;">${escHtml(info.level || "--")}</span>`, icon: ICONS.award },
+        { lbl: "当前等级", valHtml: `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}${lvTipAttr} style="font-size:12.5px;padding:2px 9px;">${escHtml(progressLvLabel)}</span>`, icon: ICONS.award },
         { lbl: "加入天数", val: info.days || "--", icon: ICONS.history },
         { lbl: "鸡腿余额", val: info.legs || "--", icon: ICONS.leg },
         { lbl: "星辰余额", val: info.stars || "--", icon: ICONS.stardust },

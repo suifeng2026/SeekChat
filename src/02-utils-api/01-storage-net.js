@@ -1416,7 +1416,7 @@
     if (!m) return 0;
     const n = Number(m[1]);
     if (!Number.isInteger(n) || n < 1) return 0;
-    return n >= 8 ? 8 : n;
+    return n >= 9 ? 9 : n;
   }
 
   function resolveEffectiveLevel(levelText, legs) {
@@ -1438,7 +1438,7 @@
       effectiveLv,
       isExtended,
       label,
-      tier: effectiveLv >= 8 ? 8 : effectiveLv,
+      tier: effectiveLv >= 9 ? 9 : effectiveLv,
       nextReq,
       tooltip,
     };

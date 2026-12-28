@@ -2587,14 +2587,28 @@ test("v7.29.40: resolveEffectiveLevel formula (N*10)^2, extractPostTitleAndRank,
   const lv8 = ctx.resolveEffectiveLevel("Lv 6", 6400);
   assert.equal(lv8.effectiveLv, 8);
   assert.equal(lv8.tier, 8);
+  const lv9 = ctx.resolveEffectiveLevel("Lv 6", 8100);
+  assert.equal(lv9.effectiveLv, 9);
+  assert.equal(lv9.tier, 9);
   const lv10 = ctx.resolveEffectiveLevel("Lv 6", 10000);
   assert.equal(lv10.effectiveLv, 10);
-  assert.equal(lv10.tier, 8);
+  assert.equal(lv10.tier, 9);
   const lv5HighLegs = ctx.resolveEffectiveLevel("Lv 5", 9000);
   assert.equal(lv5HighLegs.effectiveLv, 5);
   assert.equal(lv5HighLegs.isExtended, false);
   assert.equal(ctx.getLevelTierNumber("Lv 7"), 7);
-  assert.equal(ctx.getLevelTierNumber("Lv 9"), 8);
+  assert.equal(ctx.getLevelTierNumber("Lv 8"), 8);
+  assert.equal(ctx.getLevelTierNumber("Lv 9"), 9);
+  assert.equal(ctx.getLevelTierNumber("Lv 12"), 9);
+
+  // Extended level pills must keep original font-weight (no extra bolding vs Lv 1-6) and distinct Lv 7/8/9+ colors
+  const chatEditorCss = fs.readFileSync(path.join(process.cwd(), "src/03-styles/03-chat-editor.js"), "utf8");
+  for (const tier of ["7", "8", "9"]) {
+    const lightRule = chatEditorCss.match(new RegExp(`\\.nsc-lv-pill\\[data-lv="${tier}"\\][^\\{]*\\{([^}]*)\\}`));
+    assert.ok(lightRule, `Lv ${tier} light/dusk pill CSS rule must exist`);
+    assert.ok(!/font-weight\s*:/i.test(lightRule[1]), `Lv ${tier} pill must not override base font-weight`);
+    assert.ok(new RegExp(`body\\.dark-layout\\s+\\.nsc-lv-pill\\[data-lv="${tier}"\\]`).test(chatEditorCss), `Lv ${tier} dark pill CSS rule must exist`);
+  }
 
   // extractPostTitleAndRank strips badge element without corrupting user prose
   const mkNode = (tag, text, cls = "", children = []) => {

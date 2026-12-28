@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.40`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.41`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -458,6 +458,7 @@ body.nsc-app-active [.nsc-head-collapsed]
   4. **NodeImage 图床首屏 50 张与瀑布流修复**：`nodeImagePageSize` 新增 `50` 档并设为默认（保留 `6->7, 9->11, 12->17` 旧值迁移），修复 `.nsc-ni-modal` 弹性布局裁切底部哨兵、抽取统一 `armNiWaterfall()` 覆盖 `scroll`/`wheel`/`touchmove`/点击「加载更多」并重注册 `IntersectionObserver`、上传后标记列表过期重刷；
   5. **等级锁标纯净分享、极简私有/404 提示、精确未读角标与已读 `+N` 恢复**：下沉 `extractPostTitleAndRank` / `renderPostRankBadgeHtml` 在列表与阅读区展示 `🔒 Lv.N` / `🔒 私有` 徽章并保持分享 `[标题](链接)` 纯净；在 `07` 新增极简私有/404 友好提示卡（不做正文缓存）；取消 4 处未读角标 `99+` 上限并加固左栏窄宽防折行；修复 `parsePostListFromDoc` 评论数提取、用真实回复数替代含删楼的 `maxFloor` 并支持 `markPostOpenedAsRead(..., { exact: true })` 校准、为切版块与「已读足迹」增加 45 秒静默 SWR 刷新与 `buildLatestRepliesIndex()` 多源叠加 `+N` 增量；
   6. **右侧昵称 TG 隐私打码、星辰分析直达、鸡腿 100 页减负与超 6 级真实等级**：作用域 CSS 无损隐藏 SeekChat 中无作用的原站「临时显示 Block 内容」按钮，同槽位注入 `LS.NICK_PRIVACY` 隐私打码眼睛按钮（纯 CSS 磨砂微粒遮罩，不改 `.Username.textContent`，切回原版完整清理）；扩展 `registerHubSubView("stardust", { openForTarget, getNativeHref })` 与 `08.openStardustAnalyticsForUser` 打通名片与他人空间「星辰」一键直达；重构 `core-hub-analytics.js` 鸡腿 100 页统计（合并 5 处行解析、消除 100 次全量 DOM 重建与 `O(P^2)` 聚合及 `rAF` 回流、修复静默吞 429/500、净减代码 ~45%）；下沉 `resolveEffectiveLevel` 按 `(N×10)²` 在官方 Lv 6 以上展示真实等级 `Lv 7/8/...`（保留官方 `0..6` 发帖门槛不变量，覆及气泡/楼中楼/名片/空间/个人中心/进度条/右侧名片/用户搜索）；离线全量回归测试与 6 项 Lint 全部通过，因本机 `chrome-inspector`（18047）未连接，真机软键盘偏移、等级限制帖列表原站 DOM 与原站「临时显示 Block 内容」精确属性待用户覆盖更新后实机复验。
+- `v7.29.41` 超 6 级真实等级字重还原与三阶配色升级：移除 `03-styles/03-chat-editor.js` 中 `.nsc-lv-pill[data-lv="7"|"8"]` 多余的 `font-weight: 700/800` 加粗声明，使 Lv 7+ 完全保持与 Lv 1~6 一致的原始字重（`600`）；将 `getLevelTierNumber` / `resolveEffectiveLevel().tier` 上限扩展至 9 阶，并将超 6 级配色更新为与 Lv 1~6 无冲突的高区分度宝石色（Lv 7 琉璃青 `#0e7490` / `#22d3ee`、Lv 8 兰紫品红 `#a21caf` / `#e879f9`、Lv 9+ 胭脂绯红 `#be185d` / `#f472b6`，兼顾亮色/暖纸 Dusk/深色主题可读性）；同步补齐个人中心「进度」KPI 卡片的 `resolveEffectiveLevel` 真实等级与 tooltip 透传（离线 210 项测试与 6 项 Lint 全部通过）。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

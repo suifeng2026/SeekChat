@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.40
+// @version      7.29.41
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -726,7 +726,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.40",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.41",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2168,7 +2168,7 @@
     if (!m) return 0;
     const n = Number(m[1]);
     if (!Number.isInteger(n) || n < 1) return 0;
-    return n >= 8 ? 8 : n;
+    return n >= 9 ? 9 : n;
   }
 
   function resolveEffectiveLevel(levelText, legs) {
@@ -2190,7 +2190,7 @@
       effectiveLv,
       isExtended,
       label,
-      tier: effectiveLv >= 8 ? 8 : effectiveLv,
+      tier: effectiveLv >= 9 ? 9 : effectiveLv,
       nextReq,
       tooltip,
     };
@@ -9067,17 +9067,20 @@
       .nsc-lv-pill[data-lv="6"],
       body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="6"] { background: transparent !important; color: #7c3aed !important; }
       .nsc-lv-pill[data-lv="7"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="7"] { background: transparent !important; color: #db2777 !important; font-weight: 700; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="7"] { background: transparent !important; color: #0e7490 !important; }
       .nsc-lv-pill[data-lv="8"],
-      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="8"] { background: transparent !important; color: #e11d48 !important; font-weight: 800; }
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="8"] { background: transparent !important; color: #a21caf !important; }
+      .nsc-lv-pill[data-lv="9"],
+      body.nsc-app-active.nsc-theme-dusk .nsc-lv-pill[data-lv="9"] { background: transparent !important; color: #be185d !important; }
       body.dark-layout .nsc-lv-pill[data-lv="1"] { color: #f87171 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="2"] { color: #fb923c !important; }
       body.dark-layout .nsc-lv-pill[data-lv="3"] { color: #34d399 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="4"] { color: #60a5fa !important; }
       body.dark-layout .nsc-lv-pill[data-lv="5"] { color: #fbbf24 !important; }
       body.dark-layout .nsc-lv-pill[data-lv="6"] { color: #a78bfa !important; }
-      body.dark-layout .nsc-lv-pill[data-lv="7"] { color: #f472b6 !important; }
-      body.dark-layout .nsc-lv-pill[data-lv="8"] { color: #fb7185 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="7"] { color: #22d3ee !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="8"] { color: #e879f9 !important; }
+      body.dark-layout .nsc-lv-pill[data-lv="9"] { color: #f472b6 !important; }
       .nsc-op-pill { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: rgba(245, 158, 11, 0.14); color: #d97706; font-weight: 700; }
       .nsc-role-pill {
         display: inline-flex; align-items: center; font-size: 10px; line-height: 1.35;
@@ -36503,9 +36506,14 @@
       const info = (st.data && st.data.info) || {};
       const quotaBars = st.data?.bars || [];
 
-      const lvNum = typeof getLevelTierNumber === "function" ? getLevelTierNumber(info.level) : 0;
+      const effProgressLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
+      const progressLvLabel = (effProgressLv && effProgressLv.label) || info.level || "--";
+      const lvNum = effProgressLv && effProgressLv.tier > 0
+        ? effProgressLv.tier
+        : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(progressLvLabel) : 0);
+      const lvTipAttr = effProgressLv && effProgressLv.tooltip ? ` title="${escHtml(effProgressLv.tooltip)}"` : "";
       const kpis = [
-        { lbl: "当前等级", valHtml: `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""} style="font-size:12.5px;padding:2px 9px;">${escHtml(info.level || "--")}</span>`, icon: ICONS.award },
+        { lbl: "当前等级", valHtml: `<span class="nsc-lv-pill"${lvNum > 0 ? ` data-lv="${lvNum}"` : ""}${lvTipAttr} style="font-size:12.5px;padding:2px 9px;">${escHtml(progressLvLabel)}</span>`, icon: ICONS.award },
         { lbl: "加入天数", val: info.days || "--", icon: ICONS.history },
         { lbl: "鸡腿余额", val: info.legs || "--", icon: ICONS.leg },
         { lbl: "星辰余额", val: info.stars || "--", icon: ICONS.stardust },
