@@ -28,7 +28,6 @@
       .nsc-post-notice-ico svg { width: 20px; height: 20px; }
       .nsc-post-notice-title { font-size: 14.5px; font-weight: 700; color: var(--nsc-text); }
       .nsc-post-notice-desc { font-size: 12.5px; line-height: 1.55; color: var(--nsc-muted); }
-      .nsc-post-notice-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 
       .nsc-page-divider {
         display: flex; align-items: center; justify-content: center; gap: 10px;

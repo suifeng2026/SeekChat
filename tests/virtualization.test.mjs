@@ -1340,3 +1340,91 @@ test("reading area prevents upward scroll bounce on Hot promotion, cross-page ne
     assert.equal(chunk1.style["--nsc-chunk-est-h"], "1136px", "mounted chunk1 must be measured to exact 1136px before .is-tall-thread activates");
   }
 });
+
+test("v7.29.42: private/404 post notice renders clean message card without retry or open-original action buttons", async () => {
+  const msgsEl = makeMiniEl("div", "nsc-chat-messages");
+  const subEl = makeMiniEl("div", "nsc-chat-subtitle");
+  const titleEl = makeMiniEl("div", "nsc-chat-title");
+  const rankHost = makeMiniEl("span", "nsc-chat-rank-badge");
+  const actionsEl = makeMiniEl("div", "nsc-chat-actions");
+  actionsEl.replaceChildren = (...nodes) => {
+    for (const c of actionsEl.children) c.parentNode = null;
+    actionsEl.children.length = 0;
+    for (const n of nodes) actionsEl.appendChild(n);
+  };
+  actionsEl.appendChild(makeMiniEl("button"));
+  const byId = {
+    "nsc-chat-messages": msgsEl,
+    "nsc-chat-subtitle": subEl,
+    "nsc-chat-title": titleEl,
+    "nsc-chat-rank-badge": rankHost,
+    "nsc-chat-actions": actionsEl,
+  };
+  const state = {
+    chatViewSeq: 0,
+    currentPostId: "",
+    currentPostUrl: "",
+    currentRoom: null,
+    activePmPeer: null,
+    loadedPages: new Set(),
+    loadingNextPage: false,
+    loadingPrevPage: false,
+    onlyOp: false,
+    onlyMember: "",
+    nativePostId: "",
+    _openPostAbortCtrl: null,
+  };
+  const ctx = vm.createContext({
+    console,
+    Date,
+    Math,
+    Set,
+    Map,
+    URL,
+    AbortController: typeof AbortController === "function" ? AbortController : undefined,
+    location: { pathname: "/", href: "https://www.nodeseek.com/" },
+    window: { addEventListener: () => {}, removeEventListener: () => {} },
+    document: {
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => makeMiniEl(tag),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    ICONS: { lock: "<svg></svg>", expose: "<svg></svg>", external: "<svg></svg>" },
+    LS: {},
+    state,
+    registerBubbleEnhancer: () => {},
+    registerAuthResetHook: () => {},
+    escHtml: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+    normalizePostUrl: (u, pid) => u || (pid ? `/post-${pid}-1` : ""),
+    getPostIdFromPath: (u) => { const m = String(u || "").match(/\/post-(\d+)/); return m ? m[1] : ""; },
+    parsePageNumFromUrl: () => 1,
+    isBrowsePath: () => true,
+    syncBrowserUrl: () => {},
+    abortAllPostPageRequests: () => {},
+    updateTopicListSelection: () => {},
+    syncComposerMode: () => {},
+    renderPostRankBadgeHtml: (r) => (r === 255 ? '<span class="nsc-rank-badge is-private">私有</span>' : ""),
+    fetchPostPageDoc: async () => {
+      const err = new Error("HTTP 404");
+      err.status = 404;
+      err.bodyText = "404 帖子不存在或私有";
+      throw err;
+    },
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(readCoreModule("07-post-chat"), ctx);
+
+  await ctx.openPostInChat({ postId: "40401", url: "/post-40401-1", title: "已私有帖子" });
+  assert.ok(msgsEl.innerHTML.includes("nsc-post-notice-card"), "notice card must be rendered");
+  assert.ok(msgsEl.innerHTML.includes("该帖子为私有或权限受限"), "private notice title must be shown");
+  assert.equal(msgsEl.innerHTML.includes("nsc-post-notice-actions"), false, "notice card must not render action button row");
+  assert.equal(msgsEl.innerHTML.includes("nsc-notice-retry-btn"), false, "notice card must not render retry button");
+  assert.equal(msgsEl.innerHTML.includes("重新检测"), false, "notice card must not contain retry text");
+  assert.equal(msgsEl.innerHTML.includes("去原帖确认"), false, "notice card must not contain open-original button");
+  assert.equal(actionsEl.children.length, 0, "stale chat header actions must be cleared");
+
+  const chatEditorCss = fs.readFileSync(path.join(ROOT, "src", "03-styles", "03-chat-editor.js"), "utf8");
+  assert.equal(chatEditorCss.includes(".nsc-post-notice-actions"), false, "dead .nsc-post-notice-actions CSS must be removed");
+});

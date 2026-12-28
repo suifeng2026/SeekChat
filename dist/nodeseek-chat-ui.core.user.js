@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.41
+// @version      7.29.42
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -726,7 +726,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.41",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.42",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -8969,7 +8969,6 @@
       .nsc-post-notice-ico svg { width: 20px; height: 20px; }
       .nsc-post-notice-title { font-size: 14.5px; font-weight: 700; color: var(--nsc-text); }
       .nsc-post-notice-desc { font-size: 12.5px; line-height: 1.55; color: var(--nsc-muted); }
-      .nsc-post-notice-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 
       .nsc-page-divider {
         display: flex; align-items: center; justify-content: center; gap: 10px;
@@ -28472,8 +28471,9 @@
     return null;
   }
 
-  function renderPostAccessNotice(msgsEl, subEl, info, { pid, url, itemMeta }) {
+  function renderPostAccessNotice(msgsEl, subEl, info, { itemMeta } = {}) {
     if (typeof syncComposerMode === "function") syncComposerMode("none");
+    document.getElementById("nsc-chat-actions")?.replaceChildren();
     hideChatPager();
     hidePageRail();
     const titleEl = document.getElementById("nsc-chat-title");
@@ -28491,7 +28491,6 @@
     }
     if (subEl) subEl.innerHTML = `<span>${escHtml(info.title)}</span>`;
     if (!msgsEl) return;
-    const safeOrig = typeof normalizePostUrl === "function" ? normalizePostUrl(url, pid) : "";
     const isPrivate = info.kind === "private_or_404";
     msgsEl.classList.remove("is-switching");
     msgsEl.innerHTML = `
@@ -28499,18 +28498,8 @@
         <div class="nsc-post-notice-ico${isPrivate ? " is-private" : ""}">${ICONS.lock || ICONS.expose}</div>
         <div class="nsc-post-notice-title">${escHtml(info.title)}</div>
         <div class="nsc-post-notice-desc">${escHtml(info.desc)}</div>
-        <div class="nsc-post-notice-actions">
-          <button type="button" class="nsc-mac-btn" id="nsc-notice-retry-btn">重新检测</button>
-          ${safeOrig ? `<a class="nsc-mac-btn primary" href="${escHtml(safeOrig)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">去原帖确认${ICONS.external || ""}</a>` : ""}
-        </div>
       </div>
     `;
-    const retryBtn = msgsEl.querySelector("#nsc-notice-retry-btn");
-    if (retryBtn) {
-      retryBtn.addEventListener("click", () => {
-        openPostInChat({ ...(itemMeta || {}), postId: pid, url: safeOrig || url, forceRefresh: true });
-      });
-    }
   }
 
   async function openPostInChat(itemMeta) {
@@ -28624,7 +28613,7 @@
       if ((err && err.name === "AbortError") || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
       const accessInfo = classifyPostAccessFailure(err, null);
       if (accessInfo) {
-        renderPostAccessNotice(msgsEl, subEl, accessInfo, { pid, url, itemMeta });
+        renderPostAccessNotice(msgsEl, subEl, accessInfo, { itemMeta });
         return;
       }
       if (msgsEl) {
@@ -28659,7 +28648,7 @@
       if (accessInfo) {
         const msgsEl = document.getElementById("nsc-chat-messages");
         const subEl = document.getElementById("nsc-chat-subtitle");
-        renderPostAccessNotice(msgsEl, subEl, accessInfo, { pid, url: safeUrlNorm || url, itemMeta: itemHint });
+        renderPostAccessNotice(msgsEl, subEl, accessInfo, { itemMeta: itemHint });
         return false;
       }
     }

@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.41-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.42-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -45,7 +45,7 @@
 - **智能楼中楼、楼层追踪与站内直跳**：双向瀑布流无反弹加载，并在气泡时间旁同步显示修改时间（`编辑于 ...`）；置顶回复优先展示在主楼下方第 1 条，获赞/鸡腿最多的活跃回复（最多 5 条、带 `Hot` 火焰标记）优先排在 `1#` 之前（无点赞/鸡腿不展示）；发帖人打开自己帖子无需刷新即可直接对回复操作「置顶」并即时重排；点击当前页码或尾页按钮即可绕过缓存实时刷新最新楼层（若新增回复溢出至下一页会自动跳转至新尾页）；同主题楼层引用（`#N` / `N#`）与所在楼层标签自动分配 8 色语义色板，悬停即联动高亮上下文对话链；引用回复完整保留图片、贴纸、超链接、加粗、代码块与表格 Markdown 语法；阅读区内帖子、分区与用户空间同站链接左键直接在工作台内切换阅读或打开名片（中键/快捷键或 `/jump` 外链保持新标签页打开）；阅读区配备 macOS 首页/纯数字/尾页分页栏与超过 5 页自适应右侧磨砂页码快速索引条。
 - **全语法与富媒体增强流水线**：完整兼容有序/无序列表、任务清单、折叠详情、警示块（Callout，含自定义标题、`info`/`danger`/`tip`/`success` 等多语义类型及 `+/-` 折叠形态）、ANSI 终端彩色块、魔术标签页（`.nsk-magic-tabs`）、16:9 自适应视频（白名单与沙箱内置净化）、圆角铺满宫格画廊与像素级灯箱缩放，并原生渲染 `nsapp://` 星辰打赏与实时投票卡片。
 - **双路由统一编辑器**：PC 端智能复接官方编辑器与统一编辑器（深度兼容 `Nodeseek Max-iSen` 等扩展），移动端（`<= 768px`）默认优先使用 SeekChat 统一编辑器并锁定软键盘可视视口（`visualViewport.offsetTop`）与单行横向滚动工具栏，避免软键盘上弹过高与工具栏换行跳变；支持默认 / 中屏 / 宽屏三态切换（适合「对照」分栏）、与阅读区一致的增强预览（`:::details` 折叠、警示块、魔术标签页、ANSI 终端块、代码复制、自适应视频与图片灯箱，自动隔离交互协议卡片）、2 行整行对齐表情面板（含「大黄鸡」GitHub 远端清单 `stickers/dhj.txt` 永久缓存与轻量 SHA 增量同步）、五档高度步进、Markdown 提交清洗与 NodeImage 图床（默认首屏 `50` 张 + `7 / 11 / 17 / 50` 四档切换 + 滚轮/触控/点击瀑布流加载更多 + 拖拽/粘贴直传）。
-- **等级锁标、纯净分享与私有/404 提示**：带阅读等级限制或私有的帖子在列表和阅读区标题后显示锁符号与等级徽章（`🔒 Lv.N` / `🔒 私有`），点击「分享」自动复制纯净 `[标题](链接)` Markdown 格式不混入等级后缀；遇到私有或 404 不可访问帖子时展示友好提示卡片并支持一键重检或去原帖确认。
+- **等级锁标、纯净分享与私有/404 提示**：带阅读等级限制或私有的帖子在列表和阅读区标题后显示锁符号与等级徽章（`🔒 Lv.N` / `🔒 私有`），点击「分享」自动复制纯净 `[标题](链接)` Markdown 格式不混入等级后缀；遇到私有或 404 不可访问帖子时在阅读区展示极简友好提示卡片。
 
 - **原地回复**：回复某楼后回到该楼中楼，能确认新回复时直接定位，不能确认时停在被回复楼层；普通评论仍定位到尾页。
 

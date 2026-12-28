@@ -1130,8 +1130,9 @@
     return null;
   }
 
-  function renderPostAccessNotice(msgsEl, subEl, info, { pid, url, itemMeta }) {
+  function renderPostAccessNotice(msgsEl, subEl, info, { itemMeta } = {}) {
     if (typeof syncComposerMode === "function") syncComposerMode("none");
+    document.getElementById("nsc-chat-actions")?.replaceChildren();
     hideChatPager();
     hidePageRail();
     const titleEl = document.getElementById("nsc-chat-title");
@@ -1149,7 +1150,6 @@
     }
     if (subEl) subEl.innerHTML = `<span>${escHtml(info.title)}</span>`;
     if (!msgsEl) return;
-    const safeOrig = typeof normalizePostUrl === "function" ? normalizePostUrl(url, pid) : "";
     const isPrivate = info.kind === "private_or_404";
     msgsEl.classList.remove("is-switching");
     msgsEl.innerHTML = `
@@ -1157,18 +1157,8 @@
         <div class="nsc-post-notice-ico${isPrivate ? " is-private" : ""}">${ICONS.lock || ICONS.expose}</div>
         <div class="nsc-post-notice-title">${escHtml(info.title)}</div>
         <div class="nsc-post-notice-desc">${escHtml(info.desc)}</div>
-        <div class="nsc-post-notice-actions">
-          <button type="button" class="nsc-mac-btn" id="nsc-notice-retry-btn">重新检测</button>
-          ${safeOrig ? `<a class="nsc-mac-btn primary" href="${escHtml(safeOrig)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">去原帖确认${ICONS.external || ""}</a>` : ""}
-        </div>
       </div>
     `;
-    const retryBtn = msgsEl.querySelector("#nsc-notice-retry-btn");
-    if (retryBtn) {
-      retryBtn.addEventListener("click", () => {
-        openPostInChat({ ...(itemMeta || {}), postId: pid, url: safeOrig || url, forceRefresh: true });
-      });
-    }
   }
 
   async function openPostInChat(itemMeta) {
@@ -1282,7 +1272,7 @@
       if ((err && err.name === "AbortError") || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
       const accessInfo = classifyPostAccessFailure(err, null);
       if (accessInfo) {
-        renderPostAccessNotice(msgsEl, subEl, accessInfo, { pid, url, itemMeta });
+        renderPostAccessNotice(msgsEl, subEl, accessInfo, { itemMeta });
         return;
       }
       if (msgsEl) {
@@ -1317,7 +1307,7 @@
       if (accessInfo) {
         const msgsEl = document.getElementById("nsc-chat-messages");
         const subEl = document.getElementById("nsc-chat-subtitle");
-        renderPostAccessNotice(msgsEl, subEl, accessInfo, { pid, url: safeUrlNorm || url, itemMeta: itemHint });
+        renderPostAccessNotice(msgsEl, subEl, accessInfo, { itemMeta: itemHint });
         return false;
       }
     }
