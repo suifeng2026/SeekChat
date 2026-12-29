@@ -21,11 +21,20 @@
     return Boolean(s) && s !== "__proto__" && s !== "constructor" && s !== "prototype";
   }
 
+  function safeJsonParse(text, fallback = null) {
+    if (typeof text !== "string" || !text.trim()) return fallback;
+    try {
+      return JSON.parse(text, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   function loadJson(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
       if (!raw) return fallback;
-      return JSON.parse(raw, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
+      return safeJsonParse(raw, fallback);
     } catch (_) {
       return fallback;
     }
@@ -76,8 +85,84 @@
         GM_deleteValue(k);
         return true;
       }
+      if (typeof GM_setValue === "function") {
+        GM_setValue(k, "");
+        return true;
+      }
     } catch (_) {}
     return false;
+  }
+
+  function _getSecretUidContext() {
+    const hasState = typeof state === "object" && state !== null;
+    const hasUidField = hasState && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+    const numUid = hasUidField ? Number(state.currentUserId) : 0;
+    const uid = Number.isInteger(numUid) && numUid > 0 ? String(numUid) : "";
+    return { hasUidField, uid };
+  }
+
+  function secureGetScopedSecret(baseKey) {
+    const k = String(baseKey || "").trim();
+    if (!k) return "";
+    const { hasUidField, uid } = _getSecretUidContext();
+    const ownerKey = `${k}:owner`;
+    if (uid) {
+      const scoped = String(secureGet(`${k}:uid:${uid}`, "") || "").trim();
+      if (scoped) return scoped;
+      const legacy = String(secureGet(k, "") || "").trim();
+      if (!legacy) return "";
+      const owner = String(secureGet(ownerKey, "") || "").trim();
+      if (!owner || owner === uid) {
+        secureSet(ownerKey, uid);
+        secureSet(`${k}:uid:${uid}`, legacy);
+        secureDelete(k);
+        return legacy;
+      }
+      return "";
+    }
+    if (hasUidField) return "";
+    const owner = String(secureGet(ownerKey, "") || "").trim();
+    if (owner) return "";
+    return String(secureGet(k, "") || "").trim();
+  }
+
+  function secureSetScopedSecret(baseKey, val) {
+    const k = String(baseKey || "").trim();
+    if (!k) return false;
+    const clean = String(val || "").trim();
+    const { hasUidField, uid } = _getSecretUidContext();
+    const ownerKey = `${k}:owner`;
+    if (uid) {
+      if (clean) {
+        secureSet(`${k}:uid:${uid}`, clean);
+        secureSet(ownerKey, uid);
+        secureDelete(k);
+        return true;
+      }
+      secureDelete(`${k}:uid:${uid}`);
+      if (String(secureGet(ownerKey, "") || "").trim() === uid) {
+        secureDelete(k);
+      }
+      return true;
+    }
+    if (hasUidField) return false;
+    if (clean) return secureSet(k, clean);
+    return secureDelete(k);
+  }
+
+  function secureDeleteScopedSecret(baseKey) {
+    const k = String(baseKey || "").trim();
+    if (!k) return false;
+    const { hasUidField, uid } = _getSecretUidContext();
+    const ownerKey = `${k}:owner`;
+    if (uid) {
+      secureDelete(`${k}:uid:${uid}`);
+      const owner = String(secureGet(ownerKey, "") || "").trim();
+      if (!owner || owner === uid) secureDelete(k);
+      return true;
+    }
+    if (hasUidField) return false;
+    return secureDelete(k);
   }
 
   let _secureHydrated = false;
@@ -92,24 +177,26 @@
       }
     };
 
+    const existingMailOwner = String(secureGet(`${LS.SEEK_MAIL_KEY}:owner`, "") || "").trim();
     let mailKey = String(secureGet(LS.SEEK_MAIL_KEY, "") || "");
     const legacyMailKey = readLegacyLs(LS.SEEK_MAIL_KEY);
     if (legacyMailKey !== null) {
       const cleanMail = String(legacyMailKey || "").trim();
-      if (cleanMail && !mailKey) {
+      if (cleanMail && !mailKey && !existingMailOwner) {
         mailKey = cleanMail;
         secureSet(LS.SEEK_MAIL_KEY, cleanMail);
       }
       safeRemoveLs(LS.SEEK_MAIL_KEY);
     }
-    state.seekMailKey = mailKey;
+    state.seekMailKey = secureGetScopedSecret(LS.SEEK_MAIL_KEY);
 
     const niKeyName = (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
+    const existingNiOwner = String(secureGet(`${niKeyName}:owner`, "") || "").trim();
     let niKey = String(secureGet(niKeyName, "") || "");
     const legacyNiKey = readLegacyLs(niKeyName);
     if (legacyNiKey !== null) {
       const cleanNi = String(legacyNiKey || "").trim();
-      if (cleanNi && !niKey) {
+      if (cleanNi && !niKey && !existingNiOwner) {
         niKey = cleanNi;
         secureSet(niKeyName, cleanNi);
       }
@@ -118,7 +205,7 @@
 
     let plugins = secureGet(LS.USER_PLUGINS, null);
     if (typeof plugins === "string") {
-      try { plugins = JSON.parse(plugins); } catch (_) { plugins = null; }
+      plugins = safeJsonParse(plugins, null);
     }
     if (!Array.isArray(plugins)) plugins = [];
     // 安全边界：严禁从站内可写的 localStorage 自动提权迁移可执行 JS 插件至 GM_setValue
@@ -133,15 +220,6 @@
   const _SVG_CTRL_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
   const _CTRL_CHARS_RE = new RegExp(`[${_CTRL_RANGE}]+`, "g");
   const _SVG_CTRL_CHARS_RE = new RegExp(`[${_SVG_CTRL_RANGE}]+`, "g");
-
-  function safeJsonParse(text, fallback = null) {
-    if (typeof text !== "string" || !text.trim()) return fallback;
-    try {
-      return JSON.parse(text, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
-    } catch (_) {
-      return fallback;
-    }
-  }
 
   function safeUrl(raw, allowRelative = false) {
     const s = String(raw || "").replace(_CTRL_CHARS_RE, "").trim();
@@ -330,20 +408,35 @@
     return p;
   }
 
-  async function nscIdbGet(key) {
+  async function nscIdbGetResult(key) {
     const db = await openNscIdb();
-    if (!db) return null;
+    if (!db) return { ok: false, value: null };
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok, value = null) => {
+        if (settled) return;
+        settled = true;
+        resolve({ ok, value });
+      };
       try {
         const tx = db.transaction("kv", "readonly");
+        tx.onerror = () => finish(false, null);
+        tx.onabort = () => finish(false, null);
         const req = tx.objectStore("kv").get(String(key));
-        req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
-        req.onerror = () => resolve(null);
+        req.onsuccess = () => finish(true, req.result === undefined ? null : req.result);
+        req.onerror = () => finish(false, null);
       } catch (_) {
-        resolve(null);
+        finish(false, null);
       }
     });
   }
+
+  async function nscIdbGet(key) {
+    const res = await nscIdbGetResult(key);
+    return res.value;
+  }
+  const _defaultNscIdbGetResult = nscIdbGetResult;
+  const _defaultNscIdbGet = nscIdbGet;
 
   async function nscIdbSet(key, val) {
     const db = await openNscIdb();
@@ -380,10 +473,12 @@
   async function savePaneSkinLocalImage(paneId, dataUrl) {
     const id = String(paneId || "").trim();
     if (!id) return false;
-    const val = String(dataUrl || "");
+    const val = String(dataUrl || "").trim();
     if (!val) return deletePaneSkinLocalImage(id);
-    _paneSkinLocalCache.set(id, val);
-    return nscIdbSet(`pane_skin_img_${id}`, val);
+    if (!_isSafeLocalImageData(val)) return false;
+    const ok = await nscIdbSet(`pane_skin_img_${id}`, val);
+    if (ok) _paneSkinLocalCache.set(id, val);
+    return ok;
   }
 
   async function deletePaneSkinLocalImage(paneId) {
@@ -396,8 +491,7 @@
   function _isSafeLocalImageData(val) {
     const s = String(val || "").trim();
     if (!s) return false;
-    if (typeof isSafePaneSkinUrl === "function") return isSafePaneSkinUrl(s);
-    return /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(s);
+    return /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(s);
   }
 
   let _baseOrbLocalCache = "";
@@ -550,13 +644,34 @@
         resolve(null);
         return;
       }
+      const safeTarget = safeUrl(url, true);
+      const baseOrigin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
+      let sameOriginUrl = "";
+      if (safeTarget) {
+        if (safeTarget.startsWith("/") && !safeTarget.startsWith("//") && !safeTarget.startsWith("/\\")) {
+          sameOriginUrl = safeTarget;
+        } else {
+          try {
+            const parsed = new URL(safeTarget, baseOrigin);
+            if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin === baseOrigin) {
+              sameOriginUrl = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+            }
+          } catch (_) {}
+        }
+      }
+      if (!sameOriginUrl) {
+        resolve(null);
+        return;
+      }
       const iframe = document.createElement("iframe");
       iframe.className = "nsc-background-frame";
       iframe.title = "后台原站数据";
       iframe.tabIndex = -1;
       if (typeof iframe.setAttribute === "function") iframe.setAttribute("aria-hidden", "true");
       iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:900px;height:600px;opacity:0;pointer-events:none;border:0;";
-      iframe.src = url;
+      iframe.src = sameOriginUrl;
       let done = false;
       let poll = null;
       let timer = null;
@@ -1046,11 +1161,11 @@
     const raw = el.textContent.trim();
     if (!raw) return null;
     try {
-      if (raw.startsWith("{")) return JSON.parse(raw);
+      if (raw.startsWith("{")) return safeJsonParse(raw, null);
       const bin = atob(raw);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+      return safeJsonParse(new TextDecoder("utf-8").decode(bytes), null);
     } catch (_) {
       return null;
     }

@@ -6,6 +6,9 @@
   async function loadPaginatedHubStore(st, buildUrl, extractRows, onRows, reset = false, needUid = false, idbKind = "") {
     detectCurrentUser();
     const uid = Number(state.currentUserId) || 0;
+    if (reset && idbKind && uid && (st.fullIndexed || (Number(st.page) || 0) > 1)) {
+      return runHubFullIndex(idbKind, "sync");
+    }
     if ((needUid && !uid) || st.fullLoading || (!reset && st.loading)) return;
     const reqSeq = (st._hubSeq = (st._hubSeq || 0) + 1);
     if (st._pageAbortCtrl) {
@@ -1119,7 +1122,7 @@
           if (res.ok) {
             st.items = st.items.filter((x) => String(x.post_id || x.postId || x.id) !== pid);
             if (state.currentUserId) {
-              await saveContentIndexToIdb(state.currentUserId, "collections", st);
+              await saveContentIndexToIdb(state.currentUserId, "collections", st, { force: Boolean(st._idbHydrated || st.fullIndexed) });
             }
             renderUserHub();
           } else {
@@ -1891,6 +1894,11 @@
           });
         }
         refBtn.addEventListener("click", () => {
+          const curSt = getHubKindSt();
+          if (curSt && (curSt.fullIndexed || (Number(curSt.page) || 0) > 1)) {
+            runHubFullIndex(kind, "sync");
+            return;
+          }
           if (kind === "comments") loadHubComments(true);
           else if (kind === "collections") loadHubCollections(true);
           else loadHubPosts(true);
@@ -1922,9 +1930,10 @@
       }
       const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
       if (refBtn) {
-        refBtn.classList.toggle("is-spinning", Boolean(st.loading));
-        refBtn.disabled = Boolean(st.loading);
-        refBtn.title = st.loading ? "加载中..." : "刷新";
+        const isBusy = Boolean(st.loading || st.fullLoading);
+        refBtn.classList.toggle("is-spinning", Boolean(st.loading || (st.fullLoading && st._indexMode === "sync")));
+        refBtn.disabled = isBusy;
+        refBtn.title = isBusy ? "加载中..." : (st.fullIndexed || (Number(st.page) || 0) > 1 ? "增量刷新最新内容（保留全量索引）" : "刷新");
       }
 
       renderHubListResults(kind, body, subbar, closeHub, prevScrollTop);
@@ -2856,8 +2865,10 @@
     if (!bd) return;
     const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
     if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
+    const hubBody = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-hub-body") : null;
+    if (hubBody && typeof clearSpaceTimeScope === "function") clearSpaceTimeScope(hubBody);
     bd.classList.remove("is-open");
-    for (const k of ["posts", "comments", "collections"]) {
+    for (const k of ["posts", "comments", "collections", "credit", "board"]) {
       abortControlledIndex(state.hubData?.[k]);
     }
     cleanupHubIframes(bd);
@@ -2969,10 +2980,36 @@
       _spaceTimePages.clear();
       if (_fansGuards.fans) _fansGuards.fans.abort();
       if (_fansGuards.follow) _fansGuards.follow.abort();
+      if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
       closeUserHubModal();
       closeBatchRatePopover();
       closeUserProfileModal();
       _nativeFollowController = null;
+      for (const k of ["posts", "comments", "collections", "credit", "board"]) {
+        const hs = state.hubData && state.hubData[k];
+        if (!hs) continue;
+        if (typeof abortControlledIndex === "function") abortControlledIndex(hs);
+        if (hs._pageAbortCtrl) {
+          try { hs._pageAbortCtrl.abort(); } catch (_) {}
+          hs._pageAbortCtrl = null;
+        }
+      }
+      if (typeof _userSpaceCache !== "undefined" && _userSpaceCache) {
+        if (typeof _userSpaceCache.values === "function") {
+          for (const entry of _userSpaceCache.values()) {
+            for (const tabSt of [entry?.posts, entry?.comments]) {
+              if (!tabSt) continue;
+              if (typeof abortControlledIndex === "function") abortControlledIndex(tabSt);
+              if (tabSt._pageAbortCtrl) {
+                try { tabSt._pageAbortCtrl.abort(); } catch (_) {}
+                tabSt._pageAbortCtrl = null;
+              }
+            }
+          }
+        }
+        if (typeof _userSpaceCache.clear === "function") _userSpaceCache.clear();
+      }
+      _todayCheckinSyncDate = "";
       state.followData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state.fansData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state._autoCheckinAttempted = false;
@@ -2990,9 +3027,6 @@
         checkinResult: null,
         checkinLoading: false,
       };
-      if (typeof _userSpaceCache !== "undefined" && _userSpaceCache && typeof _userSpaceCache.clear === "function") {
-        _userSpaceCache.clear();
-      }
       renderRightBody();
       renderUserHubIfOpen();
     });

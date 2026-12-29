@@ -143,7 +143,8 @@ function harness(savedReads = {}, cold = false) {
     paints.push([state.notifData["reply-me"].items.map((row) => row.viewed), state.unreadCounts.reply]);
     return origRenderLeftNav(...args);
   };
-  vm.runInContext(utils.match(/  function syncUserCardNotifyBadge\b[\s\S]*?\n  \}/)[0], ctx);
+  assert.equal(typeof ctx.syncNotificationUserBadge, "function");
+  assert.doesNotMatch(utils, /\bfunction\s+syncUserCardNotifyBadge\b/);
   ctx.renderTopicList = ctx.renderListToolbar = ctx.syncListSearchHeaderUi = ctx.renderSearchHistoryBar = () => {};
   ctx.formatSysNoticeHtml = () => ({});
   function renderList() {
@@ -285,8 +286,8 @@ function hubHarness(savedReads = {}) {
   });
   const icons = config.slice(config.indexOf("  const svgIcon ="), config.indexOf("  const STICKER_GROUPS"));
   const escape = utils.match(/  function escHtml\(str\) \{[\s\S]*?\n  \}/)[0];
-  const syncBadge = utils.match(/  function syncUserCardNotifyBadge\b[\s\S]*?\n  \}/)[0];
-  vm.runInContext(icons + escape + syncBadge + shell + channels + profile, ctx);
+  vm.runInContext(icons + escape + shell + channels + profile, ctx);
+  assert.equal(typeof ctx.syncNotificationUserBadge, "function");
   ctx.getListSearchSession = () => null;
   ctx.clearSpaceTimeScope = () => {};
   ctx.appendNotificationStatus = () => {};

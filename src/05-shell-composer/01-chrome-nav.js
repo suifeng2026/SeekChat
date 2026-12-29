@@ -792,6 +792,9 @@
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
     syncThemeButtons();
+    if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") {
+      syncRightNickPrivacyUi();
+    }
     if (typeof renderUserHubIfOpen === "function" && state.hubTab === "workbench") {
       renderUserHubIfOpen();
     }

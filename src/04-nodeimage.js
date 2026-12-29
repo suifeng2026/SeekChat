@@ -1,4 +1,15 @@
+  function _parseNiJsonSafe(raw) {
+    if (typeof safeJsonParse === "function") return safeJsonParse(raw, null);
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    try {
+      return JSON.parse(raw, (k, v) => (k === "__proto__" || k === "constructor" || k === "prototype" ? undefined : v));
+    } catch (_) {
+      return null;
+    }
+  }
+
   let _niMemKey = "";
+  let _niMemKeyUid = "";
   const getNiStorageKey = () => (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
 
   function _isImageFile(file) {
@@ -150,6 +161,29 @@
   const NodeImage = {
     getKey() {
       const keyName = getNiStorageKey();
+      const hasUidField = typeof state === "object" && state !== null && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+      const curUid = hasUidField && Number.isInteger(Number(state.currentUserId)) && Number(state.currentUserId) > 0
+        ? String(Number(state.currentUserId))
+        : "";
+      if (hasUidField && _niMemKeyUid && _niMemKeyUid !== curUid) {
+        _niMemKey = "";
+        _niMemKeyUid = "";
+      }
+      if (typeof secureGetScopedSecret === "function") {
+        const v = secureGetScopedSecret(keyName);
+        if (v) {
+          _niMemKey = v;
+          _niMemKeyUid = curUid;
+          return v;
+        }
+        if (hasUidField && !curUid) {
+          return _niMemKeyUid === "guest" ? _niMemKey : "";
+        }
+        return "";
+      }
+      if (hasUidField && !curUid) {
+        return _niMemKeyUid === "guest" ? _niMemKey : "";
+      }
       if (typeof secureGet === "function") {
         const v = secureGet(keyName, "");
         if (v) return String(v);
@@ -166,8 +200,15 @@
     setKey(key) {
       const keyName = getNiStorageKey();
       const k = String(key || "").trim();
+      const hasUidField = typeof state === "object" && state !== null && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+      const curUid = hasUidField && Number.isInteger(Number(state.currentUserId)) && Number(state.currentUserId) > 0
+        ? String(Number(state.currentUserId))
+        : "";
       _niMemKey = k;
-      if (typeof secureSet === "function") {
+      _niMemKeyUid = k ? (curUid || (hasUidField ? "guest" : "")) : "";
+      if (typeof secureSetScopedSecret === "function") {
+        secureSetScopedSecret(keyName, k);
+      } else if (typeof secureSet === "function") {
         secureSet(keyName, k);
       } else {
         try {
@@ -220,9 +261,7 @@
             withCredentials: !isAnon,
             timeout,
             onload: (resp) => {
-              const body = typeof safeJsonParse === "function"
-                ? safeJsonParse(resp.responseText || "", null)
-                : (() => { try { return JSON.parse(resp.responseText || ""); } catch (_) { return null; } })();
+              const body = _parseNiJsonSafe(resp.responseText || "");
               if (resp.status >= 200 && resp.status < 300 && body) resolve(body);
               else reject(new Error((body && (body.error || body.message)) || `HTTP ${resp.status}`));
             },
@@ -241,9 +280,7 @@
           })
             .then(async (r) => {
               const txt = await r.text().catch(() => "");
-              const j = typeof safeJsonParse === "function"
-                ? safeJsonParse(txt, null)
-                : (() => { try { return JSON.parse(txt); } catch (_) { return null; } })();
+              const j = _parseNiJsonSafe(txt);
               if (r.ok && j) return j;
               throw new Error((j && (j.error || j.message)) || `HTTP ${r.status}`);
             })
@@ -253,8 +290,10 @@
       });
     },
     async checkAuth() {
+      const reqUid = typeof state === "object" && state ? (Number(state.currentUserId) || 0) : 0;
       try {
         const res = await NodeImage.gmRequest({ url: "https://api.nodeimage.com/api/user/api-key" });
+        if (typeof state === "object" && state && (Number(state.currentUserId) || 0) !== reqUid) return "";
         if (res && res.api_key) {
           NodeImage.setKey(res.api_key);
           return res.api_key;
@@ -1134,6 +1173,18 @@
       niBackdrop._loadNiImages = loadNiImages;
       niBackdrop._observeNiSentinel = observeNiSentinel;
       niBackdrop._isNiStale = () => _niListStale;
+      niBackdrop._resetNiState = () => {
+        if (niListGuard) niListGuard.abort();
+        disconnectNiObserver();
+        _niSentinelEl = null;
+        _niImages = [];
+        _niSelected.clear();
+        _batchDelConfirm = false;
+        _niListStale = true;
+        syncBatchBar();
+        if (grid) grid.innerHTML = "";
+        closeNi();
+      };
     }
 
     const curModal = niBackdrop.querySelector(".nsc-ni-modal");
@@ -1151,8 +1202,10 @@
       niBackdrop._observeNiSentinel();
     }
     if (!k) {
+      const openReqUid = typeof state === "object" && state ? (Number(state.currentUserId) || 0) : 0;
       NodeImage.checkAuth().then((newK) => {
         if (!newK) return;
+        if (typeof state === "object" && state && (Number(state.currentUserId) || 0) !== openReqUid) return;
         if (niBackdrop._refreshAuthUi) niBackdrop._refreshAuthUi(false);
         if (niBackdrop.classList.contains("is-open") && niBackdrop._loadNiImages) niBackdrop._loadNiImages();
       });
@@ -1171,5 +1224,31 @@
     }
     const dock = document.getElementById("nsc-composer-dock");
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("nodeimage", () => {
+      _niMemKey = "";
+      _niMemKeyUid = "";
+      const bd = niBackdrop || (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById("nsc-ni-backdrop") : null);
+      if (bd) {
+        if (typeof bd._resetNiState === "function") {
+          bd._resetNiState();
+        } else {
+          if (typeof bd._nscCloseNi === "function") bd._nscCloseNi();
+          else if (bd.classList) bd.classList.remove("is-open");
+          const inp = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-ni-key-input") : null;
+          if (inp) inp.value = "";
+          const gridEl = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-ni-grid") : null;
+          if (gridEl) gridEl.innerHTML = "";
+        }
+      }
+      NodeImage.syncDots();
+    });
+  }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("nodeimage", () => {
+      NodeImage.syncDots();
+    });
   }
   ensureModalPasteGuard();

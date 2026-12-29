@@ -1208,12 +1208,17 @@ test("detectCurrentUser and ensureCurrentUserId hydrate UID from card href, temp
   new vm.Script(readCoreModule("02-utils-api"), { filename: "02-utils-api" }).runInContext(sandbox);
 
   // 1) Primary .Username lacks /space/ href, fallback .user-card a[href*="/space/"] supplies UID
+  const chromeMenuSpaceSel =
+    '#nsk-right-panel-container .user-card .menu a.Username[href*="/space/"], ' +
+    '#nsc-right-user .user-card .menu a.Username[href*="/space/"], ' +
+    '#left-slide-panel .user-card .menu a.Username[href*="/space/"], ' +
+    'header .menu a.Username[href*="/space/"]';
   queries = {
-    '#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*="/space/"]': {
+    [`#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, ${chromeMenuSpaceSel}`]: {
       textContent: " Alice ",
       getAttribute: () => "/member",
     },
-    '#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], .menu a.Username[href*="/space/"]': {
+    [`#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], ${chromeMenuSpaceSel}`]: {
       getAttribute: () => "/space/1024",
     },
   };

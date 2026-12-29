@@ -45,3 +45,5 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **名片动作栏 (Profile Action Bar)**: Fixed, compact icon toolbar separate from profile data. Recent speech shows the time next to its heading and one line from the latest comment below it, not a topic title. The ruling strip sits above the four metrics. The official follow and block states are distinct from local friends.
 - **空间时间列 (Space Time Column)**: The right column shows creation time only. Known comment floors are labeled below the title; topic IDs are hidden.
 - **十二栏工作台 (`12-Section Workbench`)**: Lazy-mounted configuration modal (`core-workbench-base.js`) organized into 12 four-character sections (`外观主题`..`社区鸣谢`).
+- **原位隐私涂层 (`is-nick-privacy`)**: 右侧名片小眼睛按钮控制的隐私遮罩状态，不移动统计排布，直接在原位以 `<data class="nsc-spoiler-val">` 与三主题拉丝刮刮乐 + 萤火虫微光遮盖用户名与 8 项账号数据；点击单条可散逸刮开而不触发跳转，切回原版完整解包零残留。
+- **按账号隔离密钥 (`UID-Scoped Secrets`)**: 通过 `02-utils-api/` 的 `secureGetScopedSecret` / `secureSetScopedSecret` / `secureDeleteScopedSecret` 将第三方生态密钥（NodeImage / Seek.li）与当前登录 UID 绑定并支持老数据单账号平滑迁移，防止整页刷新登出或切换账号后跨账号读取敏感接口密钥。

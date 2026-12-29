@@ -625,17 +625,8 @@
         e.preventDefault();
         e.stopPropagation();
         try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(rawText);
-          } else {
-            const ta = document.createElement("textarea");
-            ta.value = rawText;
-            ta.style.cssText = "position:fixed;left:-9999px;opacity:0;";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            ta.remove();
-          }
+          const ok = typeof copyTextToClipboard === "function" ? await copyTextToClipboard(rawText) : false;
+          if (!ok) return;
           btn.classList.add("is-copied");
           btn.innerHTML = `${ICONS.check}<span>已复制</span>`;
           setTimeout(() => {
@@ -651,8 +642,16 @@
   const _NS_APP_CACHE_MAX = 200;
   const _nsVoteCache = new Map();
   const _nsStardustCache = new Map();
+  const _activeStardustPollTimers = new Set();
+  function clearStardustPollTimers() {
+    for (const t of _activeStardustPollTimers) {
+      clearInterval(t);
+    }
+    _activeStardustPollTimers.clear();
+  }
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("nsapp-cards", () => {
+      clearStardustPollTimers();
       _nsVoteCache.clear();
       _nsStardustCache.clear();
     });
@@ -960,6 +959,14 @@
       loadStatus(true);
     });
 
+    const clearPayPollTimer = () => {
+      if (card._nscPayPollTimer) {
+        clearInterval(card._nscPayPollTimer);
+        _activeStardustPollTimers.delete(card._nscPayPollTimer);
+        card._nscPayPollTimer = 0;
+      }
+    };
+
     payBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!validAmount || payBtn.disabled) return;
@@ -968,13 +975,18 @@
         statusTextEl.textContent = "付款窗口被浏览器拦截，请允许弹出窗口";
         return;
       }
+      clearPayPollTimer();
       const startedAt = Date.now();
       const timer = setInterval(() => {
         if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
           clearInterval(timer);
+          _activeStardustPollTimers.delete(timer);
+          if (card._nscPayPollTimer === timer) card._nscPayPollTimer = 0;
           if (card.isConnected && popup.closed) loadStatus(true);
         }
       }, 550);
+      _activeStardustPollTimers.add(timer);
+      card._nscPayPollTimer = timer;
     });
 
     loadStatus(false);
@@ -1139,11 +1151,13 @@
                 bodyObj: { ids: Array.from(selectedIds) },
               });
               confirming = false;
+              if (!card.isConnected) return;
               await loadVote(true);
             } catch (err) {
               submitting = false;
               confirming = false;
               statusMsg = err.message || "投票提交失败";
+              if (!card.isConnected) return;
               renderState(vote);
             }
           });

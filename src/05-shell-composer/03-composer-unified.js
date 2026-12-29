@@ -2063,11 +2063,7 @@
     ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
       delete fsBtn.dataset.nscScreenBound;
       delete fsBtn.dataset.nscScreen;
-      fsBtn.title = "全屏";
-      fsBtn.style.cssText = "";
-      if (typeof ICONS === "object" && ICONS.fullscreen) {
-        fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
-      }
+      fsBtn.style.display = "";
     });
     ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn, .nsc-exp-item, .nsc-custom-exp-container").forEach((el) => el.remove());
     delete ed._nscCloseNativeExpOnly;

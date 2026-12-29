@@ -1341,31 +1341,6 @@
     return expanded;
   }
 
-  function syncBlockquoteOverflow(bq) {
-    if (!bq) return false;
-    if (
-      bq.classList.contains("markdown-alert") ||
-      (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
-      (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
-    ) {
-      bq.classList.remove("is-collapsible", "is-expanded");
-      syncBlockquoteToggleButton(bq);
-      return false;
-    }
-    if (bq.classList.contains("is-expanded")) {
-      bq.classList.add("is-collapsible");
-      syncBlockquoteToggleButton(bq);
-      return true;
-    }
-    const ch = Number(bq.clientHeight) || 0;
-    const sh = Number(bq.scrollHeight) || 0;
-    if (ch <= 0 && sh <= 0) return false;
-    const overflows = sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6;
-    bq.classList.toggle("is-collapsible", overflows);
-    syncBlockquoteToggleButton(bq);
-    return overflows;
-  }
-
   const _bqPendingSet = new Set();
   let _bqMeasureRaf = 0;
 

@@ -1,10 +1,18 @@
   const _currentUserInFlight = typeof createKeyedInFlight === "function" ? createKeyedInFlight() : null;
 
+  const CHROME_USER_MENU_SPACE_SEL =
+    '#nsk-right-panel-container .user-card .menu a.Username[href*="/space/"], ' +
+    '#nsc-right-user .user-card .menu a.Username[href*="/space/"], ' +
+    '#left-slide-panel .user-card .menu a.Username[href*="/space/"], ' +
+    'header .menu a.Username[href*="/space/"]';
+  const CHROME_USERNAME_SEL = `#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, ${CHROME_USER_MENU_SPACE_SEL}`;
+  const CHROME_USER_SPACE_SEL = `#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], ${CHROME_USER_MENU_SPACE_SEL}`;
+
   function detectCurrentUser() {
-    const primaryEl = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
+    const primaryEl = document.querySelector(CHROME_USERNAME_SEL);
     const uidEl =
       (primaryEl && /\/space\/\d+/.test(primaryEl.getAttribute("href") || "") ? primaryEl : null) ||
-      document.querySelector('#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], .menu a.Username[href*="/space/"]');
+      document.querySelector(CHROME_USER_SPACE_SEL);
     const avEl = !uidEl
       ? document.querySelector('#nsk-right-panel-container .user-card img.avatar-normal[src*="/avatar/"], .nsc-right-user img.avatar-normal[src*="/avatar/"]')
       : null;
@@ -59,7 +67,7 @@
   async function ensureCurrentUserId({ signal } = {}) {
     const syncUid = detectCurrentUser();
     if (syncUid && /^[1-9]\d*$/.test(syncUid)) return syncUid;
-    const hasUserEl = Boolean(document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]"));
+    const hasUserEl = Boolean(document.querySelector(CHROME_USERNAME_SEL));
     const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
     if (!hasUserEl && hasSignInEl) return "";
 
@@ -514,7 +522,7 @@
     // A local friend action must not silently undo an official block.
     if (!localOnly) saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
     saveJson(LS.FRIENDS, state.friends);
-    renderRightBody();
+    if (typeof renderRightBody === "function") renderRightBody();
   }
 
   const _blockListCoalescer = createKeyedInFlight();
@@ -535,7 +543,7 @@
       if (!current()) return null;
       store.loading = true;
       store.error = null;
-      if (!silent && state.rightTab === "blacklist") renderRightBody();
+      if (!silent && state.rightTab === "blacklist" && typeof renderRightBody === "function") renderRightBody();
 
       try {
         const json = await fetchJsonWithTimeout("/api/block-list/list", {
@@ -576,8 +584,8 @@
         saveJson(LS.BLACKLIST, state.blacklist);
         safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
         if (changed) {
-          renderTopicList();
-          applyMessageFilters();
+          if (typeof renderTopicList === "function") renderTopicList();
+          if (typeof applyMessageFilters === "function") applyMessageFilters();
         }
         return mapped;
       } catch (err) {
@@ -586,7 +594,7 @@
       } finally {
         if (current()) {
           store.loading = false;
-          if (!silent && state.rightTab === "blacklist") renderRightBody();
+          if (!silent && state.rightTab === "blacklist" && typeof renderRightBody === "function") renderRightBody();
         }
       }
     });
@@ -638,7 +646,7 @@
     if (isOfficiallyBlocked({ name, uid: targetUid }, list) !== desired) {
       return { ok: false, message: "官方屏蔽列表未确认变更" };
     }
-    renderRightBody();
+    if (typeof renderRightBody === "function") renderRightBody();
     return { ok: true, action };
   }
 
@@ -696,8 +704,20 @@
     if (_readMapHydratePromise) return _readMapHydratePromise;
     const startEpoch = _readMapEpoch;
     const p = (async () => {
-      const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
+      const useResultApi =
+        typeof nscIdbGetResult === "function" &&
+        (typeof _defaultNscIdbGet !== "function" ||
+          nscIdbGet === _defaultNscIdbGet ||
+          (typeof _defaultNscIdbGetResult === "function" && nscIdbGetResult !== _defaultNscIdbGetResult));
+      const idbRes = useResultApi
+        ? await nscIdbGetResult(READ_MAP_IDB_KEY)
+        : (typeof nscIdbGet === "function" ? { ok: true, value: await nscIdbGet(READ_MAP_IDB_KEY) } : { ok: false, value: null });
       if (startEpoch !== _readMapEpoch) return state.readMap;
+      if (!idbRes || !idbRes.ok) {
+        state._readMapLastHydrateMerged = false;
+        return state.readMap;
+      }
+      const idbData = idbRes.value;
       if (idbData && typeof idbData === "object") {
         let merged = false;
         for (const [k, v] of Object.entries(idbData)) {
@@ -750,7 +770,7 @@
       if (!_readMapIdbHydrated && schedEpoch === _readMapEpoch) {
         await hydrateReadMapFromIdb();
       }
-      if (schedEpoch !== _readMapEpoch) return;
+      if (schedEpoch !== _readMapEpoch || !_readMapIdbHydrated) return;
       pruneReadMapInPlace(state.readMap, false);
       await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     }, delayMs);

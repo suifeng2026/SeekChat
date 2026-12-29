@@ -1,8 +1,17 @@
   let _lastAuthUid = Number(state.currentUserId) || 0;
   let _spaRouteHooked = false;
 
+  const _AUTH_CHROME_USER_SEL =
+    typeof CHROME_USERNAME_SEL === "string"
+      ? CHROME_USERNAME_SEL
+      : '#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, ' +
+        '#nsk-right-panel-container .user-card .menu a.Username[href*="/space/"], ' +
+        '#nsc-right-user .user-card .menu a.Username[href*="/space/"], ' +
+        '#left-slide-panel .user-card .menu a.Username[href*="/space/"], ' +
+        'header .menu a.Username[href*="/space/"]';
+
   function checkAuthStateChange() {
-    const hasUserEl = Boolean(document.querySelector('#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*="/space/"]'));
+    const hasUserEl = Boolean(document.querySelector(_AUTH_CHROME_USER_SEL));
     const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
     if (!hasUserEl && hasSignInEl) {
       if (state.currentUserId) {
@@ -18,6 +27,10 @@
       _lastAuthUid = nextUid;
       if (prevUid !== 0) {
         if (typeof runAuthResetHooks === "function") runAuthResetHooks(prevUid, nextUid);
+        if (nextUid > 0) {
+          state.seekViewerCache = { username: state.currentUser || "", uid: String(nextUid) };
+          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.SEEK_VIEWER_CACHE, state.seekViewerCache);
+        }
       }
       if (nextUid !== 0) {
         if (typeof runAuthLoginHooks === "function") runAuthLoginHooks(nextUid, prevUid);
@@ -88,8 +101,17 @@
     if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
     if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
     if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    const prevCachedUid = Number(state.seekViewerCache && state.seekViewerCache.uid) || 0;
     if (typeof detectCurrentUser === "function") detectCurrentUser();
-    _lastAuthUid = Number(state.currentUserId) || 0;
+    const bootUid = Number(state.currentUserId) || 0;
+    if (prevCachedUid > 0 && prevCachedUid !== bootUid) {
+      if (typeof runAuthResetHooks === "function") runAuthResetHooks(prevCachedUid, bootUid);
+      if (bootUid > 0) {
+        state.seekViewerCache = { username: state.currentUser || "", uid: String(bootUid) };
+        if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.SEEK_VIEWER_CACHE, state.seekViewerCache);
+      }
+    }
+    _lastAuthUid = bootUid;
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);

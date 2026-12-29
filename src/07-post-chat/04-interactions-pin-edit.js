@@ -918,6 +918,9 @@
   }
 
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl) {
+    const reqSeq = state.chatViewSeq;
+    const reqPid = state.currentPostId;
+    const isSameChatView = () => state.chatViewSeq === reqSeq && state.currentPostId === reqPid;
     const selfTip = actionTitle === "点赞" || actionTitle === "加鸡腿" ? `不能给自己${actionTitle}` : "";
     const uid = String(state.currentUserId || "");
     if (selfTip && /^[1-9]\d*$/.test(uid) && uid === String(obj.uid)) {
@@ -926,7 +929,8 @@
     }
 
     const syncBarCnt = () => {
-      if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
+      if (!isSameChatView()) return;
+      if (reactionsEl && reactionsEl.isConnected !== false) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
       const floorNode = obj.floorId !== undefined ? document.getElementById(`nsc-floor-${obj.floorId}`) : null;
       if (floorNode) {
         const hoverLike = floorNode.querySelector('.nsc-hover-bar .nsc-hb-btn[data-act="like"]');
@@ -980,6 +984,7 @@
             target.click();
             setTimeout(() => {
               try {
+                if (!isSameChatView()) return;
                 const likeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="点赞"]');
                 const legMenu = nativeLi.querySelector('.comment-menu .menu-item[title="加鸡腿"]');
                 const dislikeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="反对"]');
@@ -1029,8 +1034,10 @@
             obj.disliked = true;
             obj.dislikes = Number.isFinite(Number(resJson.current)) ? Number(resJson.current) : obj.dislikes + 1;
           }
+          if (!isSameChatView()) return;
           syncBarCnt();
         } catch (err) {
+          if (!isSameChatView()) return;
           const msg = err?.message?.trim() || "操作失败";
           const reason = msg.replace(/^(?:操作|点赞|加鸡腿)失败\s*[:：]\s*/, "");
           const isSelfReason = /^(?:不能|无法|不允许)(?:给自己的(?:评论|帖子)(?:点赞|加鸡腿)|给自己(?:点赞|加鸡腿)|(?:点赞|加鸡腿)自己的(?:评论|帖子))[。！!]*$/.test(reason);

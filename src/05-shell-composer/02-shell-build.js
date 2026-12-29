@@ -174,6 +174,7 @@
       shell._nscSyncMobileReading?.();
       if (layoutChanged) {
         if (typeof state._syncRestockStream === "function") state._syncRestockStream();
+        if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") syncRightNickPrivacyUi();
         if (paneResizeCmTimer) clearTimeout(paneResizeCmTimer);
         paneResizeCmTimer = setTimeout(() => {
           paneResizeCmTimer = 0;
@@ -458,18 +459,18 @@
     });
     const copyLbBtn = lightbox.querySelector("#nsc-lb-copy");
     if (copyLbBtn) {
-      copyLbBtn.addEventListener("click", (e) => {
+      copyLbBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const src = lbImg.getAttribute("src") || "";
-        if (src && navigator.clipboard) {
-          navigator.clipboard.writeText(src).then(() => {
-            copyLbBtn.innerHTML = ICONS.check;
-            copyLbBtn.classList.add("is-active");
-            setTimeout(() => {
-              copyLbBtn.innerHTML = ICONS.copy;
-              copyLbBtn.classList.remove("is-active");
-            }, 1200);
-          }).catch(() => {});
+        if (!src || typeof copyTextToClipboard !== "function") return;
+        const ok = await copyTextToClipboard(src);
+        if (ok) {
+          copyLbBtn.innerHTML = ICONS.check;
+          copyLbBtn.classList.add("is-active");
+          setTimeout(() => {
+            copyLbBtn.innerHTML = ICONS.copy;
+            copyLbBtn.classList.remove("is-active");
+          }, 1200);
         }
       });
     }
@@ -647,6 +648,7 @@
       jumpBackdrop.classList.remove("is-open");
       _pendingJumpUrl = "";
     };
+    jumpBackdrop._nscCloseJump = closeJumpModal;
     const openJumpConfirmModal = (parsed) => {
       if (!parsed || !parsed.targetUrl) return;
       _pendingJumpUrl = parsed.targetUrl;
@@ -960,6 +962,7 @@
         npStatus.textContent = "请输入帖子内容";
         return;
       }
+      const submitUid = Number(state.currentUserId) || 0;
       npSubmit.disabled = true;
       npSubmit.textContent = "发布中...";
       npStatus.textContent = "正在提交到 NodeSeek...";
@@ -980,6 +983,9 @@
         clearNpEditorVal();
         npStatus.textContent = "发布成功！";
         closeNp();
+        if ((Number(state.currentUserId) || 0) !== submitUid || !document.body.classList.contains("nsc-app-active")) {
+          return;
+        }
         const targetCh = state.activeChannel === "home" ? "home" : category;
         switchChannel(targetCh, true);
         const redirect = resJson.redirect || "";

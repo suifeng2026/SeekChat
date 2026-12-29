@@ -118,6 +118,12 @@ export function readCoreModule(name, srcDir = SRC_DIR) {
 
 const isCore = process.argv.includes("--core");
 const CORE_EXCLUDED_PLUGINS = new Set(["core-hub-analytics.js", "core-right-services.js"]);
+const CORE_EXCLUDED_CONNECT_HOSTS = new Set([
+  "seek.li",
+  "stockping.meowvps.com",
+  "agent-api.nodeseek.org",
+  "agent.nodeseek.org",
+]);
 
 export function buildUserScript({
   local = process.argv.includes("--local") || process.env.SEEKCHAT_LOCAL === "1",
@@ -152,6 +158,10 @@ export function buildUserScript({
   if (isCoreBuild) {
     meta = meta
       .split(/\r?\n/)
+      .filter((line) => {
+        const m = line.match(/^\/\/\s*@connect\s+(\S+)/i);
+        return !(m && CORE_EXCLUDED_CONNECT_HOSTS.has(m[1].toLowerCase()));
+      })
       .map((line) => {
         if (/^\/\/\s*@name\b/i.test(line)) {
           return line.replace(/^(\/\/\s*@name\s+)(.+)$/, "$1$2 Core");

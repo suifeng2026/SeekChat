@@ -29,6 +29,7 @@
       if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache();
       if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
       if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();
+      if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
       _postRoomCache.clear();
       _expandedThreadFloors.clear();
       _roleBadgeCache.clear();

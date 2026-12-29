@@ -7,6 +7,7 @@ import { readCoreModule } from "../build.mjs";
 
 const utilsSrc = readCoreModule("02-utils-api");
 const stylesSrc = readCoreModule("03-styles");
+const shellSrc = readCoreModule("05-shell-composer");
 const channelsSrc = readCoreModule("06-channels-messages");
 const profileSrc = readCoreModule("08-profile-right");
 const macThemeSrc = fs.readFileSync(path.resolve("src/themes/mac-default.js"), "utf8");
@@ -30,7 +31,10 @@ function makeDomNode(tag = "div", canvasDrawLog = null) {
     tagName: String(tag).toUpperCase(),
     id: "",
     dataset: {},
-    style: {},
+    style: {
+      setProperty(k, v) { this[k] = String(v); },
+      removeProperty(k) { delete this[k]; },
+    },
     childNodes: [],
     parentNode: null,
     isConnected: true,
@@ -347,13 +351,18 @@ function buildMockUserCard(canvasDrawLog) {
   return { host, card, uname, privBtn, level, legs, stars, notifA, notifLabel, notifBadge, posts, comments, fans, collections };
 }
 
-test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 stat values with zero Canvas/rAF, reveals cleanly on click without navigating, and restores native DOM on toggle/exit", () => {
+test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Username + all 8 stat values, disperses on click without navigating, and cleans up on toggle/native exit", () => {
+  const drawLog = [];
+  let rafSeq = 1;
+  const rafQueue = new Map();
+  let canceledCount = 0;
+  let nowMs = 1000;
   const openedHubTabs = [];
 
-  const body = makeDomNode("body");
+  const body = makeDomNode("body", drawLog);
   body.classList.add("nsc-app-active", "nsc-theme-dusk");
-  const dom = buildMockUserCard();
-  const nativePanel = makeDomNode("div");
+  const dom = buildMockUserCard(drawLog);
+  const nativePanel = makeDomNode("div", drawLog);
   nativePanel.id = "nsk-right-panel-container";
   body.appendChild(dom.host);
   body.appendChild(nativePanel);
@@ -372,7 +381,7 @@ test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 
     userCache: {},
   };
 
-  let rafCalls = 0;
+  const visListeners = new Set();
   const ctx = vm.createContext({
     state,
     CHANNELS: [],
@@ -380,11 +389,15 @@ test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 
     ICONS: { eye: "<svg data-ico='eye'/>", eyeOff: "<svg data-ico='eyeOff'/>", pm: "<svg/>" },
     URL,
     AbortController,
-    window: { devicePixelRatio: 2 },
+    performance: { now: () => nowMs },
+    window: {
+      devicePixelRatio: 2,
+      matchMedia: () => ({ matches: false }),
+    },
     document: {
       visibilityState: "visible",
       body,
-      createElement: (tag) => makeDomNode(tag),
+      createElement: (tag) => makeDomNode(tag, drawLog),
       createTextNode: makeTextNode,
       getElementById: (id) => {
         if (id === "nsc-right-user") return dom.host;
@@ -393,10 +406,18 @@ test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 
       },
       querySelector: (sel) => body.querySelector(sel),
       querySelectorAll: (sel) => body.querySelectorAll(sel),
+      addEventListener: (ev, fn) => { if (ev === "visibilitychange") visListeners.add(fn); },
+      removeEventListener: (ev, fn) => { if (ev === "visibilitychange") visListeners.delete(fn); },
     },
     location: { origin: "https://www.nodeseek.com", pathname: "/" },
-    requestAnimationFrame: () => { rafCalls++; return rafCalls; },
-    cancelAnimationFrame() {},
+    requestAnimationFrame: (fn) => {
+      const id = rafSeq++;
+      rafQueue.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      if (rafQueue.delete(id)) canceledCount++;
+    },
     setTimeout: () => 0,
     clearTimeout() {},
     safeSetLs() {},
@@ -407,15 +428,15 @@ test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 
 
   ctx.bindUserCardStatLinks(dom.card);
 
-  // 1) Toggle privacy ON: masks Username + 7 numeric values + notify-count (9 targets total), zero Canvas/rAF overhead
+  // 1) Toggle privacy ON: masks Username + 7 numeric values + notify-count (9 targets total), keeping labels visible
   ctx.toggleRightNickPrivacy();
   assert.equal(state.nickPrivacy, true);
   assert.equal(dom.host.classList.contains("is-nick-privacy"), true);
+  assert.equal(dom.privBtn.title, "关闭隐私涂层（点击单条可刮开查看）");
 
   const maskedTargets = dom.card.querySelectorAll(".nsc-spoiler-target.is-spoiler-masked");
   assert.equal(maskedTargets.length, 9, "must mask Username + 7 stat values + notify-count badge");
-  assert.equal(dom.card.querySelectorAll("canvas").length, 0, "pure CSS optical blur must mount zero canvas nodes");
-  assert.equal(rafCalls, 0, "pure CSS optical blur must run zero requestAnimationFrame loops");
+  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 9, "each masked target mounts a particle canvas");
 
   // Labels stay readable outside <data.nsc-spoiler-val> and outer <span> selectors remain unambiguous
   const dataVals = dom.card.querySelectorAll("data.nsc-spoiler-val");
@@ -432,15 +453,39 @@ test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 
   assert.equal(dom.notifBadge.classList.contains("is-spoiler-masked"), true);
   assert.equal(dom.notifLabel.classList.contains("is-spoiler-masked"), false, "'通知' label stays visible while count badge is masked");
 
-  // 2) Clicking masked '6671' intercepts Hub navigation and focuses it sharp in-place
+  // 2) Canvas firefly bokeh orbs actually render with Dusk warm golden firefly palette (6-9 serene fireflies per pill)
+  assert.ok(drawLog.length >= 90, `expected >=90 halo+core firefly draws across 9 targets, got ${drawLog.length}`);
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("#fff9e6") || d.fillStyle.includes("rgba(234, 152, 46")), "Dusk theme must render warm golden firefly glow");
+
+  // Switching to Dark shifts firefly glow palette cleanly on the next animation frame
+  drawLog.length = 0;
+  body.classList.remove("nsc-theme-dusk");
+  body.classList.add("dark-layout");
+  nowMs += 40;
+  for (const [id, fn] of Array.from(rafQueue.entries())) {
+    rafQueue.delete(id);
+    fn(nowMs);
+  }
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("#fef9c3")), "Dark theme must shift fireflies to moonlight-cyan & warm-gold glow");
+
+  // 3) Clicking masked '6671' intercepts Hub navigation, starts 440ms particle dispersion, then settles revealed
   const legData = dom.legs.a.querySelector("data.nsc-spoiler-val");
   const ev1 = legData.dispatchClick(18, 8);
-  assert.equal(ev1.defaultPrevented, true, "clicking masked target must prevent default navigation");
-  assert.equal(openedHubTabs.length, 0, "clicking masked target must NOT open Hub modal");
-  assert.equal(legData.classList.contains("is-spoiler-revealed"), true, "clicked target immediately enters smooth CSS unblur state");
+  assert.equal(ev1.defaultPrevented, true, "clicking masked spoiler must prevent default navigation");
+  assert.equal(openedHubTabs.length, 0, "clicking masked spoiler must NOT open Hub modal");
+  assert.equal(legData.classList.contains("is-spoiler-dispersing"), true, "clicked spoiler enters dispersion state");
   assert.equal(legData.classList.contains("is-spoiler-masked"), false);
   // Siblings stay masked
   assert.equal(dom.stars.a.querySelector("data.nsc-spoiler-val").classList.contains("is-spoiler-masked"), true);
+
+  // Advance rAF past 440ms dispersion window
+  nowMs += 480;
+  for (const [id, fn] of Array.from(rafQueue.entries())) {
+    rafQueue.delete(id);
+    fn(nowMs);
+  }
+  assert.equal(legData.classList.contains("is-spoiler-revealed"), true, "spoiler settles revealed after dispersion completes");
+  assert.equal(legData.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0, "revealed target detaches its canvas");
 
   // Clicking the ALREADY-revealed '6671' now navigates normally to Hub credit tab!
   legData.dispatchClick(18, 8);
@@ -450,48 +495,226 @@ test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 
   dom.stars.sp.dispatchClick(4, 8);
   assert.deepEqual(openedHubTabs, ["credit", "stardust"], "clicking unmasked label opens Hub normally");
 
-  // 3) Toggle privacy OFF: unwraps <data> back to clean native Text nodes
+  // 4) Toggle privacy OFF: stops rAF, removes all canvases, unwraps <data> back to clean native Text nodes
   ctx.toggleRightNickPrivacy();
   assert.equal(state.nickPrivacy, false);
+  assert.equal(dom.privBtn.title, "开启隐私涂层（隐藏用户名与账号数据）");
+  assert.equal(rafQueue.size, 0, "turning privacy OFF must stop the rAF loop");
+  assert.equal(visListeners.size, 0, "turning privacy OFF must remove visibilitychange listener");
+  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0);
   assert.equal(dom.card.querySelectorAll("data.nsc-spoiler-val").length, 0, "unwrapping restores native text nodes cleanly");
   assert.equal(dom.legs.sp.textContent, "鸡腿 6671");
   assert.equal(dom.legs.sp.childNodes.length, 1, "normalized back into a single Text node");
   assert.equal(dom.legs.sp.childNodes[0].nodeType, 3);
 
-  // 4) Toggle privacy ON again: resets previous peek reveals so '6671' is masked again!
+  // 5) Toggle privacy ON again: resets previous peek reveals so '6671' is masked again!
   ctx.toggleRightNickPrivacy();
   assert.equal(dom.legs.a.querySelector("data.nsc-spoiler-val").classList.contains("is-spoiler-masked"), true);
 
-  // 5) restoreNativeWidgets() removes classes and unwraps native card with zero residue
+  // 6) restoreNativeWidgets() cleans up rAF, canvases, classes, and unwraps native card with zero residue
   ctx.restoreNativeWidgets();
+  assert.equal(rafQueue.size, 0, "restoreNativeWidgets must cancel rAF");
+  assert.equal(visListeners.size, 0, "restoreNativeWidgets must unregister visibilitychange");
+  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0);
   assert.equal(dom.card.querySelectorAll("data.nsc-spoiler-val").length, 0);
   assert.equal(dom.card.querySelectorAll(".nsc-spoiler-target").length, 0);
   assert.equal(dom.host.classList.contains("is-nick-privacy"), false);
+  assert.ok(canceledCount > 0, "cancelAnimationFrame must be called on cleanup");
 });
 
-test("v7.29.50: borderless optical blur CSS keeps exact stat positions (zero capsule/layout shift) & balances Dusk/Dark wallpaper translucency", () => {
-  // Borderless optical blur rules & preserved v7.29.46 invariants
+test("theme-switch under prefers-reduced-motion: reduce immediately repaints firefly canvases with the new theme palette (no stuck orange fireflies)", () => {
+  const drawLog = [];
+  let rafCalls = 0;
+  const pendingTimers = [];
+  const body = makeDomNode("body", drawLog);
+  body.classList.add("nsc-app-active", "nsc-theme-dusk");
+  body.dataset.nscTheme = "dusk";
+
+  const head = makeDomNode("header", drawLog);
+  head.id = "nsk-head";
+  const headThemeBtn = makeDomNode("button", drawLog);
+  headThemeBtn.className = "color-theme-switcher";
+  // Simulate NodeSeek Vue async dark-layout toggle (does NOT flip dark-layout synchronously on click)
+  let deferredNativeThemeToggle = null;
+  headThemeBtn.click = () => {
+    deferredNativeThemeToggle = () => {
+      const darkNow = !body.classList.contains("dark-layout");
+      body.classList.toggle("dark-layout", darkNow);
+      body.classList.toggle("light-layout", !darkNow);
+    };
+  };
+  head.appendChild(headThemeBtn);
+  body.appendChild(head);
+
+  const dom = buildMockUserCard(drawLog);
+  const nativePanel = makeDomNode("div", drawLog);
+  nativePanel.id = "nsk-right-panel-container";
+  body.appendChild(dom.host);
+  body.appendChild(nativePanel);
+
+  const state = {
+    nickPrivacy: false,
+    themeMode: "dusk",
+    activeChannel: "home",
+    currentUserId: 42,
+    rightTab: "hot",
+    hotTab: "realtime",
+    hotCache: { realtime: { fetchedAt: Date.now(), items: [] } },
+    followData: { loaded: true, items: [] },
+    fansData: { loaded: true, items: [] },
+    blockListState: { loaded: true, items: [] },
+    unreadCounts: { atMe: 0, reply: 0, message: 0, sysNotice: 902 },
+    notifData: { "at-me": { items: [] }, "reply-me": { items: [] } },
+    pmList: { items: [], unreadMsgIds: [] },
+    sysNoticeList: { items: [], unreadMsgIds: [] },
+    channelData: {},
+    searchSession: { active: false },
+    uiPresets: {},
+    registry: {
+      navItems: [],
+      hubTabs: [],
+      hubSubViews: {},
+      userActions: [],
+      bubbleEnhancers: [],
+      themes: [
+        { id: "light", baseScheme: "light", tokens: {} },
+        { id: "dusk", baseScheme: "light", tokens: {} },
+        { id: "dark", baseScheme: "dark", tokens: {} },
+      ],
+    },
+    userCache: {},
+  };
+
+  const ctx = vm.createContext({
+    state,
+    CHANNELS: [],
+    PANE_SKIN_SPECS: [],
+    LS: { NICK_PRIVACY: "nsc_v7_nick_privacy", THEME: "nsc_v7_theme", UI_PRESETS: "nsc_v7_ui_presets" },
+    ICONS: { eye: "<svg/>", eyeOff: "<svg/>", pm: "<svg/>" },
+    URL,
+    AbortController,
+    performance: { now: () => 2000 },
+    window: {
+      devicePixelRatio: 2,
+      matchMedia: (q) => ({ matches: String(q).includes("prefers-reduced-motion: reduce") }),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    document: {
+      visibilityState: "visible",
+      body,
+      documentElement: makeDomNode("html", drawLog),
+      createElement: (tag) => makeDomNode(tag, drawLog),
+      createTextNode: makeTextNode,
+      getElementById: (id) => {
+        if (id === "nsc-right-user") return dom.host;
+        if (id === "nsk-right-panel-container") return nativePanel;
+        if (id === "nsk-head") return head;
+        return null;
+      },
+      querySelector: (sel) => body.querySelector(sel),
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    location: { origin: "https://www.nodeseek.com", pathname: "/" },
+    requestAnimationFrame: () => { rafCalls++; return rafCalls; },
+    cancelAnimationFrame() {},
+    setTimeout: (fn) => { pendingTimers.push(fn); return pendingTimers.length; },
+    clearTimeout() {},
+    safeSetLs() {},
+    safeGetLs: () => "",
+    saveJson() {},
+    detectCurrentUser() {},
+    applyChatPrefsToDom() {},
+    syncComposerMode() {},
+    syncNotificationUserBadge() {},
+    renderRightBody() {},
+    renderRightTabs() {},
+    isPostPath: () => false,
+  });
+  vm.runInContext(utilsSrc + shellSrc + channelsSrc, ctx);
+
+  // Mount native widgets so the #nsk-head .color-theme-switcher listener is bound
+  ctx.mountNativeWidgetsIntoApp();
+
+  // 1) Enable privacy in Dusk under reduced-motion: paints 1 static Dusk golden frame with 0 rAF loops
+  drawLog.length = 0;
+  ctx.toggleRightNickPrivacy();
+  assert.equal(rafCalls, 0, "reduced-motion must not spin a continuous rAF loop");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(234, 152, 46")), "Dusk renders warm orange/gold fireflies");
+  assert.equal(drawLog.some((d) => d.fillStyle.includes("rgba(0, 122, 255")), false);
+
+  // 2) Switch Dusk -> Light via applyThemeMode: immediately repaints static canvases with Light blue/indigo (NOT stuck orange!)
+  drawLog.length = 0;
+  ctx.applyThemeMode("light", { disableCustom: true });
+  assert.equal(rafCalls, 0, "still 0 rAF loops under reduced-motion");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(0, 122, 255") || d.fillStyle.includes("rgba(99, 102, 241")), "Light must immediately repaint with blue/indigo fireflies");
+  assert.equal(drawLog.some((d) => d.fillStyle.includes("rgba(234, 152, 46")), false, "Light must NOT retain stale Dusk orange fireflies");
+
+  // 3) Switch Light -> Dark via applyThemeMode: immediately repaints with Dark cyan/gold even before async Vue dark-layout flip
+  drawLog.length = 0;
+  ctx.applyThemeMode("dark", { disableCustom: true });
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("#fef9c3")), "Dark must immediately repaint with cyan/gold fireflies");
+  assert.equal(drawLog.some((d) => d.fillStyle.includes("rgba(234, 152, 46")), false);
+  // Simulate async Vue completing dark-layout addition
+  if (deferredNativeThemeToggle) { deferredNativeThemeToggle(); deferredNativeThemeToggle = null; }
+  assert.equal(body.classList.contains("dark-layout"), true);
+
+  // 4) Switch Dark -> Light via applyThemeMode while dark-layout is STILL briefly present before async Vue click finishes
+  drawLog.length = 0;
+  ctx.applyThemeMode("light", { disableCustom: true });
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(0, 122, 255")), "Dark -> Light must immediately paint Light palette even before Vue strips dark-layout");
+  assert.equal(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248")), false);
+  if (deferredNativeThemeToggle) { deferredNativeThemeToggle(); deferredNativeThemeToggle = null; }
+
+  // 5) Clicking native #nsk-head .color-theme-switcher switches Light -> Dark and triggers repaint in its 40ms callback
+  state._suppressThemeObsUntil = 0;
+  pendingTimers.length = 0;
+  body.classList.add("dark-layout");
+  drawLog.length = 0;
+  headThemeBtn.dispatchClick();
+  assert.ok(pendingTimers.length > 0, "native theme switcher click schedules sync callback");
+  while (pendingTimers.length > 0) pendingTimers.shift()();
+  assert.equal(body.dataset.nscTheme, "dark");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248")), "native theme switcher callback must repaint fireflies to Dark palette");
+});
+
+test("restored v7.29.49 translucency tokens & in-place macOS scratch-foil CSS (zero rightward shift) preserve all regression invariants", () => {
+  // 1) In-place scratch-foil + sparkle SVG + firefly Canvas CSS rules
   assert.match(stylesSrc, /\.nsc-right-user \.user-card data\.nsc-spoiler-val\s*\{/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.user-head \.Username\.is-spoiler-masked\s*\{[\s\S]*?filter:\s*blur\(5\.5px\) !important;/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card data\.nsc-spoiler-val\.is-spoiler-masked\s*\{[\s\S]*?filter:\s*blur\(4\.6px\) !important;/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.notify-count\.nsc-spoiler-target\.is-spoiler-masked\s*\{[\s\S]*?filter:\s*blur\(4\.4px\) saturate\(0\.75\) !important;/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.nsc-spoiler-target\.is-spoiler-revealed\s*\{[\s\S]*?filter:\s*blur\(0\) !important;/);
-  // Ensure old capsule / layout-shifting / scratch-foil / canvas rules are completely gone
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a\s*\{\s*overflow:\s*visible !important;\s*\}/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card data\.nsc-spoiler-val\.is-spoiler-masked,\s*#nsc-right-user\.is-nick-privacy \.user-card \.notify-count\.nsc-spoiler-target\.is-spoiler-masked\s*\{[\s\S]*?display:\s*inline-flex !important;[\s\S]*?height:\s*17px !important;[\s\S]*?min-width:\s*24px !important;/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.user-head \.Username\.is-spoiler-masked\s*\{[\s\S]*?display:\s*inline-flex !important;[\s\S]*?height:\s*22px !important;[\s\S]*?padding:\s*0 6px !important;[\s\S]*?margin:\s*0 -2px !important;/);
+  assert.match(stylesSrc, /repeating-linear-gradient\(-45deg,/);
+  assert.match(stylesSrc, /data:image\/svg\+xml/);
+  assert.match(stylesSrc, /@keyframes nscFoilSheen/);
+  assert.match(stylesSrc, /\.nsc-spoiler-canvas\s*\{[\s\S]*?pointer-events:\s*none !important;/);
+  assert.match(stylesSrc, /@keyframes nscSpoilerTextUnblur/);
+  assert.match(stylesSrc, /@keyframes nscSpoilerBadgeBloom/);
+
+  // 2) Ensure ALL rightward-alignment / fixed-width stat shift rules are completely gone
   assert.doesNotMatch(stylesSrc, /--nsc-spoiler-stat-w/);
   assert.doesNotMatch(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a > span:not\(\.notify-count\)/);
-  assert.doesNotMatch(stylesSrc, /repeating-linear-gradient\(-45deg,/);
-  assert.doesNotMatch(stylesSrc, /@keyframes nscFoilSheen/);
-  assert.doesNotMatch(stylesSrc, /\.nsc-spoiler-canvas/);
+  assert.doesNotMatch(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a > \.notify-count\s*\{[\s\S]*?margin-left:\s*auto/);
+  assert.doesNotMatch(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card data\.nsc-spoiler-val\.is-spoiler-revealed\s*\{[\s\S]*?margin-left:\s*auto/);
+  assert.doesNotMatch(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.user-head \.Username\.is-spoiler-masked\s*\{[^}]*min-width:\s*72px/);
+  assert.doesNotMatch(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a\s*\{[^}]*(?:display:\s*flex|width:\s*100%)/);
 
-  // Three-theme wallpaper translucency parity (Dusk & Dark calibrated to match Light + pane-skin perceptual boost)
-  assert.match(stylesSrc, /body\.dark-layout\s*\{[\s\S]*?--nsc-bg-nav:\s*rgba\(42, 45, 53, 0\.74\);[\s\S]*?--nsc-bg-list:\s*rgba\(33, 36, 42, 0\.80\);[\s\S]*?--nsc-bg-chat:\s*rgba\(27, 29, 35, 0\.78\);[\s\S]*?--nsc-bg-right:\s*rgba\(36, 39, 46, 0\.80\);/);
-  assert.match(stylesSrc, /body\.nsc-app-active\.nsc-theme-dusk\s*\{[\s\S]*?--nsc-bg-nav:\s*rgba\(232, 221, 203, 0\.78\);[\s\S]*?--nsc-bg-list:\s*rgba\(244, 236, 223, 0\.84\);[\s\S]*?--nsc-bg-chat:\s*rgba\(239, 230, 214, 0\.82\);[\s\S]*?--nsc-bg-right:\s*rgba\(244, 236, 223, 0\.84\);/);
-  assert.match(macThemeSrc, /"--nsc-bg-right":\s*"rgba\(244, 236, 223, 0\.84\)"/);
-  assert.match(macThemeSrc, /"--nsc-bg-right":\s*"rgba\(36, 39, 46, 0\.80\)"/);
-  assert.match(stylesSrc, /body\.nsc-app-active\.nsc-theme-dusk :is\(\.nsc-pane-nav, \.nsc-pane-list, \.nsc-pane-chat, \.nsc-pane-right\)\.has-pane-skin::before[\s\S]*?1\.28/);
-  assert.match(stylesSrc, /body\.nsc-app-active:is\(\.dark-layout, \[data-nsc-theme="dark"\]\) :is\(\.nsc-pane-nav, \.nsc-pane-list, \.nsc-pane-chat, \.nsc-pane-right\)\.has-pane-skin::before[\s\S]*?1\.55/);
+  // 3) Restored v7.29.49 translucency tokens (Dusk 0.92/0.96/0.96/0.96, Dark 0.88/0.94/0.96/0.94, no 1.28/1.55 pane-skin boost, blur(22px) without saturate(150%))
+  assert.match(stylesSrc, /body\.dark-layout\s*\{[\s\S]*?--nsc-bg-nav:\s*rgba\(42, 45, 53, 0\.88\);[\s\S]*?--nsc-bg-list:\s*rgba\(33, 36, 42, 0\.94\);[\s\S]*?--nsc-bg-chat:\s*rgba\(27, 29, 35, 0\.96\);[\s\S]*?--nsc-bg-right:\s*rgba\(36, 39, 46, 0\.94\);[\s\S]*?--nsc-bg-card:\s*#2f333d;[\s\S]*?--nsc-bubble-other:\s*#2f333d;[\s\S]*?--nsc-thread-bg:\s*rgba\(38, 41, 49, 0\.92\);/);
+  assert.match(stylesSrc, /body\.nsc-app-active\.dark-layout > header\s*\{\s*background:\s*rgba\(30, 32, 38, 0\.88\) !important;/);
+  assert.match(stylesSrc, /body\.nsc-app-active\.nsc-theme-dusk\s*\{[\s\S]*?--nsc-bg-nav:\s*rgba\(232, 221, 203, 0\.92\);[\s\S]*?--nsc-bg-list:\s*rgba\(244, 236, 223, 0\.96\);[\s\S]*?--nsc-bg-chat:\s*rgba\(239, 230, 214, 0\.96\);[\s\S]*?--nsc-bg-right:\s*rgba\(244, 236, 223, 0\.96\);[\s\S]*?--nsc-bg-card:\s*#faf4e8;[\s\S]*?--nsc-bubble-other:\s*#faf4e8;[\s\S]*?--nsc-thread-bg:\s*rgba\(228, 217, 198, 0\.90\);/);
+  assert.match(stylesSrc, /body\.nsc-app-active\.nsc-theme-dusk > header\s*\{\s*background:\s*rgba\(236, 225, 207, 0\.92\) !important;/);
+  assert.match(macThemeSrc, /"--nsc-bg-nav":\s*"rgba\(232, 221, 203, 0\.92\)"[\s\S]*?"--nsc-bg-list":\s*"rgba\(244, 236, 223, 0\.96\)"[\s\S]*?"--nsc-bg-chat":\s*"rgba\(239, 230, 214, 0\.96\)"[\s\S]*?"--nsc-bg-right":\s*"rgba\(244, 236, 223, 0\.96\)"[\s\S]*?"--nsc-bg-card":\s*"#faf4e8"[\s\S]*?"--nsc-bubble-other":\s*"#faf4e8"/);
+  assert.match(macThemeSrc, /"--nsc-bg-nav":\s*"rgba\(42, 45, 53, 0\.88\)"[\s\S]*?"--nsc-bg-list":\s*"rgba\(33, 36, 42, 0\.94\)"[\s\S]*?"--nsc-bg-chat":\s*"rgba\(27, 29, 35, 0\.96\)"[\s\S]*?"--nsc-bg-right":\s*"rgba\(36, 39, 46, 0\.94\)"[\s\S]*?"--nsc-bg-card":\s*"#2f333d"[\s\S]*?"--nsc-bubble-other":\s*"#2f333d"/);
+  assert.doesNotMatch(stylesSrc, /\.has-pane-skin::before[\s\S]*?(?:1\.28|1\.55)/);
+  assert.match(stylesSrc, /\.nsc-pane-list\s*\{[\s\S]*?backdrop-filter:\s*blur\(22px\);/);
+  assert.match(stylesSrc, /\.nsc-pane-right\s*\{[\s\S]*?backdrop-filter:\s*blur\(22px\);/);
 
-  // Dynamic stat re-sync hooks stay wired across modules
+  // 4) Synced button label & dynamic re-sync hooks across modules (including theme switches)
+  assert.match(profileSrc, /title="开启隐私涂层（隐藏用户名与账号数据）" aria-label="开启隐私涂层（隐藏用户名与账号数据）"/);
+  assert.match(shellSrc, /syncThemeButtons\(\);\s*if \(state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\)\s*\{\s*syncRightNickPrivacyUi\(\);\s*\}/);
   assert.match(channelsSrc, /syncNativeUserCardExtendedLevel\(userCard\);\s*syncRightNickPrivacyUi\(\);/);
   assert.match(channelsSrc, /if \(badgeMutated && state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\)/);
   assert.match(utilsSrc, /if \(state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\) syncRightNickPrivacyUi\(\);/);

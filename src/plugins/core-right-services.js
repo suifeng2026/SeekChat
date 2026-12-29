@@ -122,12 +122,12 @@
         background: rgba(52, 199, 89, 0.14); color: #15803d;
         border: 1px solid rgba(52, 199, 89, 0.38);
       }
-      body.dark-layout .nsc-rs-pill.is-in { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-rs-pill.is-in { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-pill.is-pre {
         background: rgba(245, 158, 11, 0.14); color: #b45309;
         border: 1px solid rgba(245, 158, 11, 0.38);
       }
-      body.dark-layout .nsc-rs-pill.is-pre { color: #fbbf24; border-color: rgba(251, 191, 36, 0.42); }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-rs-pill.is-pre { color: #fbbf24; border-color: rgba(251, 191, 36, 0.42); }
       .nsc-rs-pill.is-out {
         background: var(--nsc-hover); color: var(--nsc-muted);
         border: 1px solid var(--nsc-border);
@@ -141,9 +141,10 @@
         cursor: pointer; font-family: var(--mac-font); line-height: 1.45;
         transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
-      body.dark-layout .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
       .nsc-rs-buy-btn:hover,
-      body.dark-layout .nsc-rs-buy-btn:hover {
+      body.dark-layout .nsc-rs-buy-btn:hover,
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-rs-buy-btn:hover {
         background: var(--nsc-success, #16a34a); color: #fff; border-color: var(--nsc-success, #16a34a);
       }
       .nsc-rs-buy-btn .nsc-ext-ico {
@@ -229,7 +230,7 @@
         background: rgba(52, 199, 89, 0.16); color: #15803d;
         border-color: rgba(52, 199, 89, 0.45);
       }
-      body.dark-layout .nsc-sm-otp-badge.is-copied { color: #4ade80; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-sm-otp-badge.is-copied { color: #4ade80; }
 
       /* Modals */
       #nsc-mail-detail-backdrop, #nsc-agent-backdrop {
@@ -827,7 +828,7 @@
             return;
           }
           restockState.streamConnected = true;
-          const ev = JSON.parse(m.data);
+          const ev = typeof safeJsonParse === "function" ? safeJsonParse(m.data, null) : null;
           if (!ev) return;
           const seq = Number(ev.seq) || 0;
           if (seq && seq <= (restockState.lastSeq || 0)) return;
@@ -1230,6 +1231,8 @@
         const lineLabels = Array.isArray(m.lines)
           ? m.lines.map((l) => (typeof l === "string" ? l : (l?.id || l?.name || ""))).filter(Boolean)
           : [];
+        const pollSec = Number(m.poll_interval_s);
+        const pollLabel = Number.isFinite(pollSec) && pollSec > 0 ? ` · ${Math.round(pollSec)}s` : "";
         const row = document.createElement("div");
         row.className = "nsc-rs-merchant-row";
         row.style.cssText = "flex-direction:column;align-items:stretch;gap:6px;cursor:default;";
@@ -1240,7 +1243,7 @@
               <div style="min-width:0;flex:1;">
                 <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.name || mid)}</div>
                 <div style="font-size:10.5px;color:var(--nsc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                  ${m.online === false ? "离线" : "在线"}${m.poll_interval_s ? ` · ${m.poll_interval_s}s` : ""}${lineLabels.length ? ` · ${escHtml(lineLabels.slice(0, 3).join("/"))}` : ""}
+                  ${m.online === false ? "离线" : "在线"}${pollLabel}${lineLabels.length ? ` · ${escHtml(lineLabels.slice(0, 3).join("/"))}` : ""}
                 </div>
               </div>
             </label>
@@ -1543,10 +1546,34 @@
     detailError: "",
   };
 
+  let _seekMailKeyUid = "";
+
   function getSeekMailKey() {
-    if (!state.seekMailKey && typeof secureGet === "function") {
-      const stored = String(secureGet(LS.SEEK_MAIL_KEY, "") || "").trim();
-      if (stored) state.seekMailKey = stored;
+    const hasUidField = typeof state === "object" && state !== null && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+    const curUid = hasUidField && Number.isInteger(Number(state.currentUserId)) && Number(state.currentUserId) > 0
+      ? String(Number(state.currentUserId))
+      : "";
+    if (hasUidField && _seekMailKeyUid && _seekMailKeyUid !== curUid) {
+      state.seekMailKey = "";
+      _seekMailKeyUid = "";
+    }
+    if (!state.seekMailKey) {
+      if (typeof secureGetScopedSecret === "function") {
+        const stored = secureGetScopedSecret(LS.SEEK_MAIL_KEY);
+        if (stored) {
+          state.seekMailKey = stored;
+          _seekMailKeyUid = curUid;
+        }
+      } else if ((!hasUidField || curUid) && typeof secureGet === "function") {
+        const stored = String(secureGet(LS.SEEK_MAIL_KEY, "") || "").trim();
+        if (stored) {
+          state.seekMailKey = stored;
+          _seekMailKeyUid = curUid;
+        }
+      }
+    } else if (hasUidField && !curUid && _seekMailKeyUid !== "guest") {
+      state.seekMailKey = "";
+      _seekMailKeyUid = "";
     }
     return String(state.seekMailKey || "").trim();
   }
@@ -1748,7 +1775,7 @@
       const safeHtml = typeof sanitizeSignatureHtml === "function"
         ? sanitizeSignatureHtml(htmlRaw)
         : escHtml(textRaw);
-      const isDark = document.body.classList.contains("dark-layout");
+      const isDark = document.body.classList.contains("dark-layout") || document.body.dataset?.nscTheme === "dark";
       const isDusk = document.body.classList.contains("nsc-theme-dusk");
       const bgCol = isDark ? "#22252c" : isDusk ? "#faf4e8" : "#ffffff";
       const textCol = isDark ? "#f2f2f7" : isDusk ? "#3a3025" : "#1d1d1f";
@@ -1758,7 +1785,7 @@
       iframe.className = "nsc-sm-mail-iframe";
       iframe.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
       iframe.setAttribute("referrerpolicy", "no-referrer");
-      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><base target="_blank" rel="noopener noreferrer"><style>html,body{margin:0;padding:4px 2px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}a{color:${linkCol};}img{max-width:100%;height:auto;}table{max-width:100%;border-collapse:collapse;}pre,code{white-space:pre-wrap;word-break:break-word;}blockquote{margin:8px 0;padding-left:10px;border-left:3px solid ${borderCol};}</style></head><body>${safeHtml}</body></html>`;
+      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><base target="_blank"><style>html,body{margin:0;padding:4px 2px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}a{color:${linkCol};}img{max-width:100%;height:auto;}table{max-width:100%;border-collapse:collapse;}pre,code{white-space:pre-wrap;word-break:break-word;}blockquote{margin:8px 0;padding-left:10px;border-left:3px solid ${borderCol};}</style></head><body>${safeHtml}</body></html>`;
       frame.appendChild(iframe);
     } else {
       const pre = document.createElement("pre");
@@ -1845,8 +1872,15 @@
         renderSeekMailPanel(host);
         return;
       }
+      const hasUidField = typeof state === "object" && state !== null && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+      const curUid = hasUidField && Number.isInteger(Number(state.currentUserId)) && Number(state.currentUserId) > 0
+        ? String(Number(state.currentUserId))
+        : "";
       state.seekMailKey = next;
-      if (next) {
+      _seekMailKeyUid = next ? (curUid || (hasUidField ? "guest" : "")) : "";
+      if (typeof secureSetScopedSecret === "function") {
+        secureSetScopedSecret(LS.SEEK_MAIL_KEY, next);
+      } else if (next) {
         if (typeof secureSet === "function") secureSet(LS.SEEK_MAIL_KEY, next);
       } else {
         if (typeof secureDelete === "function") secureDelete(LS.SEEK_MAIL_KEY);
@@ -1870,7 +1904,9 @@
     if (clearBtn) {
       clearBtn.addEventListener("click", () => {
         state.seekMailKey = "";
-        if (typeof secureDelete === "function") secureDelete(LS.SEEK_MAIL_KEY);
+        _seekMailKeyUid = "";
+        if (typeof secureDeleteScopedSecret === "function") secureDeleteScopedSecret(LS.SEEK_MAIL_KEY);
+        else if (typeof secureDelete === "function") secureDelete(LS.SEEK_MAIL_KEY);
         if (typeof safeRemoveLs === "function") safeRemoveLs(LS.SEEK_MAIL_KEY);
         seekMailState.showSettings = false;
         seekMailState.mails = [];
@@ -2362,6 +2398,8 @@
 
   let _activeAuthMessageHandler = null;
   let _activeAuthCloseTimer = 0;
+  let _agAuthGen = 0;
+  let _agMsgFetchSeq = 0;
   function cleanupAuthListener() {
     if (_activeAuthMessageHandler) {
       window.removeEventListener("message", _activeAuthMessageHandler);
@@ -2374,6 +2412,8 @@
   }
 
   function resetAgentSession() {
+    _agAuthGen += 1;
+    _agMsgFetchSeq += 1;
     cleanupAuthListener();
     agentState.me = null;
     agentState.signKey = null;
@@ -2382,6 +2422,8 @@
     agentState.authError = "";
     agentState.conversations = [];
     agentState.messages = [];
+    agentState.messagesLoading = false;
+    agentState.messagesError = "";
     agentState.activeConversationId = "";
     agentState.tradePopoverAgentId = "";
     renderAgentAuthStrip();
@@ -2390,6 +2432,7 @@
 
   async function startNodeSeekCauthLogin() {
     if (agentState.authBusy) return;
+    const authGen = _agAuthGen;
     agentState.authBusy = true;
     agentState.authError = "";
     renderAgentAuthStrip();
@@ -2397,8 +2440,10 @@
     try {
       if (!agentState.cauthTarget) {
         const cfg = await agentSignedRequest("/api/auth/config");
+        if (authGen !== _agAuthGen) return;
         agentState.cauthTarget = cfg?.cauthTarget || cfg?.data?.cauthTarget || "";
       }
+      if (authGen !== _agAuthGen) return;
       if (!agentState.cauthTarget) throw new Error("未获取到 NodeSeek 授权目标");
 
       const connectUrl = `https://www.nodeseek.com/connect?target=${encodeURIComponent(agentState.cauthTarget)}`;
@@ -2407,6 +2452,10 @@
 
       cleanupAuthListener();
       _activeAuthMessageHandler = async (e) => {
+        if (authGen !== _agAuthGen) {
+          cleanupAuthListener();
+          return;
+        }
         if (e.source !== popup) return;
         if (e.origin !== "https://www.nodeseek.com") return;
         if (!e.data || e.data.source !== "ns-connect") return;
@@ -2417,6 +2466,7 @@
         const payload = e.data.payload && typeof e.data.payload === "object" ? e.data.payload : e.data;
         const { data, wtf, sign } = payload || {};
         if (!data || !wtf || !sign) {
+          if (authGen !== _agAuthGen) return;
           agentState.authError = "授权回调缺少必要参数";
           agentState.authBusy = false;
           renderAgentAuthStrip();
@@ -2428,17 +2478,26 @@
             method: "POST",
             body: { data, wtf, sign },
           });
+          if (authGen !== _agAuthGen) return;
           await refreshAgentAuthStatus();
+          if (authGen !== _agAuthGen) return;
           if (agentState.tab === "chat") await fetchAgentConversations();
         } catch (err) {
+          if (authGen !== _agAuthGen) return;
           agentState.authError = err.message || "NodeSeek 授权登录失败";
         } finally {
-          agentState.authBusy = false;
-          renderAgentModalBody();
+          if (authGen === _agAuthGen) {
+            agentState.authBusy = false;
+            renderAgentModalBody();
+          }
         }
       };
       window.addEventListener("message", _activeAuthMessageHandler);
       _activeAuthCloseTimer = setInterval(() => {
+        if (authGen !== _agAuthGen) {
+          cleanupAuthListener();
+          return;
+        }
         let isClosed = false;
         try {
           isClosed = Boolean(!popup || popup.closed);
@@ -2454,6 +2513,7 @@
         }
       }, 400);
     } catch (err) {
+      if (authGen !== _agAuthGen) return;
       agentState.authError = err.message || "启动授权失败";
       agentState.authBusy = false;
       renderAgentAuthStrip();
@@ -2509,7 +2569,6 @@
     }
   }
 
-  let _agMsgFetchSeq = 0;
   async function fetchConversationMessages(convId) {
     if (!convId) return;
     const seq = ++_agMsgFetchSeq;
@@ -3290,6 +3349,15 @@
     state._resetAgentSession = resetAgentSession;
   }
   function resetSeekMailSession() {
+    state.seekMailKey = "";
+    _seekMailKeyUid = "";
+    const mailBd = typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-mail-detail-backdrop")
+      : null;
+    if (mailBd) {
+      if (typeof mailBd._nscCloseModal === "function") mailBd._nscCloseModal();
+      else if (mailBd.classList) mailBd.classList.remove("is-open");
+    }
     seekMailState.mailboxes = [];
     seekMailState.selectedMailboxId = "";
     seekMailState.mails = [];

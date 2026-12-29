@@ -56,10 +56,19 @@
     return "";
   }
 
+  const _DENIED_HTML_CLASSES = new Set([
+    "user-card",
+    "username",
+    "menu",
+    "notify-count",
+    "stardust-panel",
+    "vote-panel",
+  ]);
+
   function _cleanSafeClassAttr(rawCls) {
     return String(rawCls || "")
       .split(/\s+/)
-      .filter((c) => /^[a-zA-Z0-9_-]+$/.test(c) && !/^nsc-/i.test(c))
+      .filter((c) => /^[a-zA-Z0-9_-]+$/.test(c) && !/^nsc-/i.test(c) && !_DENIED_HTML_CLASSES.has(c.toLowerCase()))
       .join(" ");
   }
 
@@ -1268,10 +1277,22 @@
     "mozilla.org",
   ];
 
+  const _JUMP_DENIED_REDIRECTOR_RE = /^\/(?:jump|url|redirect)(?:\/|$)/i;
+
+  function _isNodeSeekJumpUrl(parsed) {
+    if (!parsed) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "www.nodeseek.com" && host !== "nodeseek.com") return false;
+    const normPath = String(parsed.pathname || "").replace(/\/{2,}/g, "/").toLowerCase();
+    return normPath === "/jump" || normPath === "/jump/";
+  }
+
   function isJumpWhitelisted(targetUrl) {
     try {
       const u = new URL(targetUrl);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+      if (u.protocol !== "https:") return false;
+      const normPath = String(u.pathname || "").replace(/\/{2,}/g, "/");
+      if (_JUMP_DENIED_REDIRECTOR_RE.test(normPath)) return false;
       const host = u.hostname.toLowerCase();
       if (JUMP_WHITELIST_EXACT.has(host)) return true;
       return JUMP_WHITELIST_DOMAIN_SUFFIXES.some((d) => host === d || host.endsWith(`.${d}`));
@@ -1283,22 +1304,34 @@
   function parseJumpTargetUrl(rawHref) {
     if (!rawHref) return null;
     try {
-      const parsed = new URL(rawHref, location.origin);
-      const host = parsed.hostname.toLowerCase();
-      const isNodeSeek = host === "www.nodeseek.com" || host === "nodeseek.com";
-      if (!isNodeSeek || parsed.pathname !== "/jump") return null;
-      let to = parsed.searchParams.get("to") || "";
-      if (!to) return null;
-      if (/^https?%3A/i.test(to)) {
-        try { to = decodeURIComponent(to); } catch (_) {}
+      const baseOrigin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
+      let cur = new URL(rawHref, baseOrigin);
+      if (!_isNodeSeekJumpUrl(cur)) return null;
+      let targetParsed = null;
+      for (let depth = 0; depth < 3; depth++) {
+        let to = cur.searchParams.get("to") || "";
+        if (!to) {
+          if (depth === 0) return null;
+          break;
+        }
+        if (/^https?%3A/i.test(to)) {
+          try { to = decodeURIComponent(to); } catch (_) {}
+        }
+        const nextParsed = new URL(to);
+        if (nextParsed.protocol !== "http:" && nextParsed.protocol !== "https:") return null;
+        targetParsed = nextParsed;
+        if (!_isNodeSeekJumpUrl(nextParsed)) break;
+        cur = nextParsed;
       }
-      const targetParsed = new URL(to);
-      if (targetParsed.protocol !== "http:" && targetParsed.protocol !== "https:") return null;
+      if (!targetParsed) return null;
+      const targetUrl = targetParsed.toString();
       return {
         rawHref,
-        targetUrl: targetParsed.toString(),
+        targetUrl,
         host: targetParsed.hostname,
-        isWhitelisted: isJumpWhitelisted(targetParsed.toString()),
+        isWhitelisted: isJumpWhitelisted(targetUrl),
       };
     } catch (_) {
       return null;
@@ -1315,30 +1348,49 @@
     return normalizeHexColor(fallback, "#000000");
   }
 
-  function hexToRgb(hex) {
-    const n = normalizeHexColor(hex, "#000000");
-    return [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16)];
+  function parseRgbTuple(col, fallback = [0, 0, 0]) {
+    if (Array.isArray(col) && col.length >= 3) {
+      return [
+        Math.min(255, Math.max(0, Number(col[0]) || 0)),
+        Math.min(255, Math.max(0, Number(col[1]) || 0)),
+        Math.min(255, Math.max(0, Number(col[2]) || 0)),
+      ];
+    }
+    const s = String(col || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s) || /^#[0-9a-fA-F]{8}$/.test(s)) {
+      return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+    }
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
+    }
+    const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:0?\.\d+|0(?:\.0+)?|1(?:\.0+)?))?\s*\)$/i);
+    if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
+    return Array.isArray(fallback) && fallback.length >= 3 ? [...fallback] : [0, 0, 0];
   }
 
-  function relLuminance(hex) {
-    const [r, g, b] = hexToRgb(hex).map((v) => {
+  function hexToRgb(hex) {
+    return parseRgbTuple(normalizeHexColor(hex, "#000000"), [0, 0, 0]);
+  }
+
+  function relLuminance(color) {
+    const [r, g, b] = parseRgbTuple(color, [0, 0, 0]).map((v) => {
       const s = v / 255;
       return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
 
-  function contrastRatio(hex1, hex2) {
-    const l1 = relLuminance(hex1);
-    const l2 = relLuminance(hex2);
+  function contrastRatio(color1, color2) {
+    const l1 = relLuminance(color1);
+    const l2 = relLuminance(color2);
     const hi = Math.max(l1, l2);
     const lo = Math.min(l1, l2);
     return (hi + 0.05) / (lo + 0.05);
   }
 
-  function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
-    const cLight = contrastRatio(bgHex, lightCandidate);
-    const cDark = contrastRatio(bgHex, darkCandidate);
+  function pickReadableText(bgColor, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
+    const cLight = contrastRatio(bgColor, lightCandidate);
+    const cDark = contrastRatio(bgColor, darkCandidate);
     return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
   }
 

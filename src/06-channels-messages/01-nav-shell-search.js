@@ -215,14 +215,412 @@
   }
 
   const _revealedRightSpoilerKeys = new Set();
+  const _rightSpoilerState = {
+    entries: new Map(),
+    rafId: 0,
+    lastFrameTs: 0,
+    visBound: false,
+    onVisChange: null,
+    resizeBound: false,
+    onResize: null,
+    shellObs: null,
+  };
 
-  function revealRightSpoilerTarget(el) {
+  function getRightSpoilerPalette() {
+    const body = document.body;
+    const nscTheme = String(body?.dataset?.nscTheme || "").trim();
+    const isDusk = Boolean(body?.classList?.contains("nsc-theme-dusk") || nscTheme === "dusk");
+    const isDark = !isDusk && (
+      nscTheme === "dark" ||
+      (nscTheme !== "light" && Boolean(body?.classList?.contains("dark-layout")))
+    );
+    if (isDark) {
+      return [
+        { core: "#ffffff", halo: "rgba(56, 189, 248, 0.78)", edge: "rgba(56, 189, 248, 0)" },
+        { core: "#fef9c3", halo: "rgba(251, 191, 36, 0.70)", edge: "rgba(251, 191, 36, 0)" },
+      ];
+    }
+    if (isDusk) {
+      return [
+        { core: "#fff9e6", halo: "rgba(234, 152, 46, 0.76)", edge: "rgba(234, 152, 46, 0)" },
+        { core: "#ffffff", halo: "rgba(184, 98, 28, 0.62)", edge: "rgba(184, 98, 28, 0)" },
+      ];
+    }
+    return [
+      { core: "#ffffff", halo: "rgba(0, 122, 255, 0.62)", edge: "rgba(0, 122, 255, 0)" },
+      { core: "#ffffff", halo: "rgba(99, 102, 241, 0.54)", edge: "rgba(99, 102, 241, 0)" },
+    ];
+  }
+
+  function prefersReducedSpoilerMotion() {
+    try {
+      return Boolean(typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isRightSpoilerPaneVisible() {
+    if (typeof document !== "undefined" && !document.body?.classList?.contains("nsc-app-active")) return false;
+    const shell = typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-app-shell")
+      : null;
+    const winW = typeof window !== "undefined" && typeof window.innerWidth === "number" ? window.innerWidth : 0;
+    if (winW > 0 && winW <= 860) {
+      const rightPane = typeof document !== "undefined" && typeof document.getElementById === "function"
+        ? document.getElementById("nsc-shell-right")
+        : null;
+      return Boolean(
+        shell?.dataset?.mobileDrawer === "right" ||
+        rightPane?.classList?.contains?.("is-drawer-open")
+      );
+    }
+    if (state.paneCollapsed?.right) return false;
+    if (shell?.classList?.contains?.("is-right-collapsed")) return false;
+    return true;
+  }
+
+  function pauseRightSpoilerRaf() {
+    if (_rightSpoilerState.rafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(_rightSpoilerState.rafId);
+    }
+    _rightSpoilerState.rafId = 0;
+    _rightSpoilerState.lastFrameTs = 0;
+  }
+
+  function stopRightSpoilerLoop() {
+    pauseRightSpoilerRaf();
+    if (_rightSpoilerState.visBound && _rightSpoilerState.onVisChange && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", _rightSpoilerState.onVisChange);
+      _rightSpoilerState.visBound = false;
+      _rightSpoilerState.onVisChange = null;
+    }
+    if (_rightSpoilerState.resizeBound && _rightSpoilerState.onResize && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("resize", _rightSpoilerState.onResize);
+      _rightSpoilerState.resizeBound = false;
+      _rightSpoilerState.onResize = null;
+    }
+    if (_rightSpoilerState.shellObs) {
+      try { _rightSpoilerState.shellObs.disconnect(); } catch (_) {}
+      _rightSpoilerState.shellObs = null;
+    }
+  }
+
+  function ensureRightSpoilerResumeListeners() {
+    const syncVisibility = () => {
+      if (!state.nickPrivacy || _rightSpoilerState.entries.size === 0 || !document.body?.classList?.contains("nsc-app-active")) {
+        stopRightSpoilerLoop();
+        return;
+      }
+      if (document.visibilityState === "hidden" || !isRightSpoilerPaneVisible()) {
+        pauseRightSpoilerRaf();
+      } else {
+        startRightSpoilerLoop();
+      }
+    };
+    if (!_rightSpoilerState.visBound && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      _rightSpoilerState.onVisChange = syncVisibility;
+      document.addEventListener("visibilitychange", _rightSpoilerState.onVisChange);
+      _rightSpoilerState.visBound = true;
+    }
+    if (!_rightSpoilerState.resizeBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      _rightSpoilerState.onResize = syncVisibility;
+      window.addEventListener("resize", _rightSpoilerState.onResize, { passive: true });
+      _rightSpoilerState.resizeBound = true;
+    }
+    if (!_rightSpoilerState.shellObs && typeof MutationObserver === "function" && typeof document !== "undefined" && typeof document.getElementById === "function") {
+      const shell = document.getElementById("nsc-app-shell");
+      if (shell) {
+        try {
+          const obs = new MutationObserver(syncVisibility);
+          obs.observe(shell, { attributes: true, attributeFilter: ["data-mobile-drawer", "class"] });
+          _rightSpoilerState.shellObs = obs;
+        } catch (_) {}
+      }
+    }
+  }
+
+  function detachRightSpoilerEntry(el) {
+    const entry = _rightSpoilerState.entries.get(el);
+    if (!entry) return;
+    if (entry.canvas && entry.canvas.parentNode) {
+      entry.canvas.remove();
+    }
+    _rightSpoilerState.entries.delete(el);
+    if (_rightSpoilerState.entries.size === 0) {
+      stopRightSpoilerLoop();
+    }
+  }
+
+  function clearAllRightSpoilerCanvases() {
+    stopRightSpoilerLoop();
+    for (const [el, entry] of Array.from(_rightSpoilerState.entries.entries())) {
+      if (entry && entry.canvas && entry.canvas.parentNode) {
+        entry.canvas.remove();
+      }
+      _rightSpoilerState.entries.delete(el);
+    }
+  }
+
+  const NSC_SPOILER_PAD_X = 6;
+  const NSC_SPOILER_PAD_Y = 5;
+
+  function createSpoilerParticles(w, h) {
+    const innerW = Math.max(24, w - NSC_SPOILER_PAD_X * 2);
+    const innerH = Math.max(12, h - NSC_SPOILER_PAD_Y * 2);
+    // Serene macOS firefly bokeh motes: 6-9 evenly spaced soft glowing fireflies instead of noisy dust
+    const count = Math.max(6, Math.min(9, Math.round(innerW / 10) + 1));
+    const particles = [];
+    for (let i = 0; i < count; i++) {
+      const slotX = ((i + 0.5) / count) * innerW;
+      const jitterX = (Math.random() - 0.5) * (innerW / count) * 0.72;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 3.2 + Math.random() * 5.6;
+      particles.push({
+        x: NSC_SPOILER_PAD_X + Math.max(3, Math.min(innerW - 3, slotX + jitterX)),
+        y: NSC_SPOILER_PAD_Y + 2 + Math.random() * Math.max(6, innerH - 4),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed * 0.65,
+        r: 0.9 + Math.random() * 0.45,
+        haloR: 3.8 + Math.random() * 2.8,
+        phase: (i / count) * Math.PI * 2 + Math.random() * 1.1,
+        freq: 0.0017 + Math.random() * 0.0018,
+        colorIdx: i % 2,
+        baseAlpha: 0.62 + Math.random() * 0.36,
+        bvx: 0,
+        bvy: 0,
+      });
+    }
+    return particles;
+  }
+
+  function measureSpoilerBox(el) {
+    let w = Number(el.offsetWidth) || 0;
+    let h = Number(el.offsetHeight) || 0;
+    if ((w <= 0 || h <= 0) && typeof el.getBoundingClientRect === "function") {
+      const r = el.getBoundingClientRect();
+      if (r) {
+        if (w <= 0) w = Number(r.width) || 0;
+        if (h <= 0) h = Number(r.height) || 0;
+      }
+    }
+    if (w <= 0) w = Math.max(26, String(el.textContent || "").trim().length * 7.5 + 4);
+    if (h <= 0) h = 15;
+    return { w: Math.ceil(w) + NSC_SPOILER_PAD_X * 2, h: Math.ceil(h) + NSC_SPOILER_PAD_Y * 2 };
+  }
+
+  function ensureRightSpoilerCanvas(el) {
+    if (!el || !el.isConnected) return null;
+    let entry = _rightSpoilerState.entries.get(el);
+    const { w, h } = measureSpoilerBox(el);
+    const dpr = Math.min(Number(typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1, 2);
+    if (!entry || !entry.canvas || entry.canvas.parentNode !== el) {
+      el.querySelectorAll?.(":scope > .nsc-spoiler-canvas").forEach((c) => c.remove());
+      const canvas = document.createElement("canvas");
+      canvas.className = "nsc-spoiler-canvas";
+      canvas.setAttribute("aria-hidden", "true");
+      let ctx2d = null;
+      try {
+        ctx2d = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+      } catch (_) {
+        ctx2d = null;
+      }
+      el.appendChild(canvas);
+      entry = {
+        el,
+        canvas,
+        ctx2d,
+        w: 0,
+        h: 0,
+        dpr,
+        particles: [],
+        disperseStart: 0,
+        disperseMs: 440,
+        lastMeasureTs: 0,
+      };
+      _rightSpoilerState.entries.set(el, entry);
+    }
+    entry.lastMeasureTs = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    if (Math.abs(entry.w - w) > 2 || Math.abs(entry.h - h) > 2 || entry.dpr !== dpr || entry.particles.length === 0) {
+      entry.w = w;
+      entry.h = h;
+      entry.dpr = dpr;
+      entry.canvas.width = Math.max(1, Math.round(w * dpr));
+      entry.canvas.height = Math.max(1, Math.round(h * dpr));
+      entry.particles = createSpoilerParticles(w, h);
+    }
+    return entry;
+  }
+
+  function drawRightSpoilerFrame(now, dtSec) {
+    const palette = getRightSpoilerPalette();
+    let activeCount = 0;
+    for (const [el, entry] of Array.from(_rightSpoilerState.entries.entries())) {
+      if (!el || el.isConnected === false || !entry.canvas || entry.canvas.parentNode !== el) {
+        detachRightSpoilerEntry(el);
+        continue;
+      }
+      const isDispersing = entry.disperseStart > 0;
+      if (!isDispersing && !el.classList.contains("is-spoiler-masked")) {
+        detachRightSpoilerEntry(el);
+        continue;
+      }
+      if (!isDispersing && (!entry.lastMeasureTs || Math.abs(now - entry.lastMeasureTs) >= 500)) {
+        entry.lastMeasureTs = now;
+        const box = measureSpoilerBox(el);
+        if (Math.abs(box.w - entry.w) > 4 || Math.abs(box.h - entry.h) > 3) {
+          entry.w = box.w;
+          entry.h = box.h;
+          entry.canvas.width = Math.max(1, Math.round(box.w * entry.dpr));
+          entry.canvas.height = Math.max(1, Math.round(box.h * entry.dpr));
+          entry.particles = createSpoilerParticles(box.w, box.h);
+        }
+      }
+      let disperseProgress = 0;
+      if (isDispersing) {
+        disperseProgress = Math.min(1, Math.max(0, (now - entry.disperseStart) / entry.disperseMs));
+        if (disperseProgress >= 1) {
+          el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+          el.classList.add("is-spoiler-revealed");
+          detachRightSpoilerEntry(el);
+          continue;
+        }
+      }
+      activeCount++;
+      const ctx2d = entry.ctx2d;
+      if (!ctx2d) continue;
+      ctx2d.save();
+      ctx2d.setTransform(entry.dpr, 0, 0, entry.dpr, 0, 0);
+      ctx2d.clearRect(0, 0, entry.w, entry.h);
+      const fadeMul = isDispersing ? Math.pow(1 - disperseProgress, 1.55) : 1;
+      const radiusMul = isDispersing ? (1 - disperseProgress * 0.35) : 1;
+      const drag = isDispersing ? Math.max(0.18, 1 - disperseProgress * 0.72) : 1;
+      for (let i = 0; i < entry.particles.length; i++) {
+        const p = entry.particles[i];
+        if (dtSec > 0) {
+          if (isDispersing) {
+            p.x += p.bvx * drag * dtSec;
+            p.y += p.bvy * drag * dtSec;
+          } else {
+            const curl = Math.sin(now * 0.0014 + p.phase) * 3.2;
+            p.x += (p.vx + curl) * dtSec;
+            p.y += (p.vy + Math.cos(now * 0.0012 + p.phase) * 2.4) * dtSec;
+            const minX = NSC_SPOILER_PAD_X;
+            const maxX = Math.max(minX + 4, entry.w - NSC_SPOILER_PAD_X);
+            const minY = NSC_SPOILER_PAD_Y;
+            const maxY = Math.max(minY + 4, entry.h - NSC_SPOILER_PAD_Y);
+            if (p.x < minX) p.x += (maxX - minX);
+            else if (p.x > maxX) p.x -= (maxX - minX);
+            if (p.y < minY) p.y += (maxY - minY);
+            else if (p.y > maxY) p.y -= (maxY - minY);
+          }
+        }
+        const breath = 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
+        const alpha = Math.max(0, Math.min(1, p.baseAlpha * breath * fadeMul));
+        if (alpha <= 0.03) continue;
+        const tone = palette[p.colorIdx] || palette[0];
+        const haloR = Math.max(1.8, (p.haloR || 4.5) * radiusMul * (0.85 + 0.25 * breath));
+        const coreR = Math.max(0.45, p.r * radiusMul);
+        if (typeof ctx2d.createRadialGradient === "function") {
+          const grad = ctx2d.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+          grad.addColorStop(0, tone.core);
+          grad.addColorStop(0.32, tone.halo);
+          grad.addColorStop(1, tone.edge);
+          ctx2d.globalAlpha = alpha;
+          ctx2d.fillStyle = grad;
+          ctx2d.beginPath();
+          ctx2d.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+        ctx2d.globalAlpha = Math.min(1, alpha * 1.08);
+        ctx2d.fillStyle = tone.core;
+        ctx2d.beginPath();
+        ctx2d.arc(p.x, p.y, coreR, 0, Math.PI * 2);
+        ctx2d.fill();
+      }
+      ctx2d.restore();
+    }
+    return activeCount;
+  }
+
+  function startRightSpoilerLoop() {
+    if (_rightSpoilerState.entries.size === 0) {
+      stopRightSpoilerLoop();
+      return;
+    }
+    if (!isRightSpoilerPaneVisible()) {
+      pauseRightSpoilerRaf();
+      if (!prefersReducedSpoilerMotion() && typeof requestAnimationFrame === "function") {
+        ensureRightSpoilerResumeListeners();
+      }
+      return;
+    }
+    const now0 = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    drawRightSpoilerFrame(now0, 0);
+    if (prefersReducedSpoilerMotion() || typeof requestAnimationFrame !== "function") {
+      // Static 1-frame starfield rendered; no continuous animation under reduced motion
+      return;
+    }
+    ensureRightSpoilerResumeListeners();
+    if (_rightSpoilerState.rafId) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const tick = (ts) => {
+      _rightSpoilerState.rafId = 0;
+      if (!state.nickPrivacy || !document.body?.classList?.contains("nsc-app-active") || document.visibilityState === "hidden" || !isRightSpoilerPaneVisible()) {
+        _rightSpoilerState.lastFrameTs = 0;
+        return;
+      }
+      const prevTs = _rightSpoilerState.lastFrameTs;
+      const elapsed = prevTs > 0 ? ts - prevTs : 33;
+      if (prevTs > 0 && elapsed < 30) {
+        _rightSpoilerState.rafId = requestAnimationFrame(tick);
+        return;
+      }
+      _rightSpoilerState.lastFrameTs = ts;
+      const dtSec = Math.min(0.08, Math.max(0.008, elapsed / 1000));
+      const remaining = drawRightSpoilerFrame(ts, dtSec);
+      if (remaining > 0) {
+        _rightSpoilerState.rafId = requestAnimationFrame(tick);
+      } else {
+        stopRightSpoilerLoop();
+      }
+    };
+    _rightSpoilerState.rafId = requestAnimationFrame(tick);
+  }
+
+  function revealRightSpoilerTarget(el, clickEvent = null) {
     if (!el || !el.classList) return;
     const key = String(el.dataset?.nscSpoilerKey || "").trim();
     if (key) _revealedRightSpoilerKeys.add(key);
     el.removeAttribute?.("data-nsc-spoiler-masked");
+    const entry = _rightSpoilerState.entries.get(el);
+    if (!entry || !entry.ctx2d || prefersReducedSpoilerMotion() || typeof requestAnimationFrame !== "function") {
+      el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+      el.classList.add("is-spoiler-revealed");
+      detachRightSpoilerEntry(el);
+      return;
+    }
+    let ox = entry.w * 0.5;
+    let oy = entry.h * 0.5;
+    if (clickEvent && typeof clickEvent.clientX === "number" && typeof el.getBoundingClientRect === "function") {
+      const r = el.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        ox = Math.max(0, Math.min(entry.w, clickEvent.clientX - r.left + NSC_SPOILER_PAD_X));
+        oy = Math.max(0, Math.min(entry.h, clickEvent.clientY - r.top + NSC_SPOILER_PAD_Y));
+      }
+    }
+    for (const p of entry.particles) {
+      const dx = p.x - ox + (Math.random() - 0.5) * 6;
+      const dy = p.y - oy + (Math.random() - 0.5) * 6;
+      const dist = Math.hypot(dx, dy) || 1;
+      const burst = 34 + Math.random() * 58;
+      p.bvx = (dx / dist) * burst + (Math.random() - 0.5) * 18;
+      p.bvy = (dy / dist) * burst - (4 + Math.random() * 14);
+    }
+    entry.disperseStart = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
     el.classList.remove("is-spoiler-masked");
-    el.classList.add("is-spoiler-revealed");
+    el.classList.add("is-spoiler-dispersing");
+    startRightSpoilerLoop();
   }
 
   function wrapUserCardStatValues(userCard) {
@@ -240,6 +638,10 @@
       if (notifyBadge.dataset) notifyBadge.dataset.nscSpoilerKey = "notif";
       if (!notifyBadge.style || notifyBadge.style.display !== "none") {
         targets.push(notifyBadge);
+      } else {
+        notifyBadge.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+        notifyBadge.removeAttribute?.("data-nsc-spoiler-masked");
+        detachRightSpoilerEntry(notifyBadge);
       }
     }
     const statLinks = userCard.querySelectorAll(".user-stat a");
@@ -254,7 +656,7 @@
           if (valRe.test(raw)) return node;
         } else if (node.nodeType === 1) {
           const tag = String(node.tagName || "").toUpperCase();
-          if (tag === "SVG" || node.classList?.contains("notify-count") || node.classList?.contains("nsc-spoiler-val")) {
+          if (tag === "SVG" || tag === "CANVAS" || node.classList?.contains("notify-count") || node.classList?.contains("nsc-spoiler-val")) {
             continue;
           }
           const hit = findTrailingValueTextNode(node);
@@ -308,10 +710,15 @@
 
   function unwrapUserCardStatValues(userCard) {
     if (!userCard) return;
+    const toRemoveCanvases = typeof userCard.querySelectorAll === "function"
+      ? userCard.querySelectorAll(".nsc-spoiler-canvas")
+      : [];
+    for (const c of toRemoveCanvases) c.remove?.();
     const valNodes = typeof userCard.querySelectorAll === "function"
       ? Array.from(userCard.querySelectorAll("data.nsc-spoiler-val"))
       : [];
     for (const valEl of valNodes) {
+      detachRightSpoilerEntry(valEl);
       const parent = valEl.parentNode;
       if (parent && typeof document.createTextNode === "function") {
         const textNode = document.createTextNode(valEl.textContent || "");
@@ -324,7 +731,8 @@
       ? userCard.querySelectorAll(".nsc-spoiler-target")
       : [];
     for (const el of targetNodes) {
-      el.classList?.remove("nsc-spoiler-target", "is-spoiler-masked", "is-spoiler-revealed", "is-spoiler-badge");
+      detachRightSpoilerEntry(el);
+      el.classList?.remove("nsc-spoiler-target", "is-spoiler-masked", "is-spoiler-dispersing", "is-spoiler-revealed", "is-spoiler-badge");
       if (el.dataset) delete el.dataset.nscSpoilerKey;
       el.removeAttribute?.("data-nsc-spoiler-masked");
     }
@@ -342,7 +750,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-      revealRightSpoilerTarget(target);
+      revealRightSpoilerTarget(target, e);
     }, true);
   }
 
@@ -357,31 +765,45 @@
     for (const btn of btns) {
       btn.classList.toggle("is-active", masked);
       btn.setAttribute("aria-pressed", masked ? "true" : "false");
-      const label = masked ? "关闭隐私模糊（点击单条可清晰查看）" : "开启隐私模糊（隐藏用户名与账号数据）";
+      const label = masked ? "关闭隐私涂层（点击单条可刮开查看）" : "开启隐私涂层（隐藏用户名与账号数据）";
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;
     }
     const card = host && typeof host.querySelector === "function" ? host.querySelector(".user-card") : null;
-    if (!card) return;
+    if (!card) {
+      if (!masked) clearAllRightSpoilerCanvases();
+      return;
+    }
     if (!masked) {
+      clearAllRightSpoilerCanvases();
       unwrapUserCardStatValues(card);
       return;
     }
     const targets = wrapUserCardStatValues(card);
+    let hasActiveSpoiler = false;
     for (const el of targets) {
+      if (el.classList && el.classList.contains("is-spoiler-dispersing")) {
+        hasActiveSpoiler = true;
+        continue;
+      }
       const key = String(el.dataset?.nscSpoilerKey || "");
       const alreadyRevealed = key && _revealedRightSpoilerKeys.has(key);
       if (alreadyRevealed) {
-        el.classList.remove("is-spoiler-masked");
+        el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
         el.classList.add("is-spoiler-revealed");
         el.removeAttribute?.("data-nsc-spoiler-masked");
+        detachRightSpoilerEntry(el);
       } else {
-        el.classList.remove("is-spoiler-revealed");
+        el.classList.remove("is-spoiler-revealed", "is-spoiler-dispersing");
         el.classList.add("is-spoiler-masked");
         el.setAttribute?.("data-nsc-spoiler-masked", "1");
+        ensureRightSpoilerCanvas(el);
+        hasActiveSpoiler = true;
       }
     }
+    if (hasActiveSpoiler) startRightSpoilerLoop();
+    else stopRightSpoilerLoop();
   }
 
   function toggleRightNickPrivacy() {
@@ -394,7 +816,10 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("right-spoiler", () => {
+      _synthCardHydratedUid = "";
+      _synthCardHydratingUid = "";
       _revealedRightSpoilerKeys.clear();
+      clearAllRightSpoilerCanvases();
     });
   }
 
@@ -553,6 +978,9 @@
           else try { localStorage.setItem(LS.THEME, nextMode); } catch (_) {}
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           syncThemeButtons();
+          if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") {
+            syncRightNickPrivacyUi();
+          }
         }, 40);
       });
     }
@@ -626,7 +1054,59 @@
   }
 
   function restoreNativeWidgets() {
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+    if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
+    if (typeof closeBatchRatePopover === "function") closeBatchRatePopover();
+    if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
+    if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
+    if (typeof clearStardustPollTimers === "function") clearStardustPollTimers();
+
+    if (typeof closeUserHubModal === "function") closeUserHubModal();
+    else document.getElementById("nsc-hub-backdrop")?.classList?.remove?.("is-open");
+    if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
+    else document.getElementById("nsc-space-backdrop")?.classList?.remove?.("is-open");
+    if (typeof closeUserProfileModal === "function") closeUserProfileModal();
+    else document.getElementById("nsc-profile-backdrop")?.classList?.remove?.("is-open");
+    if (typeof closeLightbox === "function") closeLightbox();
+    else document.getElementById("nsc-lightbox")?.classList?.remove?.("is-open");
+
+    const editBd = document.getElementById("nsc-edit-backdrop");
+    if (editBd) {
+      if (typeof editBd._nscCloseEdit === "function") editBd._nscCloseEdit();
+      else {
+        if (editBd.style) editBd.style.display = "none";
+        editBd.classList?.remove?.("is-open");
+      }
+    }
+    const niBd = document.getElementById("nsc-ni-backdrop");
+    if (niBd) {
+      if (typeof niBd._nscCloseNi === "function") niBd._nscCloseNi();
+      else niBd.classList?.remove?.("is-open");
+    }
+    const baseBd = document.getElementById("nsc-base-backdrop");
+    if (baseBd) {
+      if (typeof baseBd._nscCloseBase === "function") baseBd._nscCloseBase();
+      else baseBd.classList?.remove?.("is-open");
+    }
+    const jumpBd = document.getElementById("nsc-jump-backdrop");
+    if (jumpBd) {
+      if (typeof jumpBd._nscCloseJump === "function") jumpBd._nscCloseJump();
+      else jumpBd.classList?.remove?.("is-open");
+    }
+    document.getElementById("nsc-app-sd-backdrop")?.classList?.remove?.("is-open");
+    document.getElementById("nsc-app-vote-backdrop")?.classList?.remove?.("is-open");
+    const mailBd = document.getElementById("nsc-mail-detail-backdrop");
+    if (mailBd) {
+      if (typeof mailBd._nscCloseModal === "function") mailBd._nscCloseModal();
+      else mailBd.classList?.remove?.("is-open");
+    }
+    const agBd = document.getElementById("nsc-agent-backdrop");
+    if (agBd) {
+      if (typeof agBd._nscCloseModal === "function") agBd._nscCloseModal();
+      else agBd.classList?.remove?.("is-open");
+    }
+
     document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed", "nsc-mobile-kbd-open", "nsc-mobile-vv-locked");
     try {
       document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh");
@@ -639,6 +1119,7 @@
     else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
 
     disconnectRightUserObserver();
+    clearAllRightSpoilerCanvases();
     _revealedRightSpoilerKeys.clear();
     const rightUserHost = document.getElementById("nsc-right-user");
     if (rightUserHost && rightUserHost.classList) rightUserHost.classList.remove("is-nick-privacy");
@@ -669,7 +1150,10 @@
 
     if (typeof destroyTopicVirtualList === "function") destroyTopicVirtualList();
     const npBd = document.getElementById("nsc-newpost-backdrop");
-    if (npBd && typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
+    if (npBd) {
+      if (typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
+      else npBd.classList?.remove?.("is-open");
+    }
 
     const commentContainer = document.querySelector("#nsk-frame .comment-container");
     const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor), #nsc-np-editor-host .md-editor:not(.nsc-unified-editor)");

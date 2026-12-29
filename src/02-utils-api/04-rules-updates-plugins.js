@@ -140,7 +140,7 @@
           const resp = await fetchWithTimeout(path, { credentials: "include", timeoutMs: 12000 });
           if (resp.ok) {
             const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-            parsePostListFromDoc(doc).forEach(pushItem);
+            if (typeof parsePostListFromDoc === "function") parsePostListFromDoc(doc).forEach(pushItem);
           }
         } catch (_) {}
       }
@@ -242,20 +242,6 @@
     saveJson(LS.RULE_POSTS, state.rulePosts);
     if (typeof renderTopicList === "function") renderTopicList();
     return entry;
-  }
-
-  function syncUserCardNotifyBadge() {
-    const total = typeof getTotalUnreadCount === "function"
-      ? getTotalUnreadCount()
-      : (Number(state.unreadCounts.atMe) || 0) +
-        (Number(state.unreadCounts.reply) || 0) +
-        (Number(state.unreadCounts.message) || 0) +
-        (Number(state.unreadCounts.sysNotice) || 0);
-    for (const el of document.querySelectorAll(".user-card .notify-count")) {
-      el.textContent = String(total);
-      const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
-      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
-    }
   }
 
   function getScriptUpdateTargets() {
@@ -614,35 +600,103 @@
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
   }
 
-  function registerHubTab(tabSpec) {
-    if (!tabSpec || !tabSpec.id || !tabSpec.label) return;
-    const nextSpec = { order: 80, ...tabSpec };
+  const BUILTIN_HUB_TAB_IDS = new Set([
+    "notif", "posts", "comments", "collections", "credit", "stardust",
+    "fans", "attendance", "progress", "setting", "lucky", "invite",
+  ]);
+  const BUILTIN_HUB_SUBVIEW_IDS = new Set(["credit", "stardust"]);
+  const BUILTIN_NAV_IDS = new Set([
+    "home", "history", "award", "at-me", "reply-me", "pm", "sys-notice",
+    "daily", "tech", "info", "review", "trade", "carpool", "promotion",
+    "life", "dev", "photo-share", "expose", "inside", "sandbox",
+  ]);
+  const _builtinHubTabIds = new Set();
+  const _builtinHubSubViewIds = new Set();
+  const _builtinBubbleEnhancerIds = new Set();
+  const _builtinUserActionIds = new Set();
+  const _builtinNavItemIds = new Set();
+
+  function _isReservedNavId(rawId) {
+    const norm = String(rawId || "").trim().toLowerCase();
+    if (!norm) return true;
+    if (BUILTIN_NAV_IDS.has(norm)) return true;
+    if (typeof CHANNELS !== "undefined" && Array.isArray(CHANNELS)) {
+      return CHANNELS.some((c) => c && String(c.id || "").trim().toLowerCase() === norm);
+    }
+    return false;
+  }
+
+  function registerHubTab(tabSpec, opts = {}) {
+    if (!tabSpec || !tabSpec.id || !tabSpec.label) return false;
+    const tabId = String(tabSpec.id).trim();
+    if (!tabId || !isSafeDictKey(tabId)) return false;
+    const norm = tabId.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (BUILTIN_HUB_TAB_IDS.has(norm)) return false;
+    if (isExt && _builtinHubTabIds.has(norm)) return false;
+    const nextSpec = { order: 80, ...tabSpec, id: tabId };
     if (tabSpec.nativeHref != null && tabSpec.nativeHref !== "") {
       nextSpec.nativeHref = safeUrl(tabSpec.nativeHref, true) || "/notification";
     } else {
       delete nextSpec.nativeHref;
     }
     upsertRegistryItem(state.registry.hubTabs, nextSpec, (a, b) => (a.order ?? 80) - (b.order ?? 80));
+    if (!isExt) _builtinHubTabIds.add(norm);
+    return true;
   }
 
-  function registerHubSubView(tabId, handler) {
-    if (!tabId || !handler || !isSafeDictKey(tabId)) return;
-    state.registry.hubSubViews[tabId] = handler;
+  function registerHubSubView(tabId, handler, opts = {}) {
+    const id = String(tabId || "").trim();
+    if (!id || !handler || !isSafeDictKey(id)) return false;
+    const norm = id.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    const alreadyExists = Object.prototype.hasOwnProperty.call(state.registry.hubSubViews, id);
+    if (isExt && (BUILTIN_HUB_SUBVIEW_IDS.has(norm) || BUILTIN_HUB_TAB_IDS.has(norm) || _builtinHubSubViewIds.has(norm))) {
+      return false;
+    }
+    if ((BUILTIN_HUB_SUBVIEW_IDS.has(norm) || _builtinHubSubViewIds.has(norm)) && alreadyExists) {
+      return false;
+    }
+    state.registry.hubSubViews[id] = handler;
+    if (!isExt) _builtinHubSubViewIds.add(norm);
+    return true;
   }
 
-  function registerBubbleEnhancer(spec) {
-    if (!spec || !spec.id || typeof spec.run !== "function") return;
-    upsertRegistryItem(state.registry.bubbleEnhancers, { priority: 50, ...spec }, (a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+  function registerBubbleEnhancer(spec, opts = {}) {
+    if (!spec || !spec.id || typeof spec.run !== "function") return false;
+    const id = String(spec.id).trim();
+    if (!id || !isSafeDictKey(id)) return false;
+    const norm = id.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (isExt && _builtinBubbleEnhancerIds.has(norm)) return false;
+    upsertRegistryItem(state.registry.bubbleEnhancers, { priority: 50, ...spec, id }, (a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+    if (!isExt) _builtinBubbleEnhancerIds.add(norm);
+    return true;
   }
 
-  function registerUserAction(spec) {
-    if (!spec || !spec.id || typeof spec.onClick !== "function") return;
-    upsertRegistryItem(state.registry.userActions, { order: 50, places: ["profile"], ...spec }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
+  function registerUserAction(spec, opts = {}) {
+    if (!spec || !spec.id || typeof spec.onClick !== "function") return false;
+    const id = String(spec.id).trim();
+    if (!id || !isSafeDictKey(id)) return false;
+    const norm = id.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (isExt && _builtinUserActionIds.has(norm)) return false;
+    upsertRegistryItem(state.registry.userActions, { order: 50, places: ["profile"], ...spec, id }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
+    if (!isExt) _builtinUserActionIds.add(norm);
+    return true;
   }
 
-  function registerNavItem(spec) {
-    if (!spec || !spec.id || !spec.name) return;
-    upsertRegistryItem(state.registry.navItems, { order: 90, group: "board", ...spec }, (a, b) => (a.order ?? 90) - (b.order ?? 90));
+  function registerNavItem(spec, opts = {}) {
+    if (!spec || !spec.id || !spec.name) return false;
+    const navId = String(spec.id).trim();
+    if (!navId || !isSafeDictKey(navId)) return false;
+    const norm = navId.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (_isReservedNavId(navId)) return false;
+    if (isExt && _builtinNavItemIds.has(norm)) return false;
+    upsertRegistryItem(state.registry.navItems, { order: 90, group: "board", ...spec, id: navId }, (a, b) => (a.order ?? 90) - (b.order ?? 90));
+    if (!isExt) _builtinNavItemIds.add(norm);
+    return true;
   }
 
   function isBubbleEnhancerEnabled(id) {
@@ -734,7 +788,7 @@
         registerNavItem(spec) {
           if (!spec || !spec.id) return;
           const id = `${safePrefix}:${spec.id}`;
-          registerNavItem({ ...spec, id });
+          if (!registerNavItem({ ...spec, id }, { external: true })) return;
           cleanups.push(() => {
             removeRegistryItem(state.registry.navItems, id);
             if (typeof renderLeftNav === "function") renderLeftNav();
@@ -744,7 +798,7 @@
         registerHubTab(spec) {
           if (!spec || !spec.id) return;
           const id = `${safePrefix}:${spec.id}`;
-          registerHubTab({ ...spec, id });
+          if (!registerHubTab({ ...spec, id }, { external: true })) return;
           cleanups.push(() => {
             removeRegistryItem(state.registry.hubTabs, id);
             if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
@@ -754,13 +808,13 @@
         registerBubbleEnhancer(spec) {
           if (!spec || !spec.id || typeof spec.run !== "function") return;
           const id = `${safePrefix}:${spec.id}`;
-          registerBubbleEnhancer({ ...spec, id });
+          if (!registerBubbleEnhancer({ ...spec, id }, { external: true })) return;
           cleanups.push(() => removeRegistryItem(state.registry.bubbleEnhancers, id));
         },
         registerUserAction(spec) {
           if (!spec || !spec.id || typeof spec.onClick !== "function") return;
           const id = `${safePrefix}:${spec.id}`;
-          registerUserAction({ ...spec, id });
+          if (!registerUserAction({ ...spec, id }, { external: true })) return;
           cleanups.push(() => removeRegistryItem(state.registry.userActions, id));
         },
         injectCss(cssText) {
@@ -812,8 +866,20 @@
     try {
       const code = String(spec.code || "").trim();
       if (code) {
-        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱）
-        const fn = new Function("sdk", "ICONS", `"use strict";\n${code}`);
+        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱），默认遮蔽 GM_* / unsafeWindow / SeekChatSDK 标识符
+        const fn = new Function(
+          "sdk",
+          "ICONS",
+          "GM_getValue",
+          "GM_setValue",
+          "GM_deleteValue",
+          "GM_xmlhttpRequest",
+          "GM_openInTab",
+          "GM_info",
+          "unsafeWindow",
+          "SeekChatSDK",
+          `"use strict";\n${code}`
+        );
         const ret = fn(frozenSdk, frozenIcons);
         if (typeof ret === "function") cleanups.push(ret);
       } else if (typeof spec.setup === "function") {
@@ -895,11 +961,21 @@
           extraCss: sanitizePluginCss(manifest.extraCss || ""),
         });
       },
-      registerHubTab,
-      registerHubSubView,
-      registerBubbleEnhancer,
-      registerUserAction,
-      registerNavItem,
+      registerHubTab(tabSpec) {
+        return registerHubTab(tabSpec, { external: true });
+      },
+      registerHubSubView(tabId, handler) {
+        return registerHubSubView(tabId, handler, { external: true });
+      },
+      registerBubbleEnhancer(spec) {
+        return registerBubbleEnhancer(spec, { external: true });
+      },
+      registerUserAction(spec) {
+        return registerUserAction(spec, { external: true });
+      },
+      registerNavItem(spec) {
+        return registerNavItem(spec, { external: true });
+      },
       registerExternalPlugin(manifest) {
         if (!manifest || !manifest.id || typeof manifest.setup !== "function") {
           throw new Error("registerExternalPlugin 需要提供 { id, name, setup(sdk) }");
@@ -1308,7 +1384,7 @@
         }
         applyPaneSkinCssToEl(el, "", cfg);
         nscIdbGet(`pane_skin_img_${spec.id}`).then((dataUrl) => {
-          if (typeof dataUrl === "string" && dataUrl) {
+          if (typeof dataUrl === "string" && dataUrl && (typeof _isSafeLocalImageData !== "function" || _isSafeLocalImageData(dataUrl))) {
             _paneSkinLocalCache.set(spec.id, dataUrl);
             const curCfg = (state.paneSkins && state.paneSkins[spec.id]) || {};
             if (curCfg.hasLocalImg) {
@@ -1361,14 +1437,6 @@
 
     const snColorMode = ui.sysNoticeTitleColor || "text";
     const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
-    const parseRgbTuple = (col, fb = [0, 122, 255]) => {
-      const s = String(col || "").trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-      if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
-      const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
-      if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
-      return fb;
-    };
     const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
       ? String(ui.sysNoticeTitleCustomColor).trim()
       : "#007aff";
@@ -1443,13 +1511,6 @@
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
       const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const relLum = (rgb) => {
-        const [r, g, b] = rgb.map((v) => {
-          const x = v / 255;
-          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
       const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
       const schemeDefaults = {
         light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", muted: "#6e6e73", border: "rgba(0,0,0,0.08)", hover: "rgba(0,0,0,0.045)", threadBg: "rgba(238,241,246,0.85)", quoteBg: "rgba(0,0,0,0.045)", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
@@ -1469,7 +1530,7 @@
       const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.21" : "0.13"})`;
       const activeItem = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.24" : "0.14"})`;
       const selfBg = safeColor(ct.selfBg, accent);
-      const selfLum = relLum(parseRgbTuple(selfBg, [0, 122, 255]));
+      const selfLum = relLuminance(parseRgbTuple(selfBg, [0, 122, 255]));
       const selfIsLight = selfLum > 0.38;
       const autoSelfText = selfIsLight ? "#111827" : "#ffffff";
       const selfText = safeColor(ct.selfText, autoSelfText);
@@ -1485,17 +1546,10 @@
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       const blendRgb = (baseRgb, topRgb, alpha) =>
         baseRgb.map((v, idx) => Math.round(v * (1 - alpha) + topRgb[idx] * alpha));
-      const contrastRgb = (rgb1, rgb2) => {
-        const l1 = relLum(rgb1);
-        const l2 = relLum(rgb2);
-        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-      };
       const pickContrastFg = (bgRgb, prefText) => {
         const prefRgb = parseRgbTuple(prefText, [29, 29, 31]);
-        if (contrastRgb(bgRgb, prefRgb) >= 4.5) return prefText;
-        const cDark = contrastRgb(bgRgb, [17, 24, 39]);
-        const cLight = contrastRgb(bgRgb, [255, 255, 255]);
-        return cLight >= cDark ? "#ffffff" : "#111827";
+        if (contrastRatio(bgRgb, prefRgb) >= 4.5) return prefText;
+        return pickReadableText(bgRgb, "#ffffff", "#111827");
       };
       const accentRgb = [ar, ag, ab];
       const cardRgb = parseRgbTuple(otherBubble, baseScheme === "dark" ? [47, 51, 61] : [255, 255, 255]);
@@ -1508,7 +1562,7 @@
       const selfSelBg = `rgba(15, 23, 42, ${selfSelAlpha})`;
       const selfSelFg = pickContrastFg(blendRgb(selfRgb, selfSelTint, selfSelAlpha), selfText);
       const codeRgb = parseRgbTuple(codeBg, baseScheme === "dark" ? [15, 23, 42] : [241, 245, 249]);
-      const codeIsLight = relLum(codeRgb) > 0.38;
+      const codeIsLight = relLuminance(codeRgb) > 0.38;
       const codeSelAlpha = codeIsLight ? 0.24 : 0.36;
       const codeSelTint = codeIsLight ? accentRgb : [56, 189, 248];
       const codeSelBg = `rgba(${codeSelTint[0]}, ${codeSelTint[1]}, ${codeSelTint[2]}, ${codeSelAlpha})`;

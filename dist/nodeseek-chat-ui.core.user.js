@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.50
+// @version      7.29.51
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -22,10 +22,6 @@
 // @connect      api.github.com
 // @connect      github.com
 // @connect      api.xxboxx.de
-// @connect      seek.li
-// @connect      stockping.meowvps.com
-// @connect      agent-api.nodeseek.org
-// @connect      agent.nodeseek.org
 // @updateURL    https://raw.githubusercontent.com/suifeng2026/SeekChat/main/dist/nodeseek-chat-ui.core.meta.js
 // @downloadURL  https://raw.githubusercontent.com/suifeng2026/SeekChat/main/dist/nodeseek-chat-ui.core.user.js
 // ==/UserScript==
@@ -217,7 +213,6 @@
     down: svgIcon(_SVG_CHEVRON_DOWN_BODY),
     undo: svgIcon(`<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`),
     redo: svgIcon(`<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`),
-    fullscreen: svgIcon(`<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>`),
     screenDefault: svgIcon(`<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>`),
     screenMedium: svgIcon(`<rect x="5" y="3" width="14" height="18" rx="2"/><polyline points="9 9 12 6 15 9"/><polyline points="9 15 12 18 15 15"/>`),
     screenWide: svgIcon(`<rect x="2" y="5" width="20" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/>`),
@@ -726,7 +721,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.50",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.51",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -773,11 +768,20 @@
     return Boolean(s) && s !== "__proto__" && s !== "constructor" && s !== "prototype";
   }
 
+  function safeJsonParse(text, fallback = null) {
+    if (typeof text !== "string" || !text.trim()) return fallback;
+    try {
+      return JSON.parse(text, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   function loadJson(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
       if (!raw) return fallback;
-      return JSON.parse(raw, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
+      return safeJsonParse(raw, fallback);
     } catch (_) {
       return fallback;
     }
@@ -828,8 +832,84 @@
         GM_deleteValue(k);
         return true;
       }
+      if (typeof GM_setValue === "function") {
+        GM_setValue(k, "");
+        return true;
+      }
     } catch (_) {}
     return false;
+  }
+
+  function _getSecretUidContext() {
+    const hasState = typeof state === "object" && state !== null;
+    const hasUidField = hasState && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+    const numUid = hasUidField ? Number(state.currentUserId) : 0;
+    const uid = Number.isInteger(numUid) && numUid > 0 ? String(numUid) : "";
+    return { hasUidField, uid };
+  }
+
+  function secureGetScopedSecret(baseKey) {
+    const k = String(baseKey || "").trim();
+    if (!k) return "";
+    const { hasUidField, uid } = _getSecretUidContext();
+    const ownerKey = `${k}:owner`;
+    if (uid) {
+      const scoped = String(secureGet(`${k}:uid:${uid}`, "") || "").trim();
+      if (scoped) return scoped;
+      const legacy = String(secureGet(k, "") || "").trim();
+      if (!legacy) return "";
+      const owner = String(secureGet(ownerKey, "") || "").trim();
+      if (!owner || owner === uid) {
+        secureSet(ownerKey, uid);
+        secureSet(`${k}:uid:${uid}`, legacy);
+        secureDelete(k);
+        return legacy;
+      }
+      return "";
+    }
+    if (hasUidField) return "";
+    const owner = String(secureGet(ownerKey, "") || "").trim();
+    if (owner) return "";
+    return String(secureGet(k, "") || "").trim();
+  }
+
+  function secureSetScopedSecret(baseKey, val) {
+    const k = String(baseKey || "").trim();
+    if (!k) return false;
+    const clean = String(val || "").trim();
+    const { hasUidField, uid } = _getSecretUidContext();
+    const ownerKey = `${k}:owner`;
+    if (uid) {
+      if (clean) {
+        secureSet(`${k}:uid:${uid}`, clean);
+        secureSet(ownerKey, uid);
+        secureDelete(k);
+        return true;
+      }
+      secureDelete(`${k}:uid:${uid}`);
+      if (String(secureGet(ownerKey, "") || "").trim() === uid) {
+        secureDelete(k);
+      }
+      return true;
+    }
+    if (hasUidField) return false;
+    if (clean) return secureSet(k, clean);
+    return secureDelete(k);
+  }
+
+  function secureDeleteScopedSecret(baseKey) {
+    const k = String(baseKey || "").trim();
+    if (!k) return false;
+    const { hasUidField, uid } = _getSecretUidContext();
+    const ownerKey = `${k}:owner`;
+    if (uid) {
+      secureDelete(`${k}:uid:${uid}`);
+      const owner = String(secureGet(ownerKey, "") || "").trim();
+      if (!owner || owner === uid) secureDelete(k);
+      return true;
+    }
+    if (hasUidField) return false;
+    return secureDelete(k);
   }
 
   let _secureHydrated = false;
@@ -844,24 +924,26 @@
       }
     };
 
+    const existingMailOwner = String(secureGet(`${LS.SEEK_MAIL_KEY}:owner`, "") || "").trim();
     let mailKey = String(secureGet(LS.SEEK_MAIL_KEY, "") || "");
     const legacyMailKey = readLegacyLs(LS.SEEK_MAIL_KEY);
     if (legacyMailKey !== null) {
       const cleanMail = String(legacyMailKey || "").trim();
-      if (cleanMail && !mailKey) {
+      if (cleanMail && !mailKey && !existingMailOwner) {
         mailKey = cleanMail;
         secureSet(LS.SEEK_MAIL_KEY, cleanMail);
       }
       safeRemoveLs(LS.SEEK_MAIL_KEY);
     }
-    state.seekMailKey = mailKey;
+    state.seekMailKey = secureGetScopedSecret(LS.SEEK_MAIL_KEY);
 
     const niKeyName = (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
+    const existingNiOwner = String(secureGet(`${niKeyName}:owner`, "") || "").trim();
     let niKey = String(secureGet(niKeyName, "") || "");
     const legacyNiKey = readLegacyLs(niKeyName);
     if (legacyNiKey !== null) {
       const cleanNi = String(legacyNiKey || "").trim();
-      if (cleanNi && !niKey) {
+      if (cleanNi && !niKey && !existingNiOwner) {
         niKey = cleanNi;
         secureSet(niKeyName, cleanNi);
       }
@@ -870,7 +952,7 @@
 
     let plugins = secureGet(LS.USER_PLUGINS, null);
     if (typeof plugins === "string") {
-      try { plugins = JSON.parse(plugins); } catch (_) { plugins = null; }
+      plugins = safeJsonParse(plugins, null);
     }
     if (!Array.isArray(plugins)) plugins = [];
     // 安全边界：严禁从站内可写的 localStorage 自动提权迁移可执行 JS 插件至 GM_setValue
@@ -885,15 +967,6 @@
   const _SVG_CTRL_RANGE = `${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}${String.fromCharCode(127)}`;
   const _CTRL_CHARS_RE = new RegExp(`[${_CTRL_RANGE}]+`, "g");
   const _SVG_CTRL_CHARS_RE = new RegExp(`[${_SVG_CTRL_RANGE}]+`, "g");
-
-  function safeJsonParse(text, fallback = null) {
-    if (typeof text !== "string" || !text.trim()) return fallback;
-    try {
-      return JSON.parse(text, (k, v) => (k !== "" && !isSafeDictKey(k) ? undefined : v));
-    } catch (_) {
-      return fallback;
-    }
-  }
 
   function safeUrl(raw, allowRelative = false) {
     const s = String(raw || "").replace(_CTRL_CHARS_RE, "").trim();
@@ -1082,20 +1155,35 @@
     return p;
   }
 
-  async function nscIdbGet(key) {
+  async function nscIdbGetResult(key) {
     const db = await openNscIdb();
-    if (!db) return null;
+    if (!db) return { ok: false, value: null };
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok, value = null) => {
+        if (settled) return;
+        settled = true;
+        resolve({ ok, value });
+      };
       try {
         const tx = db.transaction("kv", "readonly");
+        tx.onerror = () => finish(false, null);
+        tx.onabort = () => finish(false, null);
         const req = tx.objectStore("kv").get(String(key));
-        req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
-        req.onerror = () => resolve(null);
+        req.onsuccess = () => finish(true, req.result === undefined ? null : req.result);
+        req.onerror = () => finish(false, null);
       } catch (_) {
-        resolve(null);
+        finish(false, null);
       }
     });
   }
+
+  async function nscIdbGet(key) {
+    const res = await nscIdbGetResult(key);
+    return res.value;
+  }
+  const _defaultNscIdbGetResult = nscIdbGetResult;
+  const _defaultNscIdbGet = nscIdbGet;
 
   async function nscIdbSet(key, val) {
     const db = await openNscIdb();
@@ -1132,10 +1220,12 @@
   async function savePaneSkinLocalImage(paneId, dataUrl) {
     const id = String(paneId || "").trim();
     if (!id) return false;
-    const val = String(dataUrl || "");
+    const val = String(dataUrl || "").trim();
     if (!val) return deletePaneSkinLocalImage(id);
-    _paneSkinLocalCache.set(id, val);
-    return nscIdbSet(`pane_skin_img_${id}`, val);
+    if (!_isSafeLocalImageData(val)) return false;
+    const ok = await nscIdbSet(`pane_skin_img_${id}`, val);
+    if (ok) _paneSkinLocalCache.set(id, val);
+    return ok;
   }
 
   async function deletePaneSkinLocalImage(paneId) {
@@ -1148,8 +1238,7 @@
   function _isSafeLocalImageData(val) {
     const s = String(val || "").trim();
     if (!s) return false;
-    if (typeof isSafePaneSkinUrl === "function") return isSafePaneSkinUrl(s);
-    return /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(s);
+    return /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|ico);base64,[a-z0-9+/=]+$/i.test(s);
   }
 
   let _baseOrbLocalCache = "";
@@ -1302,13 +1391,34 @@
         resolve(null);
         return;
       }
+      const safeTarget = safeUrl(url, true);
+      const baseOrigin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
+      let sameOriginUrl = "";
+      if (safeTarget) {
+        if (safeTarget.startsWith("/") && !safeTarget.startsWith("//") && !safeTarget.startsWith("/\\")) {
+          sameOriginUrl = safeTarget;
+        } else {
+          try {
+            const parsed = new URL(safeTarget, baseOrigin);
+            if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin === baseOrigin) {
+              sameOriginUrl = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+            }
+          } catch (_) {}
+        }
+      }
+      if (!sameOriginUrl) {
+        resolve(null);
+        return;
+      }
       const iframe = document.createElement("iframe");
       iframe.className = "nsc-background-frame";
       iframe.title = "后台原站数据";
       iframe.tabIndex = -1;
       if (typeof iframe.setAttribute === "function") iframe.setAttribute("aria-hidden", "true");
       iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:900px;height:600px;opacity:0;pointer-events:none;border:0;";
-      iframe.src = url;
+      iframe.src = sameOriginUrl;
       let done = false;
       let poll = null;
       let timer = null;
@@ -1798,11 +1908,11 @@
     const raw = el.textContent.trim();
     if (!raw) return null;
     try {
-      if (raw.startsWith("{")) return JSON.parse(raw);
+      if (raw.startsWith("{")) return safeJsonParse(raw, null);
       const bin = atob(raw);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+      return safeJsonParse(new TextDecoder("utf-8").decode(bytes), null);
     } catch (_) {
       return null;
     }
@@ -2328,10 +2438,19 @@
     return "";
   }
 
+  const _DENIED_HTML_CLASSES = new Set([
+    "user-card",
+    "username",
+    "menu",
+    "notify-count",
+    "stardust-panel",
+    "vote-panel",
+  ]);
+
   function _cleanSafeClassAttr(rawCls) {
     return String(rawCls || "")
       .split(/\s+/)
-      .filter((c) => /^[a-zA-Z0-9_-]+$/.test(c) && !/^nsc-/i.test(c))
+      .filter((c) => /^[a-zA-Z0-9_-]+$/.test(c) && !/^nsc-/i.test(c) && !_DENIED_HTML_CLASSES.has(c.toLowerCase()))
       .join(" ");
   }
 
@@ -3540,10 +3659,22 @@
     "mozilla.org",
   ];
 
+  const _JUMP_DENIED_REDIRECTOR_RE = /^\/(?:jump|url|redirect)(?:\/|$)/i;
+
+  function _isNodeSeekJumpUrl(parsed) {
+    if (!parsed) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "www.nodeseek.com" && host !== "nodeseek.com") return false;
+    const normPath = String(parsed.pathname || "").replace(/\/{2,}/g, "/").toLowerCase();
+    return normPath === "/jump" || normPath === "/jump/";
+  }
+
   function isJumpWhitelisted(targetUrl) {
     try {
       const u = new URL(targetUrl);
-      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+      if (u.protocol !== "https:") return false;
+      const normPath = String(u.pathname || "").replace(/\/{2,}/g, "/");
+      if (_JUMP_DENIED_REDIRECTOR_RE.test(normPath)) return false;
       const host = u.hostname.toLowerCase();
       if (JUMP_WHITELIST_EXACT.has(host)) return true;
       return JUMP_WHITELIST_DOMAIN_SUFFIXES.some((d) => host === d || host.endsWith(`.${d}`));
@@ -3555,22 +3686,34 @@
   function parseJumpTargetUrl(rawHref) {
     if (!rawHref) return null;
     try {
-      const parsed = new URL(rawHref, location.origin);
-      const host = parsed.hostname.toLowerCase();
-      const isNodeSeek = host === "www.nodeseek.com" || host === "nodeseek.com";
-      if (!isNodeSeek || parsed.pathname !== "/jump") return null;
-      let to = parsed.searchParams.get("to") || "";
-      if (!to) return null;
-      if (/^https?%3A/i.test(to)) {
-        try { to = decodeURIComponent(to); } catch (_) {}
+      const baseOrigin = typeof location !== "undefined" && location?.origin && location.origin !== "null"
+        ? location.origin
+        : "https://www.nodeseek.com";
+      let cur = new URL(rawHref, baseOrigin);
+      if (!_isNodeSeekJumpUrl(cur)) return null;
+      let targetParsed = null;
+      for (let depth = 0; depth < 3; depth++) {
+        let to = cur.searchParams.get("to") || "";
+        if (!to) {
+          if (depth === 0) return null;
+          break;
+        }
+        if (/^https?%3A/i.test(to)) {
+          try { to = decodeURIComponent(to); } catch (_) {}
+        }
+        const nextParsed = new URL(to);
+        if (nextParsed.protocol !== "http:" && nextParsed.protocol !== "https:") return null;
+        targetParsed = nextParsed;
+        if (!_isNodeSeekJumpUrl(nextParsed)) break;
+        cur = nextParsed;
       }
-      const targetParsed = new URL(to);
-      if (targetParsed.protocol !== "http:" && targetParsed.protocol !== "https:") return null;
+      if (!targetParsed) return null;
+      const targetUrl = targetParsed.toString();
       return {
         rawHref,
-        targetUrl: targetParsed.toString(),
+        targetUrl,
         host: targetParsed.hostname,
-        isWhitelisted: isJumpWhitelisted(targetParsed.toString()),
+        isWhitelisted: isJumpWhitelisted(targetUrl),
       };
     } catch (_) {
       return null;
@@ -3587,30 +3730,49 @@
     return normalizeHexColor(fallback, "#000000");
   }
 
-  function hexToRgb(hex) {
-    const n = normalizeHexColor(hex, "#000000");
-    return [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16)];
+  function parseRgbTuple(col, fallback = [0, 0, 0]) {
+    if (Array.isArray(col) && col.length >= 3) {
+      return [
+        Math.min(255, Math.max(0, Number(col[0]) || 0)),
+        Math.min(255, Math.max(0, Number(col[1]) || 0)),
+        Math.min(255, Math.max(0, Number(col[2]) || 0)),
+      ];
+    }
+    const s = String(col || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s) || /^#[0-9a-fA-F]{8}$/.test(s)) {
+      return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+    }
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
+    }
+    const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:0?\.\d+|0(?:\.0+)?|1(?:\.0+)?))?\s*\)$/i);
+    if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
+    return Array.isArray(fallback) && fallback.length >= 3 ? [...fallback] : [0, 0, 0];
   }
 
-  function relLuminance(hex) {
-    const [r, g, b] = hexToRgb(hex).map((v) => {
+  function hexToRgb(hex) {
+    return parseRgbTuple(normalizeHexColor(hex, "#000000"), [0, 0, 0]);
+  }
+
+  function relLuminance(color) {
+    const [r, g, b] = parseRgbTuple(color, [0, 0, 0]).map((v) => {
       const s = v / 255;
       return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
 
-  function contrastRatio(hex1, hex2) {
-    const l1 = relLuminance(hex1);
-    const l2 = relLuminance(hex2);
+  function contrastRatio(color1, color2) {
+    const l1 = relLuminance(color1);
+    const l2 = relLuminance(color2);
     const hi = Math.max(l1, l2);
     const lo = Math.min(l1, l2);
     return (hi + 0.05) / (lo + 0.05);
   }
 
-  function pickReadableText(bgHex, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
-    const cLight = contrastRatio(bgHex, lightCandidate);
-    const cDark = contrastRatio(bgHex, darkCandidate);
+  function pickReadableText(bgColor, lightCandidate = "#f8fafc", darkCandidate = "#1d1d1f") {
+    const cLight = contrastRatio(bgColor, lightCandidate);
+    const cDark = contrastRatio(bgColor, darkCandidate);
     return cLight >= cDark ? normalizeHexColor(lightCandidate) : normalizeHexColor(darkCandidate);
   }
 
@@ -3642,11 +3804,19 @@
   // ==========================================================================
   const _currentUserInFlight = typeof createKeyedInFlight === "function" ? createKeyedInFlight() : null;
 
+  const CHROME_USER_MENU_SPACE_SEL =
+    '#nsk-right-panel-container .user-card .menu a.Username[href*="/space/"], ' +
+    '#nsc-right-user .user-card .menu a.Username[href*="/space/"], ' +
+    '#left-slide-panel .user-card .menu a.Username[href*="/space/"], ' +
+    'header .menu a.Username[href*="/space/"]';
+  const CHROME_USERNAME_SEL = `#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, ${CHROME_USER_MENU_SPACE_SEL}`;
+  const CHROME_USER_SPACE_SEL = `#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], ${CHROME_USER_MENU_SPACE_SEL}`;
+
   function detectCurrentUser() {
-    const primaryEl = document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]");
+    const primaryEl = document.querySelector(CHROME_USERNAME_SEL);
     const uidEl =
       (primaryEl && /\/space\/\d+/.test(primaryEl.getAttribute("href") || "") ? primaryEl : null) ||
-      document.querySelector('#nsk-right-panel-container .user-card a[href*="/space/"], .nsc-right-user a[href*="/space/"], .menu a.Username[href*="/space/"]');
+      document.querySelector(CHROME_USER_SPACE_SEL);
     const avEl = !uidEl
       ? document.querySelector('#nsk-right-panel-container .user-card img.avatar-normal[src*="/avatar/"], .nsc-right-user img.avatar-normal[src*="/avatar/"]')
       : null;
@@ -3701,7 +3871,7 @@
   async function ensureCurrentUserId({ signal } = {}) {
     const syncUid = detectCurrentUser();
     if (syncUid && /^[1-9]\d*$/.test(syncUid)) return syncUid;
-    const hasUserEl = Boolean(document.querySelector("#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*=\"/space/\"]"));
+    const hasUserEl = Boolean(document.querySelector(CHROME_USERNAME_SEL));
     const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
     if (!hasUserEl && hasSignInEl) return "";
 
@@ -4156,7 +4326,7 @@
     // A local friend action must not silently undo an official block.
     if (!localOnly) saveJson(LS.REMOVED_FRIENDS, Array.from(state.removedFriends));
     saveJson(LS.FRIENDS, state.friends);
-    renderRightBody();
+    if (typeof renderRightBody === "function") renderRightBody();
   }
 
   const _blockListCoalescer = createKeyedInFlight();
@@ -4177,7 +4347,7 @@
       if (!current()) return null;
       store.loading = true;
       store.error = null;
-      if (!silent && state.rightTab === "blacklist") renderRightBody();
+      if (!silent && state.rightTab === "blacklist" && typeof renderRightBody === "function") renderRightBody();
 
       try {
         const json = await fetchJsonWithTimeout("/api/block-list/list", {
@@ -4218,8 +4388,8 @@
         saveJson(LS.BLACKLIST, state.blacklist);
         safeSetLs(LS.BLACKLIST_TS, String(Date.now()));
         if (changed) {
-          renderTopicList();
-          applyMessageFilters();
+          if (typeof renderTopicList === "function") renderTopicList();
+          if (typeof applyMessageFilters === "function") applyMessageFilters();
         }
         return mapped;
       } catch (err) {
@@ -4228,7 +4398,7 @@
       } finally {
         if (current()) {
           store.loading = false;
-          if (!silent && state.rightTab === "blacklist") renderRightBody();
+          if (!silent && state.rightTab === "blacklist" && typeof renderRightBody === "function") renderRightBody();
         }
       }
     });
@@ -4280,7 +4450,7 @@
     if (isOfficiallyBlocked({ name, uid: targetUid }, list) !== desired) {
       return { ok: false, message: "官方屏蔽列表未确认变更" };
     }
-    renderRightBody();
+    if (typeof renderRightBody === "function") renderRightBody();
     return { ok: true, action };
   }
 
@@ -4338,8 +4508,20 @@
     if (_readMapHydratePromise) return _readMapHydratePromise;
     const startEpoch = _readMapEpoch;
     const p = (async () => {
-      const idbData = await nscIdbGet(READ_MAP_IDB_KEY);
+      const useResultApi =
+        typeof nscIdbGetResult === "function" &&
+        (typeof _defaultNscIdbGet !== "function" ||
+          nscIdbGet === _defaultNscIdbGet ||
+          (typeof _defaultNscIdbGetResult === "function" && nscIdbGetResult !== _defaultNscIdbGetResult));
+      const idbRes = useResultApi
+        ? await nscIdbGetResult(READ_MAP_IDB_KEY)
+        : (typeof nscIdbGet === "function" ? { ok: true, value: await nscIdbGet(READ_MAP_IDB_KEY) } : { ok: false, value: null });
       if (startEpoch !== _readMapEpoch) return state.readMap;
+      if (!idbRes || !idbRes.ok) {
+        state._readMapLastHydrateMerged = false;
+        return state.readMap;
+      }
+      const idbData = idbRes.value;
       if (idbData && typeof idbData === "object") {
         let merged = false;
         for (const [k, v] of Object.entries(idbData)) {
@@ -4392,7 +4574,7 @@
       if (!_readMapIdbHydrated && schedEpoch === _readMapEpoch) {
         await hydrateReadMapFromIdb();
       }
-      if (schedEpoch !== _readMapEpoch) return;
+      if (schedEpoch !== _readMapEpoch || !_readMapIdbHydrated) return;
       pruneReadMapInPlace(state.readMap, false);
       await nscIdbSet(READ_MAP_IDB_KEY, state.readMap);
     }, delayMs);
@@ -4811,7 +4993,7 @@
           const resp = await fetchWithTimeout(path, { credentials: "include", timeoutMs: 12000 });
           if (resp.ok) {
             const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
-            parsePostListFromDoc(doc).forEach(pushItem);
+            if (typeof parsePostListFromDoc === "function") parsePostListFromDoc(doc).forEach(pushItem);
           }
         } catch (_) {}
       }
@@ -4913,20 +5095,6 @@
     saveJson(LS.RULE_POSTS, state.rulePosts);
     if (typeof renderTopicList === "function") renderTopicList();
     return entry;
-  }
-
-  function syncUserCardNotifyBadge() {
-    const total = typeof getTotalUnreadCount === "function"
-      ? getTotalUnreadCount()
-      : (Number(state.unreadCounts.atMe) || 0) +
-        (Number(state.unreadCounts.reply) || 0) +
-        (Number(state.unreadCounts.message) || 0) +
-        (Number(state.unreadCounts.sysNotice) || 0);
-    for (const el of document.querySelectorAll(".user-card .notify-count")) {
-      el.textContent = String(total);
-      const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
-      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
-    }
   }
 
   function getScriptUpdateTargets() {
@@ -5285,35 +5453,103 @@
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
   }
 
-  function registerHubTab(tabSpec) {
-    if (!tabSpec || !tabSpec.id || !tabSpec.label) return;
-    const nextSpec = { order: 80, ...tabSpec };
+  const BUILTIN_HUB_TAB_IDS = new Set([
+    "notif", "posts", "comments", "collections", "credit", "stardust",
+    "fans", "attendance", "progress", "setting", "lucky", "invite",
+  ]);
+  const BUILTIN_HUB_SUBVIEW_IDS = new Set(["credit", "stardust"]);
+  const BUILTIN_NAV_IDS = new Set([
+    "home", "history", "award", "at-me", "reply-me", "pm", "sys-notice",
+    "daily", "tech", "info", "review", "trade", "carpool", "promotion",
+    "life", "dev", "photo-share", "expose", "inside", "sandbox",
+  ]);
+  const _builtinHubTabIds = new Set();
+  const _builtinHubSubViewIds = new Set();
+  const _builtinBubbleEnhancerIds = new Set();
+  const _builtinUserActionIds = new Set();
+  const _builtinNavItemIds = new Set();
+
+  function _isReservedNavId(rawId) {
+    const norm = String(rawId || "").trim().toLowerCase();
+    if (!norm) return true;
+    if (BUILTIN_NAV_IDS.has(norm)) return true;
+    if (typeof CHANNELS !== "undefined" && Array.isArray(CHANNELS)) {
+      return CHANNELS.some((c) => c && String(c.id || "").trim().toLowerCase() === norm);
+    }
+    return false;
+  }
+
+  function registerHubTab(tabSpec, opts = {}) {
+    if (!tabSpec || !tabSpec.id || !tabSpec.label) return false;
+    const tabId = String(tabSpec.id).trim();
+    if (!tabId || !isSafeDictKey(tabId)) return false;
+    const norm = tabId.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (BUILTIN_HUB_TAB_IDS.has(norm)) return false;
+    if (isExt && _builtinHubTabIds.has(norm)) return false;
+    const nextSpec = { order: 80, ...tabSpec, id: tabId };
     if (tabSpec.nativeHref != null && tabSpec.nativeHref !== "") {
       nextSpec.nativeHref = safeUrl(tabSpec.nativeHref, true) || "/notification";
     } else {
       delete nextSpec.nativeHref;
     }
     upsertRegistryItem(state.registry.hubTabs, nextSpec, (a, b) => (a.order ?? 80) - (b.order ?? 80));
+    if (!isExt) _builtinHubTabIds.add(norm);
+    return true;
   }
 
-  function registerHubSubView(tabId, handler) {
-    if (!tabId || !handler || !isSafeDictKey(tabId)) return;
-    state.registry.hubSubViews[tabId] = handler;
+  function registerHubSubView(tabId, handler, opts = {}) {
+    const id = String(tabId || "").trim();
+    if (!id || !handler || !isSafeDictKey(id)) return false;
+    const norm = id.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    const alreadyExists = Object.prototype.hasOwnProperty.call(state.registry.hubSubViews, id);
+    if (isExt && (BUILTIN_HUB_SUBVIEW_IDS.has(norm) || BUILTIN_HUB_TAB_IDS.has(norm) || _builtinHubSubViewIds.has(norm))) {
+      return false;
+    }
+    if ((BUILTIN_HUB_SUBVIEW_IDS.has(norm) || _builtinHubSubViewIds.has(norm)) && alreadyExists) {
+      return false;
+    }
+    state.registry.hubSubViews[id] = handler;
+    if (!isExt) _builtinHubSubViewIds.add(norm);
+    return true;
   }
 
-  function registerBubbleEnhancer(spec) {
-    if (!spec || !spec.id || typeof spec.run !== "function") return;
-    upsertRegistryItem(state.registry.bubbleEnhancers, { priority: 50, ...spec }, (a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+  function registerBubbleEnhancer(spec, opts = {}) {
+    if (!spec || !spec.id || typeof spec.run !== "function") return false;
+    const id = String(spec.id).trim();
+    if (!id || !isSafeDictKey(id)) return false;
+    const norm = id.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (isExt && _builtinBubbleEnhancerIds.has(norm)) return false;
+    upsertRegistryItem(state.registry.bubbleEnhancers, { priority: 50, ...spec, id }, (a, b) => (a.priority ?? 50) - (b.priority ?? 50));
+    if (!isExt) _builtinBubbleEnhancerIds.add(norm);
+    return true;
   }
 
-  function registerUserAction(spec) {
-    if (!spec || !spec.id || typeof spec.onClick !== "function") return;
-    upsertRegistryItem(state.registry.userActions, { order: 50, places: ["profile"], ...spec }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
+  function registerUserAction(spec, opts = {}) {
+    if (!spec || !spec.id || typeof spec.onClick !== "function") return false;
+    const id = String(spec.id).trim();
+    if (!id || !isSafeDictKey(id)) return false;
+    const norm = id.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (isExt && _builtinUserActionIds.has(norm)) return false;
+    upsertRegistryItem(state.registry.userActions, { order: 50, places: ["profile"], ...spec, id }, (a, b) => (a.order ?? 50) - (b.order ?? 50));
+    if (!isExt) _builtinUserActionIds.add(norm);
+    return true;
   }
 
-  function registerNavItem(spec) {
-    if (!spec || !spec.id || !spec.name) return;
-    upsertRegistryItem(state.registry.navItems, { order: 90, group: "board", ...spec }, (a, b) => (a.order ?? 90) - (b.order ?? 90));
+  function registerNavItem(spec, opts = {}) {
+    if (!spec || !spec.id || !spec.name) return false;
+    const navId = String(spec.id).trim();
+    if (!navId || !isSafeDictKey(navId)) return false;
+    const norm = navId.toLowerCase();
+    const isExt = Boolean(opts && opts.external === true);
+    if (_isReservedNavId(navId)) return false;
+    if (isExt && _builtinNavItemIds.has(norm)) return false;
+    upsertRegistryItem(state.registry.navItems, { order: 90, group: "board", ...spec, id: navId }, (a, b) => (a.order ?? 90) - (b.order ?? 90));
+    if (!isExt) _builtinNavItemIds.add(norm);
+    return true;
   }
 
   function isBubbleEnhancerEnabled(id) {
@@ -5405,7 +5641,7 @@
         registerNavItem(spec) {
           if (!spec || !spec.id) return;
           const id = `${safePrefix}:${spec.id}`;
-          registerNavItem({ ...spec, id });
+          if (!registerNavItem({ ...spec, id }, { external: true })) return;
           cleanups.push(() => {
             removeRegistryItem(state.registry.navItems, id);
             if (typeof renderLeftNav === "function") renderLeftNav();
@@ -5415,7 +5651,7 @@
         registerHubTab(spec) {
           if (!spec || !spec.id) return;
           const id = `${safePrefix}:${spec.id}`;
-          registerHubTab({ ...spec, id });
+          if (!registerHubTab({ ...spec, id }, { external: true })) return;
           cleanups.push(() => {
             removeRegistryItem(state.registry.hubTabs, id);
             if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
@@ -5425,13 +5661,13 @@
         registerBubbleEnhancer(spec) {
           if (!spec || !spec.id || typeof spec.run !== "function") return;
           const id = `${safePrefix}:${spec.id}`;
-          registerBubbleEnhancer({ ...spec, id });
+          if (!registerBubbleEnhancer({ ...spec, id }, { external: true })) return;
           cleanups.push(() => removeRegistryItem(state.registry.bubbleEnhancers, id));
         },
         registerUserAction(spec) {
           if (!spec || !spec.id || typeof spec.onClick !== "function") return;
           const id = `${safePrefix}:${spec.id}`;
-          registerUserAction({ ...spec, id });
+          if (!registerUserAction({ ...spec, id }, { external: true })) return;
           cleanups.push(() => removeRegistryItem(state.registry.userActions, id));
         },
         injectCss(cssText) {
@@ -5483,8 +5719,20 @@
     try {
       const code = String(spec.code || "").trim();
       if (code) {
-        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱）
-        const fn = new Function("sdk", "ICONS", `"use strict";\n${code}`);
+        // 自定义动态插件在已显式信任确认的上下文中运行（非独立安全沙箱），默认遮蔽 GM_* / unsafeWindow / SeekChatSDK 标识符
+        const fn = new Function(
+          "sdk",
+          "ICONS",
+          "GM_getValue",
+          "GM_setValue",
+          "GM_deleteValue",
+          "GM_xmlhttpRequest",
+          "GM_openInTab",
+          "GM_info",
+          "unsafeWindow",
+          "SeekChatSDK",
+          `"use strict";\n${code}`
+        );
         const ret = fn(frozenSdk, frozenIcons);
         if (typeof ret === "function") cleanups.push(ret);
       } else if (typeof spec.setup === "function") {
@@ -5566,11 +5814,21 @@
           extraCss: sanitizePluginCss(manifest.extraCss || ""),
         });
       },
-      registerHubTab,
-      registerHubSubView,
-      registerBubbleEnhancer,
-      registerUserAction,
-      registerNavItem,
+      registerHubTab(tabSpec) {
+        return registerHubTab(tabSpec, { external: true });
+      },
+      registerHubSubView(tabId, handler) {
+        return registerHubSubView(tabId, handler, { external: true });
+      },
+      registerBubbleEnhancer(spec) {
+        return registerBubbleEnhancer(spec, { external: true });
+      },
+      registerUserAction(spec) {
+        return registerUserAction(spec, { external: true });
+      },
+      registerNavItem(spec) {
+        return registerNavItem(spec, { external: true });
+      },
       registerExternalPlugin(manifest) {
         if (!manifest || !manifest.id || typeof manifest.setup !== "function") {
           throw new Error("registerExternalPlugin 需要提供 { id, name, setup(sdk) }");
@@ -5979,7 +6237,7 @@
         }
         applyPaneSkinCssToEl(el, "", cfg);
         nscIdbGet(`pane_skin_img_${spec.id}`).then((dataUrl) => {
-          if (typeof dataUrl === "string" && dataUrl) {
+          if (typeof dataUrl === "string" && dataUrl && (typeof _isSafeLocalImageData !== "function" || _isSafeLocalImageData(dataUrl))) {
             _paneSkinLocalCache.set(spec.id, dataUrl);
             const curCfg = (state.paneSkins && state.paneSkins[spec.id]) || {};
             if (curCfg.hasLocalImg) {
@@ -6032,14 +6290,6 @@
 
     const snColorMode = ui.sysNoticeTitleColor || "text";
     const safeColorRe = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}(?:\s*,\s*\d{1,3}){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
-    const parseRgbTuple = (col, fb = [0, 122, 255]) => {
-      const s = String(col || "").trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(s)) return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-      if (/^#[0-9a-fA-F]{3}$/.test(s)) return [parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16), parseInt(s[3] + s[3], 16)];
-      const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
-      if (m) return [Math.min(255, Number(m[1])), Math.min(255, Number(m[2])), Math.min(255, Number(m[3]))];
-      return fb;
-    };
     const safeSnHex = safeColorRe.test(String(ui.sysNoticeTitleCustomColor || "").trim())
       ? String(ui.sysNoticeTitleCustomColor).trim()
       : "#007aff";
@@ -6114,13 +6364,6 @@
     if (ct.enabled) {
       if (body) body.classList.add("nsc-custom-theme-on");
       const safeColor = (v, fb) => (safeColorRe.test(String(v || "").trim()) ? String(v).trim() : fb);
-      const relLum = (rgb) => {
-        const [r, g, b] = rgb.map((v) => {
-          const x = v / 255;
-          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
       const baseScheme = ct.baseScheme === "dark" ? "dark" : ct.baseScheme === "dusk" ? "dusk" : "light";
       const schemeDefaults = {
         light: { bg: "#f5f5f7", cardBg: "#ffffff", text: "#1d1d1f", muted: "#6e6e73", border: "rgba(0,0,0,0.08)", hover: "rgba(0,0,0,0.045)", threadBg: "rgba(238,241,246,0.85)", quoteBg: "rgba(0,0,0,0.045)", accent: "#007aff", codeBg: "#f1f5f9", codeText: "#1e293b" },
@@ -6140,7 +6383,7 @@
       const accentSoft = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.21" : "0.13"})`;
       const activeItem = `rgba(${ar}, ${ag}, ${ab}, ${baseScheme === "dark" ? "0.24" : "0.14"})`;
       const selfBg = safeColor(ct.selfBg, accent);
-      const selfLum = relLum(parseRgbTuple(selfBg, [0, 122, 255]));
+      const selfLum = relLuminance(parseRgbTuple(selfBg, [0, 122, 255]));
       const selfIsLight = selfLum > 0.38;
       const autoSelfText = selfIsLight ? "#111827" : "#ffffff";
       const selfText = safeColor(ct.selfText, autoSelfText);
@@ -6156,17 +6399,10 @@
       const codeText = safeColor(ct.codeText, schemeDefaults.codeText);
       const blendRgb = (baseRgb, topRgb, alpha) =>
         baseRgb.map((v, idx) => Math.round(v * (1 - alpha) + topRgb[idx] * alpha));
-      const contrastRgb = (rgb1, rgb2) => {
-        const l1 = relLum(rgb1);
-        const l2 = relLum(rgb2);
-        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-      };
       const pickContrastFg = (bgRgb, prefText) => {
         const prefRgb = parseRgbTuple(prefText, [29, 29, 31]);
-        if (contrastRgb(bgRgb, prefRgb) >= 4.5) return prefText;
-        const cDark = contrastRgb(bgRgb, [17, 24, 39]);
-        const cLight = contrastRgb(bgRgb, [255, 255, 255]);
-        return cLight >= cDark ? "#ffffff" : "#111827";
+        if (contrastRatio(bgRgb, prefRgb) >= 4.5) return prefText;
+        return pickReadableText(bgRgb, "#ffffff", "#111827");
       };
       const accentRgb = [ar, ag, ab];
       const cardRgb = parseRgbTuple(otherBubble, baseScheme === "dark" ? [47, 51, 61] : [255, 255, 255]);
@@ -6179,7 +6415,7 @@
       const selfSelBg = `rgba(15, 23, 42, ${selfSelAlpha})`;
       const selfSelFg = pickContrastFg(blendRgb(selfRgb, selfSelTint, selfSelAlpha), selfText);
       const codeRgb = parseRgbTuple(codeBg, baseScheme === "dark" ? [15, 23, 42] : [241, 245, 249]);
-      const codeIsLight = relLum(codeRgb) > 0.38;
+      const codeIsLight = relLuminance(codeRgb) > 0.38;
       const codeSelAlpha = codeIsLight ? 0.24 : 0.36;
       const codeSelTint = codeIsLight ? accentRgb : [56, 189, 248];
       const codeSelBg = `rgba(${codeSelTint[0]}, ${codeSelTint[1]}, ${codeSelTint[2]}, ${codeSelAlpha})`;
@@ -7712,16 +7948,16 @@
       body.dark-layout {
         color-scheme: dark;
         --nsc-bg: #252830;
-        --nsc-bg-nav: rgba(42, 45, 53, 0.74);
-        --nsc-bg-list: rgba(33, 36, 42, 0.80);
-        --nsc-bg-chat: rgba(27, 29, 35, 0.78);
-        --nsc-bg-right: rgba(36, 39, 46, 0.80);
-        --nsc-bg-card: rgba(47, 51, 61, 0.90);
-        --nsc-bubble-other: rgba(47, 51, 61, 0.90);
+        --nsc-bg-nav: rgba(42, 45, 53, 0.88);
+        --nsc-bg-list: rgba(33, 36, 42, 0.94);
+        --nsc-bg-chat: rgba(27, 29, 35, 0.96);
+        --nsc-bg-right: rgba(36, 39, 46, 0.94);
+        --nsc-bg-card: #2f333d;
+        --nsc-bubble-other: #2f333d;
         --nsc-bubble-self: #0a84ff;
         --nsc-bubble-self-text: #ffffff;
         --nsc-bubble-op: #342e23;
-        --nsc-thread-bg: rgba(38, 41, 49, 0.78);
+        --nsc-thread-bg: rgba(38, 41, 49, 0.92);
         --nsc-quote-bg: rgba(255, 255, 255, 0.075);
         --nsc-border: rgba(255, 255, 255, 0.105);
         --nsc-text: #f2f2f7;
@@ -7755,7 +7991,7 @@
       }
       html:has(> body.dark-layout) { color-scheme: dark; }
       body.nsc-app-active.dark-layout > header {
-        background: rgba(30, 32, 38, 0.78) !important;
+        background: rgba(30, 32, 38, 0.88) !important;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
       }
       body.nsc-app-active.dark-layout .nsc-bubble code:not(pre code),
@@ -7796,16 +8032,16 @@
       body.nsc-app-active.nsc-theme-dusk {
         color-scheme: light;
         --nsc-bg: #faf4e8;
-        --nsc-bg-nav: rgba(232, 221, 203, 0.78);
-        --nsc-bg-list: rgba(244, 236, 223, 0.84);
-        --nsc-bg-chat: rgba(239, 230, 214, 0.82);
-        --nsc-bg-right: rgba(244, 236, 223, 0.84);
-        --nsc-bg-card: rgba(250, 244, 232, 0.92);
-        --nsc-bubble-other: rgba(250, 244, 232, 0.92);
+        --nsc-bg-nav: rgba(232, 221, 203, 0.92);
+        --nsc-bg-list: rgba(244, 236, 223, 0.96);
+        --nsc-bg-chat: rgba(239, 230, 214, 0.96);
+        --nsc-bg-right: rgba(244, 236, 223, 0.96);
+        --nsc-bg-card: #faf4e8;
+        --nsc-bubble-other: #faf4e8;
         --nsc-bubble-self: #44689e;
         --nsc-bubble-self-text: #ffffff;
         --nsc-bubble-op: #f9ebd0;
-        --nsc-thread-bg: rgba(228, 217, 198, 0.80);
+        --nsc-thread-bg: rgba(228, 217, 198, 0.90);
         --nsc-quote-bg: rgba(120, 88, 52, 0.085);
         --nsc-border: rgba(115, 86, 52, 0.14);
         --nsc-text: #3a3025;
@@ -7837,7 +8073,7 @@
         color: #3a3025 !important;
       }
       body.nsc-app-active.nsc-theme-dusk > header {
-        background: rgba(236, 225, 207, 0.82) !important;
+        background: rgba(236, 225, 207, 0.92) !important;
         border-bottom: 1px solid rgba(115, 86, 52, 0.14) !important;
         color: #3a3025 !important;
       }
@@ -8019,13 +8255,6 @@
       .nsc-pane-right[style*="--nsc-pane-bg-img: none"]::before {
         display: none;
       }
-      /* 黄昏与暗黑模式下对四分区底图做感知透明度补偿，保证三色主题底图显影一致 */
-      body.nsc-app-active.nsc-theme-dusk :is(.nsc-pane-nav, .nsc-pane-list, .nsc-pane-chat, .nsc-pane-right).has-pane-skin::before {
-        opacity: min(1, calc(var(--nsc-pane-bg-opacity, 0) * 1.28));
-      }
-      body.nsc-app-active:is(.dark-layout, [data-nsc-theme="dark"]) :is(.nsc-pane-nav, .nsc-pane-list, .nsc-pane-chat, .nsc-pane-right).has-pane-skin::before {
-        opacity: min(1, calc(var(--nsc-pane-bg-opacity, 0) * 1.55));
-      }
       .nsc-mac-traffic {
         display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 1px 4px 6px 6px; flex: 0 0 auto;
       }
@@ -8194,7 +8423,7 @@
       }
 
       .nsc-pane-list {
-        width: 294px; flex: 0 0 294px; background: var(--nsc-bg-list); backdrop-filter: blur(22px) saturate(150%);
+        width: 294px; flex: 0 0 294px; background: var(--nsc-bg-list); backdrop-filter: blur(22px);
         border-right: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
       .nsc-list-head { position: relative; padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); display: flex; flex-direction: column; gap: 7px; z-index: 20; }
@@ -8258,9 +8487,12 @@
       }
       body.dark-layout .nsc-search-source-badge.is-local { color: #4ade80; }
       mark.nsc-hl {
-        background: rgba(250, 204, 21, 0.35); color: inherit; padding: 0 1px; border-radius: 2px;
+        background: rgba(250, 204, 21, 0.42); color: inherit;
+        padding: 0 2px; border-radius: 3px; font-weight: 600;
       }
-      body.dark-layout mark.nsc-hl { background: rgba(250, 204, 21, 0.28); }
+      body.dark-layout mark.nsc-hl {
+        background: rgba(250, 204, 21, 0.28); color: #fef08a;
+      }
       .nsc-search-user-meta {
         display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 10.5px; color: var(--nsc-muted);
       }
@@ -11367,7 +11599,7 @@
   // ==========================================================================
   _STYLE_CHUNKS.push(`
       .nsc-pane-right {
-        width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px) saturate(150%);
+        width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px);
         border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
       .nsc-right-user { flex: 0 0 auto; padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
@@ -11431,66 +11663,162 @@
         display: inline-block !important; align-self: flex-start !important;
         width: fit-content !important; max-width: 100% !important; box-sizing: border-box !important;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        padding: 1px 0;
-        transition: filter 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, color 0.16s ease;
+        padding: 1px 0; border: 1px solid transparent; border-radius: 7px; position: relative;
+        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.24s ease;
       }
       .nsc-right-user .user-card data.nsc-spoiler-val {
         font-style: normal; font-weight: inherit;
-        display: inline-block; vertical-align: baseline;
-        transition: filter 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+        display: inline-block; position: relative; vertical-align: baseline;
+        border-radius: 6px;
+        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.24s ease;
       }
-      .nsc-right-user .user-card .notify-count {
-        transition: filter 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
-      }
-      /* 隐私模糊：原地无边框通透雾化，不改变任何统计排布，自动融于浅色/黄昏/暗黑/自定义主题 */
+      /* macOS 隐私刮刮乐涂层 + 萤火虫微光：原地贴合文字宽度遮罩，不移动任何统计排布 */
       #nsc-right-user.is-nick-privacy .user-card .stat-block a {
         overflow: visible !important;
       }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked,
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-dispersing {
+        overflow: visible !important;
+      }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked {
-        filter: blur(5.5px) !important;
-        opacity: 0.62 !important;
-        user-select: none !important;
-        -webkit-user-select: none !important;
-        cursor: pointer !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: 22px !important;
+        padding: 0 6px !important;
+        margin: 0 -2px !important;
+        border-radius: 7px !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked {
-        filter: blur(4.6px) !important;
-        opacity: 0.68 !important;
-        padding: 0 2px;
-        margin: 0 -2px;
-        user-select: none !important;
-        -webkit-user-select: none !important;
-        cursor: pointer !important;
-      }
+      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked,
       #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
-        filter: blur(4.4px) saturate(0.75) !important;
-        opacity: 0.72 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: 17px !important;
+        line-height: 17px !important;
+        padding: 0 5px !important;
+        margin: 0 -2px !important;
+        border-radius: 6px !important;
+        min-width: 24px !important;
+        box-sizing: border-box !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-dispersing {
+        position: relative !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
+        position: relative !important;
+        color: transparent !important;
+        text-shadow: none !important;
         user-select: none !important;
         -webkit-user-select: none !important;
         cursor: pointer !important;
+        background:
+          repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.24) 0 2px, transparent 2px 5px),
+          linear-gradient(135deg, #e5ebf4 0%, #f5f8fd 48%, #dce4f1 100%) !important;
+        border: 1px solid rgba(15, 23, 42, 0.11) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.05) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked:hover {
-        filter: blur(4.4px) !important;
-        opacity: 0.80 !important;
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
+        background:
+          repeating-linear-gradient(-45deg, rgba(255, 252, 244, 0.28) 0 2px, transparent 2px 5px),
+          linear-gradient(135deg, #e6d6bd 0%, #f3e8d5 48%, #dbc8ab 100%) !important;
+        border: 1px solid rgba(138, 102, 62, 0.24) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 252, 245, 0.88), inset 0 -1px 0 rgba(115, 82, 46, 0.08), 0 1px 2px rgba(72, 48, 24, 0.06) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked:hover {
-        filter: blur(3.6px) !important;
-        opacity: 0.84 !important;
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
+        background:
+          repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.045) 0 2px, transparent 2px 5px),
+          linear-gradient(135deg, #2b3240 0%, #394254 48%, #252c38 100%) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.28) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked:hover {
-        filter: blur(3.5px) saturate(0.85) !important;
-        opacity: 0.86 !important;
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
+        border-color: color-mix(in srgb, var(--nsc-accent) 56%, transparent) !important;
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 14%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-revealed {
-        filter: blur(0) !important;
-        opacity: 1 !important;
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 22%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
       }
-      @media (prefers-reduced-motion: reduce) {
-        .nsc-right-user .user-card data.nsc-spoiler-val,
-        .nsc-right-user .user-card .user-head .Username,
-        .nsc-right-user .user-card .notify-count {
-          transition: none !important;
+      /* 中心极简星芒装饰 SVG（纯 CSS 遮罩着色，零额外 DOM） */
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: 28px;
+        max-width: calc(100% - 4px);
+        height: 12px;
+        pointer-events: none;
+        z-index: 1;
+        background-color: rgba(71, 85, 105, 0.42);
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 14'%3E%3Cpath d='M18 1.5l1.3 4.2 4.2 1.3-4.2 1.3-1.3 4.2-1.3-4.2-4.2-1.3 4.2-1.3zM7.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7zM28.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z' fill='%23000'/%3E%3C/svg%3E") center / contain no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 14'%3E%3Cpath d='M18 1.5l1.3 4.2 4.2 1.3-4.2 1.3-1.3 4.2-1.3-4.2-4.2-1.3 4.2-1.3zM7.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7zM28.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z' fill='%23000'/%3E%3C/svg%3E") center / contain no-repeat;
+        opacity: 0.72;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
+        background-color: rgba(148, 96, 42, 0.50);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
+        background-color: rgba(203, 213, 225, 0.52);
+      }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover::before {
+        opacity: 0.96;
+        transform: scale(1.06);
+      }
+      /* 刮刮乐丝缎金属反光微扫 */
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: 1;
+        background: linear-gradient(112deg, transparent 24%, rgba(255, 255, 255, 0.58) 50%, transparent 76%);
+        background-size: 240% 100%;
+        background-position: 140% 0;
+        opacity: 0.70;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+        background: linear-gradient(112deg, transparent 24%, rgba(255, 251, 240, 0.66) 50%, transparent 76%);
+        background-size: 240% 100%;
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+        background: linear-gradient(112deg, transparent 24%, rgba(255, 255, 255, 0.22) 50%, transparent 76%);
+        background-size: 240% 100%;
+      }
+      @keyframes nscFoilSheen {
+        0%, 18% { background-position: 145% 0; }
+        52%, 100% { background-position: -45% 0; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+          animation: nscFoilSheen 4.6s ease-in-out infinite;
         }
+      }
+      .nsc-spoiler-canvas {
+        position: absolute !important;
+        inset: -5px -6px !important;
+        width: calc(100% + 12px) !important;
+        height: calc(100% + 10px) !important;
+        pointer-events: none !important;
+        display: block !important;
+        z-index: 2 !important;
+      }
+      @keyframes nscSpoilerTextUnblur {
+        0% { color: transparent; text-shadow: 0 0 8px var(--nsc-text); }
+        45% { color: color-mix(in srgb, var(--nsc-text) 55%, transparent); text-shadow: 0 0 3px var(--nsc-text); }
+        100% { text-shadow: none; }
+      }
+      @keyframes nscSpoilerBadgeBloom {
+        0% { color: transparent; opacity: 0.45; transform: scale(0.92); }
+        100% { opacity: 1; transform: scale(1); }
+      }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-dispersing:not(.is-spoiler-badge) {
+        animation: nscSpoilerTextUnblur 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-dispersing {
+        animation: nscSpoilerBadgeBloom 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       }
       .nsc-right-user .user-card .user-head .menu > div {
         display: flex !important; align-items: center !important; flex-wrap: wrap !important; gap: 5px !important;
@@ -12001,13 +12329,6 @@
         flex: 1 1 240px; min-width: 0; max-width: 560px;
       }
       .nsc-subbar-search > .nsc-search-wrap { flex: 1 1 0; }
-      mark.nsc-hl {
-        background: rgba(250, 204, 21, 0.45); color: inherit;
-        padding: 0 2px; border-radius: 3px; font-weight: 600;
-      }
-      body.nsc-app-active.dark-layout mark.nsc-hl {
-        background: rgba(250, 204, 21, 0.28); color: #fef08a;
-      }
       .nsc-hub-body { flex: 1; overflow-y: auto; padding: 12px 16px; background: var(--nsc-bg-chat); }
       .nsc-hub-row {
         display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -13649,8 +13970,12 @@
       @media (prefers-reduced-motion: reduce) {
         #nsc-app-shell *,
         #nsc-hub-backdrop *,
+        #nsc-space-backdrop *,
         #nsc-profile-backdrop *,
-        #nsc-ni-backdrop * {
+        #nsc-edit-backdrop *,
+        #nsc-ni-backdrop *,
+        #nsc-base-backdrop *,
+        #nsc-newpost-backdrop * {
           animation: none !important;
           transition: none !important;
         }
@@ -13706,7 +14031,18 @@
   // ==========================================================================
   // Module: 04-nodeimage.js
   // ==========================================================================
+  function _parseNiJsonSafe(raw) {
+    if (typeof safeJsonParse === "function") return safeJsonParse(raw, null);
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    try {
+      return JSON.parse(raw, (k, v) => (k === "__proto__" || k === "constructor" || k === "prototype" ? undefined : v));
+    } catch (_) {
+      return null;
+    }
+  }
+
   let _niMemKey = "";
+  let _niMemKeyUid = "";
   const getNiStorageKey = () => (typeof LS !== "undefined" && LS && LS.NODEIMAGE_API_KEY) || "nsc_nodeimage_api_key";
 
   function _isImageFile(file) {
@@ -13858,6 +14194,29 @@
   const NodeImage = {
     getKey() {
       const keyName = getNiStorageKey();
+      const hasUidField = typeof state === "object" && state !== null && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+      const curUid = hasUidField && Number.isInteger(Number(state.currentUserId)) && Number(state.currentUserId) > 0
+        ? String(Number(state.currentUserId))
+        : "";
+      if (hasUidField && _niMemKeyUid && _niMemKeyUid !== curUid) {
+        _niMemKey = "";
+        _niMemKeyUid = "";
+      }
+      if (typeof secureGetScopedSecret === "function") {
+        const v = secureGetScopedSecret(keyName);
+        if (v) {
+          _niMemKey = v;
+          _niMemKeyUid = curUid;
+          return v;
+        }
+        if (hasUidField && !curUid) {
+          return _niMemKeyUid === "guest" ? _niMemKey : "";
+        }
+        return "";
+      }
+      if (hasUidField && !curUid) {
+        return _niMemKeyUid === "guest" ? _niMemKey : "";
+      }
       if (typeof secureGet === "function") {
         const v = secureGet(keyName, "");
         if (v) return String(v);
@@ -13874,8 +14233,15 @@
     setKey(key) {
       const keyName = getNiStorageKey();
       const k = String(key || "").trim();
+      const hasUidField = typeof state === "object" && state !== null && Object.prototype.hasOwnProperty.call(state, "currentUserId");
+      const curUid = hasUidField && Number.isInteger(Number(state.currentUserId)) && Number(state.currentUserId) > 0
+        ? String(Number(state.currentUserId))
+        : "";
       _niMemKey = k;
-      if (typeof secureSet === "function") {
+      _niMemKeyUid = k ? (curUid || (hasUidField ? "guest" : "")) : "";
+      if (typeof secureSetScopedSecret === "function") {
+        secureSetScopedSecret(keyName, k);
+      } else if (typeof secureSet === "function") {
         secureSet(keyName, k);
       } else {
         try {
@@ -13928,9 +14294,7 @@
             withCredentials: !isAnon,
             timeout,
             onload: (resp) => {
-              const body = typeof safeJsonParse === "function"
-                ? safeJsonParse(resp.responseText || "", null)
-                : (() => { try { return JSON.parse(resp.responseText || ""); } catch (_) { return null; } })();
+              const body = _parseNiJsonSafe(resp.responseText || "");
               if (resp.status >= 200 && resp.status < 300 && body) resolve(body);
               else reject(new Error((body && (body.error || body.message)) || `HTTP ${resp.status}`));
             },
@@ -13949,9 +14313,7 @@
           })
             .then(async (r) => {
               const txt = await r.text().catch(() => "");
-              const j = typeof safeJsonParse === "function"
-                ? safeJsonParse(txt, null)
-                : (() => { try { return JSON.parse(txt); } catch (_) { return null; } })();
+              const j = _parseNiJsonSafe(txt);
               if (r.ok && j) return j;
               throw new Error((j && (j.error || j.message)) || `HTTP ${r.status}`);
             })
@@ -13961,8 +14323,10 @@
       });
     },
     async checkAuth() {
+      const reqUid = typeof state === "object" && state ? (Number(state.currentUserId) || 0) : 0;
       try {
         const res = await NodeImage.gmRequest({ url: "https://api.nodeimage.com/api/user/api-key" });
+        if (typeof state === "object" && state && (Number(state.currentUserId) || 0) !== reqUid) return "";
         if (res && res.api_key) {
           NodeImage.setKey(res.api_key);
           return res.api_key;
@@ -14842,6 +15206,18 @@
       niBackdrop._loadNiImages = loadNiImages;
       niBackdrop._observeNiSentinel = observeNiSentinel;
       niBackdrop._isNiStale = () => _niListStale;
+      niBackdrop._resetNiState = () => {
+        if (niListGuard) niListGuard.abort();
+        disconnectNiObserver();
+        _niSentinelEl = null;
+        _niImages = [];
+        _niSelected.clear();
+        _batchDelConfirm = false;
+        _niListStale = true;
+        syncBatchBar();
+        if (grid) grid.innerHTML = "";
+        closeNi();
+      };
     }
 
     const curModal = niBackdrop.querySelector(".nsc-ni-modal");
@@ -14859,8 +15235,10 @@
       niBackdrop._observeNiSentinel();
     }
     if (!k) {
+      const openReqUid = typeof state === "object" && state ? (Number(state.currentUserId) || 0) : 0;
       NodeImage.checkAuth().then((newK) => {
         if (!newK) return;
+        if (typeof state === "object" && state && (Number(state.currentUserId) || 0) !== openReqUid) return;
         if (niBackdrop._refreshAuthUi) niBackdrop._refreshAuthUi(false);
         if (niBackdrop.classList.contains("is-open") && niBackdrop._loadNiImages) niBackdrop._loadNiImages();
       });
@@ -14879,6 +15257,32 @@
     }
     const dock = document.getElementById("nsc-composer-dock");
     if (dock) NodeImage.bindPasteAndDrop(dock, "chat", "#nsc-composer-status");
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("nodeimage", () => {
+      _niMemKey = "";
+      _niMemKeyUid = "";
+      const bd = niBackdrop || (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById("nsc-ni-backdrop") : null);
+      if (bd) {
+        if (typeof bd._resetNiState === "function") {
+          bd._resetNiState();
+        } else {
+          if (typeof bd._nscCloseNi === "function") bd._nscCloseNi();
+          else if (bd.classList) bd.classList.remove("is-open");
+          const inp = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-ni-key-input") : null;
+          if (inp) inp.value = "";
+          const gridEl = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-ni-grid") : null;
+          if (gridEl) gridEl.innerHTML = "";
+        }
+      }
+      NodeImage.syncDots();
+    });
+  }
+  if (typeof registerAuthLoginHook === "function") {
+    registerAuthLoginHook("nodeimage", () => {
+      NodeImage.syncDots();
+    });
   }
   ensureModalPasteGuard();
 
@@ -15679,6 +16083,9 @@
     if (typeof syncRegisteredThemesCss === "function") syncRegisteredThemesCss();
     if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
     syncThemeButtons();
+    if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") {
+      syncRightNickPrivacyUi();
+    }
     if (typeof renderUserHubIfOpen === "function" && state.hubTab === "workbench") {
       renderUserHubIfOpen();
     }
@@ -16320,6 +16727,7 @@
       shell._nscSyncMobileReading?.();
       if (layoutChanged) {
         if (typeof state._syncRestockStream === "function") state._syncRestockStream();
+        if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") syncRightNickPrivacyUi();
         if (paneResizeCmTimer) clearTimeout(paneResizeCmTimer);
         paneResizeCmTimer = setTimeout(() => {
           paneResizeCmTimer = 0;
@@ -16604,18 +17012,18 @@
     });
     const copyLbBtn = lightbox.querySelector("#nsc-lb-copy");
     if (copyLbBtn) {
-      copyLbBtn.addEventListener("click", (e) => {
+      copyLbBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const src = lbImg.getAttribute("src") || "";
-        if (src && navigator.clipboard) {
-          navigator.clipboard.writeText(src).then(() => {
-            copyLbBtn.innerHTML = ICONS.check;
-            copyLbBtn.classList.add("is-active");
-            setTimeout(() => {
-              copyLbBtn.innerHTML = ICONS.copy;
-              copyLbBtn.classList.remove("is-active");
-            }, 1200);
-          }).catch(() => {});
+        if (!src || typeof copyTextToClipboard !== "function") return;
+        const ok = await copyTextToClipboard(src);
+        if (ok) {
+          copyLbBtn.innerHTML = ICONS.check;
+          copyLbBtn.classList.add("is-active");
+          setTimeout(() => {
+            copyLbBtn.innerHTML = ICONS.copy;
+            copyLbBtn.classList.remove("is-active");
+          }, 1200);
         }
       });
     }
@@ -16793,6 +17201,7 @@
       jumpBackdrop.classList.remove("is-open");
       _pendingJumpUrl = "";
     };
+    jumpBackdrop._nscCloseJump = closeJumpModal;
     const openJumpConfirmModal = (parsed) => {
       if (!parsed || !parsed.targetUrl) return;
       _pendingJumpUrl = parsed.targetUrl;
@@ -17106,6 +17515,7 @@
         npStatus.textContent = "请输入帖子内容";
         return;
       }
+      const submitUid = Number(state.currentUserId) || 0;
       npSubmit.disabled = true;
       npSubmit.textContent = "发布中...";
       npStatus.textContent = "正在提交到 NodeSeek...";
@@ -17126,6 +17536,9 @@
         clearNpEditorVal();
         npStatus.textContent = "发布成功！";
         closeNp();
+        if ((Number(state.currentUserId) || 0) !== submitUid || !document.body.classList.contains("nsc-app-active")) {
+          return;
+        }
         const targetCh = state.activeChannel === "home" ? "home" : category;
         switchChannel(targetCh, true);
         const redirect = resJson.redirect || "";
@@ -19560,11 +19973,7 @@
     ed.querySelectorAll(".editor-top-button[data-nsc-screen-bound]").forEach((fsBtn) => {
       delete fsBtn.dataset.nscScreenBound;
       delete fsBtn.dataset.nscScreen;
-      fsBtn.title = "全屏";
-      fsBtn.style.cssText = "";
-      if (typeof ICONS === "object" && ICONS.fullscreen) {
-        fsBtn.innerHTML = `<span class="i-icon">${ICONS.fullscreen}</span>`;
-      }
+      fsBtn.style.display = "";
     });
     ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn, .nsc-exp-item, .nsc-custom-exp-container").forEach((el) => el.remove());
     delete ed._nscCloseNativeExpOnly;
@@ -20589,17 +20998,8 @@
         e.preventDefault();
         e.stopPropagation();
         try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(rawText);
-          } else {
-            const ta = document.createElement("textarea");
-            ta.value = rawText;
-            ta.style.cssText = "position:fixed;left:-9999px;opacity:0;";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            ta.remove();
-          }
+          const ok = typeof copyTextToClipboard === "function" ? await copyTextToClipboard(rawText) : false;
+          if (!ok) return;
           btn.classList.add("is-copied");
           btn.innerHTML = `${ICONS.check}<span>已复制</span>`;
           setTimeout(() => {
@@ -20615,8 +21015,16 @@
   const _NS_APP_CACHE_MAX = 200;
   const _nsVoteCache = new Map();
   const _nsStardustCache = new Map();
+  const _activeStardustPollTimers = new Set();
+  function clearStardustPollTimers() {
+    for (const t of _activeStardustPollTimers) {
+      clearInterval(t);
+    }
+    _activeStardustPollTimers.clear();
+  }
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("nsapp-cards", () => {
+      clearStardustPollTimers();
       _nsVoteCache.clear();
       _nsStardustCache.clear();
     });
@@ -20924,6 +21332,14 @@
       loadStatus(true);
     });
 
+    const clearPayPollTimer = () => {
+      if (card._nscPayPollTimer) {
+        clearInterval(card._nscPayPollTimer);
+        _activeStardustPollTimers.delete(card._nscPayPollTimer);
+        card._nscPayPollTimer = 0;
+      }
+    };
+
     payBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!validAmount || payBtn.disabled) return;
@@ -20932,13 +21348,18 @@
         statusTextEl.textContent = "付款窗口被浏览器拦截，请允许弹出窗口";
         return;
       }
+      clearPayPollTimer();
       const startedAt = Date.now();
       const timer = setInterval(() => {
         if (!card.isConnected || popup.closed || Date.now() - startedAt > 180000) {
           clearInterval(timer);
+          _activeStardustPollTimers.delete(timer);
+          if (card._nscPayPollTimer === timer) card._nscPayPollTimer = 0;
           if (card.isConnected && popup.closed) loadStatus(true);
         }
       }, 550);
+      _activeStardustPollTimers.add(timer);
+      card._nscPayPollTimer = timer;
     });
 
     loadStatus(false);
@@ -21103,11 +21524,13 @@
                 bodyObj: { ids: Array.from(selectedIds) },
               });
               confirming = false;
+              if (!card.isConnected) return;
               await loadVote(true);
             } catch (err) {
               submitting = false;
               confirming = false;
               statusMsg = err.message || "投票提交失败";
+              if (!card.isConnected) return;
               renderState(vote);
             }
           });
@@ -21515,14 +21938,412 @@
   }
 
   const _revealedRightSpoilerKeys = new Set();
+  const _rightSpoilerState = {
+    entries: new Map(),
+    rafId: 0,
+    lastFrameTs: 0,
+    visBound: false,
+    onVisChange: null,
+    resizeBound: false,
+    onResize: null,
+    shellObs: null,
+  };
 
-  function revealRightSpoilerTarget(el) {
+  function getRightSpoilerPalette() {
+    const body = document.body;
+    const nscTheme = String(body?.dataset?.nscTheme || "").trim();
+    const isDusk = Boolean(body?.classList?.contains("nsc-theme-dusk") || nscTheme === "dusk");
+    const isDark = !isDusk && (
+      nscTheme === "dark" ||
+      (nscTheme !== "light" && Boolean(body?.classList?.contains("dark-layout")))
+    );
+    if (isDark) {
+      return [
+        { core: "#ffffff", halo: "rgba(56, 189, 248, 0.78)", edge: "rgba(56, 189, 248, 0)" },
+        { core: "#fef9c3", halo: "rgba(251, 191, 36, 0.70)", edge: "rgba(251, 191, 36, 0)" },
+      ];
+    }
+    if (isDusk) {
+      return [
+        { core: "#fff9e6", halo: "rgba(234, 152, 46, 0.76)", edge: "rgba(234, 152, 46, 0)" },
+        { core: "#ffffff", halo: "rgba(184, 98, 28, 0.62)", edge: "rgba(184, 98, 28, 0)" },
+      ];
+    }
+    return [
+      { core: "#ffffff", halo: "rgba(0, 122, 255, 0.62)", edge: "rgba(0, 122, 255, 0)" },
+      { core: "#ffffff", halo: "rgba(99, 102, 241, 0.54)", edge: "rgba(99, 102, 241, 0)" },
+    ];
+  }
+
+  function prefersReducedSpoilerMotion() {
+    try {
+      return Boolean(typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isRightSpoilerPaneVisible() {
+    if (typeof document !== "undefined" && !document.body?.classList?.contains("nsc-app-active")) return false;
+    const shell = typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-app-shell")
+      : null;
+    const winW = typeof window !== "undefined" && typeof window.innerWidth === "number" ? window.innerWidth : 0;
+    if (winW > 0 && winW <= 860) {
+      const rightPane = typeof document !== "undefined" && typeof document.getElementById === "function"
+        ? document.getElementById("nsc-shell-right")
+        : null;
+      return Boolean(
+        shell?.dataset?.mobileDrawer === "right" ||
+        rightPane?.classList?.contains?.("is-drawer-open")
+      );
+    }
+    if (state.paneCollapsed?.right) return false;
+    if (shell?.classList?.contains?.("is-right-collapsed")) return false;
+    return true;
+  }
+
+  function pauseRightSpoilerRaf() {
+    if (_rightSpoilerState.rafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(_rightSpoilerState.rafId);
+    }
+    _rightSpoilerState.rafId = 0;
+    _rightSpoilerState.lastFrameTs = 0;
+  }
+
+  function stopRightSpoilerLoop() {
+    pauseRightSpoilerRaf();
+    if (_rightSpoilerState.visBound && _rightSpoilerState.onVisChange && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", _rightSpoilerState.onVisChange);
+      _rightSpoilerState.visBound = false;
+      _rightSpoilerState.onVisChange = null;
+    }
+    if (_rightSpoilerState.resizeBound && _rightSpoilerState.onResize && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("resize", _rightSpoilerState.onResize);
+      _rightSpoilerState.resizeBound = false;
+      _rightSpoilerState.onResize = null;
+    }
+    if (_rightSpoilerState.shellObs) {
+      try { _rightSpoilerState.shellObs.disconnect(); } catch (_) {}
+      _rightSpoilerState.shellObs = null;
+    }
+  }
+
+  function ensureRightSpoilerResumeListeners() {
+    const syncVisibility = () => {
+      if (!state.nickPrivacy || _rightSpoilerState.entries.size === 0 || !document.body?.classList?.contains("nsc-app-active")) {
+        stopRightSpoilerLoop();
+        return;
+      }
+      if (document.visibilityState === "hidden" || !isRightSpoilerPaneVisible()) {
+        pauseRightSpoilerRaf();
+      } else {
+        startRightSpoilerLoop();
+      }
+    };
+    if (!_rightSpoilerState.visBound && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      _rightSpoilerState.onVisChange = syncVisibility;
+      document.addEventListener("visibilitychange", _rightSpoilerState.onVisChange);
+      _rightSpoilerState.visBound = true;
+    }
+    if (!_rightSpoilerState.resizeBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      _rightSpoilerState.onResize = syncVisibility;
+      window.addEventListener("resize", _rightSpoilerState.onResize, { passive: true });
+      _rightSpoilerState.resizeBound = true;
+    }
+    if (!_rightSpoilerState.shellObs && typeof MutationObserver === "function" && typeof document !== "undefined" && typeof document.getElementById === "function") {
+      const shell = document.getElementById("nsc-app-shell");
+      if (shell) {
+        try {
+          const obs = new MutationObserver(syncVisibility);
+          obs.observe(shell, { attributes: true, attributeFilter: ["data-mobile-drawer", "class"] });
+          _rightSpoilerState.shellObs = obs;
+        } catch (_) {}
+      }
+    }
+  }
+
+  function detachRightSpoilerEntry(el) {
+    const entry = _rightSpoilerState.entries.get(el);
+    if (!entry) return;
+    if (entry.canvas && entry.canvas.parentNode) {
+      entry.canvas.remove();
+    }
+    _rightSpoilerState.entries.delete(el);
+    if (_rightSpoilerState.entries.size === 0) {
+      stopRightSpoilerLoop();
+    }
+  }
+
+  function clearAllRightSpoilerCanvases() {
+    stopRightSpoilerLoop();
+    for (const [el, entry] of Array.from(_rightSpoilerState.entries.entries())) {
+      if (entry && entry.canvas && entry.canvas.parentNode) {
+        entry.canvas.remove();
+      }
+      _rightSpoilerState.entries.delete(el);
+    }
+  }
+
+  const NSC_SPOILER_PAD_X = 6;
+  const NSC_SPOILER_PAD_Y = 5;
+
+  function createSpoilerParticles(w, h) {
+    const innerW = Math.max(24, w - NSC_SPOILER_PAD_X * 2);
+    const innerH = Math.max(12, h - NSC_SPOILER_PAD_Y * 2);
+    // Serene macOS firefly bokeh motes: 6-9 evenly spaced soft glowing fireflies instead of noisy dust
+    const count = Math.max(6, Math.min(9, Math.round(innerW / 10) + 1));
+    const particles = [];
+    for (let i = 0; i < count; i++) {
+      const slotX = ((i + 0.5) / count) * innerW;
+      const jitterX = (Math.random() - 0.5) * (innerW / count) * 0.72;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 3.2 + Math.random() * 5.6;
+      particles.push({
+        x: NSC_SPOILER_PAD_X + Math.max(3, Math.min(innerW - 3, slotX + jitterX)),
+        y: NSC_SPOILER_PAD_Y + 2 + Math.random() * Math.max(6, innerH - 4),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed * 0.65,
+        r: 0.9 + Math.random() * 0.45,
+        haloR: 3.8 + Math.random() * 2.8,
+        phase: (i / count) * Math.PI * 2 + Math.random() * 1.1,
+        freq: 0.0017 + Math.random() * 0.0018,
+        colorIdx: i % 2,
+        baseAlpha: 0.62 + Math.random() * 0.36,
+        bvx: 0,
+        bvy: 0,
+      });
+    }
+    return particles;
+  }
+
+  function measureSpoilerBox(el) {
+    let w = Number(el.offsetWidth) || 0;
+    let h = Number(el.offsetHeight) || 0;
+    if ((w <= 0 || h <= 0) && typeof el.getBoundingClientRect === "function") {
+      const r = el.getBoundingClientRect();
+      if (r) {
+        if (w <= 0) w = Number(r.width) || 0;
+        if (h <= 0) h = Number(r.height) || 0;
+      }
+    }
+    if (w <= 0) w = Math.max(26, String(el.textContent || "").trim().length * 7.5 + 4);
+    if (h <= 0) h = 15;
+    return { w: Math.ceil(w) + NSC_SPOILER_PAD_X * 2, h: Math.ceil(h) + NSC_SPOILER_PAD_Y * 2 };
+  }
+
+  function ensureRightSpoilerCanvas(el) {
+    if (!el || !el.isConnected) return null;
+    let entry = _rightSpoilerState.entries.get(el);
+    const { w, h } = measureSpoilerBox(el);
+    const dpr = Math.min(Number(typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1, 2);
+    if (!entry || !entry.canvas || entry.canvas.parentNode !== el) {
+      el.querySelectorAll?.(":scope > .nsc-spoiler-canvas").forEach((c) => c.remove());
+      const canvas = document.createElement("canvas");
+      canvas.className = "nsc-spoiler-canvas";
+      canvas.setAttribute("aria-hidden", "true");
+      let ctx2d = null;
+      try {
+        ctx2d = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+      } catch (_) {
+        ctx2d = null;
+      }
+      el.appendChild(canvas);
+      entry = {
+        el,
+        canvas,
+        ctx2d,
+        w: 0,
+        h: 0,
+        dpr,
+        particles: [],
+        disperseStart: 0,
+        disperseMs: 440,
+        lastMeasureTs: 0,
+      };
+      _rightSpoilerState.entries.set(el, entry);
+    }
+    entry.lastMeasureTs = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    if (Math.abs(entry.w - w) > 2 || Math.abs(entry.h - h) > 2 || entry.dpr !== dpr || entry.particles.length === 0) {
+      entry.w = w;
+      entry.h = h;
+      entry.dpr = dpr;
+      entry.canvas.width = Math.max(1, Math.round(w * dpr));
+      entry.canvas.height = Math.max(1, Math.round(h * dpr));
+      entry.particles = createSpoilerParticles(w, h);
+    }
+    return entry;
+  }
+
+  function drawRightSpoilerFrame(now, dtSec) {
+    const palette = getRightSpoilerPalette();
+    let activeCount = 0;
+    for (const [el, entry] of Array.from(_rightSpoilerState.entries.entries())) {
+      if (!el || el.isConnected === false || !entry.canvas || entry.canvas.parentNode !== el) {
+        detachRightSpoilerEntry(el);
+        continue;
+      }
+      const isDispersing = entry.disperseStart > 0;
+      if (!isDispersing && !el.classList.contains("is-spoiler-masked")) {
+        detachRightSpoilerEntry(el);
+        continue;
+      }
+      if (!isDispersing && (!entry.lastMeasureTs || Math.abs(now - entry.lastMeasureTs) >= 500)) {
+        entry.lastMeasureTs = now;
+        const box = measureSpoilerBox(el);
+        if (Math.abs(box.w - entry.w) > 4 || Math.abs(box.h - entry.h) > 3) {
+          entry.w = box.w;
+          entry.h = box.h;
+          entry.canvas.width = Math.max(1, Math.round(box.w * entry.dpr));
+          entry.canvas.height = Math.max(1, Math.round(box.h * entry.dpr));
+          entry.particles = createSpoilerParticles(box.w, box.h);
+        }
+      }
+      let disperseProgress = 0;
+      if (isDispersing) {
+        disperseProgress = Math.min(1, Math.max(0, (now - entry.disperseStart) / entry.disperseMs));
+        if (disperseProgress >= 1) {
+          el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+          el.classList.add("is-spoiler-revealed");
+          detachRightSpoilerEntry(el);
+          continue;
+        }
+      }
+      activeCount++;
+      const ctx2d = entry.ctx2d;
+      if (!ctx2d) continue;
+      ctx2d.save();
+      ctx2d.setTransform(entry.dpr, 0, 0, entry.dpr, 0, 0);
+      ctx2d.clearRect(0, 0, entry.w, entry.h);
+      const fadeMul = isDispersing ? Math.pow(1 - disperseProgress, 1.55) : 1;
+      const radiusMul = isDispersing ? (1 - disperseProgress * 0.35) : 1;
+      const drag = isDispersing ? Math.max(0.18, 1 - disperseProgress * 0.72) : 1;
+      for (let i = 0; i < entry.particles.length; i++) {
+        const p = entry.particles[i];
+        if (dtSec > 0) {
+          if (isDispersing) {
+            p.x += p.bvx * drag * dtSec;
+            p.y += p.bvy * drag * dtSec;
+          } else {
+            const curl = Math.sin(now * 0.0014 + p.phase) * 3.2;
+            p.x += (p.vx + curl) * dtSec;
+            p.y += (p.vy + Math.cos(now * 0.0012 + p.phase) * 2.4) * dtSec;
+            const minX = NSC_SPOILER_PAD_X;
+            const maxX = Math.max(minX + 4, entry.w - NSC_SPOILER_PAD_X);
+            const minY = NSC_SPOILER_PAD_Y;
+            const maxY = Math.max(minY + 4, entry.h - NSC_SPOILER_PAD_Y);
+            if (p.x < minX) p.x += (maxX - minX);
+            else if (p.x > maxX) p.x -= (maxX - minX);
+            if (p.y < minY) p.y += (maxY - minY);
+            else if (p.y > maxY) p.y -= (maxY - minY);
+          }
+        }
+        const breath = 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
+        const alpha = Math.max(0, Math.min(1, p.baseAlpha * breath * fadeMul));
+        if (alpha <= 0.03) continue;
+        const tone = palette[p.colorIdx] || palette[0];
+        const haloR = Math.max(1.8, (p.haloR || 4.5) * radiusMul * (0.85 + 0.25 * breath));
+        const coreR = Math.max(0.45, p.r * radiusMul);
+        if (typeof ctx2d.createRadialGradient === "function") {
+          const grad = ctx2d.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+          grad.addColorStop(0, tone.core);
+          grad.addColorStop(0.32, tone.halo);
+          grad.addColorStop(1, tone.edge);
+          ctx2d.globalAlpha = alpha;
+          ctx2d.fillStyle = grad;
+          ctx2d.beginPath();
+          ctx2d.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+        ctx2d.globalAlpha = Math.min(1, alpha * 1.08);
+        ctx2d.fillStyle = tone.core;
+        ctx2d.beginPath();
+        ctx2d.arc(p.x, p.y, coreR, 0, Math.PI * 2);
+        ctx2d.fill();
+      }
+      ctx2d.restore();
+    }
+    return activeCount;
+  }
+
+  function startRightSpoilerLoop() {
+    if (_rightSpoilerState.entries.size === 0) {
+      stopRightSpoilerLoop();
+      return;
+    }
+    if (!isRightSpoilerPaneVisible()) {
+      pauseRightSpoilerRaf();
+      if (!prefersReducedSpoilerMotion() && typeof requestAnimationFrame === "function") {
+        ensureRightSpoilerResumeListeners();
+      }
+      return;
+    }
+    const now0 = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    drawRightSpoilerFrame(now0, 0);
+    if (prefersReducedSpoilerMotion() || typeof requestAnimationFrame !== "function") {
+      // Static 1-frame starfield rendered; no continuous animation under reduced motion
+      return;
+    }
+    ensureRightSpoilerResumeListeners();
+    if (_rightSpoilerState.rafId) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const tick = (ts) => {
+      _rightSpoilerState.rafId = 0;
+      if (!state.nickPrivacy || !document.body?.classList?.contains("nsc-app-active") || document.visibilityState === "hidden" || !isRightSpoilerPaneVisible()) {
+        _rightSpoilerState.lastFrameTs = 0;
+        return;
+      }
+      const prevTs = _rightSpoilerState.lastFrameTs;
+      const elapsed = prevTs > 0 ? ts - prevTs : 33;
+      if (prevTs > 0 && elapsed < 30) {
+        _rightSpoilerState.rafId = requestAnimationFrame(tick);
+        return;
+      }
+      _rightSpoilerState.lastFrameTs = ts;
+      const dtSec = Math.min(0.08, Math.max(0.008, elapsed / 1000));
+      const remaining = drawRightSpoilerFrame(ts, dtSec);
+      if (remaining > 0) {
+        _rightSpoilerState.rafId = requestAnimationFrame(tick);
+      } else {
+        stopRightSpoilerLoop();
+      }
+    };
+    _rightSpoilerState.rafId = requestAnimationFrame(tick);
+  }
+
+  function revealRightSpoilerTarget(el, clickEvent = null) {
     if (!el || !el.classList) return;
     const key = String(el.dataset?.nscSpoilerKey || "").trim();
     if (key) _revealedRightSpoilerKeys.add(key);
     el.removeAttribute?.("data-nsc-spoiler-masked");
+    const entry = _rightSpoilerState.entries.get(el);
+    if (!entry || !entry.ctx2d || prefersReducedSpoilerMotion() || typeof requestAnimationFrame !== "function") {
+      el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+      el.classList.add("is-spoiler-revealed");
+      detachRightSpoilerEntry(el);
+      return;
+    }
+    let ox = entry.w * 0.5;
+    let oy = entry.h * 0.5;
+    if (clickEvent && typeof clickEvent.clientX === "number" && typeof el.getBoundingClientRect === "function") {
+      const r = el.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        ox = Math.max(0, Math.min(entry.w, clickEvent.clientX - r.left + NSC_SPOILER_PAD_X));
+        oy = Math.max(0, Math.min(entry.h, clickEvent.clientY - r.top + NSC_SPOILER_PAD_Y));
+      }
+    }
+    for (const p of entry.particles) {
+      const dx = p.x - ox + (Math.random() - 0.5) * 6;
+      const dy = p.y - oy + (Math.random() - 0.5) * 6;
+      const dist = Math.hypot(dx, dy) || 1;
+      const burst = 34 + Math.random() * 58;
+      p.bvx = (dx / dist) * burst + (Math.random() - 0.5) * 18;
+      p.bvy = (dy / dist) * burst - (4 + Math.random() * 14);
+    }
+    entry.disperseStart = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
     el.classList.remove("is-spoiler-masked");
-    el.classList.add("is-spoiler-revealed");
+    el.classList.add("is-spoiler-dispersing");
+    startRightSpoilerLoop();
   }
 
   function wrapUserCardStatValues(userCard) {
@@ -21540,6 +22361,10 @@
       if (notifyBadge.dataset) notifyBadge.dataset.nscSpoilerKey = "notif";
       if (!notifyBadge.style || notifyBadge.style.display !== "none") {
         targets.push(notifyBadge);
+      } else {
+        notifyBadge.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+        notifyBadge.removeAttribute?.("data-nsc-spoiler-masked");
+        detachRightSpoilerEntry(notifyBadge);
       }
     }
     const statLinks = userCard.querySelectorAll(".user-stat a");
@@ -21554,7 +22379,7 @@
           if (valRe.test(raw)) return node;
         } else if (node.nodeType === 1) {
           const tag = String(node.tagName || "").toUpperCase();
-          if (tag === "SVG" || node.classList?.contains("notify-count") || node.classList?.contains("nsc-spoiler-val")) {
+          if (tag === "SVG" || tag === "CANVAS" || node.classList?.contains("notify-count") || node.classList?.contains("nsc-spoiler-val")) {
             continue;
           }
           const hit = findTrailingValueTextNode(node);
@@ -21608,10 +22433,15 @@
 
   function unwrapUserCardStatValues(userCard) {
     if (!userCard) return;
+    const toRemoveCanvases = typeof userCard.querySelectorAll === "function"
+      ? userCard.querySelectorAll(".nsc-spoiler-canvas")
+      : [];
+    for (const c of toRemoveCanvases) c.remove?.();
     const valNodes = typeof userCard.querySelectorAll === "function"
       ? Array.from(userCard.querySelectorAll("data.nsc-spoiler-val"))
       : [];
     for (const valEl of valNodes) {
+      detachRightSpoilerEntry(valEl);
       const parent = valEl.parentNode;
       if (parent && typeof document.createTextNode === "function") {
         const textNode = document.createTextNode(valEl.textContent || "");
@@ -21624,7 +22454,8 @@
       ? userCard.querySelectorAll(".nsc-spoiler-target")
       : [];
     for (const el of targetNodes) {
-      el.classList?.remove("nsc-spoiler-target", "is-spoiler-masked", "is-spoiler-revealed", "is-spoiler-badge");
+      detachRightSpoilerEntry(el);
+      el.classList?.remove("nsc-spoiler-target", "is-spoiler-masked", "is-spoiler-dispersing", "is-spoiler-revealed", "is-spoiler-badge");
       if (el.dataset) delete el.dataset.nscSpoilerKey;
       el.removeAttribute?.("data-nsc-spoiler-masked");
     }
@@ -21642,7 +22473,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-      revealRightSpoilerTarget(target);
+      revealRightSpoilerTarget(target, e);
     }, true);
   }
 
@@ -21657,31 +22488,45 @@
     for (const btn of btns) {
       btn.classList.toggle("is-active", masked);
       btn.setAttribute("aria-pressed", masked ? "true" : "false");
-      const label = masked ? "关闭隐私模糊（点击单条可清晰查看）" : "开启隐私模糊（隐藏用户名与账号数据）";
+      const label = masked ? "关闭隐私涂层（点击单条可刮开查看）" : "开启隐私涂层（隐藏用户名与账号数据）";
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;
     }
     const card = host && typeof host.querySelector === "function" ? host.querySelector(".user-card") : null;
-    if (!card) return;
+    if (!card) {
+      if (!masked) clearAllRightSpoilerCanvases();
+      return;
+    }
     if (!masked) {
+      clearAllRightSpoilerCanvases();
       unwrapUserCardStatValues(card);
       return;
     }
     const targets = wrapUserCardStatValues(card);
+    let hasActiveSpoiler = false;
     for (const el of targets) {
+      if (el.classList && el.classList.contains("is-spoiler-dispersing")) {
+        hasActiveSpoiler = true;
+        continue;
+      }
       const key = String(el.dataset?.nscSpoilerKey || "");
       const alreadyRevealed = key && _revealedRightSpoilerKeys.has(key);
       if (alreadyRevealed) {
-        el.classList.remove("is-spoiler-masked");
+        el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
         el.classList.add("is-spoiler-revealed");
         el.removeAttribute?.("data-nsc-spoiler-masked");
+        detachRightSpoilerEntry(el);
       } else {
-        el.classList.remove("is-spoiler-revealed");
+        el.classList.remove("is-spoiler-revealed", "is-spoiler-dispersing");
         el.classList.add("is-spoiler-masked");
         el.setAttribute?.("data-nsc-spoiler-masked", "1");
+        ensureRightSpoilerCanvas(el);
+        hasActiveSpoiler = true;
       }
     }
+    if (hasActiveSpoiler) startRightSpoilerLoop();
+    else stopRightSpoilerLoop();
   }
 
   function toggleRightNickPrivacy() {
@@ -21694,7 +22539,10 @@
 
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("right-spoiler", () => {
+      _synthCardHydratedUid = "";
+      _synthCardHydratingUid = "";
       _revealedRightSpoilerKeys.clear();
+      clearAllRightSpoilerCanvases();
     });
   }
 
@@ -21853,6 +22701,9 @@
           else try { localStorage.setItem(LS.THEME, nextMode); } catch (_) {}
           if (typeof syncUiPresetsToDom === "function") syncUiPresetsToDom();
           syncThemeButtons();
+          if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") {
+            syncRightNickPrivacyUi();
+          }
         }, 40);
       });
     }
@@ -21926,7 +22777,59 @@
   }
 
   function restoreNativeWidgets() {
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+    if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
+    if (typeof closeBatchRatePopover === "function") closeBatchRatePopover();
+    if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
+    if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();
     if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
+    if (typeof clearStardustPollTimers === "function") clearStardustPollTimers();
+
+    if (typeof closeUserHubModal === "function") closeUserHubModal();
+    else document.getElementById("nsc-hub-backdrop")?.classList?.remove?.("is-open");
+    if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
+    else document.getElementById("nsc-space-backdrop")?.classList?.remove?.("is-open");
+    if (typeof closeUserProfileModal === "function") closeUserProfileModal();
+    else document.getElementById("nsc-profile-backdrop")?.classList?.remove?.("is-open");
+    if (typeof closeLightbox === "function") closeLightbox();
+    else document.getElementById("nsc-lightbox")?.classList?.remove?.("is-open");
+
+    const editBd = document.getElementById("nsc-edit-backdrop");
+    if (editBd) {
+      if (typeof editBd._nscCloseEdit === "function") editBd._nscCloseEdit();
+      else {
+        if (editBd.style) editBd.style.display = "none";
+        editBd.classList?.remove?.("is-open");
+      }
+    }
+    const niBd = document.getElementById("nsc-ni-backdrop");
+    if (niBd) {
+      if (typeof niBd._nscCloseNi === "function") niBd._nscCloseNi();
+      else niBd.classList?.remove?.("is-open");
+    }
+    const baseBd = document.getElementById("nsc-base-backdrop");
+    if (baseBd) {
+      if (typeof baseBd._nscCloseBase === "function") baseBd._nscCloseBase();
+      else baseBd.classList?.remove?.("is-open");
+    }
+    const jumpBd = document.getElementById("nsc-jump-backdrop");
+    if (jumpBd) {
+      if (typeof jumpBd._nscCloseJump === "function") jumpBd._nscCloseJump();
+      else jumpBd.classList?.remove?.("is-open");
+    }
+    document.getElementById("nsc-app-sd-backdrop")?.classList?.remove?.("is-open");
+    document.getElementById("nsc-app-vote-backdrop")?.classList?.remove?.("is-open");
+    const mailBd = document.getElementById("nsc-mail-detail-backdrop");
+    if (mailBd) {
+      if (typeof mailBd._nscCloseModal === "function") mailBd._nscCloseModal();
+      else mailBd.classList?.remove?.("is-open");
+    }
+    const agBd = document.getElementById("nsc-agent-backdrop");
+    if (agBd) {
+      if (typeof agBd._nscCloseModal === "function") agBd._nscCloseModal();
+      else agBd.classList?.remove?.("is-open");
+    }
+
     document.body.classList.remove("nsc-theme-dusk", "nsc-custom-theme-on", "nsc-head-collapsed", "nsc-mobile-kbd-open", "nsc-mobile-vv-locked");
     try {
       document.documentElement?.style?.removeProperty?.("--nsc-mobile-vh");
@@ -21939,6 +22842,7 @@
     else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
 
     disconnectRightUserObserver();
+    clearAllRightSpoilerCanvases();
     _revealedRightSpoilerKeys.clear();
     const rightUserHost = document.getElementById("nsc-right-user");
     if (rightUserHost && rightUserHost.classList) rightUserHost.classList.remove("is-nick-privacy");
@@ -21969,7 +22873,10 @@
 
     if (typeof destroyTopicVirtualList === "function") destroyTopicVirtualList();
     const npBd = document.getElementById("nsc-newpost-backdrop");
-    if (npBd && typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
+    if (npBd) {
+      if (typeof npBd._nscCloseNp === "function") npBd._nscCloseNp();
+      else npBd.classList?.remove?.("is-open");
+    }
 
     const commentContainer = document.querySelector("#nsk-frame .comment-container");
     const nativeEditor = document.querySelector("#nsc-composer-body .md-editor:not(.nsc-unified-editor), #nsc-np-editor-host .md-editor:not(.nsc-unified-editor)");
@@ -24751,20 +25658,30 @@
       const json = await fetchJsonWithTimeout(url, { timeoutMs: 8000, signal: guardTok.signal });
       if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
       if (json && Array.isArray(json.posts)) {
-        const items = json.posts.map((item) => {
-          const p = item.post || item;
-          return {
-            postId: String(p.id),
-            url: `/post-${p.id}-1`,
-            title: p.title || "",
-            author: p.author || "Seeker",
-            uid: p.author_id ? String(p.author_id) : "",
-            avatar: p.author_id ? `/avatar/${p.author_id}.png` : "",
+        const toValidId = (val) => {
+          if (typeof validContentId === "function") return validContentId(val);
+          return (typeof val === "number" || typeof val === "string") &&
+            /^[1-9]\d*$/.test(String(val)) && Number.isSafeInteger(Number(val)) ? String(val) : "";
+        };
+        const items = [];
+        for (const item of json.posts) {
+          const p = (item && item.post) || item;
+          if (!p || typeof p !== "object") continue;
+          const postId = toValidId(p.id);
+          if (!postId) continue;
+          const authorUid = toValidId(p.author_id);
+          items.push({
+            postId,
+            url: `/post-${postId}-1`,
+            title: String(p.title || ""),
+            author: String(p.author || "Seeker"),
+            uid: authorUid,
+            avatar: authorUid ? `/avatar/${authorUid}.png` : "",
             views: Number(p.views) || 0,
             replies: Number(p.comments) || 0,
-            score: Math.floor(Number(item.score) || 0),
-          };
-        });
+            score: Math.floor(Number(item?.score) || 0),
+          });
+        }
         state.hotCache[safeTab] = { items, updatedAt: json.updated_at || Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
         scheduleSaveJson(LS.HOT_CACHE, state.hotCache);
       } else {
@@ -26109,6 +27026,7 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("channels-messages", () => {
       destroyTopicVirtualList();
+      if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
       if (_hotPostsGuard) _hotPostsGuard.abort();
       if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();
       if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
@@ -26116,6 +27034,13 @@
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
       for (const mg of Object.values(_markGuards)) { if (mg) mg.abort(); }
       _unreadCountGuard.abort();
+      for (const chSt of Object.values(state.channelData || {})) {
+        if (chSt && chSt._abortCtrl) {
+          try { chSt._abortCtrl.abort(); } catch (_) {}
+          chSt._abortCtrl = null;
+        }
+      }
+      state.channelData = {};
       state.totalMessageUnread = null;
       state.messageCountGeneration = null;
       state._messageSettlingGeneration = null;
@@ -26184,6 +27109,7 @@
       if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache();
       if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
       if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();
+      if (typeof disconnectBadgeObserver === "function") disconnectBadgeObserver();
       _postRoomCache.clear();
       _expandedThreadFloors.clear();
       _roleBadgeCache.clear();
@@ -28265,31 +29191,6 @@
       syncChunkEstimatedHeight(state.currentRoom, chunkEl, chunkPage);
     }
     return expanded;
-  }
-
-  function syncBlockquoteOverflow(bq) {
-    if (!bq) return false;
-    if (
-      bq.classList.contains("markdown-alert") ||
-      (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
-      (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
-    ) {
-      bq.classList.remove("is-collapsible", "is-expanded");
-      syncBlockquoteToggleButton(bq);
-      return false;
-    }
-    if (bq.classList.contains("is-expanded")) {
-      bq.classList.add("is-collapsible");
-      syncBlockquoteToggleButton(bq);
-      return true;
-    }
-    const ch = Number(bq.clientHeight) || 0;
-    const sh = Number(bq.scrollHeight) || 0;
-    if (ch <= 0 && sh <= 0) return false;
-    const overflows = sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6;
-    bq.classList.toggle("is-collapsible", overflows);
-    syncBlockquoteToggleButton(bq);
-    return overflows;
   }
 
   const _bqPendingSet = new Set();
@@ -31899,6 +32800,9 @@
   }
 
   async function triggerReplyOrVote(obj, actionTitle, isNativePage, reactionsEl) {
+    const reqSeq = state.chatViewSeq;
+    const reqPid = state.currentPostId;
+    const isSameChatView = () => state.chatViewSeq === reqSeq && state.currentPostId === reqPid;
     const selfTip = actionTitle === "点赞" || actionTitle === "加鸡腿" ? `不能给自己${actionTitle}` : "";
     const uid = String(state.currentUserId || "");
     if (selfTip && /^[1-9]\d*$/.test(uid) && uid === String(obj.uid)) {
@@ -31907,7 +32811,8 @@
     }
 
     const syncBarCnt = () => {
-      if (reactionsEl) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
+      if (!isSameChatView()) return;
+      if (reactionsEl && reactionsEl.isConnected !== false) renderReactionPills(reactionsEl, obj, isNativePage, obj.floorId === "0");
       const floorNode = obj.floorId !== undefined ? document.getElementById(`nsc-floor-${obj.floorId}`) : null;
       if (floorNode) {
         const hoverLike = floorNode.querySelector('.nsc-hover-bar .nsc-hb-btn[data-act="like"]');
@@ -31961,6 +32866,7 @@
             target.click();
             setTimeout(() => {
               try {
+                if (!isSameChatView()) return;
                 const likeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="点赞"]');
                 const legMenu = nativeLi.querySelector('.comment-menu .menu-item[title="加鸡腿"]');
                 const dislikeMenu = nativeLi.querySelector('.comment-menu .menu-item[title="反对"]');
@@ -32010,8 +32916,10 @@
             obj.disliked = true;
             obj.dislikes = Number.isFinite(Number(resJson.current)) ? Number(resJson.current) : obj.dislikes + 1;
           }
+          if (!isSameChatView()) return;
           syncBarCnt();
         } catch (err) {
+          if (!isSameChatView()) return;
           const msg = err?.message?.trim() || "操作失败";
           const reason = msg.replace(/^(?:操作|点赞|加鸡腿)失败\s*[:：]\s*/, "");
           const isSelfReason = /^(?:不能|无法|不允许)(?:给自己的(?:评论|帖子)(?:点赞|加鸡腿)|给自己(?:点赞|加鸡腿)|(?:点赞|加鸡腿)自己的(?:评论|帖子))[。！!]*$/.test(reason);
@@ -32674,32 +33582,82 @@
   }
 
   const IDX_IDB_TTL_MS = 7 * 24 * 3600 * 1000;
+  const _idxDefaultNscIdbGet = typeof nscIdbGet === "function" ? nscIdbGet : null;
+  const _contentIndexIdbWatermark = new Map();
   function getIdxIdbKey(uid, kind) {
     return `idx_${uid}_${kind}`;
   }
 
-  async function saveContentIndexToIdb(uid, kind, st) {
-    if (!uid || !kind || !st || typeof nscIdbSet !== "function") return;
+  function shouldBlockContentIndexDowngrade(existing, nextFull, nextItemsLen, nextPage) {
+    if (!existing) return false;
+    const ts = Number(existing.ts) || 0;
+    if (ts && Date.now() - ts > IDX_IDB_TTL_MS) return false;
+    const existingFull = Boolean(existing.fullIndexed);
+    const existingLen = Array.isArray(existing.items) ? existing.items.length : (Number(existing.itemsLen) || 0);
+    const existingPage = Number(existing.page) || 0;
+    if (existingFull && !nextFull) return true;
+    if (!nextFull && (existingLen > nextItemsLen || (existingPage > nextPage && existingLen >= nextItemsLen))) {
+      return true;
+    }
+    return false;
+  }
+
+  async function saveContentIndexToIdb(uid, kind, st, opts = {}) {
+    if (!uid || !kind || !st || typeof nscIdbSet !== "function") return false;
+    const force = Boolean(opts && opts.force);
+    const nextItems = Array.isArray(st.items) ? st.items : [];
+    const nextPage = Number(st.page) || 0;
+    const nextNoMore = Boolean(st.noMore);
+    const nextFull = Boolean(st.fullIndexed);
+    const key = getIdxIdbKey(uid, kind);
     try {
-      await nscIdbSet(getIdxIdbKey(uid, kind), {
-        items: Array.isArray(st.items) ? st.items : [],
-        page: Number(st.page) || 0,
-        noMore: Boolean(st.noMore),
-        fullIndexed: Boolean(st.fullIndexed),
-        ts: Date.now(),
+      if (!force) {
+        const canReadIdb = typeof nscIdbGet === "function" && (
+          nscIdbGet !== _idxDefaultNscIdbGet || typeof indexedDB !== "undefined"
+        );
+        const existing = canReadIdb
+          ? await nscIdbGet(key)
+          : (_contentIndexIdbWatermark.get(key) || null);
+        if (shouldBlockContentIndexDowngrade(existing, nextFull, nextItems.length, nextPage)) {
+          return false;
+        }
+      }
+      const nowTs = Date.now();
+      await nscIdbSet(key, {
+        items: nextItems,
+        page: nextPage,
+        noMore: nextNoMore,
+        fullIndexed: nextFull,
+        ts: nowTs,
       });
-    } catch (_) {}
+      _contentIndexIdbWatermark.set(key, {
+        fullIndexed: nextFull,
+        itemsLen: nextItems.length,
+        page: nextPage,
+        ts: nowTs,
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   async function hydrateContentIndexFromIdb(uid, kind, st) {
     if (!uid || !kind || !st || st._idbHydrated || st._idbHydrating || typeof nscIdbGet !== "function") return false;
     st._idbHydrating = true;
     try {
-      const cached = await nscIdbGet(getIdxIdbKey(uid, kind));
+      const key = getIdxIdbKey(uid, kind);
+      const cached = await nscIdbGet(key);
       st._idbHydrated = true;
       if (!cached || !Array.isArray(cached.items)) return false;
       if (cached.ts && Date.now() - cached.ts > IDX_IDB_TTL_MS) return false;
       if (cached.items.length === 0 && !cached.fullIndexed && !cached.noMore) return false;
+      _contentIndexIdbWatermark.set(key, {
+        fullIndexed: Boolean(cached.fullIndexed),
+        itemsLen: cached.items.length,
+        page: Number(cached.page) || 0,
+        ts: cached.ts || Date.now(),
+      });
       const seen = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
       for (const r of cached.items) {
         const k = getContentItemKey(r, kind);
@@ -32797,6 +33755,8 @@
     const bd = document.getElementById("nsc-space-backdrop");
     if (bd) {
       bd.classList.remove("is-open");
+      const bodyEl = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-space-body") : null;
+      if (bodyEl && typeof clearSpaceTimeScope === "function") clearSpaceTimeScope(bodyEl);
       if (typeof cleanupHubIframes === "function") cleanupHubIframes(bd);
     }
     const curStore = _spaceModalState && _spaceModalState.uid ? _userSpaceCache.get(String(_spaceModalState.uid)) : null;
@@ -32825,6 +33785,10 @@
     if (st._headSyncAbortCtrl) {
       try { st._headSyncAbortCtrl.abort(); } catch (_) {}
       st._headSyncAbortCtrl = null;
+    }
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
     }
   }
 
@@ -33255,6 +34219,9 @@
   async function loadSpaceTabPage(store, kind, reset = false) {
     if (!store || !store.uid) return;
     const st = kind === "comments" ? store.comments : store.posts;
+    if (reset && (st.fullIndexed || (Number(st.page) || 0) > 1)) {
+      return runSpaceFullIndex(store, kind, "sync");
+    }
     if (st.fullLoading || (!reset && st.loading)) return;
     const targetUid = String(store.uid);
     const reqSeq = (st._pageSeq = (st._pageSeq || 0) + 1);
@@ -33806,8 +34773,13 @@
           });
         }
         refBtn.addEventListener("click", () => {
-          const { curStore } = resolveCurrent();
-          if (curStore) loadSpaceTabPage(curStore, tab, true);
+          const { curStore, curSt } = resolveCurrent();
+          if (!curStore || !curSt) return;
+          if (curSt.fullIndexed || (Number(curSt.page) || 0) > 1) {
+            runSpaceFullIndex(curStore, tab, "sync");
+          } else {
+            loadSpaceTabPage(curStore, tab, true);
+          }
         });
       }
 
@@ -33836,9 +34808,10 @@
       }
       const refBtn = subbar.querySelector("#nsc-space-ref-btn");
       if (refBtn) {
-        refBtn.classList.toggle("is-spinning", Boolean(st.loading));
-        refBtn.disabled = Boolean(st.loading);
-        refBtn.title = st.loading ? "加载中..." : "刷新";
+        const isBusy = Boolean(st.loading || st.fullLoading);
+        refBtn.classList.toggle("is-spinning", Boolean(st.loading || (st.fullLoading && st._indexMode === "sync")));
+        refBtn.disabled = isBusy;
+        refBtn.title = isBusy ? "加载中..." : (st.fullIndexed || (Number(st.page) || 0) > 1 ? "增量刷新最新内容（保留全量索引）" : "刷新");
       }
 
       renderSpaceListResults(store, tab, bodyEl, subbar, closeAllModals, prevTop);
@@ -35265,7 +36238,7 @@
             <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
             <div>
               <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${mailIcon}</a>
-              <button type="button" class="nsc-menu-privacy-btn" title="开启隐私模糊（隐藏用户名与账号数据）" aria-label="开启隐私模糊（隐藏用户名与账号数据）">${state.nickPrivacy ? (ICONS.eyeOff || ICONS.eye || "") : (ICONS.eye || "")}</button>
+              <button type="button" class="nsc-menu-privacy-btn" title="开启隐私涂层（隐藏用户名与账号数据）" aria-label="开启隐私涂层（隐藏用户名与账号数据）">${state.nickPrivacy ? (ICONS.eyeOff || ICONS.eye || "") : (ICONS.eye || "")}</button>
               <span title="签到" role="button" tabindex="0" aria-label="每日签到">${checkinIcon}</span>
               <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust || ""}</a>
               <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools || ""}</a>
@@ -35840,6 +36813,9 @@
   async function loadPaginatedHubStore(st, buildUrl, extractRows, onRows, reset = false, needUid = false, idbKind = "") {
     detectCurrentUser();
     const uid = Number(state.currentUserId) || 0;
+    if (reset && idbKind && uid && (st.fullIndexed || (Number(st.page) || 0) > 1)) {
+      return runHubFullIndex(idbKind, "sync");
+    }
     if ((needUid && !uid) || st.fullLoading || (!reset && st.loading)) return;
     const reqSeq = (st._hubSeq = (st._hubSeq || 0) + 1);
     if (st._pageAbortCtrl) {
@@ -36953,7 +37929,7 @@
           if (res.ok) {
             st.items = st.items.filter((x) => String(x.post_id || x.postId || x.id) !== pid);
             if (state.currentUserId) {
-              await saveContentIndexToIdb(state.currentUserId, "collections", st);
+              await saveContentIndexToIdb(state.currentUserId, "collections", st, { force: Boolean(st._idbHydrated || st.fullIndexed) });
             }
             renderUserHub();
           } else {
@@ -37725,6 +38701,11 @@
           });
         }
         refBtn.addEventListener("click", () => {
+          const curSt = getHubKindSt();
+          if (curSt && (curSt.fullIndexed || (Number(curSt.page) || 0) > 1)) {
+            runHubFullIndex(kind, "sync");
+            return;
+          }
           if (kind === "comments") loadHubComments(true);
           else if (kind === "collections") loadHubCollections(true);
           else loadHubPosts(true);
@@ -37756,9 +38737,10 @@
       }
       const refBtn = subbar.querySelector("#nsc-hub-ref-btn");
       if (refBtn) {
-        refBtn.classList.toggle("is-spinning", Boolean(st.loading));
-        refBtn.disabled = Boolean(st.loading);
-        refBtn.title = st.loading ? "加载中..." : "刷新";
+        const isBusy = Boolean(st.loading || st.fullLoading);
+        refBtn.classList.toggle("is-spinning", Boolean(st.loading || (st.fullLoading && st._indexMode === "sync")));
+        refBtn.disabled = isBusy;
+        refBtn.title = isBusy ? "加载中..." : (st.fullIndexed || (Number(st.page) || 0) > 1 ? "增量刷新最新内容（保留全量索引）" : "刷新");
       }
 
       renderHubListResults(kind, body, subbar, closeHub, prevScrollTop);
@@ -38690,8 +39672,10 @@
     if (!bd) return;
     const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
     if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
+    const hubBody = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-hub-body") : null;
+    if (hubBody && typeof clearSpaceTimeScope === "function") clearSpaceTimeScope(hubBody);
     bd.classList.remove("is-open");
-    for (const k of ["posts", "comments", "collections"]) {
+    for (const k of ["posts", "comments", "collections", "credit", "board"]) {
       abortControlledIndex(state.hubData?.[k]);
     }
     cleanupHubIframes(bd);
@@ -38803,10 +39787,36 @@
       _spaceTimePages.clear();
       if (_fansGuards.fans) _fansGuards.fans.abort();
       if (_fansGuards.follow) _fansGuards.follow.abort();
+      if (typeof closeUserSpaceModal === "function") closeUserSpaceModal();
       closeUserHubModal();
       closeBatchRatePopover();
       closeUserProfileModal();
       _nativeFollowController = null;
+      for (const k of ["posts", "comments", "collections", "credit", "board"]) {
+        const hs = state.hubData && state.hubData[k];
+        if (!hs) continue;
+        if (typeof abortControlledIndex === "function") abortControlledIndex(hs);
+        if (hs._pageAbortCtrl) {
+          try { hs._pageAbortCtrl.abort(); } catch (_) {}
+          hs._pageAbortCtrl = null;
+        }
+      }
+      if (typeof _userSpaceCache !== "undefined" && _userSpaceCache) {
+        if (typeof _userSpaceCache.values === "function") {
+          for (const entry of _userSpaceCache.values()) {
+            for (const tabSt of [entry?.posts, entry?.comments]) {
+              if (!tabSt) continue;
+              if (typeof abortControlledIndex === "function") abortControlledIndex(tabSt);
+              if (tabSt._pageAbortCtrl) {
+                try { tabSt._pageAbortCtrl.abort(); } catch (_) {}
+                tabSt._pageAbortCtrl = null;
+              }
+            }
+          }
+        }
+        if (typeof _userSpaceCache.clear === "function") _userSpaceCache.clear();
+      }
+      _todayCheckinSyncDate = "";
       state.followData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state.fansData = { items: [], loading: false, loaded: false, error: null, sortByActive: false };
       state._autoCheckinAttempted = false;
@@ -38824,9 +39834,6 @@
         checkinResult: null,
         checkinLoading: false,
       };
-      if (typeof _userSpaceCache !== "undefined" && _userSpaceCache && typeof _userSpaceCache.clear === "function") {
-        _userSpaceCache.clear();
-      }
       renderRightBody();
       renderUserHubIfOpen();
     });
@@ -38870,12 +39877,12 @@
     baseScheme: "light",
     order: 20,
     tokens: {
-      "--nsc-bg-nav": "rgba(232, 221, 203, 0.78)",
-      "--nsc-bg-list": "rgba(244, 236, 223, 0.84)",
-      "--nsc-bg-chat": "rgba(239, 230, 214, 0.82)",
-      "--nsc-bg-right": "rgba(244, 236, 223, 0.84)",
-      "--nsc-bg-card": "rgba(250, 244, 232, 0.92)",
-      "--nsc-bubble-other": "rgba(250, 244, 232, 0.92)",
+      "--nsc-bg-nav": "rgba(232, 221, 203, 0.92)",
+      "--nsc-bg-list": "rgba(244, 236, 223, 0.96)",
+      "--nsc-bg-chat": "rgba(239, 230, 214, 0.96)",
+      "--nsc-bg-right": "rgba(244, 236, 223, 0.96)",
+      "--nsc-bg-card": "#faf4e8",
+      "--nsc-bubble-other": "#faf4e8",
       "--nsc-bubble-self": "#44689e",
       "--nsc-bubble-op": "#f9ebd0",
       "--nsc-text": "#3a3025",
@@ -38890,12 +39897,12 @@
     baseScheme: "dark",
     order: 30,
     tokens: {
-      "--nsc-bg-nav": "rgba(42, 45, 53, 0.74)",
-      "--nsc-bg-list": "rgba(33, 36, 42, 0.80)",
-      "--nsc-bg-chat": "rgba(27, 29, 35, 0.78)",
-      "--nsc-bg-right": "rgba(36, 39, 46, 0.80)",
-      "--nsc-bg-card": "rgba(47, 51, 61, 0.90)",
-      "--nsc-bubble-other": "rgba(47, 51, 61, 0.90)",
+      "--nsc-bg-nav": "rgba(42, 45, 53, 0.88)",
+      "--nsc-bg-list": "rgba(33, 36, 42, 0.94)",
+      "--nsc-bg-chat": "rgba(27, 29, 35, 0.96)",
+      "--nsc-bg-right": "rgba(36, 39, 46, 0.94)",
+      "--nsc-bg-card": "#2f333d",
+      "--nsc-bubble-other": "#2f333d",
       "--nsc-bubble-self": "#0a84ff",
       "--nsc-bubble-op": "#342e23",
       "--nsc-text": "#f2f2f7",
@@ -40911,7 +41918,7 @@ sdk.registerUserAction({
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
             <input type="checkbox" id="nsc-up-trust-chk" style="accent-color:var(--nsc-accent);cursor:pointer;" />
-            <span>我已审计上述脚本（与工作台共享同源与扩展权限，无隔离沙箱）</span>
+            <span>我已审计上述脚本：动态插件运行在当前页面的用户脚本上下文中（非独立安全沙箱），仅应安装来自完全可信来源的脚本</span>
           </label>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}
@@ -41693,8 +42700,17 @@ sdk.registerUserAction({
   let _lastAuthUid = Number(state.currentUserId) || 0;
   let _spaRouteHooked = false;
 
+  const _AUTH_CHROME_USER_SEL =
+    typeof CHROME_USERNAME_SEL === "string"
+      ? CHROME_USERNAME_SEL
+      : '#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, ' +
+        '#nsk-right-panel-container .user-card .menu a.Username[href*="/space/"], ' +
+        '#nsc-right-user .user-card .menu a.Username[href*="/space/"], ' +
+        '#left-slide-panel .user-card .menu a.Username[href*="/space/"], ' +
+        'header .menu a.Username[href*="/space/"]';
+
   function checkAuthStateChange() {
-    const hasUserEl = Boolean(document.querySelector('#nsk-right-panel-container .user-card .Username, .nsc-right-user .Username, .menu a.Username[href*="/space/"]'));
+    const hasUserEl = Boolean(document.querySelector(_AUTH_CHROME_USER_SEL));
     const hasSignInEl = Boolean(document.querySelector('#nsk-right-panel-container a[href*="signIn"], header a[href*="signIn"]'));
     if (!hasUserEl && hasSignInEl) {
       if (state.currentUserId) {
@@ -41710,6 +42726,10 @@ sdk.registerUserAction({
       _lastAuthUid = nextUid;
       if (prevUid !== 0) {
         if (typeof runAuthResetHooks === "function") runAuthResetHooks(prevUid, nextUid);
+        if (nextUid > 0) {
+          state.seekViewerCache = { username: state.currentUser || "", uid: String(nextUid) };
+          if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.SEEK_VIEWER_CACHE, state.seekViewerCache);
+        }
       }
       if (nextUid !== 0) {
         if (typeof runAuthLoginHooks === "function") runAuthLoginHooks(nextUid, prevUid);
@@ -41780,8 +42800,17 @@ sdk.registerUserAction({
     if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
     if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
     if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    const prevCachedUid = Number(state.seekViewerCache && state.seekViewerCache.uid) || 0;
     if (typeof detectCurrentUser === "function") detectCurrentUser();
-    _lastAuthUid = Number(state.currentUserId) || 0;
+    const bootUid = Number(state.currentUserId) || 0;
+    if (prevCachedUid > 0 && prevCachedUid !== bootUid) {
+      if (typeof runAuthResetHooks === "function") runAuthResetHooks(prevCachedUid, bootUid);
+      if (bootUid > 0) {
+        state.seekViewerCache = { username: state.currentUser || "", uid: String(bootUid) };
+        if (typeof scheduleSaveJson === "function") scheduleSaveJson(LS.SEEK_VIEWER_CACHE, state.seekViewerCache);
+      }
+    }
+    _lastAuthUid = bootUid;
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);

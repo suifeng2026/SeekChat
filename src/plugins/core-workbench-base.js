@@ -2003,7 +2003,7 @@ sdk.registerUserAction({
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nsc-muted);cursor:pointer;">
             <input type="checkbox" id="nsc-up-trust-chk" style="accent-color:var(--nsc-accent);cursor:pointer;" />
-            <span>我已审计上述脚本（与工作台共享同源与扩展权限，无隔离沙箱）</span>
+            <span>我已审计上述脚本：动态插件运行在当前页面的用户脚本上下文中（非独立安全沙箱），仅应安装来自完全可信来源的脚本</span>
           </label>
           <div style="display:inline-flex;gap:6px;">
             ${editingItem ? `<button type="button" class="nsc-mini-btn" id="nsc-up-cancel-edit">取消编辑</button>` : ""}

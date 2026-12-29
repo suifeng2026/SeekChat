@@ -647,20 +647,30 @@
       const json = await fetchJsonWithTimeout(url, { timeoutMs: 8000, signal: guardTok.signal });
       if (_hotPostsGuard && !_hotPostsGuard.isCurrent(guardTok.seq)) return;
       if (json && Array.isArray(json.posts)) {
-        const items = json.posts.map((item) => {
-          const p = item.post || item;
-          return {
-            postId: String(p.id),
-            url: `/post-${p.id}-1`,
-            title: p.title || "",
-            author: p.author || "Seeker",
-            uid: p.author_id ? String(p.author_id) : "",
-            avatar: p.author_id ? `/avatar/${p.author_id}.png` : "",
+        const toValidId = (val) => {
+          if (typeof validContentId === "function") return validContentId(val);
+          return (typeof val === "number" || typeof val === "string") &&
+            /^[1-9]\d*$/.test(String(val)) && Number.isSafeInteger(Number(val)) ? String(val) : "";
+        };
+        const items = [];
+        for (const item of json.posts) {
+          const p = (item && item.post) || item;
+          if (!p || typeof p !== "object") continue;
+          const postId = toValidId(p.id);
+          if (!postId) continue;
+          const authorUid = toValidId(p.author_id);
+          items.push({
+            postId,
+            url: `/post-${postId}-1`,
+            title: String(p.title || ""),
+            author: String(p.author || "Seeker"),
+            uid: authorUid,
+            avatar: authorUid ? `/avatar/${authorUid}.png` : "",
             views: Number(p.views) || 0,
             replies: Number(p.comments) || 0,
-            score: Math.floor(Number(item.score) || 0),
-          };
-        });
+            score: Math.floor(Number(item?.score) || 0),
+          });
+        }
         state.hotCache[safeTab] = { items, updatedAt: json.updated_at || Math.floor(Date.now() / 1000), fetchedAt: Date.now() };
         scheduleSaveJson(LS.HOT_CACHE, state.hotCache);
       } else {
@@ -2005,6 +2015,7 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("channels-messages", () => {
       destroyTopicVirtualList();
+      if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
       if (_hotPostsGuard) _hotPostsGuard.abort();
       if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();
       if (_notifGuards["reply-me"]) _notifGuards["reply-me"].abort();
@@ -2012,6 +2023,13 @@
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
       for (const mg of Object.values(_markGuards)) { if (mg) mg.abort(); }
       _unreadCountGuard.abort();
+      for (const chSt of Object.values(state.channelData || {})) {
+        if (chSt && chSt._abortCtrl) {
+          try { chSt._abortCtrl.abort(); } catch (_) {}
+          chSt._abortCtrl = null;
+        }
+      }
+      state.channelData = {};
       state.totalMessageUnread = null;
       state.messageCountGeneration = null;
       state._messageSettlingGeneration = null;

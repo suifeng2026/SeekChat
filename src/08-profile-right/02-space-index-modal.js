@@ -10,32 +10,82 @@
   }
 
   const IDX_IDB_TTL_MS = 7 * 24 * 3600 * 1000;
+  const _idxDefaultNscIdbGet = typeof nscIdbGet === "function" ? nscIdbGet : null;
+  const _contentIndexIdbWatermark = new Map();
   function getIdxIdbKey(uid, kind) {
     return `idx_${uid}_${kind}`;
   }
 
-  async function saveContentIndexToIdb(uid, kind, st) {
-    if (!uid || !kind || !st || typeof nscIdbSet !== "function") return;
+  function shouldBlockContentIndexDowngrade(existing, nextFull, nextItemsLen, nextPage) {
+    if (!existing) return false;
+    const ts = Number(existing.ts) || 0;
+    if (ts && Date.now() - ts > IDX_IDB_TTL_MS) return false;
+    const existingFull = Boolean(existing.fullIndexed);
+    const existingLen = Array.isArray(existing.items) ? existing.items.length : (Number(existing.itemsLen) || 0);
+    const existingPage = Number(existing.page) || 0;
+    if (existingFull && !nextFull) return true;
+    if (!nextFull && (existingLen > nextItemsLen || (existingPage > nextPage && existingLen >= nextItemsLen))) {
+      return true;
+    }
+    return false;
+  }
+
+  async function saveContentIndexToIdb(uid, kind, st, opts = {}) {
+    if (!uid || !kind || !st || typeof nscIdbSet !== "function") return false;
+    const force = Boolean(opts && opts.force);
+    const nextItems = Array.isArray(st.items) ? st.items : [];
+    const nextPage = Number(st.page) || 0;
+    const nextNoMore = Boolean(st.noMore);
+    const nextFull = Boolean(st.fullIndexed);
+    const key = getIdxIdbKey(uid, kind);
     try {
-      await nscIdbSet(getIdxIdbKey(uid, kind), {
-        items: Array.isArray(st.items) ? st.items : [],
-        page: Number(st.page) || 0,
-        noMore: Boolean(st.noMore),
-        fullIndexed: Boolean(st.fullIndexed),
-        ts: Date.now(),
+      if (!force) {
+        const canReadIdb = typeof nscIdbGet === "function" && (
+          nscIdbGet !== _idxDefaultNscIdbGet || typeof indexedDB !== "undefined"
+        );
+        const existing = canReadIdb
+          ? await nscIdbGet(key)
+          : (_contentIndexIdbWatermark.get(key) || null);
+        if (shouldBlockContentIndexDowngrade(existing, nextFull, nextItems.length, nextPage)) {
+          return false;
+        }
+      }
+      const nowTs = Date.now();
+      await nscIdbSet(key, {
+        items: nextItems,
+        page: nextPage,
+        noMore: nextNoMore,
+        fullIndexed: nextFull,
+        ts: nowTs,
       });
-    } catch (_) {}
+      _contentIndexIdbWatermark.set(key, {
+        fullIndexed: nextFull,
+        itemsLen: nextItems.length,
+        page: nextPage,
+        ts: nowTs,
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   async function hydrateContentIndexFromIdb(uid, kind, st) {
     if (!uid || !kind || !st || st._idbHydrated || st._idbHydrating || typeof nscIdbGet !== "function") return false;
     st._idbHydrating = true;
     try {
-      const cached = await nscIdbGet(getIdxIdbKey(uid, kind));
+      const key = getIdxIdbKey(uid, kind);
+      const cached = await nscIdbGet(key);
       st._idbHydrated = true;
       if (!cached || !Array.isArray(cached.items)) return false;
       if (cached.ts && Date.now() - cached.ts > IDX_IDB_TTL_MS) return false;
       if (cached.items.length === 0 && !cached.fullIndexed && !cached.noMore) return false;
+      _contentIndexIdbWatermark.set(key, {
+        fullIndexed: Boolean(cached.fullIndexed),
+        itemsLen: cached.items.length,
+        page: Number(cached.page) || 0,
+        ts: cached.ts || Date.now(),
+      });
       const seen = new Set(st.items.map((x) => getContentItemKey(x, kind)).filter(Boolean));
       for (const r of cached.items) {
         const k = getContentItemKey(r, kind);
@@ -133,6 +183,8 @@
     const bd = document.getElementById("nsc-space-backdrop");
     if (bd) {
       bd.classList.remove("is-open");
+      const bodyEl = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-space-body") : null;
+      if (bodyEl && typeof clearSpaceTimeScope === "function") clearSpaceTimeScope(bodyEl);
       if (typeof cleanupHubIframes === "function") cleanupHubIframes(bd);
     }
     const curStore = _spaceModalState && _spaceModalState.uid ? _userSpaceCache.get(String(_spaceModalState.uid)) : null;
@@ -161,6 +213,10 @@
     if (st._headSyncAbortCtrl) {
       try { st._headSyncAbortCtrl.abort(); } catch (_) {}
       st._headSyncAbortCtrl = null;
+    }
+    if (st._pageAbortCtrl) {
+      try { st._pageAbortCtrl.abort(); } catch (_) {}
+      st._pageAbortCtrl = null;
     }
   }
 
@@ -591,6 +647,9 @@
   async function loadSpaceTabPage(store, kind, reset = false) {
     if (!store || !store.uid) return;
     const st = kind === "comments" ? store.comments : store.posts;
+    if (reset && (st.fullIndexed || (Number(st.page) || 0) > 1)) {
+      return runSpaceFullIndex(store, kind, "sync");
+    }
     if (st.fullLoading || (!reset && st.loading)) return;
     const targetUid = String(store.uid);
     const reqSeq = (st._pageSeq = (st._pageSeq || 0) + 1);
@@ -1142,8 +1201,13 @@
           });
         }
         refBtn.addEventListener("click", () => {
-          const { curStore } = resolveCurrent();
-          if (curStore) loadSpaceTabPage(curStore, tab, true);
+          const { curStore, curSt } = resolveCurrent();
+          if (!curStore || !curSt) return;
+          if (curSt.fullIndexed || (Number(curSt.page) || 0) > 1) {
+            runSpaceFullIndex(curStore, tab, "sync");
+          } else {
+            loadSpaceTabPage(curStore, tab, true);
+          }
         });
       }
 
@@ -1172,9 +1236,10 @@
       }
       const refBtn = subbar.querySelector("#nsc-space-ref-btn");
       if (refBtn) {
-        refBtn.classList.toggle("is-spinning", Boolean(st.loading));
-        refBtn.disabled = Boolean(st.loading);
-        refBtn.title = st.loading ? "加载中..." : "刷新";
+        const isBusy = Boolean(st.loading || st.fullLoading);
+        refBtn.classList.toggle("is-spinning", Boolean(st.loading || (st.fullLoading && st._indexMode === "sync")));
+        refBtn.disabled = isBusy;
+        refBtn.title = isBusy ? "加载中..." : (st.fullIndexed || (Number(st.page) || 0) > 1 ? "增量刷新最新内容（保留全量索引）" : "刷新");
       }
 
       renderSpaceListResults(store, tab, bodyEl, subbar, closeAllModals, prevTop);
