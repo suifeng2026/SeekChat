@@ -1428,7 +1428,7 @@
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
           if (st.id === "at-me" || st.id === "reply-me") {
-            if (typeof fetchNotifications === "function") fetchNotifications(st.id);
+            if (typeof fetchNotifications === "function") fetchNotifications(st.id, false, null, { skipCounts: true });
           } else if (st.id === "pm") {
             if (typeof fetchPmList === "function") fetchPmList();
           } else if (st.id === "sys-notice") {
@@ -2765,18 +2765,18 @@
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";
       else if ((Number(state.unreadCounts.sysNotice) || 0) > 0) state.hubNotifSub = "sys-notice";
-      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(state.hubNotifSub);
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-        if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub);
+        if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub, false, null, { skipCounts: true });
       } else if (state.hubNotifSub === "pm") {
         if (typeof fetchPmList === "function") fetchPmList();
       } else if (state.hubNotifSub === "sys-notice") {
         if (typeof fetchSysNotices === "function") fetchSysNotices(false);
       }
-      if (state.hubNotifSub !== "reply-me" && !state.notifData["reply-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("reply-me");
-      if (state.hubNotifSub !== "at-me" && !state.notifData["at-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("at-me");
-      if (state.hubNotifSub !== "pm" && !state.pmList.loaded && typeof fetchPmList === "function") fetchPmList();
-      if (state.hubNotifSub !== "sys-notice" && !state.sysNoticeList.loaded && typeof fetchSysNotices === "function") fetchSysNotices(false);
+      if (state.hubNotifSub !== "reply-me" && !state.notifData["reply-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("reply-me", true, null, { skipCounts: true });
+      if (state.hubNotifSub !== "at-me" && !state.notifData["at-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("at-me", true, null, { skipCounts: true });
+      if (state.hubNotifSub !== "pm" && !state.pmList.loaded && typeof fetchPmList === "function") fetchPmList(true);
+      if (state.hubNotifSub !== "sys-notice" && !state.sysNoticeList.loaded && typeof fetchSysNotices === "function") fetchSysNotices(true);
+      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(state.hubNotifSub);
     } else if (tab === "posts" || tab === "comments" || tab === "collections") {
       ensureHubContentLoaded(tab);
     } else if (tab === "credit" && state.hubData.credit.items.length === 0) {

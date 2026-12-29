@@ -88,9 +88,14 @@
     if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
     if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
     if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof detectCurrentUser === "function") detectCurrentUser();
+    _lastAuthUid = Number(state.currentUserId) || 0;
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);
+    if (state.currentUserId > 0 && _lastAuthUid === 0) {
+      _lastAuthUid = Number(state.currentUserId) || 0;
+    }
     checkAuthStateChange();
 
     setTimeout(() => {

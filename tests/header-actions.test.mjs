@@ -644,3 +644,32 @@ test("bindMobileShell tracks visualViewport soft-keyboard height (--nsc-mobile-v
   assert.match(styles, /body\.nsc-app-active\.nsc-mobile-kbd-open/);
   assert.match(styles, /\.nsc-u-tab\s*\{[^}]*white-space:\s*nowrap/);
 });
+
+test("v7.29.44: share button reserves zero-reflow width, title rank badge flows inline, and mobile composer restores controls + open toolbar + 5-step heights", () => {
+  // 1) Title row wraps #nsc-chat-title + #nsc-chat-rank-badge inline inside .nsc-chat-title-main
+  const titleRow = source.match(/<div class="nsc-chat-title-row">[\s\S]*?<div class="nsc-chat-meta-bar">/)?.[0] || "";
+  assert.match(titleRow, /<div class="nsc-chat-title-main">\s*<span class="nsc-chat-title" id="nsc-chat-title">[\s\S]*?<span class="nsc-chat-rank-host" id="nsc-chat-rank-badge"/);
+  assert.match(styles, /\.nsc-chat-title-main\s*\{[^}]*flex:\s*1 1 auto/);
+  assert.match(styles, /\.nsc-chat-title\s*\{[^}]*display:\s*inline;/);
+  assert.match(styles, /\.nsc-chat-rank-host\s*\{[^}]*display:\s*inline-flex;/);
+
+  // 2) Share button uses .nsc-share-lbl + ::after sizer and link group stays nowrap
+  const postChatSrc = readCoreModule("07-post-chat");
+  assert.match(postChatSrc, /<span class="nsc-share-lbl">分享<\/span>/);
+  assert.match(postChatSrc, /<span class="nsc-share-lbl">已复制<\/span>/);
+  assert.match(postChatSrc, /nsc-chat-link-group/);
+  assert.match(styles, /#nsc-share-post-btn > \.nsc-share-lbl::after\s*\{[^}]*content:\s*"已复制"[^}]*height:\s*0/);
+  assert.match(styles, /\.nsc-chat-action-group\.nsc-chat-link-group\s*\{[^}]*flex-wrap:\s*nowrap/);
+
+  // 3) Mobile composer keeps controls visible, toolbar open by default, 2-row header, 5-step heights, and visualViewport screen anchoring
+  const mobileStyles = styles.split("@media (max-width: 768px)")[1].split("@media")[0];
+  assert.doesNotMatch(mobileStyles, /:is\(\.nsc-composer-ctrl-wrap,\s*\.nsc-screen-seg,\s*\.nsc-mde-screen-seg\)\s*\{\s*display:\s*none\s*!important;\s*\}/, "mobile composer controls must NOT be hidden");
+  assert.match(mobileStyles, /#nsc-composer-dock \.nsc-unified-editor > \.tab-select\.window_header\s*\{[^}]*flex-wrap:\s*wrap\s*!important/);
+  assert.match(mobileStyles, /#nsc-composer-dock\.is-compact :is\(\.mde-toolbar,\s*\.nsc-mde-toolbar\):not\(\.is-toolbar-hidden\)\s*\{\s*display:\s*flex\s*!important;\s*\}/);
+  for (const step of ["xs", "sm", "lg", "xl"]) {
+    assert.match(mobileStyles, new RegExp(`data-nsc-csize="${step}"`), `mobile composer must define height step ${step}`);
+  }
+  assert.match(mobileStyles, /data-nsc-screen="wide"[\s\S]*?var\(--nsc-mobile-vt,\s*0px\)[\s\S]*?var\(--nsc-mobile-vh,\s*100dvh\)/);
+  assert.match(source, /let tbHiddenByUser = false;/, "unified composer toolbar must default open on mobile too");
+  assert.match(source, /dock\.querySelectorAll\("\.nsc-ch-dec"\)/, "applyComposerPrefsToDom must sync all -/+ steppers in dock");
+});

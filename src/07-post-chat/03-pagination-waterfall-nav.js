@@ -1234,6 +1234,11 @@
     }
 
     document.getElementById("nsc-chat-actions")?.replaceChildren();
+    const loadingRankHost = document.getElementById("nsc-chat-rank-badge");
+    if (loadingRankHost) {
+      loadingRankHost.innerHTML = "";
+      loadingRankHost.style.display = "none";
+    }
     if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
     hideChatPager();
     hidePageRail();

@@ -244,18 +244,20 @@
     const authorEl = meta && typeof meta.querySelector === "function" ? meta.querySelector(".author-name") : null;
     const author = authorEl ? authorEl.textContent.trim() : "匿名";
     const authorHref = authorEl ? authorEl.getAttribute("href") || "" : "";
-    const uidMatch = authorHref.match(/\/space\/(\d+)/);
-    const uid = uidMatch ? uidMatch[1] : "";
-
     const avatarImg = meta && typeof meta.querySelector === "function" ? meta.querySelector(".avatar-wrapper img") : null;
-    const avatar = avatarImg ? avatarImg.getAttribute("src") : uid ? `/avatar/${uid}.png` : "";
+    const avatarSrc = avatarImg ? (avatarImg.getAttribute("src") || "") : "";
+    const uidMatch = authorHref.match(/\/space\/(\d+)/) || avatarSrc.match(/\/avatar\/(\d+)\.(?:png|jpe?g|webp|gif)/i);
+    const uid = uidMatch ? uidMatch[1] : "";
+    const avatar = avatarSrc || (uid ? `/avatar/${uid}.png` : "");
 
     let level = "";
     if (uid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) {
       const uc = state.userCache[uid];
       const effLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(uc.level, uc.legs) : null;
-      const lvLabel = (effLv && effLv.label) || uc.level;
-      level = uc.days && uc.days !== "--" ? `${lvLabel} · ${uc.days}` : lvLabel;
+      const lvLabel = (effLv && effLv.label) || (uc.level && uc.level !== "--" ? uc.level : "");
+      if (lvLabel && lvLabel !== "--") {
+        level = uc.days && uc.days !== "--" ? `${lvLabel} · ${uc.days}` : lvLabel;
+      }
     }
 
     const hasOpBadge = meta && typeof meta.querySelectorAll === "function"

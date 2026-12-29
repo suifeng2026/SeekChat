@@ -605,9 +605,14 @@
         state.nativePostId = pid;
         if (!state.activePmPeer && (!state.currentPostId || (firstInit && state.currentPostId === pid))) {
           renderPostDocument(document, domPath, true);
-        } else if (state.currentPostId === pid && typeof refreshNativeFloorCountsIfNeeded === "function") {
-          refreshNativeFloorCountsIfNeeded();
+        } else if (state.currentPostId === pid) {
+          if (typeof refreshNativeFloorCountsIfNeeded === "function") refreshNativeFloorCountsIfNeeded();
+          if (!wasActive && state.currentRoom && !state.activePmPeer && typeof enrichVisibleMemberBadges === "function") {
+            enrichVisibleMemberBadges();
+          }
         }
+      } else if (!wasActive && state.currentRoom && !state.activePmPeer && typeof enrichVisibleMemberBadges === "function") {
+        enrichVisibleMemberBadges();
       }
     } else {
       restoreNativeWidgets();

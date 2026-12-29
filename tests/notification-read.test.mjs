@@ -886,3 +886,117 @@ test("marking @me/reply-me or PM read preserves separate sys-notice/PM badges an
   assert.equal(state.unreadCounts.message, 1, "PM badge must survive fast-list vs slow-unread-count race");
   assert.equal(state.unreadCounts.sysNotice, 1);
 });
+
+test("v7.29.44: left-nav sysNotice survives passive unchanged polls, reply-me switches, fast-PM/slow-sys race, read drop, mid-poll arrival, and Hub single count fetch", async () => {
+  const { ctx, state, f } = harness({}, true);
+  let pmRows = [{ ...makeRow(401, false), sender_id: 22 }];
+  let sysRows = [
+    { ...makeRow(501, false), sender_id: 5230 },
+    { ...makeRow(502, false), sender_id: 5230 },
+  ];
+  let totalMsg = 3;
+  let sysFetchCalls = 0;
+  let pmFetchCalls = 0;
+
+  f.read = async (url) => {
+    if (url === countUrl) return { unreadCount: { atMe: 0, reply: 2, message: totalMsg } };
+    if (url === replyList) return { data: [makeRow(11, false), makeRow(12, false)] };
+    if (url === atList) return { data: [] };
+    if (url === sysList) { sysFetchCalls++; return { msgArray: sysRows }; }
+    if (url.startsWith(pmList)) { pmFetchCalls++; return { msgArray: pmRows }; }
+    throw new Error(`Unexpected ${url}`);
+  };
+
+  // 1) Initial load settles message=1, sysNotice=2
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.message, 1);
+  assert.equal(state.unreadCounts.sysNotice, 2);
+  assert.equal(state.unassignedMessageUnread, 0);
+
+  // 2) Repeated passive unchanged poll (45s timer / 15s focus) MUST NOT wipe sysNotice/message or refetch lists
+  const prevSysCalls = sysFetchCalls;
+  const prevPmCalls = pmFetchCalls;
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.message, 1, "passive unchanged poll must keep PM badge");
+  assert.equal(state.unreadCounts.sysNotice, 2, "passive unchanged poll must NOT wipe sysNotice badge");
+  assert.equal(state.unassignedMessageUnread, 0);
+  assert.equal(sysFetchCalls, prevSysCalls, "passive unchanged poll must skip redundant sys-notice fetch");
+  assert.equal(pmFetchCalls, prevPmCalls, "passive unchanged poll must skip redundant pm fetch");
+
+  // 3) Switching to reply-me (fetchUnreadCounts("reply-me")) + leaving + subsequent poll keeps sysNotice=2
+  await ctx.fetchUnreadCounts("reply-me");
+  assert.equal(state.unreadCounts.sysNotice, 2, "reply-me switch must keep sysNotice badge");
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.sysNotice, 2, "subsequent poll after reply-me must keep sysNotice badge");
+
+  // 4) Hidden-tab poll sees total 3 -> 4 (skips list fetch), then visible poll at unchanged total=4 detects stale store gen and refreshes
+  ctx.document.visibilityState = "hidden";
+  totalMsg = 4;
+  sysRows = [...sysRows, { ...makeRow(503, false), sender_id: 5230 }];
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.sysNotice, 2);
+  assert.equal(state.unassignedMessageUnread, 1);
+  ctx.document.visibilityState = "visible";
+  await ctx.fetchUnreadCounts();
+  assert.equal(state.unreadCounts.sysNotice, 3, "returning visible after hidden total bump must detect stale store gen and refresh");
+  assert.equal(state.unassignedMessageUnread, 0);
+
+  // 5) Foreground fetchSysNotices(false) in flight while fetchPmList(true) resolves first MUST NOT clear settling early or flash sysNotice to 0
+  const sysSlow = deferred();
+  f.read = (url) => {
+    if (url === countUrl) return Promise.resolve({ unreadCount: { atMe: 0, reply: 2, message: 4 } });
+    if (url === sysList) return sysSlow.promise;
+    if (url.startsWith(pmList)) return Promise.resolve({ msgArray: pmRows });
+    throw new Error(`Unexpected ${url}`);
+  };
+  const fgSys = ctx.fetchSysNotices(false);
+  const ucJob = ctx.fetchUnreadCounts("sys-notice");
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.sysNoticeList.loading, true);
+  assert.equal(state.pmList.loading, false);
+  assert.equal(state.unreadCounts.sysNotice, 3, "fast PM resolving while foreground sys-notice still loads must NOT flash sysNotice to 0");
+  sysSlow.resolve({ msgArray: sysRows });
+  await Promise.all([fgSys, ucJob]);
+  assert.equal(state.unreadCounts.sysNotice, 3);
+
+  // 6) Mid-poll new sys-notice arrival (pm.size + sys.size = 5 > total = 4) clamps gracefully instead of wiping both to 0
+  sysRows = [...sysRows, { ...makeRow(504, false), sender_id: 5230 }];
+  f.read = async (url) => {
+    if (url === countUrl) return { unreadCount: { atMe: 0, reply: 2, message: 4 } };
+    if (url === sysList) return { msgArray: sysRows };
+    if (url.startsWith(pmList)) return { msgArray: pmRows };
+    throw new Error(`Unexpected ${url}`);
+  };
+  await ctx.fetchUnreadCounts(undefined, { forceMessageRefresh: true });
+  assert.equal(state.unreadCounts.message + state.unreadCounts.sysNotice, 4, "mid-poll race must clamp within total instead of zeroing both");
+  assert.ok(state.unreadCounts.sysNotice > 0, "sysNotice must NOT vanish to 0 on mid-poll arrival");
+
+  // 7) reconcileMessageTotalFromRead drop while visible must NOT flash sysNotice to 0 before refresh resolves
+  const recPm = deferred();
+  const recSys = deferred();
+  f.read = (url) => (url === sysList ? recSys.promise : recPm.promise);
+  state.unreadCounts.message = 1;
+  state.unreadCounts.sysNotice = 3;
+  state.totalMessageUnread = 4;
+  ctx.reconcileMessageTotalFromRead(3, 7);
+  assert.ok(state.unreadCounts.sysNotice > 0, "reconcileMessageTotalFromRead must clamp instead of flashing sysNotice to 0");
+  recPm.resolve({ msgArray: pmRows });
+  recSys.resolve({ msgArray: sysRows.slice(0, 2) });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(state.unreadCounts.message, 1);
+  assert.equal(state.unreadCounts.sysNotice, 2);
+
+  // 8) Hub openUserHubModal("notif") passes skipCounts:true to fetchNotifications so fetchUnreadCounts fires only ONCE
+  const hub = hubHarness();
+  let hubCountCalls = 0;
+  const hubNotifOpts = [];
+  hub.ctx.fetchUnreadCounts = () => { hubCountCalls++; };
+  hub.ctx.fetchNotifications = (_k, _s, _p, opts) => { hubNotifOpts.push(opts); };
+  hub.ctx.fetchPmList = () => {};
+  hub.ctx.fetchSysNotices = () => {};
+  hub.ctx.openUserHubModal("notif");
+  assert.equal(hubCountCalls, 1, "openUserHubModal('notif') must issue only 1 fetchUnreadCounts call");
+  assert.ok(hubNotifOpts.every((o) => o && o.skipCounts === true), "Hub fetchNotifications must pass skipCounts: true");
+});

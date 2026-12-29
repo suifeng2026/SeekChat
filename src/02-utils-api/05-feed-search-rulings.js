@@ -432,9 +432,13 @@
 
   let _xxboxxCooldownUntil = 0;
   let _rulingsWebCooldownUntil = 0;
-  let _rulingsWebSession = { csrfToken: "", cookiePair: "", ts: 0 };
+  let _rulingsWebLastError = "";
+  let _rulingsWebSession = { csrfToken: "", cookiePair: "", useCookieJar: false, ts: 0 };
   const _rulingInFlight = new Map();
   const RULING_CACHE_TTL_MS = 60 * 60 * 1000;
+  const RULING_DEGRADED_CACHE_TTL_MS = 3 * 60 * 1000;
+  const RULING_WEB_OUTAGE_COOLDOWN_MS = 90 * 1000;
+  const RULING_WEB_TIMEOUT_MS = 6000;
 
   function extractCookiePairFromHeaders(rawHeaders, cookieName) {
     if (!rawHeaders) return "";
@@ -442,7 +446,7 @@
     const seen = new Set();
     const targetName = cookieName ? String(cookieName).trim().toLowerCase() : "";
     const escName = targetName ? targetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[a-zA-Z0-9_.-]+";
-    const pairRe = new RegExp(`^(${escName})=([^;\\s]+)`, "i");
+    const pairRe = new RegExp(`^(${escName})=([^;,\\s]+)`, "i");
     for (const ln of String(rawHeaders).split(/\r?\n/)) {
       const headerMatch = ln.match(/^set-cookie:\s*(.+)$/i);
       if (!headerMatch) continue;
@@ -462,40 +466,70 @@
 
   const _rulingSessionCoalescer = createKeyedInFlight();
 
-  async function ensureRulingsWebSession(forceRefresh = false) {
-    if (!forceRefresh && _rulingsWebSession.csrfToken && Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000) {
+  async function ensureRulingsWebSession(forceRefresh = false, { useCookieJar = false } = {}) {
+    const wantJar = Boolean(useCookieJar);
+    if (
+      !forceRefresh &&
+      _rulingsWebSession.csrfToken &&
+      Boolean(_rulingsWebSession.useCookieJar) === wantJar &&
+      Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000
+    ) {
       return _rulingsWebSession;
     }
-    return _rulingSessionCoalescer.run(forceRefresh ? "force" : "cur", async () => {
-      if (!forceRefresh && _rulingsWebSession.csrfToken && Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000) {
+    const runKey = `${forceRefresh ? "force" : "cur"}:${wantJar ? "jar" : "anon"}`;
+    return _rulingSessionCoalescer.run(runKey, async () => {
+      if (
+        !forceRefresh &&
+        _rulingsWebSession.csrfToken &&
+        Boolean(_rulingsWebSession.useCookieJar) === wantJar &&
+        Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000
+      ) {
         return _rulingsWebSession;
       }
-      const res = await gmHttpRequest({
-        method: "POST",
-        url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
-        headers: {
-          Accept: "application/json",
-          "X-Requested-With": "NodeSeek-Rulings-Web",
-          Origin: "https://nodeseek-rulings.898252.xyz",
-          Referer: "https://nodeseek-rulings.898252.xyz/",
-          "Sec-Fetch-Site": "same-origin",
-          "Sec-Fetch-Mode": "cors",
-          "Sec-Fetch-Dest": "empty",
-        },
-        anonymous: true,
-        timeout: 12000,
-      });
+      let res;
+      try {
+        res = await gmHttpRequest({
+          method: "POST",
+          url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
+          headers: {
+            Accept: "application/json",
+            "X-Requested-With": "NodeSeek-Rulings-Web",
+            Origin: "https://nodeseek-rulings.898252.xyz",
+            Referer: "https://nodeseek-rulings.898252.xyz/",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
+          },
+          anonymous: !wantJar,
+          timeout: RULING_WEB_TIMEOUT_MS,
+        });
+      } catch (err) {
+        const msg = (err && err.message) || "网络请求失败";
+        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+        _rulingsWebLastError = msg;
+        throw err;
+      }
       if (res.status === 429) {
+        _rulingsWebCooldownUntil = Date.now() + 60 * 1000;
+        _rulingsWebLastError = "rate_limited";
         throw Object.assign(new Error("rate_limited"), { retryAfter: 60 });
+      }
+      if (res.status >= 500 || res.status === 0) {
+        const msg = res.status ? `HTTP ${res.status}` : "连接中断";
+        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+        _rulingsWebLastError = msg;
+        throw new Error(msg);
       }
       const json = safeJsonParse(res.responseText || "", null);
       if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.csrfToken) {
         throw new Error((json && json.message) || `HTTP ${res.status}`);
       }
       const cookiePair = extractCookiePairFromHeaders(res.responseHeaders, "ns_search_session");
+      _rulingsWebLastError = "";
       _rulingsWebSession = {
         csrfToken: String(json.csrfToken),
         cookiePair,
+        useCookieJar: wantJar,
         ts: Date.now(),
       };
       return _rulingsWebSession;
@@ -506,11 +540,11 @@
     if (_rulingsWebCooldownUntil > Date.now()) {
       return {
         ok: false,
-        error: "rate_limited",
+        error: _rulingsWebLastError || "rate_limited",
         retryAfter: Math.max(1, Math.ceil((_rulingsWebCooldownUntil - Date.now()) / 1000)),
       };
     }
-    let sess = await ensureRulingsWebSession(false);
+    let sess = await ensureRulingsWebSession(false, { useCookieJar: Boolean(_rulingsWebSession.useCookieJar) });
     const doSearch = async (s) => {
       const headers = {
         Accept: "application/json",
@@ -523,31 +557,50 @@
         "Sec-Fetch-Mode": "cors",
         "Sec-Fetch-Dest": "empty",
       };
-      if (s.cookiePair) headers.Cookie = s.cookiePair;
-      return gmHttpRequest({
-        method: "POST",
-        url: "https://nodeseek-rulings.898252.xyz/api/v1/search",
-        headers,
-        data: JSON.stringify({ target: username }),
-        timeout: 12000,
-        anonymous: true,
-      });
+      if (s.cookiePair && !s.useCookieJar) headers.Cookie = s.cookiePair;
+      try {
+        return await gmHttpRequest({
+          method: "POST",
+          url: "https://nodeseek-rulings.898252.xyz/api/v1/search",
+          headers,
+          ...(s.cookiePair && !s.useCookieJar ? { cookie: s.cookiePair } : {}),
+          data: JSON.stringify({ target: username }),
+          timeout: RULING_WEB_TIMEOUT_MS,
+          anonymous: !s.useCookieJar,
+        });
+      } catch (err) {
+        const msg = (err && err.message) || "网络请求失败";
+        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+        _rulingsWebLastError = msg;
+        throw err;
+      }
     };
 
     let res = await doSearch(sess);
     if (res.status === 404 || res.status === 401 || res.status === 403) {
-      sess = await ensureRulingsWebSession(true);
+      // If the userscript manager hid Set-Cookie on the anonymous handshake, retry once with the
+      // isolated 898252.xyz cookie jar (never touches nodeseek.com credentials).
+      const nextUseJar = !sess.cookiePair;
+      sess = await ensureRulingsWebSession(true, { useCookieJar: nextUseJar });
       res = await doSearch(sess);
     }
     if (res.status === 429) {
       const retryAfter = 60;
       _rulingsWebCooldownUntil = Date.now() + retryAfter * 1000;
+      _rulingsWebLastError = "rate_limited";
       return { ok: false, error: "rate_limited", retryAfter };
+    }
+    if (res.status >= 500 || res.status === 0) {
+      const msg = res.status ? `HTTP ${res.status}` : "连接中断";
+      _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+      _rulingsWebLastError = msg;
+      throw new Error(msg);
     }
     const json = safeJsonParse(res.responseText || "", null);
     if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.data) {
       throw new Error((json && json.message) || `HTTP ${res.status}`);
     }
+    _rulingsWebLastError = "";
     const list = Array.isArray(json.data.records) ? json.data.records : [];
     return { ok: true, rows: list.map(normalizeRulingsWebRecord), source: "rulings-web" };
   }
@@ -635,7 +688,7 @@
         if (!r || typeof r !== "object") continue;
         const idKey = r.recordId ? `id:${String(r.recordId)}` : "";
         const fpKey = _rulingRowFingerprint({ ...r, recordId: "" });
-        const existingKey = (idKey && byId.get(idKey)) || (fpKey && byKey.has(fpKey) ? fpKey : "");
+        const existingKey = (idKey && byId.get(idKey)) || (fpKey && (byKey.has(fpKey) ? fpKey : byId.get(fpKey))) || "";
         if (existingKey && byKey.has(existingKey)) {
           const cur = byKey.get(existingKey);
           const merged = preferNew ? _mergeRulingPair(r, cur) : _mergeRulingPair(cur, r);
@@ -675,7 +728,9 @@
     const cached = safeCacheKey && state.rulingCache && Object.prototype.hasOwnProperty.call(state.rulingCache, cacheKey)
       ? state.rulingCache[cacheKey]
       : null;
-    if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < RULING_CACHE_TTL_MS) {
+    const cachedCalibrated = Boolean(cached && (cached.calibrated || cached.source === "dual"));
+    const cacheTtl = cachedCalibrated ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
+    if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < cacheTtl) {
       return {
         ok: true,
         rows: cached.rows,
@@ -683,8 +738,14 @@
         ts: cached.ts,
         source: cached.source || "cache",
         sources: Array.isArray(cached.sources) ? cached.sources : (cached.source === "dual" ? ["xxboxx", "rulings-web"] : (cached.source ? [cached.source] : [])),
-        calibrated: Boolean(cached.calibrated || cached.source === "dual"),
+        calibrated: cachedCalibrated,
+        degraded: !cachedCalibrated,
+        sourceErrors: cached.sourceErrors && typeof cached.sourceErrors === "object" ? { ...cached.sourceErrors } : {},
       };
+    }
+
+    if (force && _rulingsWebLastError !== "rate_limited") {
+      _rulingsWebCooldownUntil = 0;
     }
 
     if (!force && _rulingInFlight.has(cacheKey)) {
@@ -694,31 +755,37 @@
     const reqPromise = (async () => {
       let lastErr = "query_failed";
       let lastRetryAfter = 0;
+      const sourceErrors = {};
 
-      const trySource = async (fn) => {
+      const trySource = async (sourceKey, fn) => {
         try {
           const res = await fn(cleanName);
           if (res && res.ok) return res;
           if (res && res.error === "rate_limited") {
             lastErr = "rate_limited";
             lastRetryAfter = Math.max(lastRetryAfter, Number(res.retryAfter) || 60);
+            sourceErrors[sourceKey] = "rate_limited";
           } else if (res && res.error) {
             lastErr = res.error;
+            sourceErrors[sourceKey] = String(res.error);
           }
         } catch (err) {
           if (err && err.message === "rate_limited") {
             lastErr = "rate_limited";
             lastRetryAfter = Math.max(lastRetryAfter, Number(err.retryAfter) || 60);
+            sourceErrors[sourceKey] = "rate_limited";
           } else {
-            lastErr = (err && err.message) || "query_failed";
+            const msg = (err && err.message) || "query_failed";
+            lastErr = msg;
+            sourceErrors[sourceKey] = msg;
           }
         }
         return null;
       };
 
       const [xxRes, webRes] = await Promise.all([
-        trySource(fetchFromXxboxxSeek),
-        trySource(fetchFromRulingsWeb),
+        trySource("xxboxx", fetchFromXxboxxSeek),
+        trySource("rulings-web", fetchFromRulingsWeb),
       ]);
       const okSources = [];
       if (xxRes && xxRes.ok) okSources.push("xxboxx");
@@ -738,6 +805,7 @@
             source: sourceLabel,
             sources: okSources,
             calibrated,
+            sourceErrors,
             rows: mergedRows,
           };
           pruneTimedCache(state.rulingCache, 180, 120);
@@ -752,6 +820,7 @@
           sources: okSources,
           calibrated,
           degraded: !calibrated,
+          sourceErrors,
         };
       }
 
@@ -765,6 +834,7 @@
         source: (cached && cached.source) || "",
         sources: [],
         calibrated: false,
+        sourceErrors,
       };
     })().finally(() => {
       if (_rulingInFlight.get(cacheKey) === reqPromise) {

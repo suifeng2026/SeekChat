@@ -1609,6 +1609,7 @@
       targetName: "",
       rows: [],
       source: "",
+      sourceErrors: {},
       error: "",
       retryAfter: 0,
       request: 0,
@@ -1674,12 +1675,20 @@
 
       const rows = rulingState.rows || [];
       const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
+      const formatDegradeReason = (rawErr) => {
+        const s = String(rawErr || "").trim();
+        if (!s) return "";
+        if (s === "rate_limited") return "限流冷却中";
+        return s;
+      };
+      const webErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors["rulings-web"]);
+      const xxErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors.xxboxx);
       const srcLabel = isCalibrated
         ? "双源并行校准 (api.xxboxx.de + nodeseek-rulings)"
         : rulingState.source === "rulings-web"
-          ? "单源 nodeseek-rulings（主源降级）"
+          ? `单源 nodeseek-rulings（主源 api.xxboxx.de 暂不可用${xxErrText ? `：${xxErrText}` : ""}）`
           : rulingState.source === "xxboxx"
-            ? "单源 api.xxboxx.de（备用源降级）"
+            ? `单源 api.xxboxx.de（备用源 nodeseek-rulings 暂不可用${webErrText ? `：${webErrText}` : ""}）`
             : "";
       const srcBadgeText = isCalibrated
         ? "双源校准"
@@ -1812,12 +1821,14 @@
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
         rulingState.source = res.source || "";
         rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
+        rulingState.sourceErrors = res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.error = "";
       } else {
         rulingState.error = (res && res.error) || "query_failed";
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
+        rulingState.sourceErrors = res && res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.calibrated = false;
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }

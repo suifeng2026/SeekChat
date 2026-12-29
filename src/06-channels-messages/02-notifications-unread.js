@@ -75,39 +75,60 @@
       const prevTotal = state.totalMessageUnread;
       const total = parseUnreadCount(counts, "message");
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
-        state.totalMessageUnread = total;
-        state.messageCountGeneration = tok.seq;
-        const passiveUnchanged = !forceMessageRefresh && !skipKind && state.unreadLoaded &&
+        const curGen = state.messageCountGeneration;
+        const pmSynced = state.pmList.loaded && !state.pmList.error && !state.pmList.loading &&
+          state.pmList.accountId === uid && curGen != null && state.pmList.countGeneration === curGen;
+        const sysSynced = state.sysNoticeList.loaded && !state.sysNoticeList.error && !state.sysNoticeList.loading &&
+          state.sysNoticeList.accountId === uid && curGen != null && state.sysNoticeList.countGeneration === curGen;
+        const passiveUnchanged = !forceMessageRefresh &&
+          skipKind !== "pm" && skipKind !== "sys-notice" &&
+          state.unreadLoaded &&
           prevTotal === total &&
-          state.pmList.loaded && state.sysNoticeList.loaded &&
-          !state.pmList.error && !state.sysNoticeList.error &&
-          !state.pmList.loading && !state.sysNoticeList.loading;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
-        const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
-        if (activeSettling) {
-          state._messageSettlingGeneration = tok.seq;
-          if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
-          if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
-          projectMessageUnread();
-          if (msgRefreshes.length) {
-            const msgAll = Promise.all(msgRefreshes).finally(() => {
-              if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
-              if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
-                projectMessageUnread();
-                updateNotificationViews();
-              }
-            });
-            refreshes.push(msgAll);
-          }
-        } else {
+          pmSynced && sysSynced;
+
+        state.totalMessageUnread = total;
+        if (passiveUnchanged) {
+          // Both stores already settled for this exact account & total: advance generation
+          // in lockstep so neither channel loses its evidence or flashes to 0.
+          state.messageCountGeneration = tok.seq;
+          state.pmList.countGeneration = tok.seq;
+          state.sysNoticeList.countGeneration = tok.seq;
           if (!skipMessageRefresh) state._messageSettlingGeneration = null;
-          if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
-            // Hidden-tab background poll intentionally skips message list refreshes: keep
-            // previously settled channel badges unless they exceed the new total.
-            projectSettledMessageFallback(total);
-          } else {
+          projectMessageUnread();
+        } else {
+          state.messageCountGeneration = tok.seq;
+          const pmForegroundLoading = skipKind === "pm" && state.pmList.loading;
+          const sysForegroundLoading = skipKind === "sys-notice" && state.sysNoticeList.loading;
+          const wantRefresh = !skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading || state.sysNoticeList.loading);
+          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading);
+          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading);
+          const activeSettling = needPm || needSys || pmForegroundLoading || sysForegroundLoading;
+          if (activeSettling) {
+            state._messageSettlingGeneration = tok.seq;
+            if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
+            if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
             projectMessageUnread();
+            if (msgRefreshes.length) {
+              const msgAll = Promise.all(msgRefreshes).finally(() => {
+                if (state._messageSettlingGeneration === tok.seq && !state.pmList.loading && !state.sysNoticeList.loading) {
+                  state._messageSettlingGeneration = null;
+                }
+                if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
+                  projectMessageUnread();
+                  updateNotificationViews();
+                }
+              });
+              refreshes.push(msgAll);
+            }
+          } else {
+            if (!skipMessageRefresh) state._messageSettlingGeneration = null;
+            if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
+              // Hidden-tab background poll intentionally skips message list refreshes: keep
+              // previously settled channel badges unless they exceed the new total.
+              projectSettledMessageFallback(total);
+            } else {
+              projectMessageUnread();
+            }
           }
         }
       }
@@ -261,14 +282,27 @@
       state.unassignedMessageUnread = 0;
       return;
     }
-    // A changing server snapshot may disagree with the lists. Never choose a
-    // winner or turn any unobserved part of the aggregate into a channel count.
-    const consistent = total == null || pm.size + sys.size <= total;
-    state.unreadCounts.message = consistent ? pm.size : 0;
-    state.unreadCounts.sysNotice = consistent ? sys.size : 0;
+    if (total === 0) {
+      state.unreadCounts.message = 0;
+      state.unreadCounts.sysNotice = 0;
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    // If a new message arrived between /unread-count and list fetch (pm.size + sys.size > total),
+    // clamp within total instead of flashing both channels to 0 until the next poll reconciles.
+    if (total != null && pm.size + sys.size > total) {
+      const nextPm = Math.min(pm.size, total);
+      const nextSys = Math.min(sys.size, Math.max(0, total - nextPm));
+      state.unreadCounts.message = nextPm;
+      state.unreadCounts.sysNotice = nextSys;
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    state.unreadCounts.message = pm.size;
+    state.unreadCounts.sysNotice = sys.size;
     state.unassignedMessageUnread = (total == null || settling)
       ? 0
-      : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
+      : Math.max(0, total - state.unreadCounts.message - state.unreadCounts.sysNotice);
   }
 
   function projectSettledMessageFallback(total) {
@@ -301,10 +335,16 @@
       if (prevPm + prevSys <= total) {
         state.unassignedMessageUnread = 0;
       } else {
-        projectMessageUnread();
+        const nextPm = Math.min(prevPm, total);
+        const nextSys = Math.min(prevSys, Math.max(0, total - nextPm));
+        state.unreadCounts.message = nextPm;
+        state.unreadCounts.sysNotice = nextSys;
+        state.unassignedMessageUnread = 0;
       }
       Promise.allSettled([fetchPmList(true), fetchSysNotices(true)]).finally(() => {
-        if (state._messageSettlingGeneration === gen) state._messageSettlingGeneration = null;
+        if (state._messageSettlingGeneration === gen && !state.pmList.loading && !state.sysNoticeList.loading) {
+          state._messageSettlingGeneration = null;
+        }
         if (state.messageCountGeneration === gen && uid === notificationAccountId()) {
           projectMessageUnread();
           updateNotificationViews();
@@ -322,7 +362,6 @@
 
   function syncNotificationUserBadge() {
     const notice = unassignedMessageNotice();
-    if (!notice) syncUserCardNotifyBadge();
     const total = typeof getTotalUnreadCount === "function"
       ? getTotalUnreadCount()
       : (Number(state.unreadCounts.atMe) || 0) +
@@ -330,7 +369,8 @@
         (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
     for (const el of (document.querySelectorAll?.(".user-card .notify-count") || [])) {
       el.textContent = String(total);
-      el.style.display = total > 0 ? "inline" : "none";
+      const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
+      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
       if (notice) {
         el.dataset.nscUnassignedMessage = "1";
         el.title = notice;
@@ -396,7 +436,7 @@
     return items;
   }
 
-  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false } = {}) {
+  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false } = {}) {
     const store = state.notifData[kind];
     const config = _notificationChannels[kind];
     const uid = notificationAccountId();
@@ -409,7 +449,7 @@
     if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     let generation;
     try {
-      if (polledCount === null && (!silent || !state.unreadLoaded)) await fetchUnreadCounts(kind);
+      if (!skipCounts && polledCount === null && (!silent || !state.unreadLoaded)) await fetchUnreadCounts(kind);
       if (!current()) return;
       const count = polledCount ?? (state.unreadLoaded ? notificationRemoteCount(kind, store) : null);
       generation = store.countGeneration;
@@ -458,6 +498,7 @@
   function runNotificationMark(kind, store, guard, isCurrentStore, mark) {
     const tok = guard.next();
     store.loading = false;
+    const hadMarkError = Boolean(store.markError);
     store.markError = "";
     if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
     const current = () => isCurrentStore() && guard.isCurrent(tok.seq);
@@ -473,7 +514,11 @@
       store.marking = null;
       updateNotificationViews(kind);
     });
-    updateNotificationViews(kind);
+    if (state.activeChannel === kind) {
+      renderListToolbar();
+      if (hadMarkError) renderTopicList();
+    }
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     return store.marking;
   }
 

@@ -583,16 +583,20 @@
         display: flex; flex-direction: column; gap: 5px;
       }
       .nsc-chat-title-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+      .nsc-chat-title-main { flex: 1 1 auto; min-width: 0; line-height: 1.44; padding: 1px 0; }
       .nsc-chat-title {
-        display: block; flex: 1 1 auto; min-width: 0; margin: 0;
-        font-size: 14.5px; font-weight: 700; line-height: 1.44; padding: 1px 0;
+        display: inline; margin: 0;
+        font-size: 14.5px; font-weight: 700; line-height: inherit;
         color: var(--nsc-text); overflow-wrap: anywhere; word-break: break-word;
         transition: color 0.14s ease;
+      }
+      .nsc-chat-rank-host {
+        display: inline-flex; align-items: center; vertical-align: 1px; margin-left: 6px;
       }
       .nsc-chat-title.is-copyable { cursor: pointer; }
       .nsc-chat-title.is-copyable:hover { color: var(--nsc-accent); }
       .nsc-chat-copy-tip {
-        display: none; flex: 0 0 auto; font-size: 11px; font-weight: 600;
+        display: none; vertical-align: 1px; margin-left: 6px; font-size: 11px; font-weight: 600;
         padding: 1px 6px; border-radius: 5px;
         background: rgba(52, 199, 89, 0.16); color: #15803d;
       }
@@ -609,6 +613,9 @@
       .nsc-chat-action-group.nsc-mac-toolbar-group {
         border: none; background: transparent; box-shadow: none;
         gap: 4px; flex-wrap: wrap; max-width: 100%; overflow: visible;
+      }
+      .nsc-chat-action-group.nsc-chat-link-group {
+        flex-wrap: nowrap; flex: 0 0 auto;
       }
       .nsc-chat-action-group.nsc-mac-toolbar-group > button,
       .nsc-chat-action-group.nsc-mac-toolbar-group > a {
@@ -631,7 +638,14 @@
         background: rgba(245, 158, 11, 0.14); color: #d97706; border-color: rgba(245, 158, 11, 0.40) !important;
       }
       .nsc-chat-action-group.nsc-mac-toolbar-group > .nsc-chat-action-btn {
-        min-height: 23px; padding: 2px 6px; font-size: 11px;
+        flex: 0 0 auto; white-space: nowrap; min-height: 23px; padding: 2px 6px; font-size: 11px;
+      }
+      #nsc-share-post-btn > .nsc-share-lbl {
+        display: inline-flex; flex-direction: column; align-items: center; line-height: 1.25;
+      }
+      #nsc-share-post-btn > .nsc-share-lbl::after {
+        content: "已复制"; display: block; height: 0; visibility: hidden; overflow: hidden;
+        pointer-events: none; user-select: none;
       }
       #nsc-open-original-post-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
       .nsc-chat-action-btn.is-collect.is-active svg { fill: currentColor; }

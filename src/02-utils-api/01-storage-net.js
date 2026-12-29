@@ -892,6 +892,7 @@
         method: opts.method || "GET",
         url: opts.url,
         headers: opts.headers || {},
+        ...(opts.cookie ? { cookie: opts.cookie } : {}),
         data: opts.data,
         timeout: opts.timeout || 12000,
         anonymous: opts.anonymous !== false,

@@ -84,9 +84,9 @@
       <main class="nsc-pane-chat" id="nsc-shell-chat">
         <div class="nsc-chat-header">
           <div class="nsc-chat-title-row">
-            <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
-            <span class="nsc-chat-rank-host" id="nsc-chat-rank-badge" style="display:none;"></span>
-            <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            <div class="nsc-chat-title-main">
+              <span class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</span><span class="nsc-chat-rank-host" id="nsc-chat-rank-badge" style="display:none;"></span><span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            </div>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-head-native-fallback-btn" aria-label="切回原版" title="切回原版" hidden>${ICONS.doorOut}</button>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden></button>
           </div>

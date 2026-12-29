@@ -1159,6 +1159,11 @@
           title.textContent = topicTitle || "帖子详情";
           title.classList.remove("is-copyable");
           title.removeAttribute("title");
+          const rankHost = document.getElementById("nsc-chat-rank-badge");
+          if (rankHost) {
+            rankHost.innerHTML = "";
+            rankHost.style.display = "none";
+          }
           copyTip.classList.remove("is-show");
           syncComposerMode("none");
           if (messages.classList.contains("is-switching")) {

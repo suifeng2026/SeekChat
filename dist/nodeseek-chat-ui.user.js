@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.43
+// @version      7.29.44
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -726,7 +726,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.43",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.44",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1644,6 +1644,7 @@
         method: opts.method || "GET",
         url: opts.url,
         headers: opts.headers || {},
+        ...(opts.cookie ? { cookie: opts.cookie } : {}),
         data: opts.data,
         timeout: opts.timeout || 12000,
         anonymous: opts.anonymous !== false,
@@ -4923,7 +4924,8 @@
         (Number(state.unreadCounts.sysNotice) || 0);
     for (const el of document.querySelectorAll(".user-card .notify-count")) {
       el.textContent = String(total);
-      el.style.display = total > 0 ? "inline" : "none";
+      const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
+      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
     }
   }
 
@@ -6676,9 +6678,13 @@
 
   let _xxboxxCooldownUntil = 0;
   let _rulingsWebCooldownUntil = 0;
-  let _rulingsWebSession = { csrfToken: "", cookiePair: "", ts: 0 };
+  let _rulingsWebLastError = "";
+  let _rulingsWebSession = { csrfToken: "", cookiePair: "", useCookieJar: false, ts: 0 };
   const _rulingInFlight = new Map();
   const RULING_CACHE_TTL_MS = 60 * 60 * 1000;
+  const RULING_DEGRADED_CACHE_TTL_MS = 3 * 60 * 1000;
+  const RULING_WEB_OUTAGE_COOLDOWN_MS = 90 * 1000;
+  const RULING_WEB_TIMEOUT_MS = 6000;
 
   function extractCookiePairFromHeaders(rawHeaders, cookieName) {
     if (!rawHeaders) return "";
@@ -6686,7 +6692,7 @@
     const seen = new Set();
     const targetName = cookieName ? String(cookieName).trim().toLowerCase() : "";
     const escName = targetName ? targetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[a-zA-Z0-9_.-]+";
-    const pairRe = new RegExp(`^(${escName})=([^;\\s]+)`, "i");
+    const pairRe = new RegExp(`^(${escName})=([^;,\\s]+)`, "i");
     for (const ln of String(rawHeaders).split(/\r?\n/)) {
       const headerMatch = ln.match(/^set-cookie:\s*(.+)$/i);
       if (!headerMatch) continue;
@@ -6706,40 +6712,70 @@
 
   const _rulingSessionCoalescer = createKeyedInFlight();
 
-  async function ensureRulingsWebSession(forceRefresh = false) {
-    if (!forceRefresh && _rulingsWebSession.csrfToken && Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000) {
+  async function ensureRulingsWebSession(forceRefresh = false, { useCookieJar = false } = {}) {
+    const wantJar = Boolean(useCookieJar);
+    if (
+      !forceRefresh &&
+      _rulingsWebSession.csrfToken &&
+      Boolean(_rulingsWebSession.useCookieJar) === wantJar &&
+      Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000
+    ) {
       return _rulingsWebSession;
     }
-    return _rulingSessionCoalescer.run(forceRefresh ? "force" : "cur", async () => {
-      if (!forceRefresh && _rulingsWebSession.csrfToken && Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000) {
+    const runKey = `${forceRefresh ? "force" : "cur"}:${wantJar ? "jar" : "anon"}`;
+    return _rulingSessionCoalescer.run(runKey, async () => {
+      if (
+        !forceRefresh &&
+        _rulingsWebSession.csrfToken &&
+        Boolean(_rulingsWebSession.useCookieJar) === wantJar &&
+        Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000
+      ) {
         return _rulingsWebSession;
       }
-      const res = await gmHttpRequest({
-        method: "POST",
-        url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
-        headers: {
-          Accept: "application/json",
-          "X-Requested-With": "NodeSeek-Rulings-Web",
-          Origin: "https://nodeseek-rulings.898252.xyz",
-          Referer: "https://nodeseek-rulings.898252.xyz/",
-          "Sec-Fetch-Site": "same-origin",
-          "Sec-Fetch-Mode": "cors",
-          "Sec-Fetch-Dest": "empty",
-        },
-        anonymous: true,
-        timeout: 12000,
-      });
+      let res;
+      try {
+        res = await gmHttpRequest({
+          method: "POST",
+          url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
+          headers: {
+            Accept: "application/json",
+            "X-Requested-With": "NodeSeek-Rulings-Web",
+            Origin: "https://nodeseek-rulings.898252.xyz",
+            Referer: "https://nodeseek-rulings.898252.xyz/",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
+          },
+          anonymous: !wantJar,
+          timeout: RULING_WEB_TIMEOUT_MS,
+        });
+      } catch (err) {
+        const msg = (err && err.message) || "网络请求失败";
+        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+        _rulingsWebLastError = msg;
+        throw err;
+      }
       if (res.status === 429) {
+        _rulingsWebCooldownUntil = Date.now() + 60 * 1000;
+        _rulingsWebLastError = "rate_limited";
         throw Object.assign(new Error("rate_limited"), { retryAfter: 60 });
+      }
+      if (res.status >= 500 || res.status === 0) {
+        const msg = res.status ? `HTTP ${res.status}` : "连接中断";
+        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+        _rulingsWebLastError = msg;
+        throw new Error(msg);
       }
       const json = safeJsonParse(res.responseText || "", null);
       if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.csrfToken) {
         throw new Error((json && json.message) || `HTTP ${res.status}`);
       }
       const cookiePair = extractCookiePairFromHeaders(res.responseHeaders, "ns_search_session");
+      _rulingsWebLastError = "";
       _rulingsWebSession = {
         csrfToken: String(json.csrfToken),
         cookiePair,
+        useCookieJar: wantJar,
         ts: Date.now(),
       };
       return _rulingsWebSession;
@@ -6750,11 +6786,11 @@
     if (_rulingsWebCooldownUntil > Date.now()) {
       return {
         ok: false,
-        error: "rate_limited",
+        error: _rulingsWebLastError || "rate_limited",
         retryAfter: Math.max(1, Math.ceil((_rulingsWebCooldownUntil - Date.now()) / 1000)),
       };
     }
-    let sess = await ensureRulingsWebSession(false);
+    let sess = await ensureRulingsWebSession(false, { useCookieJar: Boolean(_rulingsWebSession.useCookieJar) });
     const doSearch = async (s) => {
       const headers = {
         Accept: "application/json",
@@ -6767,31 +6803,50 @@
         "Sec-Fetch-Mode": "cors",
         "Sec-Fetch-Dest": "empty",
       };
-      if (s.cookiePair) headers.Cookie = s.cookiePair;
-      return gmHttpRequest({
-        method: "POST",
-        url: "https://nodeseek-rulings.898252.xyz/api/v1/search",
-        headers,
-        data: JSON.stringify({ target: username }),
-        timeout: 12000,
-        anonymous: true,
-      });
+      if (s.cookiePair && !s.useCookieJar) headers.Cookie = s.cookiePair;
+      try {
+        return await gmHttpRequest({
+          method: "POST",
+          url: "https://nodeseek-rulings.898252.xyz/api/v1/search",
+          headers,
+          ...(s.cookiePair && !s.useCookieJar ? { cookie: s.cookiePair } : {}),
+          data: JSON.stringify({ target: username }),
+          timeout: RULING_WEB_TIMEOUT_MS,
+          anonymous: !s.useCookieJar,
+        });
+      } catch (err) {
+        const msg = (err && err.message) || "网络请求失败";
+        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+        _rulingsWebLastError = msg;
+        throw err;
+      }
     };
 
     let res = await doSearch(sess);
     if (res.status === 404 || res.status === 401 || res.status === 403) {
-      sess = await ensureRulingsWebSession(true);
+      // If the userscript manager hid Set-Cookie on the anonymous handshake, retry once with the
+      // isolated 898252.xyz cookie jar (never touches nodeseek.com credentials).
+      const nextUseJar = !sess.cookiePair;
+      sess = await ensureRulingsWebSession(true, { useCookieJar: nextUseJar });
       res = await doSearch(sess);
     }
     if (res.status === 429) {
       const retryAfter = 60;
       _rulingsWebCooldownUntil = Date.now() + retryAfter * 1000;
+      _rulingsWebLastError = "rate_limited";
       return { ok: false, error: "rate_limited", retryAfter };
+    }
+    if (res.status >= 500 || res.status === 0) {
+      const msg = res.status ? `HTTP ${res.status}` : "连接中断";
+      _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
+      _rulingsWebLastError = msg;
+      throw new Error(msg);
     }
     const json = safeJsonParse(res.responseText || "", null);
     if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.data) {
       throw new Error((json && json.message) || `HTTP ${res.status}`);
     }
+    _rulingsWebLastError = "";
     const list = Array.isArray(json.data.records) ? json.data.records : [];
     return { ok: true, rows: list.map(normalizeRulingsWebRecord), source: "rulings-web" };
   }
@@ -6879,7 +6934,7 @@
         if (!r || typeof r !== "object") continue;
         const idKey = r.recordId ? `id:${String(r.recordId)}` : "";
         const fpKey = _rulingRowFingerprint({ ...r, recordId: "" });
-        const existingKey = (idKey && byId.get(idKey)) || (fpKey && byKey.has(fpKey) ? fpKey : "");
+        const existingKey = (idKey && byId.get(idKey)) || (fpKey && (byKey.has(fpKey) ? fpKey : byId.get(fpKey))) || "";
         if (existingKey && byKey.has(existingKey)) {
           const cur = byKey.get(existingKey);
           const merged = preferNew ? _mergeRulingPair(r, cur) : _mergeRulingPair(cur, r);
@@ -6919,7 +6974,9 @@
     const cached = safeCacheKey && state.rulingCache && Object.prototype.hasOwnProperty.call(state.rulingCache, cacheKey)
       ? state.rulingCache[cacheKey]
       : null;
-    if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < RULING_CACHE_TTL_MS) {
+    const cachedCalibrated = Boolean(cached && (cached.calibrated || cached.source === "dual"));
+    const cacheTtl = cachedCalibrated ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
+    if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < cacheTtl) {
       return {
         ok: true,
         rows: cached.rows,
@@ -6927,8 +6984,14 @@
         ts: cached.ts,
         source: cached.source || "cache",
         sources: Array.isArray(cached.sources) ? cached.sources : (cached.source === "dual" ? ["xxboxx", "rulings-web"] : (cached.source ? [cached.source] : [])),
-        calibrated: Boolean(cached.calibrated || cached.source === "dual"),
+        calibrated: cachedCalibrated,
+        degraded: !cachedCalibrated,
+        sourceErrors: cached.sourceErrors && typeof cached.sourceErrors === "object" ? { ...cached.sourceErrors } : {},
       };
+    }
+
+    if (force && _rulingsWebLastError !== "rate_limited") {
+      _rulingsWebCooldownUntil = 0;
     }
 
     if (!force && _rulingInFlight.has(cacheKey)) {
@@ -6938,31 +7001,37 @@
     const reqPromise = (async () => {
       let lastErr = "query_failed";
       let lastRetryAfter = 0;
+      const sourceErrors = {};
 
-      const trySource = async (fn) => {
+      const trySource = async (sourceKey, fn) => {
         try {
           const res = await fn(cleanName);
           if (res && res.ok) return res;
           if (res && res.error === "rate_limited") {
             lastErr = "rate_limited";
             lastRetryAfter = Math.max(lastRetryAfter, Number(res.retryAfter) || 60);
+            sourceErrors[sourceKey] = "rate_limited";
           } else if (res && res.error) {
             lastErr = res.error;
+            sourceErrors[sourceKey] = String(res.error);
           }
         } catch (err) {
           if (err && err.message === "rate_limited") {
             lastErr = "rate_limited";
             lastRetryAfter = Math.max(lastRetryAfter, Number(err.retryAfter) || 60);
+            sourceErrors[sourceKey] = "rate_limited";
           } else {
-            lastErr = (err && err.message) || "query_failed";
+            const msg = (err && err.message) || "query_failed";
+            lastErr = msg;
+            sourceErrors[sourceKey] = msg;
           }
         }
         return null;
       };
 
       const [xxRes, webRes] = await Promise.all([
-        trySource(fetchFromXxboxxSeek),
-        trySource(fetchFromRulingsWeb),
+        trySource("xxboxx", fetchFromXxboxxSeek),
+        trySource("rulings-web", fetchFromRulingsWeb),
       ]);
       const okSources = [];
       if (xxRes && xxRes.ok) okSources.push("xxboxx");
@@ -6982,6 +7051,7 @@
             source: sourceLabel,
             sources: okSources,
             calibrated,
+            sourceErrors,
             rows: mergedRows,
           };
           pruneTimedCache(state.rulingCache, 180, 120);
@@ -6996,6 +7066,7 @@
           sources: okSources,
           calibrated,
           degraded: !calibrated,
+          sourceErrors,
         };
       }
 
@@ -7009,6 +7080,7 @@
         source: (cached && cached.source) || "",
         sources: [],
         calibrated: false,
+        sourceErrors,
       };
     })().finally(() => {
       if (_rulingInFlight.get(cacheKey) === reqPromise) {
@@ -8869,16 +8941,20 @@
         display: flex; flex-direction: column; gap: 5px;
       }
       .nsc-chat-title-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+      .nsc-chat-title-main { flex: 1 1 auto; min-width: 0; line-height: 1.44; padding: 1px 0; }
       .nsc-chat-title {
-        display: block; flex: 1 1 auto; min-width: 0; margin: 0;
-        font-size: 14.5px; font-weight: 700; line-height: 1.44; padding: 1px 0;
+        display: inline; margin: 0;
+        font-size: 14.5px; font-weight: 700; line-height: inherit;
         color: var(--nsc-text); overflow-wrap: anywhere; word-break: break-word;
         transition: color 0.14s ease;
+      }
+      .nsc-chat-rank-host {
+        display: inline-flex; align-items: center; vertical-align: 1px; margin-left: 6px;
       }
       .nsc-chat-title.is-copyable { cursor: pointer; }
       .nsc-chat-title.is-copyable:hover { color: var(--nsc-accent); }
       .nsc-chat-copy-tip {
-        display: none; flex: 0 0 auto; font-size: 11px; font-weight: 600;
+        display: none; vertical-align: 1px; margin-left: 6px; font-size: 11px; font-weight: 600;
         padding: 1px 6px; border-radius: 5px;
         background: rgba(52, 199, 89, 0.16); color: #15803d;
       }
@@ -8895,6 +8971,9 @@
       .nsc-chat-action-group.nsc-mac-toolbar-group {
         border: none; background: transparent; box-shadow: none;
         gap: 4px; flex-wrap: wrap; max-width: 100%; overflow: visible;
+      }
+      .nsc-chat-action-group.nsc-chat-link-group {
+        flex-wrap: nowrap; flex: 0 0 auto;
       }
       .nsc-chat-action-group.nsc-mac-toolbar-group > button,
       .nsc-chat-action-group.nsc-mac-toolbar-group > a {
@@ -8917,7 +8996,14 @@
         background: rgba(245, 158, 11, 0.14); color: #d97706; border-color: rgba(245, 158, 11, 0.40) !important;
       }
       .nsc-chat-action-group.nsc-mac-toolbar-group > .nsc-chat-action-btn {
-        min-height: 23px; padding: 2px 6px; font-size: 11px;
+        flex: 0 0 auto; white-space: nowrap; min-height: 23px; padding: 2px 6px; font-size: 11px;
+      }
+      #nsc-share-post-btn > .nsc-share-lbl {
+        display: inline-flex; flex-direction: column; align-items: center; line-height: 1.25;
+      }
+      #nsc-share-post-btn > .nsc-share-lbl::after {
+        content: "已复制"; display: block; height: 0; visibility: hidden; overflow: hidden;
+        pointer-events: none; user-select: none;
       }
       #nsc-open-original-post-btn:focus-visible { outline: 2px solid var(--nsc-accent); outline-offset: -2px; }
       .nsc-chat-action-btn.is-collect.is-active svg { fill: currentColor; }
@@ -12494,6 +12580,7 @@
         }
         .nsc-chat-header { padding: 6px 8px; }
         .nsc-chat-title { white-space: normal; overflow-wrap: anywhere; }
+        .nsc-chat-actions { margin-left: 0; width: 100%; }
         #nsc-app-shell .nsc-chat-messages { padding-inline: 8px; }
         #nsc-app-shell .nsc-chat-stage .nsc-page-rail { display: none !important; }
         #nsc-app-shell .nsc-chat-stage.has-page-rail .nsc-chat-messages { padding-right: 8px; }
@@ -12509,8 +12596,29 @@
         #nsc-newpost-backdrop .nsc-newpost-foot > :first-child { flex: 1 1 auto; min-width: 0; }
         #nsc-composer-dock { padding: 3px 6px 4px; }
         #nsc-composer-dock .topic-select { flex-wrap: nowrap; gap: 6px; }
-        #nsc-composer-dock :is(.nsc-composer-ctrl-wrap, .nsc-screen-seg, .nsc-mde-screen-seg) { display: none !important; }
-        #nsc-composer-dock :is(.window_header, .nsc-u-bar) {
+        #nsc-composer-dock .nsc-unified-editor > .tab-select.window_header {
+          flex-wrap: wrap !important; overflow: visible !important;
+          gap: 2px 4px !important; padding: 3px 6px 2px !important;
+        }
+        #nsc-composer-dock .nsc-unified-editor > .tab-select.window_header > :first-child { order: 0; flex: 0 0 auto; }
+        #nsc-composer-dock .nsc-unified-editor > .tab-select.window_header > .nsc-u-top-acts {
+          order: 1; margin-left: auto !important; gap: 2px !important; flex: 0 0 auto !important;
+        }
+        #nsc-composer-dock .nsc-unified-editor > .tab-select.window_header > .nsc-u-exp-tabs {
+          order: 2; flex: 1 0 100% !important; min-width: 0; margin: 0 !important;
+          padding-top: 2px; border-top: 1px solid var(--nsc-border);
+          overflow-x: auto !important; overflow-y: hidden !important; scrollbar-width: none !important;
+        }
+        #nsc-composer-dock .nsc-unified-editor > .tab-select.window_header > .nsc-u-exp-tabs::-webkit-scrollbar {
+          display: none !important;
+        }
+        #nsc-composer-dock .nsc-u-tab { padding: 2px 5px; font-size: 11px; }
+        #nsc-composer-dock .nsc-u-exp-tab { padding: 2px 6px; font-size: 11px; }
+        #nsc-composer-dock .nsc-composer-ctrl-wrap { margin-left: 0; margin-right: 0; gap: 0; }
+        #nsc-composer-dock .nsc-screen-seg.is-compact { padding: 1px; gap: 1px; }
+        #nsc-composer-dock .nsc-screen-seg.is-compact .nsc-screen-seg-btn { min-width: 21px; height: 20px; padding: 0 4px; }
+        #nsc-composer-dock .md-editor:not(.nsc-unified-editor) > .window_header,
+        #nsc-composer-dock .nsc-u-bar {
           flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
           scrollbar-width: none !important;
         }
@@ -12525,25 +12633,65 @@
           font-size: 16px !important; line-height: 1.45 !important;
         }
         body.nsc-app-active #nsc-composer-dock.is-compact :is(.topic-select, .nsc-composer-footer) { display: flex !important; }
+        body.nsc-app-active #nsc-composer-dock.is-compact :is(.mde-toolbar, .nsc-mde-toolbar):not(.is-toolbar-hidden) { display: flex !important; }
         #nsc-composer-dock :is(.topic-select, .nsc-composer-footer) .nsc-ni-status { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #nsc-composer-dock .topic-select > div:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        /* 移动端收敛默认编辑区高度，避免点击聚焦时展开大片空白 */
-        body.nsc-app-active #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
-          height: 68px !important; min-height: 68px !important; max-height: 68px !important;
+        /* 移动端支持五档高度步进（xs/sm/md/lg/xl），并收敛默认高度避免聚焦时多余留白 */
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 84px !important; min-height: 84px !important; max-height: 84px !important;
         }
-        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xs"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea) {
-          height: 54px !important; min-height: 54px !important; max-height: 54px !important;
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xs"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 50px !important; min-height: 50px !important; max-height: 50px !important;
+        }
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="sm"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 64px !important; min-height: 64px !important; max-height: 64px !important;
+        }
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="lg"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 132px !important; min-height: 132px !important; max-height: 132px !important;
+        }
+        body.nsc-app-active #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xl"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 188px !important; min-height: 188px !important; max-height: 188px !important;
+        }
+        /* 移动端中屏/宽屏锚定 visualViewport 变量，避免软键盘弹出后顶出可视区 */
+        body.nsc-app-active #nsc-composer-dock :is(.nsc-composer-box, .md-editor)[data-nsc-screen="medium"]:not(.is-fullscreen):not(.fullscreen) {
+          height: min(calc(var(--nsc-mobile-vh, 100dvh) * 0.46), 380px) !important;
+        }
+        body.nsc-app-active #nsc-composer-dock :is(.nsc-composer-box.is-fullscreen, .md-editor.fullscreen, .nsc-composer-box[data-nsc-screen="wide"], .md-editor[data-nsc-screen="wide"]) {
+          top: calc(var(--nsc-mobile-vt, 0px) + 6px) !important;
+          bottom: auto !important;
+          left: 6px !important; right: 6px !important;
+          transform: none !important;
+          width: calc(100vw - 12px) !important;
+          height: calc(var(--nsc-mobile-vh, 100dvh) - 12px) !important;
+          max-height: calc(var(--nsc-mobile-vh, 100dvh) - 12px) !important;
         }
         /* 软键盘弹出态：隐藏置顶分栏并压缩顶栏，消除键盘上方多余留白与上弹过高 */
         body.nsc-app-active.nsc-mobile-kbd-open #nsc-app-shell.is-mobile-list-pinned #nsc-shell-list { display: none !important; }
         body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-header { padding: 3px 8px; }
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-title-main {
+          display: flex !important; align-items: center; min-width: 0; gap: 5px;
+        }
         body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-title {
+          display: block !important; flex: 0 1 auto; min-width: 0;
           white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
         }
+        body.nsc-app-active.nsc-mobile-kbd-open .nsc-chat-rank-host { flex: 0 0 auto; margin-left: 0; }
         body.nsc-app-active.nsc-mobile-kbd-open :is(.nsc-chat-subtitle, .nsc-chat-actions, .nsc-mobile-edge-handles) { display: none !important; }
         body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock { padding: 2px 5px 3px; }
-        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .markHtml-wrapper:not([style*="display: none"])) {
-          height: 58px !important; min-height: 58px !important; max-height: 58px !important;
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact) .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 68px !important; min-height: 68px !important; max-height: 68px !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xs"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 46px !important; min-height: 46px !important; max-height: 46px !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact)[data-nsc-csize="sm"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 56px !important; min-height: 56px !important; max-height: 56px !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact)[data-nsc-csize="lg"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 96px !important; min-height: 96px !important; max-height: 96px !important;
+        }
+        body.nsc-app-active.nsc-mobile-kbd-open #nsc-composer-dock:not(.is-compact)[data-nsc-csize="xl"] .md-editor:not(.fullscreen):not(.is-fullscreen):not([data-nsc-screen="medium"]):not([data-nsc-screen="wide"]) :is(.CodeMirror, .nsc-fallback-textarea, .nsc-u-preview:not(.nsc-native-preview), .markHtml-wrapper:not([style*="display: none"])) {
+          height: 128px !important; min-height: 128px !important; max-height: 128px !important;
         }
       }
       @media (max-width: 720px) {
@@ -15685,6 +15833,11 @@
           title.textContent = topicTitle || "帖子详情";
           title.classList.remove("is-copyable");
           title.removeAttribute("title");
+          const rankHost = document.getElementById("nsc-chat-rank-badge");
+          if (rankHost) {
+            rankHost.innerHTML = "";
+            rankHost.style.display = "none";
+          }
           copyTip.classList.remove("is-show");
           syncComposerMode("none");
           if (messages.classList.contains("is-switching")) {
@@ -15856,9 +16009,9 @@
       <main class="nsc-pane-chat" id="nsc-shell-chat">
         <div class="nsc-chat-header">
           <div class="nsc-chat-title-row">
-            <div class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</div>
-            <span class="nsc-chat-rank-host" id="nsc-chat-rank-badge" style="display:none;"></span>
-            <span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            <div class="nsc-chat-title-main">
+              <span class="nsc-chat-title" id="nsc-chat-title">NodeSeek 群聊阅读</span><span class="nsc-chat-rank-host" id="nsc-chat-rank-badge" style="display:none;"></span><span class="nsc-chat-copy-tip" id="nsc-chat-copy-tip">已复制链接</span>
+            </div>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon" id="nsc-head-native-fallback-btn" aria-label="切回原版" title="切回原版" hidden>${ICONS.doorOut}</button>
             <button type="button" class="nsc-chrome-btn nsc-chrome-icon nsc-head-chevron" id="nsc-chat-head-expand-btn" aria-controls="nsk-head" hidden></button>
           </div>
@@ -17116,16 +17269,14 @@
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     if (dock) {
       dock.dataset.nscCsize = size;
-      const decBtn = dock.querySelector(".nsc-ch-dec");
-      const incBtn = dock.querySelector(".nsc-ch-inc");
-      if (decBtn) {
+      dock.querySelectorAll(".nsc-ch-dec").forEach((decBtn) => {
         decBtn.disabled = idx <= 0;
         decBtn.title = `减小高度（当前：${COMPOSER_SIZE_NAMES[size]}）`;
-      }
-      if (incBtn) {
+      });
+      dock.querySelectorAll(".nsc-ch-inc").forEach((incBtn) => {
         incBtn.disabled = idx >= COMPOSER_SIZE_STEPS.length - 1;
         incBtn.title = `增大高度（当前：${COMPOSER_SIZE_NAMES[size]}）`;
-      }
+      });
       dock.querySelectorAll(".nsc-cpin-btn").forEach((b) => {
         b.classList.toggle("is-pinned", pinned);
         const nextPinState = String(pinned);
@@ -18318,8 +18469,7 @@
       ta.focus({ preventScroll: true });
     });
 
-    let tbHiddenByUser = prefix === "nsc" && isMobileComposerViewport();
-    if (tbHiddenByUser) toolbarEl.classList.add("is-toolbar-hidden");
+    let tbHiddenByUser = false;
     const setMode = (mode) => {
       if (mode === "preview") closePopovers();
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));
@@ -21467,9 +21617,14 @@
         state.nativePostId = pid;
         if (!state.activePmPeer && (!state.currentPostId || (firstInit && state.currentPostId === pid))) {
           renderPostDocument(document, domPath, true);
-        } else if (state.currentPostId === pid && typeof refreshNativeFloorCountsIfNeeded === "function") {
-          refreshNativeFloorCountsIfNeeded();
+        } else if (state.currentPostId === pid) {
+          if (typeof refreshNativeFloorCountsIfNeeded === "function") refreshNativeFloorCountsIfNeeded();
+          if (!wasActive && state.currentRoom && !state.activePmPeer && typeof enrichVisibleMemberBadges === "function") {
+            enrichVisibleMemberBadges();
+          }
         }
+      } else if (!wasActive && state.currentRoom && !state.activePmPeer && typeof enrichVisibleMemberBadges === "function") {
+        enrichVisibleMemberBadges();
       }
     } else {
       restoreNativeWidgets();
@@ -21984,39 +22139,60 @@
       const prevTotal = state.totalMessageUnread;
       const total = parseUnreadCount(counts, "message");
       if (total !== null && (allowDuringMark || (!state.pmList.marking && !state.sysNoticeList.marking))) {
-        state.totalMessageUnread = total;
-        state.messageCountGeneration = tok.seq;
-        const passiveUnchanged = !forceMessageRefresh && !skipKind && state.unreadLoaded &&
+        const curGen = state.messageCountGeneration;
+        const pmSynced = state.pmList.loaded && !state.pmList.error && !state.pmList.loading &&
+          state.pmList.accountId === uid && curGen != null && state.pmList.countGeneration === curGen;
+        const sysSynced = state.sysNoticeList.loaded && !state.sysNoticeList.error && !state.sysNoticeList.loading &&
+          state.sysNoticeList.accountId === uid && curGen != null && state.sysNoticeList.countGeneration === curGen;
+        const passiveUnchanged = !forceMessageRefresh &&
+          skipKind !== "pm" && skipKind !== "sys-notice" &&
+          state.unreadLoaded &&
           prevTotal === total &&
-          state.pmList.loaded && state.sysNoticeList.loaded &&
-          !state.pmList.error && !state.sysNoticeList.error &&
-          !state.pmList.loading && !state.sysNoticeList.loading;
-        const needPm = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "pm" && state.pmList.loading) && ((total > 0 && visible) || state.pmList.loading));
-        const needSys = forceMessageRefresh || (!skipMessageRefresh && !passiveUnchanged && !(skipKind === "sys-notice" && state.sysNoticeList.loading) && ((total > 0 && visible) || state.sysNoticeList.loading));
-        const activeSettling = needPm || needSys || (skipKind === "pm" && state.pmList.loading) || (skipKind === "sys-notice" && state.sysNoticeList.loading);
-        if (activeSettling) {
-          state._messageSettlingGeneration = tok.seq;
-          if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
-          if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
-          projectMessageUnread();
-          if (msgRefreshes.length) {
-            const msgAll = Promise.all(msgRefreshes).finally(() => {
-              if (state._messageSettlingGeneration === tok.seq) state._messageSettlingGeneration = null;
-              if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
-                projectMessageUnread();
-                updateNotificationViews();
-              }
-            });
-            refreshes.push(msgAll);
-          }
-        } else {
+          pmSynced && sysSynced;
+
+        state.totalMessageUnread = total;
+        if (passiveUnchanged) {
+          // Both stores already settled for this exact account & total: advance generation
+          // in lockstep so neither channel loses its evidence or flashes to 0.
+          state.messageCountGeneration = tok.seq;
+          state.pmList.countGeneration = tok.seq;
+          state.sysNoticeList.countGeneration = tok.seq;
           if (!skipMessageRefresh) state._messageSettlingGeneration = null;
-          if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
-            // Hidden-tab background poll intentionally skips message list refreshes: keep
-            // previously settled channel badges unless they exceed the new total.
-            projectSettledMessageFallback(total);
-          } else {
+          projectMessageUnread();
+        } else {
+          state.messageCountGeneration = tok.seq;
+          const pmForegroundLoading = skipKind === "pm" && state.pmList.loading;
+          const sysForegroundLoading = skipKind === "sys-notice" && state.sysNoticeList.loading;
+          const wantRefresh = !skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading || state.sysNoticeList.loading);
+          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading);
+          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading);
+          const activeSettling = needPm || needSys || pmForegroundLoading || sysForegroundLoading;
+          if (activeSettling) {
+            state._messageSettlingGeneration = tok.seq;
+            if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
+            if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
             projectMessageUnread();
+            if (msgRefreshes.length) {
+              const msgAll = Promise.all(msgRefreshes).finally(() => {
+                if (state._messageSettlingGeneration === tok.seq && !state.pmList.loading && !state.sysNoticeList.loading) {
+                  state._messageSettlingGeneration = null;
+                }
+                if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
+                  projectMessageUnread();
+                  updateNotificationViews();
+                }
+              });
+              refreshes.push(msgAll);
+            }
+          } else {
+            if (!skipMessageRefresh) state._messageSettlingGeneration = null;
+            if (total > 0 && !skipMessageRefresh && !forceMessageRefresh && !visible) {
+              // Hidden-tab background poll intentionally skips message list refreshes: keep
+              // previously settled channel badges unless they exceed the new total.
+              projectSettledMessageFallback(total);
+            } else {
+              projectMessageUnread();
+            }
           }
         }
       }
@@ -22170,14 +22346,27 @@
       state.unassignedMessageUnread = 0;
       return;
     }
-    // A changing server snapshot may disagree with the lists. Never choose a
-    // winner or turn any unobserved part of the aggregate into a channel count.
-    const consistent = total == null || pm.size + sys.size <= total;
-    state.unreadCounts.message = consistent ? pm.size : 0;
-    state.unreadCounts.sysNotice = consistent ? sys.size : 0;
+    if (total === 0) {
+      state.unreadCounts.message = 0;
+      state.unreadCounts.sysNotice = 0;
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    // If a new message arrived between /unread-count and list fetch (pm.size + sys.size > total),
+    // clamp within total instead of flashing both channels to 0 until the next poll reconciles.
+    if (total != null && pm.size + sys.size > total) {
+      const nextPm = Math.min(pm.size, total);
+      const nextSys = Math.min(sys.size, Math.max(0, total - nextPm));
+      state.unreadCounts.message = nextPm;
+      state.unreadCounts.sysNotice = nextSys;
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    state.unreadCounts.message = pm.size;
+    state.unreadCounts.sysNotice = sys.size;
     state.unassignedMessageUnread = (total == null || settling)
       ? 0
-      : total - state.unreadCounts.message - state.unreadCounts.sysNotice;
+      : Math.max(0, total - state.unreadCounts.message - state.unreadCounts.sysNotice);
   }
 
   function projectSettledMessageFallback(total) {
@@ -22210,10 +22399,16 @@
       if (prevPm + prevSys <= total) {
         state.unassignedMessageUnread = 0;
       } else {
-        projectMessageUnread();
+        const nextPm = Math.min(prevPm, total);
+        const nextSys = Math.min(prevSys, Math.max(0, total - nextPm));
+        state.unreadCounts.message = nextPm;
+        state.unreadCounts.sysNotice = nextSys;
+        state.unassignedMessageUnread = 0;
       }
       Promise.allSettled([fetchPmList(true), fetchSysNotices(true)]).finally(() => {
-        if (state._messageSettlingGeneration === gen) state._messageSettlingGeneration = null;
+        if (state._messageSettlingGeneration === gen && !state.pmList.loading && !state.sysNoticeList.loading) {
+          state._messageSettlingGeneration = null;
+        }
         if (state.messageCountGeneration === gen && uid === notificationAccountId()) {
           projectMessageUnread();
           updateNotificationViews();
@@ -22231,7 +22426,6 @@
 
   function syncNotificationUserBadge() {
     const notice = unassignedMessageNotice();
-    if (!notice) syncUserCardNotifyBadge();
     const total = typeof getTotalUnreadCount === "function"
       ? getTotalUnreadCount()
       : (Number(state.unreadCounts.atMe) || 0) +
@@ -22239,7 +22433,8 @@
         (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
     for (const el of (document.querySelectorAll?.(".user-card .notify-count") || [])) {
       el.textContent = String(total);
-      el.style.display = total > 0 ? "inline" : "none";
+      const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
+      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
       if (notice) {
         el.dataset.nscUnassignedMessage = "1";
         el.title = notice;
@@ -22305,7 +22500,7 @@
     return items;
   }
 
-  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false } = {}) {
+  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false } = {}) {
     const store = state.notifData[kind];
     const config = _notificationChannels[kind];
     const uid = notificationAccountId();
@@ -22318,7 +22513,7 @@
     if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     let generation;
     try {
-      if (polledCount === null && (!silent || !state.unreadLoaded)) await fetchUnreadCounts(kind);
+      if (!skipCounts && polledCount === null && (!silent || !state.unreadLoaded)) await fetchUnreadCounts(kind);
       if (!current()) return;
       const count = polledCount ?? (state.unreadLoaded ? notificationRemoteCount(kind, store) : null);
       generation = store.countGeneration;
@@ -22367,6 +22562,7 @@
   function runNotificationMark(kind, store, guard, isCurrentStore, mark) {
     const tok = guard.next();
     store.loading = false;
+    const hadMarkError = Boolean(store.markError);
     store.markError = "";
     if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
     const current = () => isCurrentStore() && guard.isCurrent(tok.seq);
@@ -22382,7 +22578,11 @@
       store.marking = null;
       updateNotificationViews(kind);
     });
-    updateNotificationViews(kind);
+    if (state.activeChannel === kind) {
+      renderListToolbar();
+      if (hadMarkError) renderTopicList();
+    }
+    if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
     return store.marking;
   }
 
@@ -25573,18 +25773,20 @@
     const authorEl = meta && typeof meta.querySelector === "function" ? meta.querySelector(".author-name") : null;
     const author = authorEl ? authorEl.textContent.trim() : "匿名";
     const authorHref = authorEl ? authorEl.getAttribute("href") || "" : "";
-    const uidMatch = authorHref.match(/\/space\/(\d+)/);
-    const uid = uidMatch ? uidMatch[1] : "";
-
     const avatarImg = meta && typeof meta.querySelector === "function" ? meta.querySelector(".avatar-wrapper img") : null;
-    const avatar = avatarImg ? avatarImg.getAttribute("src") : uid ? `/avatar/${uid}.png` : "";
+    const avatarSrc = avatarImg ? (avatarImg.getAttribute("src") || "") : "";
+    const uidMatch = authorHref.match(/\/space\/(\d+)/) || avatarSrc.match(/\/avatar\/(\d+)\.(?:png|jpe?g|webp|gif)/i);
+    const uid = uidMatch ? uidMatch[1] : "";
+    const avatar = avatarSrc || (uid ? `/avatar/${uid}.png` : "");
 
     let level = "";
     if (uid && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid]) {
       const uc = state.userCache[uid];
       const effLv = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(uc.level, uc.legs) : null;
-      const lvLabel = (effLv && effLv.label) || uc.level;
-      level = uc.days && uc.days !== "--" ? `${lvLabel} · ${uc.days}` : lvLabel;
+      const lvLabel = (effLv && effLv.label) || (uc.level && uc.level !== "--" ? uc.level : "");
+      if (lvLabel && lvLabel !== "--") {
+        level = uc.days && uc.days !== "--" ? `${lvLabel} · ${uc.days}` : lvLabel;
+      }
     }
 
     const hasOpBadge = meta && typeof meta.querySelectorAll === "function"
@@ -26686,26 +26888,27 @@
     shareBtn.type = "button";
     shareBtn.id = "nsc-share-post-btn";
     shareBtn.className = "nsc-chat-action-btn";
-    shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+    shareBtn.innerHTML = `${shareIcon}<span class="nsc-share-lbl">分享</span>`;
     shareBtn.title = "复制帖子 Markdown 链接";
     let shareTimer = 0;
     shareBtn.addEventListener("click", async () => {
       const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
       const mdLink = `[${mdTitle}](${location.origin}/post-${room.pid}-1)`;
       const ok = await copyTextToClipboard(mdLink);
-      if (ok) {
+      if (ok && shareBtn.isConnected !== false) {
         shareBtn.classList.add("is-active");
-        shareBtn.innerHTML = `${ICONS.check}<span>已复制</span>`;
+        shareBtn.innerHTML = `${ICONS.check}<span class="nsc-share-lbl">已复制</span>`;
         clearTimeout(shareTimer);
         shareTimer = setTimeout(() => {
+          if (shareBtn.isConnected === false) return;
           shareBtn.classList.remove("is-active");
-          shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+          shareBtn.innerHTML = `${shareIcon}<span class="nsc-share-lbl">分享</span>`;
         }, 1500);
       }
     });
     // Keep the two link actions together even when the reading toolbar wraps.
     const linkGroup = document.createElement("div");
-    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
+    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group nsc-chat-link-group";
     linkGroup.appendChild(shareBtn);
     if (room.pid) {
       const originalBtn = document.createElement("button");
@@ -26831,38 +27034,112 @@
   }
 
   let _badgeIo = null;
+  let _badgeSessionId = 0;
+  let _badgeRoom = null;
   let _badgeQueue = [];
   let _badgeActive = 0;
+  let _badgePumpTimer = 0;
   const _badgeQueuedSet = new Set();
+  const _badgeInFlightSet = new Set();
+  const _badgeFailCooldown = new Map();
+  const BADGE_FAIL_COOLDOWN_MS = 20000;
 
-  function pumpBadgeQueue(room, seq) {
-    if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
-      _badgeQueue = [];
-      _badgeQueuedSet.clear();
+  function hasFreshBadgeCache(uc) {
+    if (!uc || typeof uc !== "object") return false;
+    if (!(Date.now() - (Number(uc.ts) || 0) < 12 * 3600000)) return false;
+    if (!uc.level || uc.level === "--") return false;
+    return Number(uc.v) >= 2 || Boolean(uc.days && uc.days !== "--");
+  }
+
+  function getBadgeMetaEl(node) {
+    if (!node || typeof node.querySelector !== "function") return null;
+    const isThread = Boolean(node.classList && node.classList.contains("nsc-thread-item"));
+    const meta = node.querySelector(isThread ? ".nsc-thread-meta" : ".nsc-msg-meta");
+    if (!meta) return null;
+    if (typeof meta.closest === "function") {
+      const owner = meta.closest(".nsc-msg, .nsc-thread-item");
+      if (owner && owner !== node) return null;
+    }
+    return meta;
+  }
+
+  function collectBadgeNodes(scopeEl) {
+    if (!scopeEl) return [];
+    const out = [];
+    if (
+      scopeEl.dataset?.uid &&
+      scopeEl.classList &&
+      (scopeEl.classList.contains("nsc-msg") || scopeEl.classList.contains("nsc-thread-item"))
+    ) {
+      out.push(scopeEl);
+    }
+    if (typeof scopeEl.querySelectorAll === "function") {
+      for (const n of scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]")) {
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
+  function scheduleBadgePump(delayMs = 120) {
+    if (_badgePumpTimer || _badgeQueue.length === 0) return;
+    if (state.activePmPeer || !_badgeRoom || state.currentRoom !== _badgeRoom) return;
+    const targetSession = _badgeSessionId;
+    _badgePumpTimer = setTimeout(() => {
+      _badgePumpTimer = 0;
+      pumpBadgeQueue(targetSession);
+    }, delayMs);
+  }
+
+  function pumpBadgeQueue(sessionId) {
+    if (sessionId !== _badgeSessionId || state.activePmPeer || !_badgeRoom || state.currentRoom !== _badgeRoom) {
       return;
     }
+    const room = _badgeRoom;
     const onBadgeDone = () => {
       _badgeActive = Math.max(0, _badgeActive - 1);
-      setTimeout(() => pumpBadgeQueue(room, seq), 120);
+      scheduleBadgePump(120);
+    };
+    const startBadgeFetch = (uid) => {
+      _badgeActive++;
+      _badgeInFlightSet.add(uid);
+      fetchUserProfile(uid, "").then((info) => {
+        const hasValidLv = Boolean(info && info.level && info.level !== "--");
+        if (hasValidLv) {
+          _badgeFailCooldown.delete(uid);
+          if (!state.activePmPeer && state.currentRoom === room && _badgeRoom === room) {
+            syncUserBadgeToChatDom(info.uid || uid, info);
+          }
+        } else {
+          _badgeFailCooldown.set(uid, Date.now() + BADGE_FAIL_COOLDOWN_MS);
+        }
+      }).catch(() => {
+        _badgeFailCooldown.set(uid, Date.now() + BADGE_FAIL_COOLDOWN_MS);
+      }).finally(() => {
+        _badgeInFlightSet.delete(uid);
+        onBadgeDone();
+      });
     };
     while (_badgeActive < 2 && _badgeQueue.length > 0) {
       const uid = _badgeQueue.shift();
       _badgeQueuedSet.delete(uid);
-      if (!uid) continue;
-      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
-        syncUserBadgeToChatDom(uid, state.userCache[uid]);
+      if (!uid || _badgeInFlightSet.has(uid)) continue;
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+      if (hasFreshBadgeCache(uc)) {
+        syncUserBadgeToChatDom(uid, uc);
         continue;
       }
-      _badgeActive++;
-      fetchUserProfile(uid, "").then((info) => {
-        if (!state.activePmPeer && state.currentRoom === room && seq === state.chatViewSeq && info) {
-          syncUserBadgeToChatDom(info.uid || uid, info);
-        }
-      }).catch(() => {}).finally(onBadgeDone);
+      startBadgeFetch(uid);
     }
   }
 
   function disconnectBadgeObserver() {
+    _badgeSessionId++;
+    _badgeRoom = null;
+    if (_badgePumpTimer) {
+      clearTimeout(_badgePumpTimer);
+      _badgePumpTimer = 0;
+    }
     if (_badgeIo) {
       try { _badgeIo.disconnect(); } catch (_) {}
       _badgeIo = null;
@@ -26872,45 +27149,55 @@
   }
 
   function unobserveMemberBadgesIn(scopeEl) {
-    if (!_badgeIo || !scopeEl || typeof scopeEl.querySelectorAll !== "function") return;
-    for (const node of scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]")) {
+    if (!_badgeIo || !scopeEl) return;
+    for (const node of collectBadgeNodes(scopeEl)) {
       try { _badgeIo.unobserve(node); } catch (_) {}
     }
   }
 
-  function observeMemberBadgesIn(scopeEl, room, seq) {
-    if (!scopeEl || !room || typeof scopeEl.querySelectorAll !== "function") return;
+  function observeMemberBadgesIn(scopeEl, room) {
+    if (!scopeEl || !room || state.activePmPeer || state.currentRoom !== room) return;
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
-    const nodes = Array.from(scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]"));
+    if (_badgeRoom !== room) {
+      disconnectBadgeObserver();
+      _badgeRoom = room;
+    }
+    const sessionId = _badgeSessionId;
+    const nodes = collectBadgeNodes(scopeEl);
     const pendingNodes = [];
     const seenCached = new Set();
     for (const node of nodes) {
       const uid = node.dataset?.uid;
       if (!uid) continue;
       const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
-      if (uc && Date.now() - uc.ts < 12 * 3600000) {
+      if (hasFreshBadgeCache(uc)) {
         if (!seenCached.has(uid)) {
           seenCached.add(uid);
           syncUserBadgeToChatDom(uid, uc);
         }
         continue;
       }
-      if (!node.querySelector(".nsc-lv-pill")) {
+      const meta = getBadgeMetaEl(node);
+      if (meta && !meta.querySelector(".nsc-lv-pill")) {
         pendingNodes.push(node);
       }
     }
     if (pendingNodes.length === 0) return;
 
     const enqueueUid = (uid) => {
-      if (!uid || _badgeQueuedSet.has(uid)) return;
-      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
-        syncUserBadgeToChatDom(uid, state.userCache[uid]);
+      if (!uid || sessionId !== _badgeSessionId || state.activePmPeer || state.currentRoom !== room) return;
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+      if (hasFreshBadgeCache(uc)) {
+        syncUserBadgeToChatDom(uid, uc);
         return;
       }
+      if (_badgeQueuedSet.has(uid) || _badgeInFlightSet.has(uid)) return;
+      const failUntil = _badgeFailCooldown.get(uid) || 0;
+      if (failUntil > Date.now()) return;
       _badgeQueuedSet.add(uid);
       _badgeQueue.push(uid);
-      pumpBadgeQueue(room, seq);
+      pumpBadgeQueue(sessionId);
     };
 
     if (typeof IntersectionObserver !== "function") {
@@ -26920,14 +27207,25 @@
 
     if (!_badgeIo) {
       _badgeIo = new IntersectionObserver((entries) => {
-        if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
-          if (_badgeIo) { _badgeIo.disconnect(); _badgeIo = null; }
+        if (sessionId !== _badgeSessionId || state.activePmPeer || state.currentRoom !== room) {
+          if (_badgeIo) {
+            try { _badgeIo.disconnect(); } catch (_) {}
+            _badgeIo = null;
+          }
           return;
         }
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          const uid = entry.target.dataset.uid;
-          if (_badgeIo) _badgeIo.unobserve(entry.target);
+          const uid = entry.target?.dataset?.uid;
+          if (!uid) continue;
+          const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+          if (hasFreshBadgeCache(uc)) {
+            syncUserBadgeToChatDom(uid, uc);
+            if (_badgeIo) {
+              try { _badgeIo.unobserve(entry.target); } catch (_) {}
+            }
+            continue;
+          }
           enqueueUid(uid);
         }
       }, { root: msgsEl, rootMargin: "120px 0px" });
@@ -26941,10 +27239,10 @@
   function enrichVisibleMemberBadges() {
     disconnectBadgeObserver();
     const room = state.currentRoom;
-    const seq = state.chatViewSeq;
     const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!room || !msgsEl) return;
-    observeMemberBadgesIn(msgsEl, room, seq);
+    if (!room || !msgsEl || state.activePmPeer) return;
+    _badgeRoom = room;
+    observeMemberBadgesIn(msgsEl, room);
   }
 
   function syncUserBadgeToChatDom(uid, info) {
@@ -26953,8 +27251,9 @@
     const lvLabel = (eff && eff.label) || info.level;
     const text = info.days && info.days !== "--" ? `${lvLabel} · ${info.days}` : lvLabel;
     const lvNum = eff && eff.tier > 0 ? eff.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(lvLabel) : 0);
-    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${CSS.escape(String(uid))}"], .nsc-thread-item[data-uid="${CSS.escape(String(uid))}"]`)) {
-      const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
+    const escUid = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(uid)) : String(uid);
+    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${escUid}"], .nsc-thread-item[data-uid="${escUid}"]`)) {
+      const meta = getBadgeMetaEl(node);
       if (!meta) continue;
       let pill = meta.querySelector(".nsc-lv-pill");
       if (!pill) {
@@ -26969,6 +27268,9 @@
       else delete pill.dataset.lv;
       if (eff && eff.tooltip) pill.title = eff.tooltip;
       else pill.removeAttribute("title");
+      if (_badgeIo) {
+        try { _badgeIo.unobserve(node); } catch (_) {}
+      }
     }
   }
 
@@ -28699,6 +29001,11 @@
     }
 
     document.getElementById("nsc-chat-actions")?.replaceChildren();
+    const loadingRankHost = document.getElementById("nsc-chat-rank-badge");
+    if (loadingRankHost) {
+      loadingRankHost.innerHTML = "";
+      loadingRankHost.style.display = "none";
+    }
     if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
     hideChatPager();
     hidePageRail();
@@ -32424,6 +32731,7 @@
       targetName: "",
       rows: [],
       source: "",
+      sourceErrors: {},
       error: "",
       retryAfter: 0,
       request: 0,
@@ -32489,12 +32797,20 @@
 
       const rows = rulingState.rows || [];
       const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
+      const formatDegradeReason = (rawErr) => {
+        const s = String(rawErr || "").trim();
+        if (!s) return "";
+        if (s === "rate_limited") return "限流冷却中";
+        return s;
+      };
+      const webErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors["rulings-web"]);
+      const xxErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors.xxboxx);
       const srcLabel = isCalibrated
         ? "双源并行校准 (api.xxboxx.de + nodeseek-rulings)"
         : rulingState.source === "rulings-web"
-          ? "单源 nodeseek-rulings（主源降级）"
+          ? `单源 nodeseek-rulings（主源 api.xxboxx.de 暂不可用${xxErrText ? `：${xxErrText}` : ""}）`
           : rulingState.source === "xxboxx"
-            ? "单源 api.xxboxx.de（备用源降级）"
+            ? `单源 api.xxboxx.de（备用源 nodeseek-rulings 暂不可用${webErrText ? `：${webErrText}` : ""}）`
             : "";
       const srcBadgeText = isCalibrated
         ? "双源校准"
@@ -32627,12 +32943,14 @@
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
         rulingState.source = res.source || "";
         rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
+        rulingState.sourceErrors = res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.error = "";
       } else {
         rulingState.error = (res && res.error) || "query_failed";
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
+        rulingState.sourceErrors = res && res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.calibrated = false;
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
@@ -35430,7 +35748,7 @@
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
           if (st.id === "at-me" || st.id === "reply-me") {
-            if (typeof fetchNotifications === "function") fetchNotifications(st.id);
+            if (typeof fetchNotifications === "function") fetchNotifications(st.id, false, null, { skipCounts: true });
           } else if (st.id === "pm") {
             if (typeof fetchPmList === "function") fetchPmList();
           } else if (st.id === "sys-notice") {
@@ -36767,18 +37085,18 @@
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";
       else if ((Number(state.unreadCounts.sysNotice) || 0) > 0) state.hubNotifSub = "sys-notice";
-      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(state.hubNotifSub);
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
-        if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub);
+        if (typeof fetchNotifications === "function") fetchNotifications(state.hubNotifSub, false, null, { skipCounts: true });
       } else if (state.hubNotifSub === "pm") {
         if (typeof fetchPmList === "function") fetchPmList();
       } else if (state.hubNotifSub === "sys-notice") {
         if (typeof fetchSysNotices === "function") fetchSysNotices(false);
       }
-      if (state.hubNotifSub !== "reply-me" && !state.notifData["reply-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("reply-me");
-      if (state.hubNotifSub !== "at-me" && !state.notifData["at-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("at-me");
-      if (state.hubNotifSub !== "pm" && !state.pmList.loaded && typeof fetchPmList === "function") fetchPmList();
-      if (state.hubNotifSub !== "sys-notice" && !state.sysNoticeList.loaded && typeof fetchSysNotices === "function") fetchSysNotices(false);
+      if (state.hubNotifSub !== "reply-me" && !state.notifData["reply-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("reply-me", true, null, { skipCounts: true });
+      if (state.hubNotifSub !== "at-me" && !state.notifData["at-me"].loaded && typeof fetchNotifications === "function") fetchNotifications("at-me", true, null, { skipCounts: true });
+      if (state.hubNotifSub !== "pm" && !state.pmList.loaded && typeof fetchPmList === "function") fetchPmList(true);
+      if (state.hubNotifSub !== "sys-notice" && !state.sysNoticeList.loaded && typeof fetchSysNotices === "function") fetchSysNotices(true);
+      if (typeof fetchUnreadCounts === "function") fetchUnreadCounts(state.hubNotifSub);
     } else if (tab === "posts" || tab === "comments" || tab === "collections") {
       ensureHubContentLoaded(tab);
     } else if (tab === "credit" && state.hubData.credit.items.length === 0) {
@@ -45228,9 +45546,14 @@ sdk.registerUserAction({
     if (typeof initGlobalSeekChatSdk === "function") initGlobalSeekChatSdk();
     if (typeof mountAllSavedUserPlugins === "function") mountAllSavedUserPlugins();
     if (typeof syncPluginAvailabilityToUi === "function") syncPluginAvailabilityToUi();
+    if (typeof detectCurrentUser === "function") detectCurrentUser();
+    _lastAuthUid = Number(state.currentUserId) || 0;
     hookSpaRouteDetection();
     ensureHeaderSwitch();
     toggleAppMode(state.enabled);
+    if (state.currentUserId > 0 && _lastAuthUid === 0) {
+      _lastAuthUid = Number(state.currentUserId) || 0;
+    }
     checkAuthStateChange();
 
     setTimeout(() => {

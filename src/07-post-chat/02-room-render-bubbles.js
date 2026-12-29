@@ -591,26 +591,27 @@
     shareBtn.type = "button";
     shareBtn.id = "nsc-share-post-btn";
     shareBtn.className = "nsc-chat-action-btn";
-    shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+    shareBtn.innerHTML = `${shareIcon}<span class="nsc-share-lbl">分享</span>`;
     shareBtn.title = "复制帖子 Markdown 链接";
     let shareTimer = 0;
     shareBtn.addEventListener("click", async () => {
       const mdTitle = String(room.title || "NodeSeek 帖子").replace(/[\[\]\r\n]+/g, " ").trim();
       const mdLink = `[${mdTitle}](${location.origin}/post-${room.pid}-1)`;
       const ok = await copyTextToClipboard(mdLink);
-      if (ok) {
+      if (ok && shareBtn.isConnected !== false) {
         shareBtn.classList.add("is-active");
-        shareBtn.innerHTML = `${ICONS.check}<span>已复制</span>`;
+        shareBtn.innerHTML = `${ICONS.check}<span class="nsc-share-lbl">已复制</span>`;
         clearTimeout(shareTimer);
         shareTimer = setTimeout(() => {
+          if (shareBtn.isConnected === false) return;
           shareBtn.classList.remove("is-active");
-          shareBtn.innerHTML = `${shareIcon}<span>分享</span>`;
+          shareBtn.innerHTML = `${shareIcon}<span class="nsc-share-lbl">分享</span>`;
         }, 1500);
       }
     });
     // Keep the two link actions together even when the reading toolbar wraps.
     const linkGroup = document.createElement("div");
-    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group";
+    linkGroup.className = "nsc-mac-toolbar-group nsc-chat-action-group nsc-chat-link-group";
     linkGroup.appendChild(shareBtn);
     if (room.pid) {
       const originalBtn = document.createElement("button");
@@ -736,38 +737,112 @@
   }
 
   let _badgeIo = null;
+  let _badgeSessionId = 0;
+  let _badgeRoom = null;
   let _badgeQueue = [];
   let _badgeActive = 0;
+  let _badgePumpTimer = 0;
   const _badgeQueuedSet = new Set();
+  const _badgeInFlightSet = new Set();
+  const _badgeFailCooldown = new Map();
+  const BADGE_FAIL_COOLDOWN_MS = 20000;
 
-  function pumpBadgeQueue(room, seq) {
-    if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
-      _badgeQueue = [];
-      _badgeQueuedSet.clear();
+  function hasFreshBadgeCache(uc) {
+    if (!uc || typeof uc !== "object") return false;
+    if (!(Date.now() - (Number(uc.ts) || 0) < 12 * 3600000)) return false;
+    if (!uc.level || uc.level === "--") return false;
+    return Number(uc.v) >= 2 || Boolean(uc.days && uc.days !== "--");
+  }
+
+  function getBadgeMetaEl(node) {
+    if (!node || typeof node.querySelector !== "function") return null;
+    const isThread = Boolean(node.classList && node.classList.contains("nsc-thread-item"));
+    const meta = node.querySelector(isThread ? ".nsc-thread-meta" : ".nsc-msg-meta");
+    if (!meta) return null;
+    if (typeof meta.closest === "function") {
+      const owner = meta.closest(".nsc-msg, .nsc-thread-item");
+      if (owner && owner !== node) return null;
+    }
+    return meta;
+  }
+
+  function collectBadgeNodes(scopeEl) {
+    if (!scopeEl) return [];
+    const out = [];
+    if (
+      scopeEl.dataset?.uid &&
+      scopeEl.classList &&
+      (scopeEl.classList.contains("nsc-msg") || scopeEl.classList.contains("nsc-thread-item"))
+    ) {
+      out.push(scopeEl);
+    }
+    if (typeof scopeEl.querySelectorAll === "function") {
+      for (const n of scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]")) {
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
+  function scheduleBadgePump(delayMs = 120) {
+    if (_badgePumpTimer || _badgeQueue.length === 0) return;
+    if (state.activePmPeer || !_badgeRoom || state.currentRoom !== _badgeRoom) return;
+    const targetSession = _badgeSessionId;
+    _badgePumpTimer = setTimeout(() => {
+      _badgePumpTimer = 0;
+      pumpBadgeQueue(targetSession);
+    }, delayMs);
+  }
+
+  function pumpBadgeQueue(sessionId) {
+    if (sessionId !== _badgeSessionId || state.activePmPeer || !_badgeRoom || state.currentRoom !== _badgeRoom) {
       return;
     }
+    const room = _badgeRoom;
     const onBadgeDone = () => {
       _badgeActive = Math.max(0, _badgeActive - 1);
-      setTimeout(() => pumpBadgeQueue(room, seq), 120);
+      scheduleBadgePump(120);
+    };
+    const startBadgeFetch = (uid) => {
+      _badgeActive++;
+      _badgeInFlightSet.add(uid);
+      fetchUserProfile(uid, "").then((info) => {
+        const hasValidLv = Boolean(info && info.level && info.level !== "--");
+        if (hasValidLv) {
+          _badgeFailCooldown.delete(uid);
+          if (!state.activePmPeer && state.currentRoom === room && _badgeRoom === room) {
+            syncUserBadgeToChatDom(info.uid || uid, info);
+          }
+        } else {
+          _badgeFailCooldown.set(uid, Date.now() + BADGE_FAIL_COOLDOWN_MS);
+        }
+      }).catch(() => {
+        _badgeFailCooldown.set(uid, Date.now() + BADGE_FAIL_COOLDOWN_MS);
+      }).finally(() => {
+        _badgeInFlightSet.delete(uid);
+        onBadgeDone();
+      });
     };
     while (_badgeActive < 2 && _badgeQueue.length > 0) {
       const uid = _badgeQueue.shift();
       _badgeQueuedSet.delete(uid);
-      if (!uid) continue;
-      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
-        syncUserBadgeToChatDom(uid, state.userCache[uid]);
+      if (!uid || _badgeInFlightSet.has(uid)) continue;
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+      if (hasFreshBadgeCache(uc)) {
+        syncUserBadgeToChatDom(uid, uc);
         continue;
       }
-      _badgeActive++;
-      fetchUserProfile(uid, "").then((info) => {
-        if (!state.activePmPeer && state.currentRoom === room && seq === state.chatViewSeq && info) {
-          syncUserBadgeToChatDom(info.uid || uid, info);
-        }
-      }).catch(() => {}).finally(onBadgeDone);
+      startBadgeFetch(uid);
     }
   }
 
   function disconnectBadgeObserver() {
+    _badgeSessionId++;
+    _badgeRoom = null;
+    if (_badgePumpTimer) {
+      clearTimeout(_badgePumpTimer);
+      _badgePumpTimer = 0;
+    }
     if (_badgeIo) {
       try { _badgeIo.disconnect(); } catch (_) {}
       _badgeIo = null;
@@ -777,45 +852,55 @@
   }
 
   function unobserveMemberBadgesIn(scopeEl) {
-    if (!_badgeIo || !scopeEl || typeof scopeEl.querySelectorAll !== "function") return;
-    for (const node of scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]")) {
+    if (!_badgeIo || !scopeEl) return;
+    for (const node of collectBadgeNodes(scopeEl)) {
       try { _badgeIo.unobserve(node); } catch (_) {}
     }
   }
 
-  function observeMemberBadgesIn(scopeEl, room, seq) {
-    if (!scopeEl || !room || typeof scopeEl.querySelectorAll !== "function") return;
+  function observeMemberBadgesIn(scopeEl, room) {
+    if (!scopeEl || !room || state.activePmPeer || state.currentRoom !== room) return;
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
-    const nodes = Array.from(scopeEl.querySelectorAll(".nsc-msg[data-uid], .nsc-thread-item[data-uid]"));
+    if (_badgeRoom !== room) {
+      disconnectBadgeObserver();
+      _badgeRoom = room;
+    }
+    const sessionId = _badgeSessionId;
+    const nodes = collectBadgeNodes(scopeEl);
     const pendingNodes = [];
     const seenCached = new Set();
     for (const node of nodes) {
       const uid = node.dataset?.uid;
       if (!uid) continue;
       const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
-      if (uc && Date.now() - uc.ts < 12 * 3600000) {
+      if (hasFreshBadgeCache(uc)) {
         if (!seenCached.has(uid)) {
           seenCached.add(uid);
           syncUserBadgeToChatDom(uid, uc);
         }
         continue;
       }
-      if (!node.querySelector(".nsc-lv-pill")) {
+      const meta = getBadgeMetaEl(node);
+      if (meta && !meta.querySelector(".nsc-lv-pill")) {
         pendingNodes.push(node);
       }
     }
     if (pendingNodes.length === 0) return;
 
     const enqueueUid = (uid) => {
-      if (!uid || _badgeQueuedSet.has(uid)) return;
-      if (state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) && state.userCache[uid] && Date.now() - state.userCache[uid].ts < 12 * 3600000) {
-        syncUserBadgeToChatDom(uid, state.userCache[uid]);
+      if (!uid || sessionId !== _badgeSessionId || state.activePmPeer || state.currentRoom !== room) return;
+      const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+      if (hasFreshBadgeCache(uc)) {
+        syncUserBadgeToChatDom(uid, uc);
         return;
       }
+      if (_badgeQueuedSet.has(uid) || _badgeInFlightSet.has(uid)) return;
+      const failUntil = _badgeFailCooldown.get(uid) || 0;
+      if (failUntil > Date.now()) return;
       _badgeQueuedSet.add(uid);
       _badgeQueue.push(uid);
-      pumpBadgeQueue(room, seq);
+      pumpBadgeQueue(sessionId);
     };
 
     if (typeof IntersectionObserver !== "function") {
@@ -825,14 +910,25 @@
 
     if (!_badgeIo) {
       _badgeIo = new IntersectionObserver((entries) => {
-        if (state.activePmPeer || state.currentRoom !== room || seq !== state.chatViewSeq) {
-          if (_badgeIo) { _badgeIo.disconnect(); _badgeIo = null; }
+        if (sessionId !== _badgeSessionId || state.activePmPeer || state.currentRoom !== room) {
+          if (_badgeIo) {
+            try { _badgeIo.disconnect(); } catch (_) {}
+            _badgeIo = null;
+          }
           return;
         }
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          const uid = entry.target.dataset.uid;
-          if (_badgeIo) _badgeIo.unobserve(entry.target);
+          const uid = entry.target?.dataset?.uid;
+          if (!uid) continue;
+          const uc = state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, uid) ? state.userCache[uid] : null;
+          if (hasFreshBadgeCache(uc)) {
+            syncUserBadgeToChatDom(uid, uc);
+            if (_badgeIo) {
+              try { _badgeIo.unobserve(entry.target); } catch (_) {}
+            }
+            continue;
+          }
           enqueueUid(uid);
         }
       }, { root: msgsEl, rootMargin: "120px 0px" });
@@ -846,10 +942,10 @@
   function enrichVisibleMemberBadges() {
     disconnectBadgeObserver();
     const room = state.currentRoom;
-    const seq = state.chatViewSeq;
     const msgsEl = document.getElementById("nsc-chat-messages");
-    if (!room || !msgsEl) return;
-    observeMemberBadgesIn(msgsEl, room, seq);
+    if (!room || !msgsEl || state.activePmPeer) return;
+    _badgeRoom = room;
+    observeMemberBadgesIn(msgsEl, room);
   }
 
   function syncUserBadgeToChatDom(uid, info) {
@@ -858,8 +954,9 @@
     const lvLabel = (eff && eff.label) || info.level;
     const text = info.days && info.days !== "--" ? `${lvLabel} · ${info.days}` : lvLabel;
     const lvNum = eff && eff.tier > 0 ? eff.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(lvLabel) : 0);
-    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${CSS.escape(String(uid))}"], .nsc-thread-item[data-uid="${CSS.escape(String(uid))}"]`)) {
-      const meta = node.querySelector(".nsc-msg-meta, .nsc-thread-meta");
+    const escUid = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(uid)) : String(uid);
+    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${escUid}"], .nsc-thread-item[data-uid="${escUid}"]`)) {
+      const meta = getBadgeMetaEl(node);
       if (!meta) continue;
       let pill = meta.querySelector(".nsc-lv-pill");
       if (!pill) {
@@ -874,6 +971,9 @@
       else delete pill.dataset.lv;
       if (eff && eff.tooltip) pill.title = eff.tooltip;
       else pill.removeAttribute("title");
+      if (_badgeIo) {
+        try { _badgeIo.unobserve(node); } catch (_) {}
+      }
     }
   }
 

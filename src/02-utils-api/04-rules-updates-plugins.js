@@ -253,7 +253,8 @@
         (Number(state.unreadCounts.sysNotice) || 0);
     for (const el of document.querySelectorAll(".user-card .notify-count")) {
       el.textContent = String(total);
-      el.style.display = total > 0 ? "inline" : "none";
+      const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
+      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
     }
   }
 

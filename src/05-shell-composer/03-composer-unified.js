@@ -42,16 +42,14 @@
     const dock = typeof document.getElementById === "function" ? document.getElementById("nsc-composer-dock") : null;
     if (dock) {
       dock.dataset.nscCsize = size;
-      const decBtn = dock.querySelector(".nsc-ch-dec");
-      const incBtn = dock.querySelector(".nsc-ch-inc");
-      if (decBtn) {
+      dock.querySelectorAll(".nsc-ch-dec").forEach((decBtn) => {
         decBtn.disabled = idx <= 0;
         decBtn.title = `减小高度（当前：${COMPOSER_SIZE_NAMES[size]}）`;
-      }
-      if (incBtn) {
+      });
+      dock.querySelectorAll(".nsc-ch-inc").forEach((incBtn) => {
         incBtn.disabled = idx >= COMPOSER_SIZE_STEPS.length - 1;
         incBtn.title = `增大高度（当前：${COMPOSER_SIZE_NAMES[size]}）`;
-      }
+      });
       dock.querySelectorAll(".nsc-cpin-btn").forEach((b) => {
         b.classList.toggle("is-pinned", pinned);
         const nextPinState = String(pinned);
@@ -1244,8 +1242,7 @@
       ta.focus({ preventScroll: true });
     });
 
-    let tbHiddenByUser = prefix === "nsc" && isMobileComposerViewport();
-    if (tbHiddenByUser) toolbarEl.classList.add("is-toolbar-hidden");
+    let tbHiddenByUser = false;
     const setMode = (mode) => {
       if (mode === "preview") closePopovers();
       box.querySelectorAll("[data-umode]").forEach((b) => b.classList.toggle("is-active", b.dataset.umode === mode));

@@ -1428,3 +1428,168 @@ test("v7.29.42: private/404 post notice renders clean message card without retry
   const chatEditorCss = fs.readFileSync(path.join(ROOT, "src", "03-styles", "03-chat-editor.js"), "utf8");
   assert.equal(chatEditorCss.includes(".nsc-post-notice-actions"), false, "dead .nsc-post-notice-actions CSS must be removed");
 });
+
+test("v7.29.44: PC reading-area member level badge pipeline isolates rooms, ignores child thread pills, survives chatViewSeq bumps, upgrades partial cache, and observes scopeEl itself", async () => {
+  const mkNode = (tag, cls = "", uid = "") => {
+    const el = makeMiniEl(tag);
+    el.className = cls;
+    if (uid) el.dataset.uid = uid;
+    for (const c of cls.split(/\s+/).filter(Boolean)) el.classList.add(c);
+    el.closest = (sel) => {
+      const want = sel.split(",").map((s) => s.trim().replace(/^\./, ""));
+      let cur = el;
+      while (cur) {
+        if (want.some((c) => cur.classList.contains(c))) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    };
+    el.insertBefore = (child, ref) => {
+      const idx = ref ? el.children.indexOf(ref) : -1;
+      child.parentNode = el;
+      if (idx >= 0) el.children.splice(idx, 0, child);
+      else el.children.push(child);
+      return child;
+    };
+    const origQ = el.querySelector.bind(el);
+    const origQAll = el.querySelectorAll.bind(el);
+    const matchesSimple = (node, part) => {
+      const attrMatch = part.match(/^(\.[a-z0-9_-]+)(?:\[data-uid="([^"]+)"\])?$/i);
+      if (attrMatch) {
+        const clsName = attrMatch[1].slice(1);
+        if (!node.classList.contains(clsName)) return false;
+        if (attrMatch[2] !== undefined && String(node.dataset?.uid || "") !== attrMatch[2]) return false;
+        return true;
+      }
+      return false;
+    };
+    el.querySelectorAll = (sel) => {
+      const parts = sel.split(",").map((s) => s.trim());
+      if (parts.every((p) => /^\.[a-z0-9_-]+(\[data-uid="[^"]+"\])?$/i.test(p))) {
+        const res = [];
+        const walk = (n) => {
+          for (const ch of n.children || []) {
+            if (parts.some((p) => matchesSimple(ch, p))) res.push(ch);
+            walk(ch);
+          }
+        };
+        walk(el);
+        return res;
+      }
+      return origQAll(sel);
+    };
+    el.querySelector = (sel) => {
+      const list = el.querySelectorAll(sel);
+      return list[0] || origQ(sel);
+    };
+    return el;
+  };
+
+  const makeMsg = (uid, hasPill = false, isThread = false) => {
+    const node = mkNode("div", isThread ? "nsc-thread-item" : "nsc-msg", uid);
+    const body = mkNode("div", isThread ? "nsc-thread-body" : "nsc-msg-body");
+    const meta = mkNode("div", isThread ? "nsc-thread-meta" : "nsc-msg-meta");
+    const author = mkNode("button", "nsc-msg-author");
+    meta.appendChild(author);
+    if (hasPill) {
+      const pill = mkNode("span", "nsc-lv-pill");
+      pill.textContent = "Lv 3 · 100天";
+      meta.appendChild(pill);
+    }
+    body.appendChild(meta);
+    node.appendChild(body);
+    return { node, meta };
+  };
+
+  const msgsEl = mkNode("div", "nsc-chat-messages");
+  msgsEl.id = "nsc-chat-messages";
+  let ioCallback = null;
+  const observed = new Set();
+  const unobserved = [];
+  class FakeIO {
+    constructor(cb) { ioCallback = cb; }
+    observe(el) { observed.add(el); }
+    unobserve(el) { observed.delete(el); unobserved.push(el); }
+    disconnect() { observed.clear(); }
+  }
+
+  const pendingFetches = new Map();
+  const fetchedUids = [];
+  const roomA = { pid: "1001" };
+  const roomB = { pid: "1002" };
+  const state = {
+    chatViewSeq: 1,
+    activePmPeer: null,
+    currentRoom: roomA,
+    userCache: {
+      // Partial v1 entry (missing days) MUST be upgraded by fetchUserProfile
+      "201": { uid: "201", name: "PartialUser", level: "--", ts: Date.now() },
+    },
+    loadedPages: new Set([1]),
+  };
+
+  const ctx = vm.createContext({
+    console, Date, Math, Set, Map, Promise, CSS: { escape: String },
+    IntersectionObserver: FakeIO,
+    document: {
+      getElementById: (id) => (id === "nsc-chat-messages" ? msgsEl : null),
+      createElement: (tag) => mkNode(tag),
+      querySelectorAll: (sel) => msgsEl.querySelectorAll(sel),
+    },
+    state,
+    registerBubbleEnhancer: () => {},
+    registerAuthResetHook: () => {},
+    registerAuthLoginHook: () => {},
+    resolveEffectiveLevel: (lv) => (lv && lv !== "--" ? { label: lv, tier: 4, tooltip: "" } : null),
+    getLevelTierNumber: () => 4,
+    fetchUserProfile: (uid) => {
+      fetchedUids.push(uid);
+      return new Promise((resolve) => {
+        pendingFetches.set(uid, resolve);
+      });
+    },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+  });
+  vm.runInContext(readCoreModule("07-post-chat"), ctx);
+
+  // Build Post A: parent floor (uid=101, NO pill) containing a child thread item (uid=102, HAS pill) + partial cache uid=201
+  const parent101 = makeMsg("101", false, false);
+  const child102 = makeMsg("102", true, true);
+  parent101.node.appendChild(child102.node);
+  const partial201 = makeMsg("201", false, false);
+  msgsEl.appendChild(parent101.node);
+  msgsEl.appendChild(partial201.node);
+
+  ctx.enrichVisibleMemberBadges();
+  assert.ok(observed.has(parent101.node), "parent .nsc-msg must NOT be skipped due to descendant .nsc-thread-item pill");
+  assert.ok(observed.has(partial201.node), "partial userCache entry with level:'--' must NOT suppress badge observation");
+
+  // Bump chatViewSeq (like intra-room pager/rail navigation) -> observer must stay alive!
+  state.chatViewSeq++;
+  ioCallback([{ isIntersecting: true, target: parent101.node }, { isIntersecting: true, target: partial201.node }]);
+  assert.deepEqual(fetchedUids, ["101", "201"], "intra-room chatViewSeq bump must NOT kill badge observer");
+
+  // Switch from Room A -> Room B while Room A fetches (101, 201) are still in flight (concurrency=2 saturated)
+  msgsEl.children.length = 0;
+  state.currentRoom = roomB;
+  const b301 = makeMsg("301", false, false);
+  msgsEl.appendChild(b301.node);
+  ctx.enrichVisibleMemberBadges();
+  ioCallback([{ isIntersecting: true, target: b301.node }]);
+  // Now resolve stale Room A fetches -> MUST NOT wipe Room B's queue and MUST trigger Room B's 301 fetch!
+  pendingFetches.get("101")({ v: 2, uid: "101", level: "Lv 4", days: "200天", ts: Date.now() });
+  pendingFetches.get("201")({ v: 2, uid: "201", level: "Lv 5", days: "300天", ts: Date.now() });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.ok(fetchedUids.includes("301"), "stale Room A onBadgeDone must wake Room B queue instead of wiping it");
+  pendingFetches.get("301")({ v: 2, uid: "301", level: "Lv 6", days: "500天", ts: Date.now() });
+  await new Promise(setImmediate);
+  assert.equal(b301.meta.querySelector(".nsc-lv-pill")?.textContent, "Lv 6 · 500天");
+
+  // Direct observation on a single appended .nsc-msg[data-uid] includes scopeEl itself
+  const b302 = makeMsg("302", false, false);
+  msgsEl.appendChild(b302.node);
+  ctx.observeMemberBadgesIn(b302.node, roomB);
+  assert.ok(observed.has(b302.node), "observeMemberBadgesIn(msgNode, room) must observe scopeEl itself");
+});

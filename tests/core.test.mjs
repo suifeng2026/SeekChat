@@ -2795,3 +2795,118 @@ test("v7.29.43: strict post rank extraction ignores .post-info comment counts, d
   assert.ok(chatEditorCss.includes("--nsc-bubble-self-link, #bbf7d0"), "self-bubble links must preserve readable green underlined link color");
   assert.ok(chatEditorCss.includes("text-decoration: underline !important;"), "body hyperlinks must enforce underline styling");
 });
+
+test("v7.29.44: rulings-web supports fingerprint dedup, 401 cookieless cookie-jar fallback, HTTP 521 outage cooldown, short degraded cache TTL, and sourceErrors", async () => {
+  const utilsSrc = readCoreModule("02-utils-api");
+  const gmCalls = [];
+  let webMode = "cookie_jar_required";
+  let xxCalls = 0;
+
+  const sbox = {
+    console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
+    TextDecoder, TextEncoder, setTimeout, clearTimeout,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: "https://www.nodeseek.com", pathname: "/", href: "https://www.nodeseek.com/" },
+    window: {},
+    document: { ...ctx.document, cookie: "" },
+    LS: { ...ctx.LS },
+    CHANNELS: ctx.CHANNELS,
+    state: { ...ctx.state, rulingCache: {} },
+    fetch: async () => {
+      xxCalls++;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          rows: [{
+            id: "",
+            reason: "违规广告",
+            actions: "扣除鸡腿 5",
+            created_at: "2026-06-01T10:00:00Z",
+            post_id: 9901,
+          }],
+        }),
+      };
+    },
+    GM_xmlhttpRequest: (opts) => {
+      gmCalls.push({ url: opts.url, anonymous: opts.anonymous, headers: opts.headers, timeout: opts.timeout });
+      if (webMode === "cf521") {
+        opts.onload({ status: 521, responseHeaders: "", responseText: "Web server is down" });
+        return;
+      }
+      if (opts.url.includes("/api/v1/search/session")) {
+        opts.onload({
+          status: 200,
+          responseHeaders: "", // Simulate MV3/Violentmonkey stripping Set-Cookie
+          responseText: JSON.stringify({ success: true, csrfToken: opts.anonymous ? "anon-tok" : "jar-tok" }),
+        });
+        return;
+      }
+      if (opts.anonymous) {
+        opts.onload({ status: 401, responseHeaders: "", responseText: JSON.stringify({ success: false, message: "missing session cookie" }) });
+        return;
+      }
+      opts.onload({
+        status: 200,
+        responseHeaders: "",
+        responseText: JSON.stringify({
+          success: true,
+          data: {
+            records: [{
+              id: 7788,
+              reason: "违规广告（详细）",
+              actions: [{ type: "deduct_coin", value: 5 }],
+              created_at: "2026-06-01T10:00:00Z",
+              post_id: 9901,
+            }],
+          },
+        }),
+      });
+    },
+  };
+  sbox.window = sbox;
+  vm.createContext(sbox);
+  vm.runInContext(utilsSrc, sbox);
+
+  // 1) Anonymous attempt gets 401 (stripped Set-Cookie) -> retries with isolated 898252.xyz cookie jar -> succeeds dual-source & dedups via fingerprint!
+  const dual = await sbox.fetchUserRulingRecords("Tester1", true);
+  assert.equal(dual.ok, true);
+  assert.equal(dual.calibrated, true);
+  assert.equal(dual.source, "dual");
+  assert.equal(dual.rows.length, 1, "fingerprint dedup must merge web record with recordId and xxboxx row without recordId");
+  assert.equal(dual.rows[0].recordId, "7788");
+  const searchCalls = gmCalls.filter((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
+  assert.equal(searchCalls[0].anonymous, true, "first search must remain anonymous: true");
+  assert.equal(searchCalls[1].anonymous, false, "401 retry without cookiePair falls back to isolated 898252.xyz cookie jar");
+  assert.equal(searchCalls[0].timeout, 6000, "rulings-web timeout must be tightened to 6s");
+
+  // 2) Cloudflare HTTP 521 -> degrades to xxboxx, surfaces sourceErrors["rulings-web"] = "HTTP 521", enters cooldown, and expires degraded cache after 3 min
+  webMode = "cf521";
+  const gmBefore521 = gmCalls.length;
+  const deg = await sbox.fetchUserRulingRecords("Tester521", true);
+  assert.equal(deg.ok, true);
+  assert.equal(deg.calibrated, false);
+  assert.equal(deg.source, "xxboxx");
+  assert.equal(deg.sourceErrors["rulings-web"], "HTTP 521");
+
+  // Second user during 90s outage cooldown does NOT hit rulings-web again
+  const gmAfterFirst521 = gmCalls.length;
+  const deg2 = await sbox.fetchUserRulingRecords("TesterCooldown", false);
+  assert.equal(deg2.ok, true);
+  assert.equal(deg2.source, "xxboxx");
+  assert.equal(gmCalls.length, gmAfterFirst521, "outage cooldown must avoid stalling on dead rulings-web");
+
+  // Degraded cache entry older than 3 min expires (unlike 60 min calibrated cache)
+  sbox.state.rulingCache.tester521.ts = Date.now() - 4 * 60 * 1000;
+  const xxBeforeRevalidate = xxCalls;
+  await sbox.fetchUserRulingRecords("Tester521", false);
+  assert.equal(xxCalls, xxBeforeRevalidate + 1, "degraded single-source cache must expire after 3 min");
+
+  // Manual force refresh clears non-429 outage cooldown and recovers when rulings-web comes back online
+  webMode = "cookie_jar_required";
+  const recovered = await sbox.fetchUserRulingRecords("Tester521", true);
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.calibrated, true, "manual force refresh must probe recovery after outage");
+  assert.ok(gmCalls.length > gmBefore521);
+});
