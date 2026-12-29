@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.49`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.50`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -489,6 +489,9 @@ body.nsc-app-active [.nsc-head-collapsed]
 - `v7.29.49` 重构信息区隐私涂层视觉与列宽对齐，全面贴合 SeekChat macOS 设计体系：
   1. **下方 8 项统计涂层严格等宽上下对齐**：在 `03-styles/04-right-hub-mobile.js` 为隐私态 `.stat-block a` 启用全宽 Flex 布局与 `justify-content: space-between`，统一 7 项 `<data class="nsc-spoiler-val">` 与 `.notify-count` 通知红标为等宽右对齐固定尺寸（`--nsc-spoiler-stat-w: 48px × 17px`，`<= 1120px` 窄栏自适应 `42px`），经 `chrome-inspector` 在护眼实机页面实测两列 8 行全部严格对齐（左列 `118px` / 右列 `118px`，零错位、零溢出）；用户名保持 `width: fit-content` + `min-width: 72px` 紧凑比例；
   2. **macOS 拉丝刮刮乐金属涂层 + 极简星芒 SVG + 柔和萤火虫微光**：替换原先噪点感过重的细碎点阵，在 `03-styles/04-right-hub-mobile.js` 采用浅色阳极氧化银 / 护眼香槟金丝缎 / 暗黑深空灰三套细腻斜纹拉丝刮刮乐质感（`repeating-linear-gradient(-45deg)` + 柔和扫光 `nscFoilSheen` + 纯 CSS 遮罩着色的极简三星芒 SVG 纹饰），并在 `06.01` 将 Canvas 粒子重构为每条 6–9 颗均匀分布的径向柔光萤火虫（`createRadialGradient` 亮核 + 扩散光晕），点击刮开时萤火虫轻盈四散升空并显现清晰数值。（离线 227 项测试与 6 项 Lint 全部通过；两列 8 行等宽对齐已通过 `chrome-inspector` 实测确认，刮刮乐涂层与萤火虫动效实机观感待覆盖更新后核验。）
+- `v7.29.50` 重构信息区隐私模糊为原位无边框通透光学雾化，并统一浅色 / 黄昏 / 暗黑三套主题底图背景通透度：
+  1. **原位无边框通透隐私模糊（零位移、零胶囊、零 Canvas/rAF）**：彻底移除 `v7.29.49` 强制改变 `.stat-block a` 排布的 `justify-content: space-between` / 固定宽胶囊边框以及在 `prefers-reduced-motion` 下跨主题冻结呈橙色斑点的 Canvas 萤火虫粒子（净删 `06.01` / `03.04` 冗余代码 400+ 行）；改为在原位对 `.Username`（`blur(5.5px)`）、7 项 `<data class="nsc-spoiler-val">`（`blur(4.6px)`）与 `.notify-count` 通知红标（`blur(4.4px) saturate(0.75)`）施加无边框自然羽化光学模糊（开启态 `.stat-block a` 置 `overflow: visible` 防硬边裁切），零像素位移、自然融于浅色/黄昏/暗黑及自定义主题，点击单条平滑清晰聚焦而不误触跳转，切回原版完整解包零残留；经 `chrome-inspector` 在实机页面验证全部 10 个目标节点坐标与宽高 `0px` 位移；
+  2. **黄昏与暗黑三色主题底图通透度对齐**：校准 `03-styles/01-tokens-themes.js` 与 `themes/mac-default.js` 中黄昏（`0.92/0.96/0.96/0.96` → `0.78/0.84/0.82/0.84`、`--nsc-bg-card/--nsc-bubble-other` 调为 `0.92`、`--nsc-thread-bg` 调为 `0.80`、顶栏 `0.82`）与暗黑（`0.88/0.94/0.96/0.94` → `0.74/0.80/0.78/0.80`、`--nsc-bg-card/--nsc-bubble-other` 调为 `0.90`、`--nsc-thread-bg` 调为 `0.78`、顶栏 `0.78`）面板不透明度，并在 `03-styles/02-shell-list.js` / `04-right-hub-mobile.js` 为列表栏与右侧栏补齐 `backdrop-filter: blur(22px) saturate(150%)` 及四分区底图（`.has-pane-skin::before`）在黄昏（`×1.28`）与暗黑（`×1.55`）下的感知显影补偿。（离线全量测试与 6 项 Lint 全部通过；原位零位移与样式计算已通过 `chrome-inspector` 实机确认，黄昏/暗黑底图叠加观感与点击清晰聚焦动效待用户覆盖更新后实机核验。）
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

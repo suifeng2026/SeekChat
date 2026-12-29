@@ -43,16 +43,16 @@
       body.dark-layout {
         color-scheme: dark;
         --nsc-bg: #252830;
-        --nsc-bg-nav: rgba(42, 45, 53, 0.88);
-        --nsc-bg-list: rgba(33, 36, 42, 0.94);
-        --nsc-bg-chat: rgba(27, 29, 35, 0.96);
-        --nsc-bg-right: rgba(36, 39, 46, 0.94);
-        --nsc-bg-card: #2f333d;
-        --nsc-bubble-other: #2f333d;
+        --nsc-bg-nav: rgba(42, 45, 53, 0.74);
+        --nsc-bg-list: rgba(33, 36, 42, 0.80);
+        --nsc-bg-chat: rgba(27, 29, 35, 0.78);
+        --nsc-bg-right: rgba(36, 39, 46, 0.80);
+        --nsc-bg-card: rgba(47, 51, 61, 0.90);
+        --nsc-bubble-other: rgba(47, 51, 61, 0.90);
         --nsc-bubble-self: #0a84ff;
         --nsc-bubble-self-text: #ffffff;
         --nsc-bubble-op: #342e23;
-        --nsc-thread-bg: rgba(38, 41, 49, 0.92);
+        --nsc-thread-bg: rgba(38, 41, 49, 0.78);
         --nsc-quote-bg: rgba(255, 255, 255, 0.075);
         --nsc-border: rgba(255, 255, 255, 0.105);
         --nsc-text: #f2f2f7;
@@ -86,7 +86,7 @@
       }
       html:has(> body.dark-layout) { color-scheme: dark; }
       body.nsc-app-active.dark-layout > header {
-        background: rgba(30, 32, 38, 0.88) !important;
+        background: rgba(30, 32, 38, 0.78) !important;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
       }
       body.nsc-app-active.dark-layout .nsc-bubble code:not(pre code),
@@ -127,16 +127,16 @@
       body.nsc-app-active.nsc-theme-dusk {
         color-scheme: light;
         --nsc-bg: #faf4e8;
-        --nsc-bg-nav: rgba(232, 221, 203, 0.92);
-        --nsc-bg-list: rgba(244, 236, 223, 0.96);
-        --nsc-bg-chat: rgba(239, 230, 214, 0.96);
-        --nsc-bg-right: rgba(244, 236, 223, 0.96);
-        --nsc-bg-card: #faf4e8;
-        --nsc-bubble-other: #faf4e8;
+        --nsc-bg-nav: rgba(232, 221, 203, 0.78);
+        --nsc-bg-list: rgba(244, 236, 223, 0.84);
+        --nsc-bg-chat: rgba(239, 230, 214, 0.82);
+        --nsc-bg-right: rgba(244, 236, 223, 0.84);
+        --nsc-bg-card: rgba(250, 244, 232, 0.92);
+        --nsc-bubble-other: rgba(250, 244, 232, 0.92);
         --nsc-bubble-self: #44689e;
         --nsc-bubble-self-text: #ffffff;
         --nsc-bubble-op: #f9ebd0;
-        --nsc-thread-bg: rgba(228, 217, 198, 0.90);
+        --nsc-thread-bg: rgba(228, 217, 198, 0.80);
         --nsc-quote-bg: rgba(120, 88, 52, 0.085);
         --nsc-border: rgba(115, 86, 52, 0.14);
         --nsc-text: #3a3025;
@@ -168,7 +168,7 @@
         color: #3a3025 !important;
       }
       body.nsc-app-active.nsc-theme-dusk > header {
-        background: rgba(236, 225, 207, 0.92) !important;
+        background: rgba(236, 225, 207, 0.82) !important;
         border-bottom: 1px solid rgba(115, 86, 52, 0.14) !important;
         color: #3a3025 !important;
       }

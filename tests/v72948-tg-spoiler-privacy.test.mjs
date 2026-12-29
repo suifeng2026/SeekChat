@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
+import fs from "node:fs";
+import path from "node:path";
 import { readCoreModule } from "../build.mjs";
 
 const utilsSrc = readCoreModule("02-utils-api");
 const stylesSrc = readCoreModule("03-styles");
 const channelsSrc = readCoreModule("06-channels-messages");
 const profileSrc = readCoreModule("08-profile-right");
+const macThemeSrc = fs.readFileSync(path.resolve("src/themes/mac-default.js"), "utf8");
 
 function makeTextNode(value) {
   return {
@@ -344,18 +347,13 @@ function buildMockUserCard(canvasDrawLog) {
   return { host, card, uname, privBtn, level, legs, stars, notifA, notifLabel, notifBadge, posts, comments, fans, collections };
 }
 
-test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing Canvas particles, uses <data> safely, disperses on click without navigating, and cleans up on toggle/native exit", () => {
-  const drawLog = [];
-  let rafSeq = 1;
-  const rafQueue = new Map();
-  let canceledCount = 0;
-  let nowMs = 1000;
+test("v7.29.50: borderless in-place optical privacy blur masks Username + all 8 stat values with zero Canvas/rAF, reveals cleanly on click without navigating, and restores native DOM on toggle/exit", () => {
   const openedHubTabs = [];
 
-  const body = makeDomNode("body", drawLog);
+  const body = makeDomNode("body");
   body.classList.add("nsc-app-active", "nsc-theme-dusk");
-  const dom = buildMockUserCard(drawLog);
-  const nativePanel = makeDomNode("div", drawLog);
+  const dom = buildMockUserCard();
+  const nativePanel = makeDomNode("div");
   nativePanel.id = "nsk-right-panel-container";
   body.appendChild(dom.host);
   body.appendChild(nativePanel);
@@ -374,7 +372,7 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
     userCache: {},
   };
 
-  const visListeners = new Set();
+  let rafCalls = 0;
   const ctx = vm.createContext({
     state,
     CHANNELS: [],
@@ -382,15 +380,11 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
     ICONS: { eye: "<svg data-ico='eye'/>", eyeOff: "<svg data-ico='eyeOff'/>", pm: "<svg/>" },
     URL,
     AbortController,
-    performance: { now: () => nowMs },
-    window: {
-      devicePixelRatio: 2,
-      matchMedia: () => ({ matches: false }),
-    },
+    window: { devicePixelRatio: 2 },
     document: {
       visibilityState: "visible",
       body,
-      createElement: (tag) => makeDomNode(tag, drawLog),
+      createElement: (tag) => makeDomNode(tag),
       createTextNode: makeTextNode,
       getElementById: (id) => {
         if (id === "nsc-right-user") return dom.host;
@@ -399,18 +393,10 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
       },
       querySelector: (sel) => body.querySelector(sel),
       querySelectorAll: (sel) => body.querySelectorAll(sel),
-      addEventListener: (ev, fn) => { if (ev === "visibilitychange") visListeners.add(fn); },
-      removeEventListener: (ev, fn) => { if (ev === "visibilitychange") visListeners.delete(fn); },
     },
     location: { origin: "https://www.nodeseek.com", pathname: "/" },
-    requestAnimationFrame: (fn) => {
-      const id = rafSeq++;
-      rafQueue.set(id, fn);
-      return id;
-    },
-    cancelAnimationFrame: (id) => {
-      if (rafQueue.delete(id)) canceledCount++;
-    },
+    requestAnimationFrame: () => { rafCalls++; return rafCalls; },
+    cancelAnimationFrame() {},
     setTimeout: () => 0,
     clearTimeout() {},
     safeSetLs() {},
@@ -421,14 +407,15 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
 
   ctx.bindUserCardStatLinks(dom.card);
 
-  // 1) Toggle privacy ON: masks Username + 7 numeric values + notify-count (9 targets total), keeping labels visible
+  // 1) Toggle privacy ON: masks Username + 7 numeric values + notify-count (9 targets total), zero Canvas/rAF overhead
   ctx.toggleRightNickPrivacy();
   assert.equal(state.nickPrivacy, true);
   assert.equal(dom.host.classList.contains("is-nick-privacy"), true);
 
   const maskedTargets = dom.card.querySelectorAll(".nsc-spoiler-target.is-spoiler-masked");
   assert.equal(maskedTargets.length, 9, "must mask Username + 7 stat values + notify-count badge");
-  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 9, "each masked target mounts a particle canvas");
+  assert.equal(dom.card.querySelectorAll("canvas").length, 0, "pure CSS optical blur must mount zero canvas nodes");
+  assert.equal(rafCalls, 0, "pure CSS optical blur must run zero requestAnimationFrame loops");
 
   // Labels stay readable outside <data.nsc-spoiler-val> and outer <span> selectors remain unambiguous
   const dataVals = dom.card.querySelectorAll("data.nsc-spoiler-val");
@@ -445,39 +432,15 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
   assert.equal(dom.notifBadge.classList.contains("is-spoiler-masked"), true);
   assert.equal(dom.notifLabel.classList.contains("is-spoiler-masked"), false, "'通知' label stays visible while count badge is masked");
 
-  // 2) Canvas firefly bokeh orbs actually render with Dusk warm golden firefly palette (5-9 serene fireflies per pill)
-  assert.ok(drawLog.length >= 90, `expected >=90 halo+core firefly draws across 9 targets, got ${drawLog.length}`);
-  assert.ok(drawLog.some((d) => d.fillStyle.includes("#fff9e6") || d.fillStyle.includes("rgba(234, 152, 46")), "Dusk theme must render warm golden firefly glow");
-
-  // Switching to Dark shifts firefly glow palette cleanly on the next animation frame
-  drawLog.length = 0;
-  body.classList.remove("nsc-theme-dusk");
-  body.classList.add("dark-layout");
-  nowMs += 40;
-  for (const [id, fn] of Array.from(rafQueue.entries())) {
-    rafQueue.delete(id);
-    fn(nowMs);
-  }
-  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("#fef9c3")), "Dark theme must shift fireflies to moonlight-cyan & warm-gold glow");
-
-  // 3) Clicking masked '6671' intercepts Hub navigation, starts 440ms particle dispersion, then settles revealed
+  // 2) Clicking masked '6671' intercepts Hub navigation and focuses it sharp in-place
   const legData = dom.legs.a.querySelector("data.nsc-spoiler-val");
   const ev1 = legData.dispatchClick(18, 8);
-  assert.equal(ev1.defaultPrevented, true, "clicking masked spoiler must prevent default navigation");
-  assert.equal(openedHubTabs.length, 0, "clicking masked spoiler must NOT open Hub modal");
-  assert.equal(legData.classList.contains("is-spoiler-dispersing"), true, "clicked spoiler enters dispersion state");
+  assert.equal(ev1.defaultPrevented, true, "clicking masked target must prevent default navigation");
+  assert.equal(openedHubTabs.length, 0, "clicking masked target must NOT open Hub modal");
+  assert.equal(legData.classList.contains("is-spoiler-revealed"), true, "clicked target immediately enters smooth CSS unblur state");
   assert.equal(legData.classList.contains("is-spoiler-masked"), false);
   // Siblings stay masked
   assert.equal(dom.stars.a.querySelector("data.nsc-spoiler-val").classList.contains("is-spoiler-masked"), true);
-
-  // Advance rAF past 440ms dispersion window
-  nowMs += 480;
-  for (const [id, fn] of Array.from(rafQueue.entries())) {
-    rafQueue.delete(id);
-    fn(nowMs);
-  }
-  assert.equal(legData.classList.contains("is-spoiler-revealed"), true, "spoiler settles revealed after dispersion completes");
-  assert.equal(legData.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0, "revealed target detaches its canvas");
 
   // Clicking the ALREADY-revealed '6671' now navigates normally to Hub credit tab!
   legData.dispatchClick(18, 8);
@@ -487,42 +450,48 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
   dom.stars.sp.dispatchClick(4, 8);
   assert.deepEqual(openedHubTabs, ["credit", "stardust"], "clicking unmasked label opens Hub normally");
 
-  // 4) Toggle privacy OFF: stops rAF, removes all canvases, unwraps <data> back to clean native Text nodes
+  // 3) Toggle privacy OFF: unwraps <data> back to clean native Text nodes
   ctx.toggleRightNickPrivacy();
   assert.equal(state.nickPrivacy, false);
-  assert.equal(rafQueue.size, 0, "turning privacy OFF must stop the rAF loop");
-  assert.equal(visListeners.size, 0, "turning privacy OFF must remove visibilitychange listener");
-  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0);
   assert.equal(dom.card.querySelectorAll("data.nsc-spoiler-val").length, 0, "unwrapping restores native text nodes cleanly");
   assert.equal(dom.legs.sp.textContent, "鸡腿 6671");
   assert.equal(dom.legs.sp.childNodes.length, 1, "normalized back into a single Text node");
   assert.equal(dom.legs.sp.childNodes[0].nodeType, 3);
 
-  // 5) Toggle privacy ON again: resets previous peek reveals so '6671' is masked again!
+  // 4) Toggle privacy ON again: resets previous peek reveals so '6671' is masked again!
   ctx.toggleRightNickPrivacy();
   assert.equal(dom.legs.a.querySelector("data.nsc-spoiler-val").classList.contains("is-spoiler-masked"), true);
 
-  // 6) restoreNativeWidgets() cleans up rAF, canvases, classes, and unwraps native card with zero residue
+  // 5) restoreNativeWidgets() removes classes and unwraps native card with zero residue
   ctx.restoreNativeWidgets();
-  assert.equal(rafQueue.size, 0, "restoreNativeWidgets must cancel rAF");
-  assert.equal(visListeners.size, 0, "restoreNativeWidgets must unregister visibilitychange");
-  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0);
   assert.equal(dom.card.querySelectorAll("data.nsc-spoiler-val").length, 0);
   assert.equal(dom.card.querySelectorAll(".nsc-spoiler-target").length, 0);
   assert.equal(dom.host.classList.contains("is-nick-privacy"), false);
-  assert.ok(canceledCount > 0, "cancelAnimationFrame must be called on cleanup");
 });
 
-test("v7.29.48 & v7.29.49: macOS scratch-foil + firefly CSS, aligned stat widths & dynamic stat re-sync hooks preserve v7.29.46 invariants", () => {
+test("v7.29.50: borderless optical blur CSS keeps exact stat positions (zero capsule/layout shift) & balances Dusk/Dark wallpaper translucency", () => {
+  // Borderless optical blur rules & preserved v7.29.46 invariants
   assert.match(stylesSrc, /\.nsc-right-user \.user-card data\.nsc-spoiler-val\s*\{/);
-  assert.match(stylesSrc, /--nsc-spoiler-stat-w:\s*48px;/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a > span:not\(\.notify-count\)[\s\S]*?justify-content:\s*space-between !important;/);
-  assert.match(stylesSrc, /repeating-linear-gradient\(-45deg,/);
-  assert.match(stylesSrc, /data:image\/svg\+xml/);
-  assert.match(stylesSrc, /@keyframes nscFoilSheen/);
-  assert.match(stylesSrc, /\.nsc-spoiler-canvas\s*\{[\s\S]*?pointer-events:\s*none !important;/);
-  assert.match(stylesSrc, /@keyframes nscSpoilerTextUnblur/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.notify-count\.nsc-spoiler-target\.is-spoiler-masked/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.user-head \.Username\.is-spoiler-masked\s*\{[\s\S]*?filter:\s*blur\(5\.5px\) !important;/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card data\.nsc-spoiler-val\.is-spoiler-masked\s*\{[\s\S]*?filter:\s*blur\(4\.6px\) !important;/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.notify-count\.nsc-spoiler-target\.is-spoiler-masked\s*\{[\s\S]*?filter:\s*blur\(4\.4px\) saturate\(0\.75\) !important;/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.nsc-spoiler-target\.is-spoiler-revealed\s*\{[\s\S]*?filter:\s*blur\(0\) !important;/);
+  // Ensure old capsule / layout-shifting / scratch-foil / canvas rules are completely gone
+  assert.doesNotMatch(stylesSrc, /--nsc-spoiler-stat-w/);
+  assert.doesNotMatch(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a > span:not\(\.notify-count\)/);
+  assert.doesNotMatch(stylesSrc, /repeating-linear-gradient\(-45deg,/);
+  assert.doesNotMatch(stylesSrc, /@keyframes nscFoilSheen/);
+  assert.doesNotMatch(stylesSrc, /\.nsc-spoiler-canvas/);
+
+  // Three-theme wallpaper translucency parity (Dusk & Dark calibrated to match Light + pane-skin perceptual boost)
+  assert.match(stylesSrc, /body\.dark-layout\s*\{[\s\S]*?--nsc-bg-nav:\s*rgba\(42, 45, 53, 0\.74\);[\s\S]*?--nsc-bg-list:\s*rgba\(33, 36, 42, 0\.80\);[\s\S]*?--nsc-bg-chat:\s*rgba\(27, 29, 35, 0\.78\);[\s\S]*?--nsc-bg-right:\s*rgba\(36, 39, 46, 0\.80\);/);
+  assert.match(stylesSrc, /body\.nsc-app-active\.nsc-theme-dusk\s*\{[\s\S]*?--nsc-bg-nav:\s*rgba\(232, 221, 203, 0\.78\);[\s\S]*?--nsc-bg-list:\s*rgba\(244, 236, 223, 0\.84\);[\s\S]*?--nsc-bg-chat:\s*rgba\(239, 230, 214, 0\.82\);[\s\S]*?--nsc-bg-right:\s*rgba\(244, 236, 223, 0\.84\);/);
+  assert.match(macThemeSrc, /"--nsc-bg-right":\s*"rgba\(244, 236, 223, 0\.84\)"/);
+  assert.match(macThemeSrc, /"--nsc-bg-right":\s*"rgba\(36, 39, 46, 0\.80\)"/);
+  assert.match(stylesSrc, /body\.nsc-app-active\.nsc-theme-dusk :is\(\.nsc-pane-nav, \.nsc-pane-list, \.nsc-pane-chat, \.nsc-pane-right\)\.has-pane-skin::before[\s\S]*?1\.28/);
+  assert.match(stylesSrc, /body\.nsc-app-active:is\(\.dark-layout, \[data-nsc-theme="dark"\]\) :is\(\.nsc-pane-nav, \.nsc-pane-list, \.nsc-pane-chat, \.nsc-pane-right\)\.has-pane-skin::before[\s\S]*?1\.55/);
+
+  // Dynamic stat re-sync hooks stay wired across modules
   assert.match(channelsSrc, /syncNativeUserCardExtendedLevel\(userCard\);\s*syncRightNickPrivacyUi\(\);/);
   assert.match(channelsSrc, /if \(badgeMutated && state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\)/);
   assert.match(utilsSrc, /if \(state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\) syncRightNickPrivacyUi\(\);/);

@@ -1,6 +1,6 @@
   _STYLE_CHUNKS.push(`
       .nsc-pane-right {
-        width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px);
+        width: 288px; flex: 0 0 288px; background: var(--nsc-bg-right); backdrop-filter: blur(22px) saturate(150%);
         border-left: 1px solid var(--nsc-border); display: flex; flex-direction: column; min-height: 0;
       }
       .nsc-right-user { flex: 0 0 auto; padding: 10px 10px 8px; border-bottom: 1px solid var(--nsc-border); }
@@ -64,188 +64,66 @@
         display: inline-block !important; align-self: flex-start !important;
         width: fit-content !important; max-width: 100% !important; box-sizing: border-box !important;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        padding: 1px 0; border: 1px solid transparent; border-radius: 7px; position: relative;
-        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.24s ease;
+        padding: 1px 0;
+        transition: filter 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, color 0.16s ease;
       }
       .nsc-right-user .user-card data.nsc-spoiler-val {
         font-style: normal; font-weight: inherit;
-        display: inline-block; position: relative; vertical-align: baseline;
-        border-radius: 6px;
-        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.24s ease;
+        display: inline-block; vertical-align: baseline;
+        transition: filter 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
       }
-      /* macOS 隐私刮刮乐涂层 + 萤火虫微光：下方 8 项统计数值严格等宽上下对齐 */
+      .nsc-right-user .user-card .notify-count {
+        transition: filter 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+      }
+      /* 隐私模糊：原地无边框通透雾化，不改变任何统计排布，自动融于浅色/黄昏/暗黑/自定义主题 */
       #nsc-right-user.is-nick-privacy .user-card .stat-block a {
-        display: flex !important;
-        width: 100% !important;
-        box-sizing: border-box !important;
-        align-items: center !important;
-        overflow: visible !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .stat-block a > span:not(.notify-count) {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: space-between !important;
-        flex: 1 1 auto !important;
-        min-width: 0 !important;
-        gap: 4px !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .stat-block a > .notify-count {
-        margin-left: auto !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-revealed {
-        margin-left: auto;
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked,
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-dispersing {
         overflow: visible !important;
       }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        min-width: 72px !important;
-        height: 22px !important;
-        padding: 0 10px !important;
-        border-radius: 7px !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card {
-        --nsc-spoiler-stat-w: 48px;
-      }
-      @media (max-width: 1120px) {
-        #nsc-right-user.is-nick-privacy .user-card {
-          --nsc-spoiler-stat-w: 42px;
-        }
-      }
-      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked,
-      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
-        width: var(--nsc-spoiler-stat-w, 48px) !important;
-        min-width: var(--nsc-spoiler-stat-w, 48px) !important;
-        max-width: var(--nsc-spoiler-stat-w, 48px) !important;
-        height: 17px !important;
-        line-height: 17px !important;
-        padding: 0 !important;
-        flex: 0 0 var(--nsc-spoiler-stat-w, 48px) !important;
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        box-sizing: border-box !important;
-        border-radius: 6px !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
-        position: relative !important;
-        color: transparent !important;
-        text-shadow: none !important;
+        filter: blur(5.5px) !important;
+        opacity: 0.62 !important;
         user-select: none !important;
         -webkit-user-select: none !important;
         cursor: pointer !important;
-        background:
-          repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.24) 0 2px, transparent 2px 5px),
-          linear-gradient(135deg, #e5ebf4 0%, #f5f8fd 48%, #dce4f1 100%) !important;
-        border: 1px solid rgba(15, 23, 42, 0.11) !important;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.05) !important;
       }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
-        background:
-          repeating-linear-gradient(-45deg, rgba(255, 252, 244, 0.28) 0 2px, transparent 2px 5px),
-          linear-gradient(135deg, #e6d6bd 0%, #f3e8d5 48%, #dbc8ab 100%) !important;
-        border: 1px solid rgba(138, 102, 62, 0.24) !important;
-        box-shadow: inset 0 1px 0 rgba(255, 252, 245, 0.88), inset 0 -1px 0 rgba(115, 82, 46, 0.08), 0 1px 2px rgba(72, 48, 24, 0.06) !important;
+      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked {
+        filter: blur(4.6px) !important;
+        opacity: 0.68 !important;
+        padding: 0 2px;
+        margin: 0 -2px;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+        cursor: pointer !important;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
-        background:
-          repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.045) 0 2px, transparent 2px 5px),
-          linear-gradient(135deg, #2b3240 0%, #394254 48%, #252c38 100%) !important;
-        border: 1px solid rgba(255, 255, 255, 0.14) !important;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.28) !important;
+      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
+        filter: blur(4.4px) saturate(0.75) !important;
+        opacity: 0.72 !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+        cursor: pointer !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
-        border-color: color-mix(in srgb, var(--nsc-accent) 56%, transparent) !important;
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 14%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked:hover {
+        filter: blur(4.4px) !important;
+        opacity: 0.80 !important;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 22%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked:hover {
+        filter: blur(3.6px) !important;
+        opacity: 0.84 !important;
       }
-      /* 中心极简星芒装饰 SVG（纯 CSS 遮罩着色，零额外 DOM） */
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        margin: auto;
-        width: 28px;
-        height: 12px;
-        pointer-events: none;
-        z-index: 1;
-        background-color: rgba(71, 85, 105, 0.42);
-        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 14'%3E%3Cpath d='M18 1.5l1.3 4.2 4.2 1.3-4.2 1.3-1.3 4.2-1.3-4.2-4.2-1.3 4.2-1.3zM7.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7zM28.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z' fill='%23000'/%3E%3C/svg%3E") center / contain no-repeat;
-        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 14'%3E%3Cpath d='M18 1.5l1.3 4.2 4.2 1.3-4.2 1.3-1.3 4.2-1.3-4.2-4.2-1.3 4.2-1.3zM7.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7zM28.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z' fill='%23000'/%3E%3C/svg%3E") center / contain no-repeat;
-        opacity: 0.72;
-        transition: opacity 0.2s ease, transform 0.2s ease;
+      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked:hover {
+        filter: blur(3.5px) saturate(0.85) !important;
+        opacity: 0.86 !important;
       }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
-        background-color: rgba(148, 96, 42, 0.50);
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-revealed {
+        filter: blur(0) !important;
+        opacity: 1 !important;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
-        background-color: rgba(203, 213, 225, 0.52);
-      }
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover::before {
-        opacity: 0.96;
-        transform: scale(1.06);
-      }
-      /* 刮刮乐丝缎金属反光微扫 */
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        border-radius: inherit;
-        pointer-events: none;
-        z-index: 1;
-        background: linear-gradient(112deg, transparent 24%, rgba(255, 255, 255, 0.58) 50%, transparent 76%);
-        background-size: 240% 100%;
-        background-position: 140% 0;
-        opacity: 0.70;
-      }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
-        background: linear-gradient(112deg, transparent 24%, rgba(255, 251, 240, 0.66) 50%, transparent 76%);
-        background-size: 240% 100%;
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
-        background: linear-gradient(112deg, transparent 24%, rgba(255, 255, 255, 0.22) 50%, transparent 76%);
-        background-size: 240% 100%;
-      }
-      @keyframes nscFoilSheen {
-        0%, 18% { background-position: 145% 0; }
-        52%, 100% { background-position: -45% 0; }
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
-          animation: nscFoilSheen 4.6s ease-in-out infinite;
+      @media (prefers-reduced-motion: reduce) {
+        .nsc-right-user .user-card data.nsc-spoiler-val,
+        .nsc-right-user .user-card .user-head .Username,
+        .nsc-right-user .user-card .notify-count {
+          transition: none !important;
         }
-      }
-      .nsc-spoiler-canvas {
-        position: absolute !important;
-        inset: -5px -6px !important;
-        width: calc(100% + 12px) !important;
-        height: calc(100% + 10px) !important;
-        pointer-events: none !important;
-        display: block !important;
-        z-index: 2 !important;
-      }
-      @keyframes nscSpoilerTextUnblur {
-        0% { color: transparent; text-shadow: 0 0 8px var(--nsc-text); }
-        45% { color: color-mix(in srgb, var(--nsc-text) 55%, transparent); text-shadow: 0 0 3px var(--nsc-text); }
-        100% { text-shadow: none; }
-      }
-      @keyframes nscSpoilerBadgeBloom {
-        0% { color: transparent; opacity: 0.45; transform: scale(0.92); }
-        100% { opacity: 1; transform: scale(1); }
-      }
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-dispersing:not(.is-spoiler-badge) {
-        animation: nscSpoilerTextUnblur 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-dispersing {
-        animation: nscSpoilerBadgeBloom 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       }
       .nsc-right-user .user-card .user-head .menu > div {
         display: flex !important; align-items: center !important; flex-wrap: wrap !important; gap: 5px !important;
