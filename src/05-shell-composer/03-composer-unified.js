@@ -1265,7 +1265,10 @@
       tbHiddenByUser = nextHidden;
       toolbarEl.classList.toggle("is-toolbar-hidden", nextHidden);
       toolbarEl.style.display = "";
-      const nativeTb = box.closest(".md-editor, #nsc-composer-body, #nsc-np-editor-host, #nsc-edit-editor-host")?.querySelector(".mde-toolbar");
+      const hostContainer = box.parentElement && typeof box.parentElement.closest === "function"
+        ? box.parentElement.closest("#nsc-composer-body, #nsc-np-editor-host, #nsc-edit-editor-host")
+        : null;
+      const nativeTb = hostContainer?.querySelector(".md-editor:not(.nsc-unified-editor) .mde-toolbar");
       if (nativeTb && nativeTb !== toolbarEl) {
         nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
       }
@@ -1524,12 +1527,22 @@
   function setComposerVisibility(el, visible) {
     if (!el) return;
     const show = Boolean(visible);
-    el.hidden = !show;
-    if (el.classList) {
-      el.classList.toggle("is-nsc-hidden", !show);
-      if (!show) el.classList.remove("fullscreen", "is-fullscreen", "is-wide");
+    if (!show) {
+      if (typeof el._applyScreenMode === "function") {
+        el._applyScreenMode("default");
+      } else {
+        if (el.classList) el.classList.remove("fullscreen", "is-fullscreen", "is-wide");
+        if (el.dataset) delete el.dataset.nscScreen;
+        if (typeof positionDockWideEditor === "function") positionDockWideEditor(el, false);
+        if (typeof el.querySelectorAll === "function") {
+          el.querySelectorAll(".nsc-screen-seg, .nsc-mde-screen-seg").forEach((s) => {
+            if (typeof s.syncMode === "function") s.syncMode("default");
+          });
+        }
+      }
     }
-    if (!show && el.dataset) delete el.dataset.nscScreen;
+    el.hidden = !show;
+    if (el.classList) el.classList.toggle("is-nsc-hidden", !show);
     if (el.style) el.style.display = show ? "block" : "none";
   }
 

@@ -525,8 +525,13 @@
 
     // 4. 今日签到获得鸡腿 (deterministic fallback from state.checkinToday / state.autoCheckinDate)
     const todayStr = getBeijingDateStr();
-    const ckToday = state.checkinToday && state.checkinToday.date === todayStr ? state.checkinToday : null;
-    const signedToday = state.autoCheckinDate === todayStr || Boolean(ckToday);
+    const curUid = state.currentUserId;
+    const ckToday = (
+      state.checkinToday &&
+      state.checkinToday.date === todayStr &&
+      (!curUid || !state.checkinToday.uid || String(state.checkinToday.uid) === String(curUid))
+    ) ? state.checkinToday : null;
+    const signedToday = isCheckinDoneForUidToday(curUid, todayStr) || Boolean(ckToday);
     const ckGain = signedToday ? (ckToday && ckToday.gain !== null && ckToday.gain !== undefined ? Number(ckToday.gain) : 5) : 0;
     byKey.set("checkin", {
       label: "今日签到获得鸡腿",
@@ -744,33 +749,41 @@
 
   async function syncTodayCheckinGainIfNeeded() {
     const today = getBeijingDateStr();
-    if (state.checkinToday && state.checkinToday.date === today && state.checkinToday.gain !== null) {
+    const uid = state.currentUserId;
+    const scopedToday = getScopedCheckinDateKey(uid, today);
+    if (
+      state.checkinToday &&
+      state.checkinToday.date === today &&
+      state.checkinToday.gain !== null &&
+      (!uid || !state.checkinToday.uid || String(state.checkinToday.uid) === String(uid))
+    ) {
       return state.checkinToday;
     }
-    const uid = state.currentUserId;
     const authGen = _profileAuthGen;
     const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen;
     const localHit = extractTodayCheckinFromCreditRows(state.hubData.credit.items, today);
     if (localHit) {
+      if (uid) localHit.uid = String(uid);
       state.checkinToday = localHit;
       saveJson(LS.CHECKIN_TODAY, localHit);
-      state.autoCheckinDate = today;
-      safeSetLs(LS.AUTO_CHECKIN_DATE, today);
+      state.autoCheckinDate = scopedToday;
+      safeSetLs(LS.AUTO_CHECKIN_DATE, scopedToday);
       renderUserHubIfOpen();
       return localHit;
     }
-    if (_todayCheckinSyncDate === today) return null;
-    _todayCheckinSyncDate = today;
+    if (_todayCheckinSyncDate === scopedToday) return null;
+    _todayCheckinSyncDate = scopedToday;
     try {
       const json = await apiGetJson("/api/account/credit/page-1");
       if (!isCurrent()) return null;
       const rows = (json && (Array.isArray(json.data) ? json.data : json.data?.list || json.data?.records)) || [];
       const hit = extractTodayCheckinFromCreditRows(rows, today);
       if (hit) {
+        if (uid) hit.uid = String(uid);
         state.checkinToday = hit;
         saveJson(LS.CHECKIN_TODAY, hit);
-        state.autoCheckinDate = today;
-        safeSetLs(LS.AUTO_CHECKIN_DATE, today);
+        state.autoCheckinDate = scopedToday;
+        safeSetLs(LS.AUTO_CHECKIN_DATE, scopedToday);
         renderUserHubIfOpen();
         return hit;
       }
@@ -1384,7 +1397,12 @@
 
     const subbar = modal.querySelector("#nsc-hub-subbar");
     const body = modal.querySelector("#nsc-hub-body");
+    if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") {
+      const sdDrawer = typeof modal.querySelector === "function" ? modal.querySelector("#nsc-sd-drawer") : null;
+      if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
+    }
     const isHubListTab = state.hubTab === "posts" || state.hubTab === "comments" || state.hubTab === "collections";
+    const preserveHubNotifBody = sameTab && state.hubTab === "notif" && (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") && body.dataset?.nscHubNotifSub === state.hubNotifSub;
     subbar.style.display = (state.hubTab === "attendance" || state.hubTab === "progress") ? "none" : "";
     const focused = document.activeElement;
     const focusAction = sameTab && focused && subbar.contains(focused) ? focused.dataset.toolbarAction : null;
@@ -1393,7 +1411,10 @@
       subbar.innerHTML = "";
       clearSpaceTimeScope(body);
       cleanupHubIframes(body);
-      body.innerHTML = "";
+      if (!preserveHubNotifBody) {
+        if (body.dataset) delete body.dataset.nscHubNotifSub;
+        body.innerHTML = "";
+      }
     }
     body.style.padding = "";
     body.style.overflow = "";
@@ -1523,37 +1544,67 @@
         const sortedNotifs = typeof sortNotificationRows === "function"
           ? sortNotificationRows(st.items, notifKind)
           : [...st.items];
-        sortedNotifs.forEach((it) => {
-          const row = document.createElement("div");
-          row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
-          const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
-          row.innerHTML = `
-            <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
-            <div class="nsc-hub-row-main">
-              <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
-              <div class="nsc-hub-row-sub">
-                <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
-                <span>#${escHtml(String(it.floorId || 0))}</span>
-                ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
-              </div>
-            </div>
-            ${notificationReadBadgeHtml(it)}
-          `;
-          row.addEventListener("click", () => {
-            closeHub();
-            if (!it.viewed) markNotificationViewed(notifKind, it);
-            switchChannel(state.hubNotifSub, false);
-            openPostInChat({
-              postId: it.postId,
-              url: it.url,
-              title: it.title,
-              author: it.author,
-              avatar: it.avatar,
-              targetFloor: it.floorId ? String(it.floorId) : (it.commentId ? String(it.commentId) : ""),
-            });
+        const existingHubRows = preserveHubNotifBody && typeof body.querySelectorAll === "function"
+          ? Array.from(body.querySelectorAll(".nsc-hub-row[data-row-key]"))
+          : [];
+        const canPatchHubNotifs = existingHubRows.length === sortedNotifs.length &&
+          existingHubRows.length > 0 &&
+          existingHubRows.every((el, idx) => el.dataset && el.dataset.rowKey === sortedNotifs[idx].rowKey);
+        if (canPatchHubNotifs) {
+          sortedNotifs.forEach((it, idx) => {
+            const row = existingHubRows[idx];
+            row._nscNotifItem = it;
+            row.classList.toggle("is-read", Boolean(it.viewed));
+            const oldBadge = typeof row.querySelector === "function" ? row.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta") : null;
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml(it);
+            }
           });
-          body.appendChild(row);
-        });
+          if (typeof body.querySelectorAll === "function") {
+            body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+          }
+        } else {
+          if (preserveHubNotifBody) body.innerHTML = "";
+          if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+          sortedNotifs.forEach((it) => {
+            const row = document.createElement("div");
+            if (row.dataset) row.dataset.rowKey = it.rowKey;
+            row._nscNotifItem = it;
+            row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
+            const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
+            row.innerHTML = `
+              <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+              <div class="nsc-hub-row-main">
+                <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
+                <div class="nsc-hub-row-sub">
+                  <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
+                  <span>#${escHtml(String(it.floorId || 0))}</span>
+                  ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
+                </div>
+              </div>
+              ${notificationReadBadgeHtml(it)}
+            `;
+            row.addEventListener("click", () => {
+              const curIt = row._nscNotifItem || it;
+              state.selectedNotifKey = curIt.rowKey;
+              closeHub();
+              if (!curIt.viewed) markNotificationViewed(notifKind, curIt);
+              switchChannel(state.hubNotifSub, false);
+              const tf = typeof resolveNotificationTargetFloor === "function"
+                ? resolveNotificationTargetFloor(curIt)
+                : (curIt.floorId ? String(curIt.floorId) : (curIt.commentId ? String(curIt.commentId) : ""));
+              openPostInChat({
+                postId: curIt.postId,
+                url: curIt.url,
+                title: curIt.title,
+                author: curIt.author,
+                avatar: curIt.avatar,
+                targetFloor: tf,
+              });
+            });
+            body.appendChild(row);
+          });
+        }
         appendNotificationStatus(body, notifKind, sortedNotifs);
         if (unassignedHubNotice) {
           const noteEl = document.createElement("div");
@@ -1677,10 +1728,12 @@
               openUserProfileModal({ uid: uEl.dataset.uid, name: uEl.textContent.trim() });
             });
           });
+          const sysRowKey = `sys:${ids.join(",") || it.id}`;
           card.querySelectorAll(".nsc-sn-post[data-pid]").forEach((pEl) => {
             pEl.addEventListener("click", (e) => {
               e.preventDefault();
               e.stopPropagation();
+              state.selectedNotifKey = sysRowKey;
               closeHub();
               if (it.unread && ids.length) markSysNoticesRead(ids);
               switchChannel("sys-notice", false);
@@ -1693,6 +1746,7 @@
             });
           });
           card.addEventListener("click", () => {
+            state.selectedNotifKey = sysRowKey;
             if (it.firstPost) {
               closeHub();
               if (it.unread && ids.length) markSysNoticesRead(ids);
@@ -2206,26 +2260,56 @@
       const unresolvedUids = new Set();
 
       st.items.forEach((it) => {
-        const amt = Math.abs(Number(it.amount || it.diff || it.stardust || it.count || 1));
-        const isRecv = st.mode === "recv";
-        const peerId = String(isRecv ? (it.peer_id || "") : (it.member_id || "")).trim();
+        const rawDelta = Number(it.diff ?? it.amount ?? it.stardust ?? it.count ?? 0);
+        const amt = Math.abs(rawDelta || 1);
+        const isRecvQuery = st.mode === "recv";
+        const peerId = String(isRecvQuery ? (it.peer_id || "") : (it.member_id || "")).trim();
         const rawType = String(it.type || "").toLowerCase();
         const refId = parseInt(it.ref_id || it.refId || 0, 10);
         const isUpvote = refId === 10 || rawType.includes("upvote") || rawType.includes("like") || Boolean(it.comment_id);
         const cachedPeer = (peerId && (typeof isSafeDictKey !== "function" || isSafeDictKey(peerId)) && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, peerId))
           ? state.userCache[peerId]
           : null;
-        const resolvedName = (isRecv ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
+        const resolvedName = (isRecvQuery ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
         if (peerId && !resolvedName) unresolvedUids.add(peerId);
 
         const displayName = resolvedName || (peerId ? `用户 #${peerId}` : "系统");
-        const typeMeta = isUpvote
-          ? (isRecv
-            ? { label: "收到点赞", toneCls: "is-tone-upvote-in", tagCls: "is-upvote-in" }
-            : { label: "送出点赞", toneCls: "is-tone-upvote-out", tagCls: "is-upvote-out" })
-          : (isRecv
-            ? { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" }
-            : { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" });
+        let typeMeta;
+        let deltaCls = "pos";
+        let deltaText = `+${amt}`;
+        if (isUpvote) {
+          if (isRecvQuery) {
+            typeMeta = { label: "收到点赞", toneCls: "is-tone-upvote-in", tagCls: "is-upvote-in" };
+            deltaCls = "pos";
+            deltaText = `+${amt}`;
+          } else {
+            typeMeta = { label: "送出点赞", toneCls: "is-tone-upvote-out", tagCls: "is-upvote-out" };
+            deltaCls = "";
+            deltaText = "赞";
+          }
+        } else if (isRecvQuery) {
+          // member_id=uid 账簿中 diff<0 为本人转出，diff>=0 为本人收款
+          if (rawDelta < 0) {
+            typeMeta = { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" };
+            deltaCls = "neg";
+            deltaText = `-${amt}`;
+          } else {
+            typeMeta = { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" };
+            deltaCls = "pos";
+            deltaText = `+${amt}`;
+          }
+        } else {
+          // peer_id=uid 镜像行中 diff 是对方(member_id)的增减：对方 +amt 表示我方送出，对方 -amt 表示我方收到
+          if (rawDelta < 0) {
+            typeMeta = { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" };
+            deltaCls = "pos";
+            deltaText = `+${amt}`;
+          } else {
+            typeMeta = { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" };
+            deltaCls = "neg";
+            deltaText = `-${amt}`;
+          }
+        }
 
         const avHtml = peerId
           ? `<img class="nsc-hub-row-av" src="/avatar/${escHtml(peerId)}.png" loading="lazy" decoding="async" alt="" />`
@@ -2249,7 +2333,7 @@
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
           </div>
-          <span class="nsc-hub-delta ${isRecv ? "pos" : "neg"}">${isRecv ? `+${amt}` : `-${amt}`}</span>
+          <span class="nsc-hub-delta${deltaCls ? " " + deltaCls : ""}"${!deltaCls ? ` style="color:var(--nsc-muted);"` : ""}>${escHtml(deltaText)}</span>
         `;
         const avEl = row.querySelector(".nsc-hub-row-av");
         if (avEl && peerId) {
@@ -2452,14 +2536,20 @@
       const st = state.hubData.board;
       const res = state.hubData.checkinResult;
       const todayStr = getBeijingDateStr();
-      const signedToday = state.autoCheckinDate === todayStr || (state.checkinToday && state.checkinToday.date === todayStr);
+      const attUid = state.currentUserId;
+      const attCkToday = (
+        state.checkinToday &&
+        state.checkinToday.date === todayStr &&
+        (!attUid || !state.checkinToday.uid || String(state.checkinToday.uid) === String(attUid))
+      ) ? state.checkinToday : null;
+      const signedToday = isCheckinDoneForUidToday(attUid, todayStr) || Boolean(attCkToday);
       const todayGain =
-        state.checkinToday && state.checkinToday.date === todayStr && state.checkinToday.gain !== null
-          ? state.checkinToday.gain
+        attCkToday && attCkToday.gain !== null
+          ? attCkToday.gain
           : (res && res.gain !== undefined ? Number(res.gain) : null);
       const todayCurrent =
-        state.checkinToday && state.checkinToday.date === todayStr && state.checkinToday.current !== null
-          ? state.checkinToday.current
+        attCkToday && attCkToday.current !== null
+          ? attCkToday.current
           : (res && res.current !== undefined ? Number(res.current) : null);
       const isLoadingCk = Boolean(state.hubData.checkinLoading);
       const subText = signedToday
@@ -2735,6 +2825,8 @@
   function closeUserHubModal() {
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
+    const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
+    if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
     bd.classList.remove("is-open");
     for (const k of ["posts", "comments", "collections"]) {
       abortControlledIndex(state.hubData?.[k]);
@@ -2805,7 +2897,7 @@
     const sv = state.registry && state.registry.hubSubViews && state.registry.hubSubViews.stardust;
     if (!sv || typeof sv.openForTarget !== "function") return false;
     if (typeof isPluginEnabled === "function") {
-      if (!isPluginEnabled("plugins/core-hub-analytics.js") || !isPluginEnabled("feature:hub-analytics")) return false;
+      if (!isPluginEnabled("plugins/core-hub-analytics.js")) return false;
     }
     return true;
   }

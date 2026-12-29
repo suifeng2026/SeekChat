@@ -271,6 +271,7 @@
     const pmBubble = wrap.querySelector(".nsc-bubble");
     if (pmBubble) {
       runBubbleEnhancers(pmBubble, { isPm: true });
+      if (typeof bindCollapsibleBlockquotes === "function") bindCollapsibleBlockquotes(pmBubble);
     }
     return wrap;
   }

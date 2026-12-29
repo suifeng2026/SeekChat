@@ -173,6 +173,7 @@
       }
       shell._nscSyncMobileReading?.();
       if (layoutChanged) {
+        if (typeof state._syncRestockStream === "function") state._syncRestockStream();
         if (paneResizeCmTimer) clearTimeout(paneResizeCmTimer);
         paneResizeCmTimer = setTimeout(() => {
           paneResizeCmTimer = 0;
@@ -478,6 +479,20 @@
         if (lightbox.classList.contains("is-open")) {
           e.preventDefault();
           closeLightbox();
+          return;
+        }
+        const mailBd = document.getElementById("nsc-mail-detail-backdrop");
+        if (mailBd && mailBd.classList.contains("is-open")) {
+          e.preventDefault();
+          if (typeof mailBd._nscCloseModal === "function") mailBd._nscCloseModal();
+          else mailBd.classList.remove("is-open");
+          return;
+        }
+        const agBd = document.getElementById("nsc-agent-backdrop");
+        if (agBd && agBd.classList.contains("is-open")) {
+          e.preventDefault();
+          if (typeof agBd._nscCloseModal === "function") agBd._nscCloseModal();
+          else agBd.classList.remove("is-open");
           return;
         }
         const jumpBd = document.getElementById("nsc-jump-backdrop");
@@ -1198,6 +1213,7 @@
     }
 
     const topicScroll = shell.querySelector("#nsc-topic-scroll");
+    topicScroll._nscVScrollFallbackBound = true;
     let topicScrollRaf = 0;
     topicScroll.addEventListener("scroll", () => {
       if (topicScrollRaf) return;
@@ -1270,7 +1286,7 @@
     msgsEl.addEventListener("click", handleChatMessageLinkClick);
 
     shell.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
-      b.addEventListener("click", () => applyThemeMode(b.dataset.theme));
+      b.addEventListener("click", () => applyThemeMode(b.dataset.theme, { disableCustom: true }));
     });
     if ((state.themeMode && state.themeMode !== "auto") || (state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled)) {
       applyThemeMode(state.themeMode || "auto");

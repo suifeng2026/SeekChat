@@ -14,6 +14,19 @@
       }
     };
     if (typeof scrollEl.querySelectorAll === "function") {
+      if (state.activeChannel === "at-me" || state.activeChannel === "reply-me" || state.activeChannel === "sys-notice") {
+        const selKey = String(state.selectedNotifKey || "");
+        const notifRows = scrollEl.querySelectorAll(".nsc-topic-item, .nsc-sn-card");
+        for (const row of notifRows) {
+          const rk = row.dataset?.rowKey || "";
+          if (selKey && rk) {
+            row.classList.toggle("is-selected", rk === selKey);
+          } else if (pid && row.dataset?.postId) {
+            row.classList.toggle("is-selected", row.dataset.postId === pid);
+          }
+        }
+        return;
+      }
       const prevSelected = scrollEl.querySelectorAll(".nsc-topic-item.is-selected");
       let matched = false;
       for (const row of prevSelected) {
@@ -1222,13 +1235,46 @@
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
+      const existingRows = typeof scrollEl.querySelectorAll === "function"
+        ? Array.from(scrollEl.querySelectorAll(".nsc-topic-item[data-row-key]"))
+        : [];
+      const canPatchInPlace = existingRows.length === list.length &&
+        existingRows.length > 0 &&
+        existingRows.every((el, idx) => el.dataset && el.dataset.rowKey === list[idx].rowKey && el._nscNotifKind === kind);
+      if (canPatchInPlace) {
+        list.forEach((it, idx) => {
+          const row = existingRows[idx];
+          row._nscNotifItem = it;
+          row._nscNotifKind = kind;
+          row.classList.toggle("is-read", Boolean(it.viewed));
+          row.classList.toggle("is-selected", state.selectedNotifKey === it.rowKey);
+          const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
+          if (topEl && typeof topEl.querySelector === "function") {
+            const oldBadge = topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta");
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml(it);
+            }
+          }
+        });
+        if (typeof scrollEl.querySelectorAll === "function") {
+          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+        }
+        appendNotificationStatus(scrollEl, kind, list);
+        restoreScroll();
+        return;
+      }
       scrollEl.innerHTML = "";
       const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const notifHost = notifFrag || scrollEl;
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
-        if (row.dataset) row.dataset.rowKey = rowKey;
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          if (it.postId) row.dataset.postId = String(it.postId);
+        }
+        row._nscNotifItem = it;
+        row._nscNotifKind = kind;
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
@@ -1247,21 +1293,26 @@
         row.querySelector(".nsc-topic-title").textContent = it.title;
         row.querySelector(".nsc-topic-meta span:first-child").textContent = `${it.author} ${kind === "at-me" ? "@了你" : "回复了你"}`;
         row.addEventListener("click", () => {
-          state.selectedNotifKey = rowKey;
+          const curIt = row._nscNotifItem || it;
+          const curKind = row._nscNotifKind || kind;
+          state.selectedNotifKey = curIt.rowKey;
           if (typeof scrollEl.querySelectorAll === "function") {
             scrollEl.querySelectorAll(".nsc-topic-item.is-selected").forEach((el) => el.classList.remove("is-selected"));
           }
           row.classList.add("is-selected");
-          if (!it.viewed) {
-            markNotificationViewed(kind, it);
+          if (!curIt.viewed) {
+            markNotificationViewed(curKind, curIt);
           }
+          const tf = typeof resolveNotificationTargetFloor === "function"
+            ? resolveNotificationTargetFloor(curIt)
+            : (curIt.floorId ? String(curIt.floorId) : (curIt.commentId ? String(curIt.commentId) : ""));
           openPostInChat({
-            postId: it.postId,
-            url: it.url,
-            title: it.title,
-            author: it.author,
-            avatar: it.avatar,
-            targetFloor: it.floorId ? String(it.floorId) : (it.commentId ? String(it.commentId) : ""),
+            postId: curIt.postId,
+            url: curIt.url,
+            title: curIt.title,
+            author: curIt.author,
+            avatar: curIt.avatar,
+            targetFloor: tf,
           });
         });
         notifHost.appendChild(row);
@@ -1357,12 +1408,49 @@
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
+      const existingSnCards = typeof scrollEl.querySelectorAll === "function"
+        ? Array.from(scrollEl.querySelectorAll(".nsc-sn-card[data-row-key]"))
+        : [];
+      const listSnKeys = list.map((it) => {
+        const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
+        return `sys:${ids.join(",") || it.id}`;
+      });
+      const canPatchSnInPlace = existingSnCards.length === list.length &&
+        existingSnCards.length > 0 &&
+        existingSnCards.every((el, idx) => el.dataset && el.dataset.rowKey === listSnKeys[idx]);
+      if (canPatchSnInPlace) {
+        list.forEach((it, idx) => {
+          const card = existingSnCards[idx];
+          const rk = listSnKeys[idx];
+          card._nscSysItem = it;
+          card.classList.toggle("is-read", !it.unread);
+          card.classList.toggle("is-selected", state.selectedNotifKey === rk);
+          const timeEl = typeof card.querySelector === "function" ? card.querySelector(".nsc-sn-time") : null;
+          if (timeEl) {
+            const dot = typeof timeEl.querySelector === "function" ? timeEl.querySelector(".nsc-badge-dot") : null;
+            if (!it.unread && dot && typeof dot.remove === "function") dot.remove();
+            else if (it.unread && !dot) {
+              const sp = document.createElement("span");
+              sp.className = "nsc-badge-dot";
+              sp.style.marginTop = "0";
+              sp.title = "未读";
+              timeEl.appendChild(sp);
+            }
+          }
+        });
+        if (typeof scrollEl.querySelectorAll === "function") {
+          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+        }
+        appendNotificationStatus(scrollEl, "sys-notice");
+        restoreScroll();
+        return;
+      }
       scrollEl.innerHTML = "";
       const snFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const snHost = snFrag || scrollEl;
-      list.forEach((it) => {
+      list.forEach((it, idx) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
-        const rowKey = `sys:${ids.join(",") || it.id}`;
+        const rowKey = listSnKeys[idx];
         const rawActorAvatar = it.actorAvatar || "/avatar/5230.png";
         const actorAvatar = (typeof safeUrl === "function" ? safeUrl(rawActorAvatar, true) : rawActorAvatar) || "/avatar/5230.png";
         const actorName = it.actorName || "系统通知";
@@ -1380,6 +1468,8 @@
           : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || safeItHtml}</span>`;
 
         const card = document.createElement("div");
+        if (card.dataset) card.dataset.rowKey = rowKey;
+        card._nscSysItem = it;
         card.className =
           "nsc-sn-card" +
           (!it.unread ? " is-read" : "") +
@@ -1422,21 +1512,33 @@
           pEl.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
+            const curSn = card._nscSysItem || it;
+            const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
             state.selectedNotifKey = rowKey;
-            if (it.unread && ids.length) markSysNoticesRead(ids);
+            if (typeof scrollEl.querySelectorAll === "function") {
+              scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
+            }
+            card.classList.add("is-selected");
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
             openPostInChat({
               postId: pEl.dataset.pid,
               url: pEl.getAttribute("href"),
               title: pEl.textContent.trim(),
-              targetFloor: it.floorId ? String(it.floorId) : "",
+              targetFloor: curSn.floorId ? String(curSn.floorId) : "",
             });
           });
         });
         card.addEventListener("click", () => {
+          const curSn = card._nscSysItem || it;
+          const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
           state.selectedNotifKey = rowKey;
-          if (it.unread && ids.length) markSysNoticesRead(ids);
-          if (it.firstPost) {
-            openPostInChat(it.firstPost);
+          if (typeof scrollEl.querySelectorAll === "function") {
+            scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
+          }
+          card.classList.add("is-selected");
+          if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
+          if (curSn.firstPost) {
+            openPostInChat(curSn.firstPost);
           } else {
             ++state.chatViewSeq;
             state.activePmPeer = null;

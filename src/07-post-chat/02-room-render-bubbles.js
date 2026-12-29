@@ -1052,6 +1052,9 @@
           else _expandedThreadFloors.add(String(obj.floorId));
           const sp = p.querySelector("span");
           if (sp) sp.textContent = `${replyCnt} 条回复 ${collapsed ? "▸" : "▾"}`;
+          if (!collapsed && typeof refreshCollapsibleBlockquotes === "function") {
+            refreshCollapsibleBlockquotes(threadWrap);
+          }
           const chunkEl = typeof msgWrap.closest === "function" ? msgWrap.closest(".nsc-page-chunk[data-page]") : null;
           const chunkPage = Number(chunkEl?.dataset?.page);
           if (chunkEl && chunkPage && state.currentRoom) {
@@ -1175,17 +1178,137 @@
     return bar;
   }
 
+  const NSC_BQ_COLLAPSED_LIMIT = 76;
+  const NSC_BQ_INTERACTIVE_SEL = "a, button, summary, details, input, label, video, iframe, pre, .nsc-sd-card, .nsc-vote-card, .nsk-magic-tabs, .nsc-img-link-wrap, .nsc-zoomable-img";
+
+  function syncBlockquoteToggleButton(bq) {
+    if (!bq) return;
+    const isCollapsible = bq.classList.contains("is-collapsible");
+    const isExpanded = bq.classList.contains("is-expanded");
+    let btn = bq._nscBqToggleBtn || null;
+    if (isCollapsible) {
+      if (!btn && bq.parentNode && typeof document.createElement === "function") {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-bq-toggle";
+        btn._nscBqTarget = bq;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleCollapsibleBlockquote(bq);
+        });
+        bq._nscBqToggleBtn = btn;
+        if (typeof bq.insertAdjacentElement === "function") {
+          bq.insertAdjacentElement("afterend", btn);
+        } else if (typeof bq.parentNode.insertBefore === "function") {
+          bq.parentNode.insertBefore(btn, bq.nextSibling || null);
+        }
+      }
+      if (btn) {
+        if (typeof btn.setAttribute === "function") {
+          btn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        }
+        btn.textContent = isExpanded ? "收起引用 ▴" : "展开完整引用 ▾";
+        btn.title = isExpanded ? "收起引用内容" : "展开查看完整引用";
+      }
+      bq.title = isExpanded ? "点击收起引用" : "点击展开完整引用";
+    } else {
+      if (btn && typeof btn.remove === "function") btn.remove();
+      bq._nscBqToggleBtn = null;
+      if (typeof bq.removeAttribute === "function") bq.removeAttribute("title");
+    }
+  }
+
+  function toggleCollapsibleBlockquote(bq) {
+    if (!bq || !bq.classList.contains("is-collapsible")) return false;
+    const expanded = bq.classList.toggle("is-expanded");
+    syncBlockquoteToggleButton(bq);
+    const chunkEl = typeof bq.closest === "function" ? bq.closest(".nsc-page-chunk[data-page]") : null;
+    const chunkPage = Number(chunkEl?.dataset?.page);
+    if (chunkEl && chunkPage && state.currentRoom && typeof syncChunkEstimatedHeight === "function") {
+      syncChunkEstimatedHeight(state.currentRoom, chunkEl, chunkPage);
+    }
+    return expanded;
+  }
+
+  function syncBlockquoteOverflow(bq) {
+    if (!bq) return false;
+    if (
+      bq.classList.contains("markdown-alert") ||
+      (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
+      (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
+    ) {
+      bq.classList.remove("is-collapsible", "is-expanded");
+      syncBlockquoteToggleButton(bq);
+      return false;
+    }
+    if (bq.classList.contains("is-expanded")) {
+      bq.classList.add("is-collapsible");
+      syncBlockquoteToggleButton(bq);
+      return true;
+    }
+    const ch = Number(bq.clientHeight) || 0;
+    const sh = Number(bq.scrollHeight) || 0;
+    if (ch <= 0 && sh <= 0) return false;
+    const overflows = sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6;
+    bq.classList.toggle("is-collapsible", overflows);
+    syncBlockquoteToggleButton(bq);
+    return overflows;
+  }
+
+  function refreshCollapsibleBlockquotes(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    const run = () => {
+      for (const bq of rootEl.querySelectorAll("blockquote")) {
+        syncBlockquoteOverflow(bq);
+      }
+    };
+    run();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(run);
+    }
+  }
+
   function bindCollapsibleBlockquotes(containerEl) {
     if (!containerEl || typeof containerEl.querySelectorAll !== "function") return;
-    for (const bq of containerEl.querySelectorAll("blockquote")) {
-      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
+    const bqs = Array.from(containerEl.querySelectorAll("blockquote"));
+    if (bqs.length === 0) return;
+    const pending = [];
+    for (const bq of bqs) {
+      if (
+        bq.classList.contains("markdown-alert") ||
+        (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
+        (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
+      ) {
+        continue;
+      }
+      pending.push(bq);
       if (bq.dataset && bq.dataset.nscBqBound === "1") continue;
       if (bq.dataset) bq.dataset.nscBqBound = "1";
-      bq.title = "展开 / 收起引用";
       bq.addEventListener("click", (e) => {
-        if (e.target && e.target.closest && e.target.closest("a, button, summary, .nsc-sd-card, .nsc-vote-card")) return;
-        bq.classList.toggle("is-expanded");
+        if (!bq.classList.contains("is-collapsible")) return;
+        if (e.target && typeof e.target.closest === "function" && e.target.closest(NSC_BQ_INTERACTIVE_SEL)) return;
+        try {
+          const sel = typeof window !== "undefined" && typeof window.getSelection === "function" ? window.getSelection() : null;
+          if (sel && String(sel.toString() || "").trim().length > 0) return;
+        } catch (_) {}
+        e.stopPropagation();
+        toggleCollapsibleBlockquote(bq);
       });
+      if (typeof bq.querySelectorAll === "function") {
+        for (const img of bq.querySelectorAll("img")) {
+          if (!img.complete && typeof img.addEventListener === "function") {
+            img.addEventListener("load", () => syncBlockquoteOverflow(bq), { once: true });
+          }
+        }
+      }
+    }
+    if (pending.length === 0) return;
+    const measureAll = () => {
+      for (const bq of pending) syncBlockquoteOverflow(bq);
+    };
+    measureAll();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(measureAll);
     }
   }
 

@@ -142,7 +142,8 @@
         transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
       }
       body.dark-layout .nsc-rs-buy-btn { color: #4ade80; border-color: rgba(74, 222, 128, 0.42); }
-      .nsc-rs-buy-btn:hover {
+      .nsc-rs-buy-btn:hover,
+      body.dark-layout .nsc-rs-buy-btn:hover {
         background: var(--nsc-success, #16a34a); color: #fff; border-color: var(--nsc-success, #16a34a);
       }
       .nsc-rs-buy-btn .nsc-ext-ico {
@@ -759,12 +760,17 @@
   }
 
   function isRestockPanelActive() {
+    if (!document.body || !document.body.classList.contains("nsc-app-active")) return false;
     if ((state.rightPanelMode || "social") !== "restock") return false;
     if (document.visibilityState === "hidden") return false;
     if (state.paneCollapsed && state.paneCollapsed.right) return false;
     const activeRoot = document.querySelector("#nsc-right-scroll > .nsc-rs-wrap");
     return Boolean(activeRoot && activeRoot.isConnected);
   }
+  state._syncRestockStream = () => {
+    if (isRestockPanelActive()) ensureRestockStream();
+    else closeRestockStream();
+  };
 
   if (!document.documentElement.dataset.nscRestockVisBound) {
     document.documentElement.dataset.nscRestockVisBound = "1";
@@ -1657,6 +1663,7 @@
     const closeModal = () => {
       bd.classList.remove("is-open");
     };
+    bd._nscCloseModal = closeModal;
     bindBackdropSafeClose(bd, closeModal);
     bd.querySelector("#nsc-sm-modal-close").addEventListener("click", closeModal);
     bd.querySelectorAll("[data-smmode]").forEach((btn) => {
@@ -2642,6 +2649,7 @@
       renderAgentAuthStrip();
       bd.classList.remove("is-open");
     };
+    bd._nscCloseModal = closeModal;
     bindBackdropSafeClose(bd, closeModal);
     bd.querySelector("#nsc-ag-close").addEventListener("click", closeModal);
     bd.querySelectorAll("[data-agtab]").forEach((btn) => {
@@ -2655,23 +2663,6 @@
       });
     });
 
-    if (!document.documentElement.dataset.nscServicesEscBound) {
-      document.documentElement.dataset.nscServicesEscBound = "1";
-      document.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape") return;
-        const mailBd = document.getElementById("nsc-mail-detail-backdrop");
-        if (mailBd && mailBd.classList.contains("is-open")) {
-          mailBd.classList.remove("is-open");
-          return;
-        }
-        const agBd = document.getElementById("nsc-agent-backdrop");
-        if (agBd && agBd.classList.contains("is-open")) {
-          cleanupAuthListener();
-          agentState.authBusy = false;
-          agBd.classList.remove("is-open");
-        }
-      });
-    }
     return bd;
   }
 

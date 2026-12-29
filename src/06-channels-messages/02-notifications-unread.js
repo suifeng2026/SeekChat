@@ -409,7 +409,9 @@
       for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
         const postId = String(it.post_id || it.postId || "");
-        const floorId = Number(it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor ?? 0) || 0;
+        const rawFloorVal = it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor;
+        const hasFloorId = rawFloorVal !== undefined && rawFloorVal !== null && String(rawFloorVal).trim() !== "";
+        const floorId = hasFloorId ? (Number(rawFloorVal) || 0) : 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
         const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
         const rowKey = id > 0 ? `${kind}:${id}:${postId}:${floorId}`
@@ -418,7 +420,7 @@
         const serverViewed = [1, "1", true, "true"].includes(it.viewed) ? true
           : [0, "0", false, "false"].includes(it.viewed) ? false : null;
         items.set(rowKey, {
-          id, rowKey, postId, floorId, uid, serverViewed,
+          id, rowKey, postId, floorId, hasFloorId, uid, serverViewed,
           commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
@@ -434,6 +436,16 @@
       if (!added || raw.length < 20) break;
     }
     return items;
+  }
+
+  function resolveNotificationTargetFloor(it) {
+    if (!it) return "";
+    const fid = Number(it.floorId);
+    if (Number.isFinite(fid) && fid > 0) return String(fid);
+    const cid = Number(it.commentId);
+    if (Number.isFinite(cid) && cid > 0) return String(cid);
+    if (it.hasFloorId && Number.isFinite(fid) && fid === 0) return "0";
+    return "";
   }
 
   async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false } = {}) {

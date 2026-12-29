@@ -738,6 +738,10 @@
   }
 
   function getEffectiveThemeMode() {
+    const customTheme = state.uiPresets && state.uiPresets.customTheme;
+    if (customTheme && customTheme.enabled) {
+      return customTheme.baseScheme === "dark" ? "dark" : (customTheme.baseScheme === "dusk" ? "dusk" : "light");
+    }
     if (state.themeMode && state.themeMode !== "auto") return state.themeMode;
     return document.body.classList.contains("dark-layout") ? "dark" : "light";
   }
@@ -753,8 +757,12 @@
     });
   }
 
-  function applyThemeMode(mode) {
+  function applyThemeMode(mode, opts = {}) {
     const targetMode = String(mode || "auto");
+    if (opts && opts.disableCustom && state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled) {
+      state.uiPresets.customTheme.enabled = false;
+      if (typeof saveJson === "function") saveJson(LS.UI_PRESETS, state.uiPresets);
+    }
     state.themeMode = targetMode;
     if (typeof safeSetLs === "function") safeSetLs(LS.THEME, targetMode);
     else try { localStorage.setItem(LS.THEME, targetMode); } catch (_) {}

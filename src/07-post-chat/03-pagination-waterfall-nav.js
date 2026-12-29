@@ -1061,11 +1061,12 @@
   }
 
   async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq, current = () => true) {
-    if (!room || !targetFloorId) return;
+    if (!room || !targetFloorId) return false;
     let curId = String(targetFloorId);
+    let addedAny = false;
     for (let hop = 0; hop < 3; hop++) {
       const targetId = curId;
-      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId);
+      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
       if (!curObj || !curObj.replyToFloor || curObj.replyToFloor === "0") break;
       const parentId = String(curObj.replyToFloor);
       const parentLoaded = room.flatComments.some((c) => String(c.floorId) === parentId);
@@ -1075,16 +1076,43 @@
       }
       const pPage = Math.max(1, Math.ceil(Number(parentId) / 10));
       if (state.loadedPages.has(pPage)) break;
+      state._suppressWaterfallUntil = Math.max(state._suppressWaterfallUntil || 0, Date.now() + 1400);
       try {
         const pDoc = await fetchPostPageDoc(`/post-${room.pid}-${pPage}`);
-        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
-        mergePostPageComments(room, pDoc, pPage);
+        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return addedAny;
+        const prevLoaded = Array.from(state.loadedPages);
+        const minL = prevLoaded.length > 0 ? Math.min(...prevLoaded) : pPage;
+        const maxL = prevLoaded.length > 0 ? Math.max(...prevLoaded) : pPage;
+        const isContig = prevLoaded.length === 0 || state.loadedPages.has(pPage) || pPage === minL - 1 || pPage === maxL + 1;
+        if (isContig) {
+          const added = mergePostPageComments(room, pDoc, pPage);
+          if (added > 0) addedAny = true;
+        } else {
+          // Non-contiguous ancestor page: extract only the parent floor (and pages metadata) so unrelated pages never pollute flatComments
+          const escParent = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(parentId) : parentId;
+          const parentEl = pDoc.querySelector(`ul.comments li.content-item[id="${escParent}"]`);
+          if (parentEl && typeof extractCommentObject === "function") {
+            const tempMetaMap = typeof extractPostMetaFromTempScript === "function" ? extractPostMetaFromTempScript(pDoc) : null;
+            const parentObj = extractCommentObject(parentEl, false, pPage, tempMetaMap);
+            if (parentObj && parentObj.floorId && !room.flatComments.some((c) => String(c.floorId) === String(parentObj.floorId))) {
+              if (state.opAuthor && parentObj.author === state.opAuthor) parentObj.isOp = true;
+              room.flatComments.push(parentObj);
+              room.threadReplyCache?.delete(parentObj.floorId);
+              addedAny = true;
+            }
+          }
+          for (const np of parsePagesFromDoc(pDoc, room.pid)) {
+            if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+          }
+          room.pages.sort((a, b) => a.num - b.num);
+        }
         room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
         curId = parentId;
       } catch (_) {
         break;
       }
     }
+    return addedAny;
   }
 
   function saveCurrentRoomToCache() {
@@ -1161,12 +1189,14 @@
     `;
   }
 
+  function roomContainsTargetFloor(room, targetFloorStr) {
+    if (!room || !targetFloorStr) return false;
+    if (targetFloorStr === "0") return Boolean(room.opObj);
+    const list = typeof getRoomThreadComments === "function" ? getRoomThreadComments(room) : (room.flatComments || []);
+    return list.some((c) => String(c.floorId) === targetFloorStr || String(c.commentId || "") === targetFloorStr);
+  }
+
   async function openPostInChat(itemMeta) {
-    saveCurrentRoomToCache();
-    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
-    const prevPid = state.currentPostId;
-    const reqSeq = ++state.chatViewSeq;
-    state.activePmPeer = null;
     const safeUrlNorm = typeof normalizePostUrl === "function"
       ? normalizePostUrl(itemMeta?.url, itemMeta?.postId)
       : (itemMeta?.url || (itemMeta?.postId ? `/post-${itemMeta.postId}-1` : ""));
@@ -1174,8 +1204,39 @@
     const url = safeUrlNorm;
     const pid = String(itemMeta?.postId || getPostIdFromPath(url) || "");
     if (!pid) return;
-    if (pid !== prevPid) _expandedThreadFloors.clear();
     const reqPage = parsePageNumFromUrl(url);
+    const targetFloorStr = String(itemMeta?.targetFloor ?? "").replace(/[^\d]/g, "");
+
+    // Fast path: already viewing this exact post with a target floor -> jump directly in-place without tearing down the room
+    if (!itemMeta?.forceRefresh && !state.activePmPeer && state.currentPostId === pid && state.currentRoom && targetFloorStr) {
+      if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
+      state._suppressWaterfallUntil = Date.now() + 1400;
+      const fastSeq = state.chatViewSeq;
+      if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
+        const parentAdded = await ensureThreadParentLoadedForFloor(state.currentRoom, targetFloorStr, fastSeq);
+        if (fastSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
+        if (parentAdded) renderChatRoom(state.currentRoom, true);
+      }
+      const jumped = await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+      if (fastSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
+      if (jumped) {
+        const curP = state.currentRoom.currentPageNum || reqPage;
+        state.currentPostUrl = `/post-${pid}-${curP}`;
+        if (!itemMeta?.skipUrlSync && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+          syncBrowserUrl(`/post-${pid}-${curP}`, { replace: false });
+        }
+        saveCurrentRoomToCache();
+        return;
+      }
+      // Target floor not found in existing room (e.g. brand-new reply arrived): fall through to fresh fetch
+    }
+
+    saveCurrentRoomToCache();
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+    const prevPid = state.currentPostId;
+    const reqSeq = ++state.chatViewSeq;
+    state.activePmPeer = null;
+    if (pid !== prevPid) _expandedThreadFloors.clear();
     state.currentRoom = null;
     state.loadedPages.clear();
     state.loadingNextPage = false;
@@ -1196,8 +1257,15 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     const subEl = document.getElementById("nsc-chat-subtitle");
 
-    const cached = !itemMeta?.forceRefresh && !itemMeta?.targetFloor && pid ? _postRoomCache.get(pid) : null;
-    if (cached && cached.room && cached.loadedPages.includes(reqPage)) {
+    const cached = !itemMeta?.forceRefresh && pid ? _postRoomCache.get(pid) : null;
+    const canReuseCached = Boolean(
+      cached && cached.room && (
+        targetFloorStr
+          ? roomContainsTargetFloor(cached.room, targetFloorStr)
+          : cached.loadedPages.includes(reqPage)
+      )
+    );
+    if (canReuseCached) {
       markPostOpenedAsRead({
         postId: pid,
         url,
@@ -1211,7 +1279,7 @@
       _postRoomCache.delete(pid);
       _postRoomCache.set(pid, cached);
       cached.room.isNativePage = (pid === state.nativePostId);
-      cached.room.currentPageNum = reqPage;
+      cached.room.currentPageNum = targetFloorStr ? (cached.room.currentPageNum || reqPage) : reqPage;
       state.currentRoom = cached.room;
       state.loadedPages = new Set(cached.loadedPages);
       state.opAuthor = cached.opAuthor || "";
@@ -1219,6 +1287,15 @@
       renderChatRoom(cached.room, true);
       if (cached.room.title && typeof document !== "undefined") {
         try { document.title = `${cached.room.title} - NodeSeek`; } catch (_) {}
+      }
+      if (targetFloorStr) {
+        state._suppressWaterfallUntil = Date.now() + 1400;
+        const parentAdded = await ensureThreadParentLoadedForFloor(cached.room, targetFloorStr, reqSeq);
+        if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
+        if (parentAdded) renderChatRoom(cached.room, true);
+        await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+        saveCurrentRoomToCache();
+        return;
       }
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       if (Date.now() - cached.ts > 20000) {
@@ -1239,7 +1316,7 @@
       loadingRankHost.innerHTML = "";
       loadingRankHost.style.display = "none";
     }
-    if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
+    if (subEl) subEl.innerHTML = `<span>${targetFloorStr ? `正在载入帖子并定位 #${escHtml(targetFloorStr)}...` : "正在载入帖子..."}</span>`;
     hideChatPager();
     hidePageRail();
     if (msgsEl) {
@@ -1251,26 +1328,61 @@
     }
 
     try {
-      const doc = await fetchPostPageDoc(url, {
-        ...(openCtrl ? { signal: openCtrl.signal } : {}),
-        includeErrorBody: true,
-        throwOnError: true,
-      });
+      let effectiveUrl = url;
+      let doc = null;
+      try {
+        doc = await fetchPostPageDoc(url, {
+          ...(openCtrl ? { signal: openCtrl.signal } : {}),
+          includeErrorBody: true,
+          throwOnError: true,
+        });
+      } catch (firstErr) {
+        if ((firstErr && firstErr.name === "AbortError") || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) throw firstErr;
+        // Deleted floors can make Math.ceil(floorId / 10) overshoot past the real last page; fall back to page 1 to discover real pagination
+        const isOvershootCandidate = reqPage > 1 && Boolean(targetFloorStr) && (Number(firstErr?.status) === 404 || /404/i.test(String(firstErr?.message || "")));
+        if (!isOvershootCandidate) throw firstErr;
+        effectiveUrl = `/post-${pid}-1`;
+        doc = await fetchPostPageDoc(effectiveUrl, {
+          ...(openCtrl ? { signal: openCtrl.signal } : {}),
+          includeErrorBody: true,
+          throwOnError: true,
+        });
+      }
+      if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
+      // HTTP 200 overshoot page with zero comments -> fall back to page 1 so real room.pages are discovered
+      if (reqPage > 1 && targetFloorStr && effectiveUrl === url) {
+        const fetchedComments = typeof doc.querySelectorAll === "function" ? doc.querySelectorAll("ul.comments li.content-item").length : 1;
+        if (fetchedComments === 0) {
+          try {
+            const p1Doc = await fetchPostPageDoc(`/post-${pid}-1`, {
+              ...(openCtrl ? { signal: openCtrl.signal } : {}),
+              includeErrorBody: true,
+              throwOnError: true,
+            });
+            if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
+            doc = p1Doc;
+            effectiveUrl = `/post-${pid}-1`;
+          } catch (_) {}
+        }
+      }
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
       if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
-      if (msgsEl) msgsEl.classList.remove("is-switching");
-      const rendered = renderPostDocument(doc, url, pid === state.nativePostId, itemMeta, { bumpSeq: false });
-      if (rendered === false) return;
-      if (itemMeta?.targetFloor && state.currentRoom) {
-        state._suppressWaterfallUntil = Date.now() + 900;
-        const beforePages = state.loadedPages.size;
-        await ensureThreadParentLoadedForFloor(state.currentRoom, itemMeta.targetFloor, reqSeq);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
-        if (state.loadedPages.size > beforePages) {
-          renderChatRoom(state.currentRoom, true);
-        }
-        await jumpToFloor(itemMeta.targetFloor, { instant: true });
+      const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, { bumpSeq: false });
+      if (rendered === false) {
+        if (msgsEl) msgsEl.classList.remove("is-switching");
+        return;
       }
+      if (targetFloorStr && state.currentRoom) {
+        state._suppressWaterfallUntil = Date.now() + 1800;
+        if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
+          const parentAdded = await ensureThreadParentLoadedForFloor(state.currentRoom, targetFloorStr, reqSeq);
+          if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+          if (parentAdded) renderChatRoom(state.currentRoom, true);
+        }
+        await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      }
+      if (msgsEl) msgsEl.classList.remove("is-switching");
       saveCurrentRoomToCache();
     } catch (err) {
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
@@ -1410,9 +1522,21 @@
     state.currentRoom = { pid, url: safeUrlNorm || url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank, replyCount: liveReplies };
     renderChatRoom(state.currentRoom);
     if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
+      const prevUid = state.currentUserId;
+      const prevUser = state.currentUser;
       ensureCurrentUserId().then((resolved) => {
-        if (resolved && state.currentRoom && !state.activePmPeer && String(state.currentRoom.pid) === String(pid)) {
+        if (
+          resolved &&
+          (state.currentUserId !== prevUid || state.currentUser !== prevUser) &&
+          state.currentRoom &&
+          !state.activePmPeer &&
+          String(state.currentRoom.pid) === String(pid)
+        ) {
+          const activeJump = _activeJumpTarget && String(_activeJumpTarget.pid) === String(pid) ? _activeJumpTarget.floorId : "";
           renderChatRoom(state.currentRoom, true);
+          if (activeJump) {
+            jumpToFloor(activeJump, { instant: true, expandThread: true });
+          }
         }
       });
     }
@@ -1533,78 +1657,167 @@
       }
       const jumpCtrl = typeof AbortController === "function" ? new AbortController() : null;
       state._crossPageAbortCtrl = jumpCtrl;
-      const expectedPage = Number(targetId) < 100000 ? Math.max(1, Math.ceil(Number(targetId) / 10)) : 0;
+      const targetNum = Number(targetId);
+      const isCommentIdTarget = Number.isFinite(targetNum) && targetNum >= 100000;
+      const expectedPage = targetId === "0"
+        ? 1
+        : (!isCommentIdTarget && targetNum > 0 ? Math.max(1, Math.ceil(targetNum / 10)) : 0);
       let foundDuringLoad = false;
       let foundPageNum = 0;
 
       const isTargetPresent = () =>
         (targetId === "0" && Boolean(room.opObj)) ||
         getRoomThreadComments(room).some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
-      // A missing reply reference must not leave the reader on a random scanned page.
-      const hasReference = (doc) => targetId === "0"
-        ? doc.querySelector(".nsk-post .content-item")
-        : doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`);
+      const hasReference = (doc) => {
+        if (!doc) return false;
+        if (targetId === "0") return Boolean(doc.querySelector(".nsk-post .content-item"));
+        if (doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`)) return true;
+        if (doc.querySelector(`ul.comments li.content-item[data-comment-id="${escTargetId}"]`)) return true;
+        if (isCommentIdTarget && typeof extractPostMetaFromTempScript === "function") {
+          const metaMap = extractPostMetaFromTempScript(doc);
+          if (metaMap && typeof metaMap.values === "function") {
+            for (const m of metaMap.values()) {
+              if (String(m?.commentId || m?.comment_id || m?.id || "") === targetId) return true;
+            }
+          }
+        }
+        return false;
+      };
+      const getDocFloorBounds = (doc) => {
+        let minF = Infinity;
+        let maxF = 0;
+        if (doc && typeof doc.querySelectorAll === "function") {
+          for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
+            const n = parseInt(el.id || "", 10);
+            if (Number.isFinite(n) && n > 0) {
+              if (n < minF) minF = n;
+              if (n > maxF) maxF = n;
+            }
+          }
+        }
+        return { min: minF < Infinity ? minF : 0, max: maxF };
+      };
+      const harvestPages = (doc) => {
+        if (!doc || typeof parsePagesFromDoc !== "function") return;
+        for (const np of parsePagesFromDoc(doc, room.pid)) {
+          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+        }
+        room.pages.sort((a, b) => a.num - b.num);
+      };
+      const commitTargetDoc = (doc, pNum) => {
+        const prevLoaded = new Set(state.loadedPages);
+        const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : pNum;
+        const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : pNum;
+        const isContig = prevLoaded.size === 0 || prevLoaded.has(pNum) || pNum === minL - 1 || pNum === maxL + 1;
+        if (!isContig) {
+          room.flatComments = [];
+          if (pNum !== 1) room.opObj = null;
+          state.loadedPages = new Set([pNum]);
+          room.currentPageNum = pNum;
+        }
+        mergePostPageComments(room, doc, pNum);
+      };
+
+      const triedPages = new Set(state.loadedPages);
+      const getMaxKnownPage = () => room.pages.reduce((m, p) => Math.max(m, Number(p.num) || 1), Math.max(1, ...Array.from(state.loadedPages)));
+      let lowPage = 1;
+      let highPage = getMaxKnownPage();
+
+      // Narrow [lowPage, highPage] using floor ranges already loaded in room
+      if (!isCommentIdTarget && targetNum > 0 && Array.isArray(room.flatComments) && room.flatComments.length > 0) {
+        const pageBounds = new Map();
+        for (const c of room.flatComments) {
+          const pn = Number(c.pageNum) || 0;
+          const fn = Number(c.floorId) || 0;
+          if (pn > 0 && fn > 0 && state.loadedPages.has(pn)) {
+            const cur = pageBounds.get(pn) || { min: Infinity, max: 0 };
+            if (fn < cur.min) cur.min = fn;
+            if (fn > cur.max) cur.max = fn;
+            pageBounds.set(pn, cur);
+          }
+        }
+        for (const [pn, b] of pageBounds.entries()) {
+          if (b.min < Infinity && targetNum < b.min) highPage = Math.min(highPage, pn - 1);
+          if (b.max > 0 && targetNum > b.max) lowPage = Math.max(lowPage, pn + 1);
+        }
+      }
+
+      const pickNextProbePage = () => {
+        highPage = Math.min(highPage, getMaxKnownPage());
+        if (targetId === "0" && !triedPages.has(1)) return 1;
+        const candidates = [];
+        const maxKnown = getMaxKnownPage();
+        for (let pn = 1; pn <= maxKnown; pn++) {
+          if (!triedPages.has(pn)) candidates.push(pn);
+        }
+        if (candidates.length === 0) return 0;
+
+        if (isCommentIdTarget) {
+          // Notification commentIds are usually recent -> scan from newest page backward
+          return candidates[candidates.length - 1];
+        }
+        const inRange = candidates.filter((pn) => pn >= lowPage && pn <= highPage);
+        if (inRange.length === 0) return 0;
+        const clampedExp = expectedPage > 0 ? Math.min(highPage, Math.max(lowPage, expectedPage)) : inRange[inRange.length - 1];
+        if (inRange.includes(clampedExp)) return clampedExp;
+        // Prefer stepping directly downward from highPage (deletion shift) or nearest to mid/expected
+        if (inRange.length > 3) {
+          // Guided midpoint biased slightly toward expectedPage
+          const midIdx = Math.floor((inRange.length - 1) / 2);
+          const nearExp = inRange.reduce((best, pn) => (
+            Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
+            (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
+              ? pn
+              : best
+          ), inRange[0]);
+          return Math.abs(nearExp - clampedExp) <= 2 ? nearExp : inRange[midIdx];
+        }
+        // Small window (<=3 pages): prefer highest remaining page (directly below loaded overshoot) then downward
+        return inRange.reduce((best, pn) => (
+          Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
+          (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
+            ? pn
+            : best
+        ), inRange[inRange.length - 1]);
+      };
 
       try {
-        if (expectedPage > 0 && !state.loadedPages.has(expectedPage)) {
+        const MAX_JUMP_SCAN_PAGES = 15;
+        let scanned = 0;
+        while (scanned < MAX_JUMP_SCAN_PAGES) {
+          if (!onJumpView()) return;
+          const probePage = pickNextProbePage();
+          if (!probePage) break;
+          triedPages.add(probePage);
+          scanned++;
+          state._suppressWaterfallUntil = Date.now() + 1400;
+          const pageObj = room.pages.find((p) => p.num === probePage);
+          const probeHref = (pageObj && pageObj.href) || `/post-${room.pid}-${probePage}`;
           try {
-            const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
+            const doc = await fetchPostPageDoc(probeHref, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
             if (!onJumpView()) return;
-            if (!expandThread || hasReference(doc)) {
-              const prevLoaded = new Set(state.loadedPages);
-              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
-              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
-              const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
-              if (!isContig) {
-                // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
-                room.flatComments = [];
-                if (expectedPage !== 1) room.opObj = null;
-                state.loadedPages = new Set([expectedPage]);
-                room.currentPageNum = expectedPage;
-              }
-              mergePostPageComments(room, doc, expectedPage);
+            harvestPages(doc);
+            if (hasReference(doc)) {
+              commitTargetDoc(doc, probePage);
               foundDuringLoad = isTargetPresent();
-              if (foundDuringLoad) foundPageNum = expectedPage;
+              if (foundDuringLoad) {
+                foundPageNum = probePage;
+                break;
+              }
+            } else if (!isCommentIdTarget && targetNum > 0) {
+              const bounds = getDocFloorBounds(doc);
+              if (bounds.min > 0 && targetNum < bounds.min) {
+                highPage = Math.min(highPage, probePage - 1);
+              } else if (bounds.max > 0 && targetNum > bounds.max) {
+                lowPage = Math.max(lowPage, probePage + 1);
+              }
+            }
+            if (scanned < MAX_JUMP_SCAN_PAGES) {
+              await new Promise((r) => setTimeout(r, 80));
             }
           } catch (err) {
             if (err && err.name === "AbortError") return;
-          }
-        }
-
-        if (!foundDuringLoad && room.pages.length > 1) {
-          const MAX_JUMP_SCAN_PAGES = 15;
-          let scanned = 0;
-          for (const p of room.pages) {
-            if (scanned >= MAX_JUMP_SCAN_PAGES) break;
-            if (!onJumpView()) return;
-            if (state.loadedPages.has(p.num)) continue;
-            scanned++;
-            try {
-              const doc = await fetchPostPageDoc(p.href, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-              if (!onJumpView()) return;
-              if (expandThread && !hasReference(doc)) {
-                await new Promise((r) => setTimeout(r, 120));
-                continue;
-              }
-              const prevLoaded = new Set(state.loadedPages);
-              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : p.num;
-              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : p.num;
-              const isContig = prevLoaded.size === 0 || prevLoaded.has(p.num) || p.num === minL - 1 || p.num === maxL + 1;
-              if (!isContig) {
-                room.flatComments = [];
-                if (p.num !== 1) room.opObj = null;
-                state.loadedPages = new Set([p.num]);
-                room.currentPageNum = p.num;
-              }
-              mergePostPageComments(room, doc, p.num);
-              if (isTargetPresent()) {
-                foundPageNum = p.num;
-                break;
-              }
-              await new Promise((r) => setTimeout(r, 120));
-            } catch (err) {
-              if (err && err.name === "AbortError") return;
-            }
+            if (!isCommentIdTarget && probePage >= highPage) highPage = Math.min(highPage, probePage - 1);
           }
         }
       } finally {
@@ -1612,7 +1825,7 @@
       }
 
       if (!onJumpView()) return;
-      if (expandThread && !isTargetPresent()) return false;
+      if (!foundDuringLoad && !isTargetPresent()) return false;
       if (foundPageNum > 0) room.currentPageNum = foundPageNum;
       room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
       await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq, onJumpView);
@@ -1628,6 +1841,9 @@
       (expandThread ? target.querySelector(".nsc-thread-wrap.is-collapsed") : null);
     if (hiddenThread) {
       hiddenThread.classList.remove("is-collapsed");
+      if (typeof refreshCollapsibleBlockquotes === "function") {
+        refreshCollapsibleBlockquotes(hiddenThread);
+      }
       const parentMsg = hiddenThread.closest(".nsc-msg");
       if (parentMsg) {
         if (parentMsg.dataset.floor) _expandedThreadFloors.add(String(parentMsg.dataset.floor));

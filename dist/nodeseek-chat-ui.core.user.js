@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.45
+// @version      7.29.46
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -725,7 +725,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.45",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.46",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -9416,22 +9416,79 @@
       }
       .nsc-bubble blockquote,
       .nsc-thread-content blockquote {
+        position: relative;
         margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--nsc-accent);
         background: var(--nsc-quote-bg); border-radius: 6px; font-size: 12px;
         color: var(--nsc-muted);
         color: color-mix(in srgb, var(--nsc-text) 80%, var(--nsc-muted));
-        max-height: 68px; overflow: hidden; cursor: pointer;
+        max-height: 76px; overflow: hidden; cursor: default;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+      .nsc-bubble blockquote.is-collapsible,
+      .nsc-thread-content blockquote.is-collapsible {
+        cursor: pointer;
+      }
+      .nsc-bubble blockquote.is-collapsible:not(.is-expanded),
+      .nsc-thread-content blockquote.is-collapsible:not(.is-expanded) {
+        -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent 100%);
+        mask-image: linear-gradient(180deg, #000 62%, transparent 100%);
+        margin-bottom: 4px;
+      }
+      .nsc-bubble blockquote.is-collapsible.is-expanded,
+      .nsc-thread-content blockquote.is-collapsible.is-expanded {
+        -webkit-mask-image: none;
+        mask-image: none;
+        margin-bottom: 4px;
+      }
+      .nsc-bq-toggle {
+        display: inline-flex; align-items: center; gap: 4px;
+        margin: 0 0 8px; padding: 2px 9px; border-radius: 999px;
+        border: 1px solid var(--nsc-border);
+        background: var(--nsc-quote-bg);
+        color: var(--nsc-accent);
+        font-size: 11px; font-weight: 600; line-height: 1.45;
+        cursor: pointer; user-select: none;
+        transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+      }
+      .nsc-bq-toggle:hover {
+        background: var(--nsc-accent-soft);
+        border-color: color-mix(in srgb, var(--nsc-accent) 45%, var(--nsc-border));
+      }
+      .nsc-bq-toggle:active { transform: scale(0.97); }
+      .nsc-msg.is-self .nsc-bubble .nsc-bq-toggle,
+      .nsc-thread-item.is-self-thread .nsc-thread-content .nsc-bq-toggle {
+        background: var(--nsc-bubble-self-quote-bg, rgba(0, 0, 0, 0.18));
+        border-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.34));
+        color: var(--nsc-bubble-self-text, #ffffff);
+      }
+      .nsc-msg.is-self .nsc-bubble .nsc-bq-toggle:hover,
+      .nsc-thread-item.is-self-thread .nsc-thread-content .nsc-bq-toggle:hover {
+        background: rgba(255, 255, 255, 0.22);
+      }
+      .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs) .nsc-bq-toggle,
+      .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs) .nsc-bq-toggle {
+        background: var(--nsc-quote-bg);
+        border-color: var(--nsc-border);
+        color: var(--nsc-accent);
       }
       .nsc-msg.is-op-card .nsc-bubble blockquote,
       .nsc-bubble blockquote.markdown-alert,
       .nsc-thread-content blockquote.markdown-alert,
       .nsc-bubble blockquote:has(.markdown-alert),
       .nsc-thread-content blockquote:has(.markdown-alert),
+      .nsc-bubble blockquote:has(.nsc-sd-card, .nsc-vote-card),
+      .nsc-thread-content blockquote:has(.nsc-sd-card, .nsc-vote-card),
       .nsc-bubble blockquote.is-expanded,
       .nsc-thread-content blockquote.is-expanded { max-height: none; overflow: visible; }
       .nsc-msg.is-op-card .nsc-bubble blockquote,
       .nsc-bubble blockquote.markdown-alert,
-      .nsc-thread-content blockquote.markdown-alert { cursor: default; }
+      .nsc-thread-content blockquote.markdown-alert,
+      .nsc-bubble blockquote:has(.markdown-alert),
+      .nsc-thread-content blockquote:has(.markdown-alert),
+      .nsc-bubble blockquote:has(.nsc-sd-card, .nsc-vote-card),
+      .nsc-thread-content blockquote:has(.nsc-sd-card, .nsc-vote-card) {
+        cursor: default; -webkit-mask-image: none; mask-image: none;
+      }
 
       /* NodeSeek .post-content 完整 Markdown 语法样式（有序/无序列表/任务列表/折叠/警示块/行内元素） */
       .nsc-bubble details,
@@ -9578,6 +9635,8 @@
       body.nsc-app-active.dark-layout :is(.nsc-bubble, .nsc-thread-content, .nsc-u-preview) :is(h1, h2, h3) { color: #34d399 !important; }
       body.nsc-app-active .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) :is(h1, h2, h3),
       body.nsc-app-active .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) :is(h1, h2, h3),
+      body.nsc-app-active.nsc-theme-dusk .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) :is(h1, h2, h3),
+      body.nsc-app-active.nsc-theme-dusk .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) :is(h1, h2, h3),
       body.nsc-app-active.dark-layout .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) :is(h1, h2, h3),
       body.nsc-app-active.dark-layout .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) :is(h1, h2, h3) {
         color: var(--nsc-bubble-self-heading, #bbf7d0) !important;
@@ -9677,6 +9736,13 @@
         background: var(--nsc-bubble-self-quote-bg, rgba(0, 0, 0, 0.18));
         border-left-color: var(--nsc-bubble-self-border, rgba(255, 255, 255, 0.85));
       }
+      .nsc-msg.is-self .nsc-bubble :is(details, .markdown-alert, .nsk-magic-tabs) blockquote,
+      .nsc-thread-item.is-self-thread .nsc-thread-content :is(details, .markdown-alert, .nsk-magic-tabs) blockquote {
+        color: var(--nsc-muted);
+        color: color-mix(in srgb, var(--nsc-text) 80%, var(--nsc-muted));
+        background: var(--nsc-quote-bg);
+        border-left-color: var(--nsc-accent);
+      }
       .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) code:not(pre code),
       .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) code:not(pre code) {
         background: var(--nsc-bubble-self-chip-bg, rgba(255, 255, 255, 0.20)) !important;
@@ -9689,8 +9755,8 @@
         background: var(--nsc-hover) !important;
         color: var(--nsc-text) !important;
       }
-      .nsc-bubble:where(.nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble) pre:not(.nsc-ansi-pre),
-      .nsc-thread-content:where(.nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content) pre:not(.nsc-ansi-pre) {
+      body.nsc-app-active:not(.nsc-custom-theme-on) .nsc-msg.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble pre:not(.nsc-ansi-pre),
+      body.nsc-app-active:not(.nsc-custom-theme-on) .nsc-thread-item.is-self-thread > .nsc-thread-body > .nsc-thread-content pre:not(.nsc-ansi-pre) {
         background: rgba(15, 23, 42, 0.42) !important;
         color: #f8fafc !important;
         border-color: rgba(255, 255, 255, 0.16);
@@ -10689,7 +10755,9 @@
         width: 12px; height: 12px;
       }
       .nsc-newpost-modal .nsc-np-editor-host .nsc-screen-seg,
+      .nsc-newpost-modal .nsc-np-editor-host .nsc-composer-ctrl-wrap,
       .nsc-newpost-modal #nsc-edit-editor-host .nsc-screen-seg,
+      .nsc-newpost-modal #nsc-edit-editor-host .nsc-composer-ctrl-wrap,
       .nsc-newpost-modal .nsc-np-editor-host .editor-top-button[data-nsc-screen-bound="1"] {
         display: none !important;
       }
@@ -11350,48 +11418,94 @@
       }
       .nsc-right-user .user-card .user-head .Username {
         font-size: 14.5px !important; font-weight: 700 !important; color: var(--nsc-text) !important;
-        text-decoration: none !important; line-height: 1.2;
-        display: inline-block; max-width: 100%; position: relative;
+        text-decoration: none !important; line-height: 1.3;
+        display: inline-block !important; align-self: flex-start !important;
+        width: fit-content !important; max-width: 100% !important; box-sizing: border-box !important;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        padding: 1px 0; border: 1px solid transparent; border-radius: 999px; position: relative;
+        transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
       }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
         color: transparent !important;
-        text-shadow: 0 0 8px var(--nsc-text) !important;
+        text-shadow: none !important;
         user-select: none !important;
-        border-radius: 6px; padding: 1px 5px; overflow: hidden;
-        background: color-mix(in srgb, var(--nsc-muted) 16%, transparent);
+        -webkit-user-select: none !important;
+        min-width: 46px;
+        padding: 1px 9px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: linear-gradient(135deg, rgba(148, 163, 184, 0.32), rgba(100, 116, 139, 0.22)) !important;
+        border-color: rgba(15, 23, 42, 0.12) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), 0 1px 2px rgba(15, 23, 42, 0.05);
+        backdrop-filter: blur(8px) saturate(140%);
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username:hover {
+        border-color: color-mix(in srgb, var(--nsc-accent) 42%, transparent) !important;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
+        background: linear-gradient(135deg, rgba(184, 98, 28, 0.22), rgba(120, 88, 52, 0.17)) !important;
+        border-color: rgba(115, 86, 52, 0.24) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.72), 0 1px 2px rgba(72, 48, 24, 0.06);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
+        background: linear-gradient(135deg, rgba(255, 255, 255, 0.17), rgba(148, 163, 184, 0.11)) !important;
+        border-color: rgba(255, 255, 255, 0.20) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 4px rgba(0, 0, 0, 0.26);
       }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before,
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
         content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
       }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
-        backdrop-filter: blur(4px);
         background-image:
-          radial-gradient(circle, var(--nsc-text) 0.9px, transparent 1.1px),
-          radial-gradient(circle, var(--nsc-muted) 0.8px, transparent 1.0px);
-        background-size: 8px 8px, 11px 11px;
-        background-position: 0 0, 4px 5px;
-        opacity: 0.42;
+          radial-gradient(circle, rgba(51, 65, 85, 0.56) 0.85px, transparent 1.15px),
+          radial-gradient(circle, color-mix(in srgb, var(--nsc-accent) 52%, transparent) 0.8px, transparent 1.1px),
+          radial-gradient(circle, rgba(255, 255, 255, 0.72) 0.7px, transparent 1.0px);
+        background-size: 7px 7px, 11px 9px, 13px 11px;
+        background-position: 0 0, 4px 3px, 2px 6px;
+        opacity: 0.74;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
+        background-image:
+          radial-gradient(circle, rgba(102, 87, 70, 0.55) 0.85px, transparent 1.15px),
+          radial-gradient(circle, rgba(184, 98, 28, 0.52) 0.8px, transparent 1.1px),
+          radial-gradient(circle, rgba(255, 250, 240, 0.78) 0.7px, transparent 1.0px);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
+        background-image:
+          radial-gradient(circle, rgba(242, 242, 247, 0.62) 0.85px, transparent 1.15px),
+          radial-gradient(circle, rgba(56, 189, 248, 0.54) 0.8px, transparent 1.1px),
+          radial-gradient(circle, rgba(255, 255, 255, 0.36) 0.7px, transparent 1.0px);
       }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-        background-image:
-          radial-gradient(circle, var(--nsc-accent) 0.85px, transparent 1.1px),
-          radial-gradient(circle, var(--nsc-text) 0.7px, transparent 1.0px);
-        background-size: 13px 10px, 9px 13px;
-        background-position: 2px 3px, 6px 1px;
-        opacity: 0.30;
+        background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.58) 50%, transparent 78%);
+        background-size: 220% 100%;
+        background-position: 130% 0;
+        opacity: 0.65;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
+        background: linear-gradient(110deg, transparent 22%, rgba(255, 250, 240, 0.62) 50%, transparent 78%);
+        background-size: 220% 100%;
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
+        background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.24) 50%, transparent 78%);
+        background-size: 220% 100%;
       }
       @keyframes nscSpoilerDrift {
-        0% { background-position: 0 0, 4px 5px; }
-        50% { background-position: 6px -4px, -3px 9px; }
-        100% { background-position: 0 0, 4px 5px; }
+        0% { background-position: 0 0, 4px 3px, 2px 6px; }
+        50% { background-position: 7px -5px, -4px 8px, 8px 1px; }
+        100% { background-position: 0 0, 4px 3px, 2px 6px; }
+      }
+      @keyframes nscSpoilerSheen {
+        0% { background-position: 135% 0; }
+        100% { background-position: -35% 0; }
       }
       @media (prefers-reduced-motion: no-preference) {
         #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
-          animation: nscSpoilerDrift 3.6s linear infinite;
+          animation: nscSpoilerDrift 5.2s linear infinite;
         }
         #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-          animation: nscSpoilerDrift 4.8s linear infinite reverse;
+          animation: nscSpoilerSheen 3.8s ease-in-out infinite;
         }
       }
       .nsc-right-user .user-card .user-head .menu > div {
@@ -11415,10 +11529,13 @@
         color: var(--nsc-muted) !important; cursor: pointer;
         transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease, transform 0.13s ease !important;
       }
+      .nsc-right-user .user-card .user-head .menu > div > button.is-active {
+        border-color: var(--nsc-accent) !important; color: var(--nsc-accent) !important;
+        background: var(--nsc-accent-soft) !important;
+      }
       .nsc-right-user .user-card .user-head .menu > div > a:hover,
       .nsc-right-user .user-card .user-head .menu > div > span:hover,
-      .nsc-right-user .user-card .user-head .menu > div > button:hover,
-      .nsc-right-user .user-card .user-head .menu > div > button.is-active {
+      .nsc-right-user .user-card .user-head .menu > div > button:hover {
         border-color: var(--nsc-accent) !important; color: var(--nsc-accent) !important;
         background: var(--nsc-accent-soft) !important; transform: translateY(-1px);
       }
@@ -11912,9 +12029,16 @@
         display: flex; align-items: center; justify-content: space-between; gap: 12px;
         padding: 10px 12px; margin-bottom: 6px; border-radius: 11px;
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
-        cursor: pointer; transition: border-color 0.12s ease, transform 0.12s ease;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.045);
+        cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
       }
-      .nsc-hub-row:hover { border-color: var(--nsc-accent); }
+      body.nsc-theme-dusk .nsc-hub-row {
+        box-shadow: 0 2px 6px rgba(72, 48, 24, 0.06);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-row {
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      }
+      .nsc-hub-row:hover { border-color: var(--nsc-accent); transform: translateY(-1px); }
       .nsc-hub-row.is-read { opacity: 0.72; }
       .nsc-hub-row-main { flex: 1; min-width: 0; }
       .nsc-space-content-time {
@@ -12195,7 +12319,7 @@
         #nsc-composer-dock .nsc-u-exp-tab { padding: 2px 6px; font-size: 11px; }
         #nsc-composer-dock .nsc-composer-ctrl-wrap { margin-left: 0; margin-right: 0; gap: 0; }
         #nsc-composer-dock .nsc-screen-seg.is-compact { padding: 1px; gap: 1px; }
-        #nsc-composer-dock .nsc-screen-seg.is-compact .nsc-screen-seg-btn { min-width: 21px; height: 20px; padding: 0 4px; }
+        #nsc-composer-dock .nsc-screen-seg.is-compact .nsc-ns-switch-item { min-width: 21px; height: 20px; padding: 0 4px; }
         #nsc-composer-dock .md-editor:not(.nsc-unified-editor) > .window_header,
         #nsc-composer-dock .nsc-u-bar {
           flex-wrap: nowrap !important; overflow-x: auto !important; overflow-y: hidden !important;
@@ -12285,12 +12409,19 @@
         padding: 10px 10px 9px;
         border-radius: var(--nsc-kpi-radius, 10px);
         background: var(--nsc-bg-card); border: 1px solid var(--nsc-border);
-        transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+        transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+      }
+      body.nsc-theme-dusk .nsc-hub-kpi-chip {
+        box-shadow: 0 2px 8px rgba(72, 48, 24, 0.07);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-kpi-chip {
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
       }
       .nsc-hub-kpi-chip::before {
         content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
         background: linear-gradient(90deg, var(--nsc-accent), rgba(88, 86, 214, 0.55));
-        opacity: 0.72; pointer-events: none;
+        opacity: 0.78; pointer-events: none;
       }
       body.nsc-theme-dusk .nsc-hub-kpi-chip::before {
         background: linear-gradient(90deg, var(--nsc-accent), rgba(68, 104, 158, 0.65));
@@ -12299,8 +12430,8 @@
         transform: translateY(-2px); border-color: var(--nsc-accent);
         box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
       }
-      body.dark-layout .nsc-hub-kpi-chip:hover {
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-kpi-chip:hover {
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
       }
       .nsc-hub-kpi-chip-top {
         display: flex; align-items: center; justify-content: var(--nsc-kpi-align, center); gap: 5px; min-width: 0;
@@ -12316,50 +12447,169 @@
       }
       body[data-nsc-kpi-icon="0"] .nsc-hub-kpi-chip-top svg { display: none; }
       body[data-nsc-kpi-topbar="0"] .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip,
+
+      /* 等级页 & 鸡腿/星辰流水：环境画布氛围（让玻璃真正产生折射、霓虹具备发光层次） */
+      body[data-nsc-kpi-style="glass"] .nsc-hub-body:has(> .nsc-progress-card),
+      body[data-nsc-feed-style="glass"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background:
+          radial-gradient(circle at 12% 16%, rgba(56, 189, 248, 0.24), transparent 44%),
+          radial-gradient(circle at 86% 20%, rgba(167, 139, 250, 0.22), transparent 46%),
+          radial-gradient(circle at 52% 90%, rgba(52, 211, 153, 0.18), transparent 48%),
+          linear-gradient(150deg, #e7eef9 0%, #f1eaf8 52%, #e6f4f1 100%);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-body:has(> .nsc-progress-card),
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background:
+          radial-gradient(circle at 12% 16%, rgba(217, 119, 6, 0.24), transparent 46%),
+          radial-gradient(circle at 88% 22%, rgba(234, 88, 12, 0.16), transparent 44%),
+          radial-gradient(circle at 48% 92%, rgba(68, 104, 158, 0.18), transparent 50%),
+          linear-gradient(150deg, #e6d6bc 0%, #efe1c9 54%, #e2d5be 100%);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-hub-body:has(> .nsc-progress-card),
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background:
+          radial-gradient(circle at 14% 18%, rgba(56, 189, 248, 0.24), transparent 44%),
+          radial-gradient(circle at 86% 24%, rgba(168, 85, 247, 0.22), transparent 46%),
+          radial-gradient(circle at 46% 90%, rgba(16, 185, 129, 0.16), transparent 48%),
+          linear-gradient(160deg, #131826 0%, #171525 55%, #111c24 100%);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-hub-body:has(> .nsc-progress-card),
+      body[data-nsc-feed-style="neon"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background:
+          radial-gradient(ellipse at 18% 0%, rgba(14, 165, 233, 0.16), transparent 54%),
+          radial-gradient(ellipse at 86% 100%, rgba(139, 92, 246, 0.14), transparent 54%),
+          var(--nsc-bg-chat);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-hub-body:has(> .nsc-progress-card),
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background:
+          radial-gradient(ellipse at 16% 0%, rgba(245, 158, 11, 0.22), transparent 55%),
+          radial-gradient(ellipse at 86% 100%, rgba(220, 38, 38, 0.12), transparent 52%),
+          linear-gradient(180deg, #ebe0cb 0%, #e4d5ba 100%);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-hub-body:has(> .nsc-progress-card),
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background:
+          radial-gradient(ellipse at 16% 0%, rgba(6, 182, 212, 0.22), transparent 52%),
+          radial-gradient(ellipse at 88% 100%, rgba(168, 85, 247, 0.20), transparent 52%),
+          #0d111b;
+      }
+
+      /* 指标条四套预设：等级页（.nsc-progress-card 内）与流水页（.is-feed-kpi）严格隔离互不串扰 */
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-strip,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi {
+        gap: 0;
+        border-top: 1px solid var(--nsc-border);
+        border-bottom: 1px solid var(--nsc-border);
+        background: transparent;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
         border: none; border-right: 1px solid var(--nsc-border);
-        border-radius: 0; background: transparent; box-shadow: none; padding: 6px 8px;
+        border-radius: 0; background: transparent; box-shadow: none; padding: 9px 8px;
       }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip::before,
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip::before,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:last-child,
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip:last-child,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:last-child { border-right: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-hub-kpi-chip:hover,
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
         transform: none; box-shadow: none; background: var(--nsc-hover);
       }
-      body[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
+
+      body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
       body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        background: rgba(255, 255, 255, 0.52);
-        backdrop-filter: blur(10px);
-        border-color: rgba(255, 255, 255, 0.45);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.36));
+        backdrop-filter: blur(18px) saturate(185%);
+        border: 1px solid rgba(255, 255, 255, 0.82);
+        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 8px 22px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
-      body.dark-layout[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        background: rgba(255, 255, 255, 0.06);
-        border-color: rgba(255, 255, 255, 0.12);
+      body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip::before,
+      body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
+        height: 1px; opacity: 0.95;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95), transparent);
       }
-      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-kpi-chip,
-      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip,
-      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-feed-list .nsc-hub-row,
-      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
-        background: rgba(250, 244, 232, 0.62);
-        border-color: rgba(184, 98, 28, 0.18);
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        background: linear-gradient(155deg, rgba(255, 251, 243, 0.64), rgba(248, 238, 220, 0.34));
+        border: 1px solid rgba(255, 252, 245, 0.84);
+        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.14), 0 8px 22px rgba(72, 48, 24, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.85);
       }
-      body[data-nsc-kpi-style="neon"] .nsc-hub-kpi-chip,
-      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        border: 1px solid rgba(0, 122, 255, 0.42);
-        background: linear-gradient(180deg, rgba(0, 122, 255, 0.08), transparent);
-        box-shadow: 0 2px 14px rgba(0, 122, 255, 0.12);
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
+        border: 1px solid rgba(255, 255, 255, 0.20);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
       }
-      body[data-nsc-kpi-bar="gradient"] .nsc-progress-card .nsc-hub-kpi div[style*="height:100%"],
-      body[data-nsc-kpi-bar="gradient"] .nsc-ana-progress-fill,
-      body[data-nsc-kpi-bar="gradient"] .nsc-ana-bar-fill {
-        background: linear-gradient(90deg, var(--nsc-accent), #5ac8fa, #34c759) !important;
+      body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
+      body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
+        transform: translateY(-2px);
+        border-color: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-accent) 34%, transparent), 0 12px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.98);
       }
 
-      /* 等级页：格子分段进度条 + 四种样式（卡片 / 极简 / 玻璃 / 霓虹）全区域联动 */
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        border: 1px solid rgba(14, 165, 233, 0.62);
+        background: linear-gradient(160deg, rgba(14, 165, 233, 0.13), rgba(139, 92, 246, 0.08) 58%, rgba(255, 255, 255, 0.88));
+        box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.16), 0 4px 16px rgba(14, 165, 233, 0.20), inset 0 0 14px rgba(56, 189, 248, 0.12);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip::before,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
+        height: 2.5px; opacity: 1;
+        background: linear-gradient(90deg, #06b6d4, #3b82f6, #a855f7);
+        box-shadow: 0 0 10px rgba(56, 189, 248, 0.72);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-val,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
+        color: #0369a1;
+        text-shadow: 0 0 12px rgba(14, 165, 233, 0.28);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
+        transform: translateY(-2px);
+        border-color: #06b6d4;
+        box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.34), 0 6px 22px rgba(14, 165, 233, 0.32), inset 0 0 18px rgba(56, 189, 248, 0.18);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        border: 1px solid rgba(217, 119, 6, 0.68);
+        background: linear-gradient(160deg, rgba(245, 158, 11, 0.17), rgba(234, 88, 12, 0.08) 58%, rgba(250, 244, 232, 0.90));
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.22), 0 4px 16px rgba(217, 119, 6, 0.22), inset 0 0 14px rgba(251, 191, 36, 0.16);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip::before,
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
+        background: linear-gradient(90deg, #f59e0b, #ea580c, #e11d48);
+        box-shadow: 0 0 10px rgba(245, 158, 11, 0.72);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-val,
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
+        color: #9a3412;
+        text-shadow: 0 0 12px rgba(245, 158, 11, 0.34);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
+        border-color: #d97706;
+        box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.34), 0 6px 22px rgba(217, 119, 6, 0.32), inset 0 0 18px rgba(251, 191, 36, 0.22);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        border: 1px solid rgba(56, 189, 248, 0.68);
+        background: linear-gradient(160deg, rgba(14, 165, 233, 0.20), rgba(168, 85, 247, 0.13) 58%, rgba(15, 20, 34, 0.90));
+        box-shadow: 0 0 16px rgba(56, 189, 248, 0.26), 0 0 6px rgba(168, 85, 247, 0.22), inset 0 0 16px rgba(56, 189, 248, 0.12);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-val,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
+        color: #7dd3fc;
+        text-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
+        border-color: #38bdf8;
+        box-shadow: 0 0 24px rgba(56, 189, 248, 0.38), 0 0 10px rgba(168, 85, 247, 0.32), inset 0 0 20px rgba(56, 189, 248, 0.20);
+      }
+
+      /* 等级页：格子分段进度条 + 四种样式（极简 / 卡片 / 玻璃 / 霓虹）与纯色/渐变严格分层 */
       .nsc-lv-progress-list {
         display: flex; flex-direction: column; gap: 8px;
       }
@@ -12368,7 +12618,14 @@
         border-radius: var(--nsc-kpi-radius, 10px);
         background: var(--nsc-bg-card);
         border: 1px solid var(--nsc-border);
-        transition: all 0.15s ease;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.045);
+        transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+      }
+      body.nsc-theme-dusk .nsc-lv-progress-item {
+        box-shadow: 0 2px 7px rgba(72, 48, 24, 0.06);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-lv-progress-item {
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.04);
       }
       .nsc-lv-progress-top {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -12387,113 +12644,213 @@
       }
       .nsc-lv-cell {
         height: 9px;
-        border-radius: 2.5px;
-        background: var(--nsc-hover);
-        border: 1px solid rgba(128, 128, 128, 0.14);
+        border-radius: 3px;
         transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+      }
+      .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: var(--nsc-hover);
+        border: 1px solid rgba(128, 128, 128, 0.16);
       }
       .nsc-lv-cell.is-filled {
         background: var(--nsc-accent);
-        border-color: transparent;
+        border: 1px solid transparent;
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
       }
       .nsc-lv-cell.is-partial {
         background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
-        border-color: rgba(0, 122, 255, 0.22);
-      }
-      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
-      }
-      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
+        border: 1px solid color-mix(in srgb, var(--nsc-accent) 28%, transparent);
       }
 
-      /* 极简模式联动 */
+      /* 1) 极简模式（Swiss hairline ledger：无卡片底色与阴影、细线条分割、4px 纤细平直进度格） */
       body[data-nsc-kpi-style="minimal"] .nsc-progress-card {
-        background: transparent; border: none; padding: 4px 2px; box-shadow: none;
+        background: transparent; border: none; border-radius: 0; padding: 4px 2px; box-shadow: none;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-list { gap: 0; }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item {
-        border: none; border-bottom: 1px dashed var(--nsc-border); border-radius: 0;
-        background: transparent; padding: 10px 4px; box-shadow: none;
+        border: none; border-bottom: 1px solid var(--nsc-border); border-radius: 0;
+        background: transparent; padding: 11px 4px; box-shadow: none;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:last-child { border-bottom: none; }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:hover { background: var(--nsc-hover); }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cells { gap: 2px; }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-cell {
-        height: 5px; border-radius: 1px; border: none;
-        background: rgba(128, 128, 128, 0.18);
+        height: 4px; border-radius: 1px; border: none;
       }
-      body[data-nsc-kpi-style="minimal"] .nsc-lv-cell.is-filled { box-shadow: none; }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: rgba(128, 128, 128, 0.22);
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cell.is-filled {
+        background: var(--nsc-accent); box-shadow: none;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), rgba(128, 128, 128, 0.22) var(--nsc-cell-pct, 50%));
+        box-shadow: none;
+      }
 
-      /* 玻璃模式联动 */
+      /* 2) 玻璃模式（Apple Frosted Glass：半透明磨砂折射、高光顶棱、圆润玻璃胶囊格） */
       body[data-nsc-kpi-style="glass"] .nsc-progress-card {
-        background: rgba(255, 255, 255, 0.44);
-        backdrop-filter: blur(16px) saturate(160%);
-        border-color: rgba(255, 255, 255, 0.48);
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-      }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-progress-card {
-        background: rgba(34, 38, 46, 0.62);
-        border-color: rgba(255, 255, 255, 0.12);
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.34));
+        backdrop-filter: blur(20px) saturate(185%);
+        border: 1px solid rgba(255, 255, 255, 0.85);
+        border-radius: 16px;
+        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 12px 32px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
       }
       body[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
-        background: rgba(255, 255, 255, 0.56);
-        backdrop-filter: blur(12px);
-        border-color: rgba(255, 255, 255, 0.55);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.38));
+        backdrop-filter: blur(14px) saturate(175%);
+        border: 1px solid rgba(255, 255, 255, 0.82);
+        border-radius: 12px;
+        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.92);
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
-        background: rgba(255, 255, 255, 0.06);
-        border-color: rgba(255, 255, 255, 0.13);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card {
+        background: linear-gradient(155deg, rgba(255, 251, 242, 0.60), rgba(246, 234, 214, 0.34));
+        border: 1px solid rgba(255, 252, 246, 0.84);
+        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.14), 0 12px 32px rgba(72, 48, 24, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.88);
       }
-      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card,
       body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
-        background: rgba(250, 244, 232, 0.62);
-        border-color: rgba(184, 98, 28, 0.18);
-        box-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.72);
+        background: linear-gradient(155deg, rgba(255, 251, 243, 0.64), rgba(248, 238, 220, 0.36));
+        border: 1px solid rgba(255, 252, 245, 0.82);
+        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.12), 0 6px 18px rgba(72, 48, 24, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card {
+        background: linear-gradient(155deg, rgba(44, 52, 72, 0.56), rgba(26, 31, 44, 0.42));
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.04));
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.18);
       }
       body[data-nsc-kpi-style="glass"] .nsc-lv-cell {
-        height: 10px; border-radius: 4px;
-        background: rgba(128, 128, 128, 0.12);
-        border: 1px solid rgba(255, 255, 255, 0.35);
+        height: 11px; border-radius: 5px;
       }
-      body.dark-layout[data-nsc-kpi-style="glass"] .nsc-lv-cell {
-        border-color: rgba(255, 255, 255, 0.10);
+      body[data-nsc-kpi-style="glass"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: rgba(255, 255, 255, 0.40);
+        border: 1px solid rgba(15, 23, 42, 0.09);
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.14);
       }
       body[data-nsc-kpi-style="glass"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(180deg, rgba(255,255,255,0.32), transparent), var(--nsc-accent);
-        box-shadow: 0 2px 6px rgba(0, 122, 255, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.44) 0%, transparent 62%), var(--nsc-accent);
+        border: 1px solid rgba(255, 255, 255, 0.42);
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--nsc-accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      }
+      body[data-nsc-kpi-style="glass"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), rgba(255, 255, 255, 0.34) var(--nsc-cell-pct, 50%));
+        border: 1px solid rgba(255, 255, 255, 0.55);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
       }
 
-      /* 霓虹模式联动 */
+      /* 3) 霓虹模式（Luminous Glow：霓虹双层光晕边框、主题协调霓虹色相、等离子发光格） */
       body[data-nsc-kpi-style="neon"] .nsc-progress-card {
-        border: 1px solid rgba(0, 122, 255, 0.38);
-        background: linear-gradient(160deg, rgba(0, 122, 255, 0.06), rgba(88, 86, 214, 0.04) 55%, transparent);
-        box-shadow: 0 0 22px rgba(0, 122, 255, 0.10);
+        border: 1px solid rgba(14, 165, 233, 0.56);
+        background: linear-gradient(155deg, rgba(14, 165, 233, 0.10), rgba(139, 92, 246, 0.07) 55%, rgba(255, 255, 255, 0.86));
+        box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.15), 0 6px 26px rgba(14, 165, 233, 0.20), inset 0 0 20px rgba(56, 189, 248, 0.10);
       }
       body[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
-        border: 1px solid rgba(0, 122, 255, 0.36);
-        background: linear-gradient(180deg, rgba(0, 122, 255, 0.065), rgba(88, 86, 214, 0.025));
-        box-shadow: 0 2px 12px rgba(0, 122, 255, 0.11), inset 0 1px 0 rgba(125, 211, 252, 0.20);
+        border: 1px solid rgba(14, 165, 233, 0.50);
+        background: linear-gradient(165deg, rgba(14, 165, 233, 0.10), rgba(139, 92, 246, 0.05) 60%, rgba(255, 255, 255, 0.86));
+        box-shadow: 0 3px 14px rgba(14, 165, 233, 0.16), inset 0 1px 0 rgba(125, 211, 252, 0.35);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card {
+        border: 1px solid rgba(217, 119, 6, 0.62);
+        background: linear-gradient(155deg, rgba(245, 158, 11, 0.16), rgba(234, 88, 12, 0.07) 55%, rgba(250, 244, 232, 0.90));
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.20), 0 6px 26px rgba(217, 119, 6, 0.22), inset 0 0 20px rgba(251, 191, 36, 0.14);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
+        border: 1px solid rgba(217, 119, 6, 0.56);
+        background: linear-gradient(165deg, rgba(245, 158, 11, 0.14), rgba(234, 88, 12, 0.05) 60%, rgba(250, 244, 232, 0.90));
+        box-shadow: 0 3px 14px rgba(217, 119, 6, 0.18), inset 0 1px 0 rgba(253, 224, 71, 0.38);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card {
+        border: 1px solid rgba(56, 189, 248, 0.60);
+        background: linear-gradient(155deg, rgba(14, 165, 233, 0.16), rgba(168, 85, 247, 0.11) 55%, rgba(15, 20, 34, 0.90));
+        box-shadow: 0 0 26px rgba(56, 189, 248, 0.24), 0 0 10px rgba(168, 85, 247, 0.18), inset 0 0 20px rgba(56, 189, 248, 0.10);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
+        border: 1px solid rgba(56, 189, 248, 0.52);
+        background: linear-gradient(165deg, rgba(14, 165, 233, 0.15), rgba(168, 85, 247, 0.08) 60%, rgba(15, 20, 34, 0.88));
+        box-shadow: 0 0 14px rgba(56, 189, 248, 0.20), inset 0 1px 0 rgba(125, 211, 252, 0.26);
       }
       body[data-nsc-kpi-style="neon"] .nsc-lv-cell {
-        height: 10px; border-radius: 3px;
-        background: rgba(0, 122, 255, 0.06);
-        border: 1px solid rgba(0, 122, 255, 0.22);
+        height: 10px; border-radius: 3.5px;
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: rgba(14, 165, 233, 0.10);
+        border: 1px solid rgba(14, 165, 233, 0.30);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: rgba(245, 158, 11, 0.12);
+        border: 1px solid rgba(217, 119, 6, 0.32);
       }
       body[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(180deg, #38bdf8, #007aff);
-        border-color: rgba(125, 211, 252, 0.72);
-        box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+        background: linear-gradient(180deg, #38bdf8, #0284c7);
+        border: 1px solid rgba(186, 230, 253, 0.85);
+        box-shadow: 0 0 10px rgba(14, 165, 233, 0.62);
       }
-      body[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(135deg, var(--nsc-cell-c1, #06b6d4), var(--nsc-cell-c2, #a855f7));
-        box-shadow: 0 0 9px rgba(168, 85, 247, 0.45);
+      body[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, #38bdf8 0%, #0284c7 var(--nsc-cell-pct, 50%), rgba(14, 165, 233, 0.10) var(--nsc-cell-pct, 50%));
+        border: 1px solid rgba(56, 189, 248, 0.56);
+        box-shadow: 0 0 8px rgba(14, 165, 233, 0.40);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(180deg, #fbbf24, #d97706);
+        border: 1px solid rgba(254, 243, 199, 0.88);
+        box-shadow: 0 0 10px rgba(245, 158, 11, 0.62);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, #fbbf24 0%, #d97706 var(--nsc-cell-pct, 50%), rgba(245, 158, 11, 0.12) var(--nsc-cell-pct, 50%));
+        border: 1px solid rgba(245, 158, 11, 0.56);
+        box-shadow: 0 0 8px rgba(245, 158, 11, 0.40);
       }
 
-      /* 鸡腿 & 星辰：根据内容适配语义风格与排版 */
+      /* 渐变进度条覆盖（置于四种风格之后，确保在极简/卡片/玻璃/霓虹下均对 .is-filled 与 .is-partial 生效） */
+      body[data-nsc-kpi-bar="gradient"] .nsc-progress-card .nsc-hub-kpi div[style*="height:100%"],
+      body[data-nsc-kpi-bar="gradient"] .nsc-ana-progress-fill,
+      body[data-nsc-kpi-bar="gradient"] .nsc-ana-bar-fill {
+        background: linear-gradient(90deg, var(--nsc-accent), #5ac8fa, #34c759) !important;
+      }
+      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled,
+      body[data-nsc-kpi-style="minimal"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
+      }
+      body[data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial,
+      body[data-nsc-kpi-style="minimal"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
+      }
+      body[data-nsc-kpi-style="glass"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, transparent 58%), linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
+        box-shadow: 0 2px 8px rgba(14, 165, 233, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.62);
+      }
+      body[data-nsc-kpi-style="glass"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), rgba(255, 255, 255, 0.34) var(--nsc-cell-pct, 50%));
+      }
+      body[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(135deg, #06b6d4, #6366f1 55%, #ec4899);
+        border-color: rgba(224, 242, 254, 0.85);
+        box-shadow: 0 0 11px rgba(139, 92, 246, 0.60);
+      }
+      body[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, #06b6d4 0%, #a855f7 var(--nsc-cell-pct, 50%), rgba(14, 165, 233, 0.10) var(--nsc-cell-pct, 50%));
+        border-color: rgba(168, 85, 247, 0.62);
+        box-shadow: 0 0 9px rgba(139, 92, 246, 0.45);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
+        background: linear-gradient(135deg, #fbbf24, #f97316 55%, #e11d48);
+        border-color: rgba(254, 243, 199, 0.88);
+        box-shadow: 0 0 11px rgba(249, 115, 22, 0.60);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
+        background: linear-gradient(90deg, #fbbf24 0%, #e11d48 var(--nsc-cell-pct, 50%), rgba(245, 158, 11, 0.12) var(--nsc-cell-pct, 50%));
+        border-color: rgba(249, 115, 22, 0.62);
+        box-shadow: 0 0 9px rgba(249, 115, 22, 0.45);
+      }
+
+      /* 鸡腿 & 星辰：根据内容适配语义风格与排版（使用 --nsc-tone-color 防止样式覆写语义色条） */
       .nsc-hub-feed-list {
         display: flex; flex-direction: column; gap: 6px;
       }
@@ -12503,16 +12860,19 @@
       .nsc-hub-feed-list.is-layout-grid {
         max-width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px;
       }
-      .nsc-hub-row.has-tone { border-left-width: 3px; }
-      .nsc-hub-row.is-tone-checkin { border-left-color: #f59e0b; }
-      .nsc-hub-row.is-tone-reply { border-left-color: #3b82f6; }
-      .nsc-hub-row.is-tone-post { border-left-color: #8b5cf6; }
+      .nsc-hub-row.has-tone {
+        border-left-width: 3px;
+        border-left-color: var(--nsc-tone-color, var(--nsc-accent));
+      }
+      .nsc-hub-row.is-tone-checkin { --nsc-tone-color: #f59e0b; }
+      .nsc-hub-row.is-tone-reply { --nsc-tone-color: #3b82f6; }
+      .nsc-hub-row.is-tone-post { --nsc-tone-color: #8b5cf6; }
       .nsc-hub-row.is-tone-feed-in,
-      .nsc-hub-row.is-tone-transfer-in { border-left-color: #10b981; }
+      .nsc-hub-row.is-tone-transfer-in { --nsc-tone-color: #10b981; }
       .nsc-hub-row.is-tone-feed-out,
-      .nsc-hub-row.is-tone-transfer-out { border-left-color: #ef4444; }
-      .nsc-hub-row.is-tone-upvote-in { border-left-color: #06b6d4; }
-      .nsc-hub-row.is-tone-upvote-out { border-left-color: #6366f1; }
+      .nsc-hub-row.is-tone-transfer-out { --nsc-tone-color: #ef4444; }
+      .nsc-hub-row.is-tone-upvote-in { --nsc-tone-color: #06b6d4; }
+      .nsc-hub-row.is-tone-upvote-out { --nsc-tone-color: #6366f1; }
       .nsc-hub-tone-tag {
         display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px;
         font-size: 10.5px; font-weight: 700; flex: 0 0 auto; line-height: 1.35;
@@ -12527,15 +12887,15 @@
       .nsc-hub-tone-tag.is-upvote-in { background: rgba(6, 182, 212, 0.14); color: #0891b2; }
       .nsc-hub-tone-tag.is-upvote-out { background: rgba(99, 102, 241, 0.13); color: #4f46e5; }
       .nsc-hub-tone-tag.is-neutral { background: var(--nsc-hover); color: var(--nsc-muted); }
-      body.dark-layout .nsc-hub-tone-tag.is-checkin { color: #fbbf24; }
-      body.dark-layout .nsc-hub-tone-tag.is-reply { color: #60a5fa; }
-      body.dark-layout .nsc-hub-tone-tag.is-post { color: #a78bfa; }
-      body.dark-layout .nsc-hub-tone-tag.is-feed-in,
-      body.dark-layout .nsc-hub-tone-tag.is-transfer-in { color: #34d399; }
-      body.dark-layout .nsc-hub-tone-tag.is-feed-out,
-      body.dark-layout .nsc-hub-tone-tag.is-transfer-out { color: #f87171; }
-      body.dark-layout .nsc-hub-tone-tag.is-upvote-in { color: #22d3ee; }
-      body.dark-layout .nsc-hub-tone-tag.is-upvote-out { color: #818cf8; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-checkin { color: #fbbf24; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-reply { color: #60a5fa; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-post { color: #a78bfa; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-feed-in,
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-transfer-in { color: #34d399; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-feed-out,
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-transfer-out { color: #f87171; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-upvote-in { color: #22d3ee; }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-hub-tone-tag.is-upvote-out { color: #818cf8; }
       .nsc-hub-row-av {
         width: 30px; height: 30px; border-radius: 7px; object-fit: cover; flex: 0 0 30px;
         border: 1px solid var(--nsc-border); background: var(--nsc-hover);
@@ -12545,21 +12905,106 @@
         border: 1px solid var(--nsc-border); background: var(--nsc-accent-soft); color: var(--nsc-accent);
         font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
       }
+
+      /* 鸡腿/星辰流水四套预设：极简 / 卡片 / 玻璃 / 霓虹（含清晰 hover 与语义色条保留） */
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list { gap: 0; }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list.is-layout-grid { gap: 0 18px; }
       body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
-        background: transparent; border-top: none; border-right: none; border-radius: 0;
-        border-bottom: 1px dashed var(--nsc-border); box-shadow: none;
+        background: transparent;
+        border: none;
+        border-left: 2px solid var(--nsc-tone-color, transparent);
+        border-bottom: 1px solid var(--nsc-border);
+        border-radius: 0;
+        padding: 8px 8px 8px 10px;
+        box-shadow: none;
       }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        background: var(--nsc-hover);
+        transform: none;
+        border-left-color: var(--nsc-tone-color, var(--nsc-accent));
+      }
+
       body[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
-        background: rgba(255, 255, 255, 0.54); backdrop-filter: blur(10px);
-        border-color: rgba(255, 255, 255, 0.48);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.36));
+        backdrop-filter: blur(18px) saturate(185%);
+        border-top: 1px solid rgba(255, 255, 255, 0.84);
+        border-right: 1px solid rgba(255, 255, 255, 0.78);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+        border-left: 3.5px solid var(--nsc-tone-color, rgba(255, 255, 255, 0.84));
+        border-radius: 13px;
+        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 8px 20px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.94);
       }
-      body.dark-layout[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
-        background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.13);
+      body[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        transform: translateY(-1.5px);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.48));
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 36%, transparent), 0 10px 26px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.98);
       }
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+        background: linear-gradient(155deg, rgba(255, 251, 243, 0.64), rgba(248, 238, 220, 0.34));
+        border-top-color: rgba(255, 252, 245, 0.84);
+        border-right-color: rgba(255, 252, 245, 0.78);
+        border-bottom-color: rgba(255, 252, 245, 0.74);
+        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.14), 0 8px 22px rgba(72, 48, 24, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.86);
+      }
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        background: linear-gradient(155deg, rgba(255, 252, 246, 0.78), rgba(250, 241, 224, 0.48));
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 42%, transparent), 0 10px 26px rgba(72, 48, 24, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
+        border-top-color: rgba(255, 255, 255, 0.19);
+        border-right-color: rgba(255, 255, 255, 0.15);
+        border-bottom-color: rgba(255, 255, 255, 0.14);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.07));
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 42%, transparent), 0 12px 28px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      }
+
       body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
-        border-color: rgba(0, 122, 255, 0.36);
-        background: linear-gradient(180deg, rgba(0, 122, 255, 0.06), transparent);
-        box-shadow: 0 2px 10px rgba(0, 122, 255, 0.10);
+        border-top: 1px solid rgba(14, 165, 233, 0.50);
+        border-right: 1px solid rgba(139, 92, 246, 0.42);
+        border-bottom: 1px solid rgba(14, 165, 233, 0.42);
+        border-left: 3.5px solid var(--nsc-tone-color, #06b6d4);
+        background: linear-gradient(155deg, rgba(14, 165, 233, 0.11), rgba(139, 92, 246, 0.06) 55%, rgba(255, 255, 255, 0.90));
+        box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.12), 0 4px 14px rgba(14, 165, 233, 0.18), inset 0 0 14px color-mix(in srgb, var(--nsc-tone-color, #06b6d4) 12%, transparent);
+      }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row .nsc-hub-delta {
+        text-shadow: 0 0 10px currentColor;
+      }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        transform: translateY(-1.5px);
+        border-top-color: #06b6d4;
+        border-right-color: #a855f7;
+        border-bottom-color: #06b6d4;
+        box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.28), 0 6px 20px rgba(14, 165, 233, 0.30), inset 0 0 16px color-mix(in srgb, var(--nsc-tone-color, #06b6d4) 18%, transparent);
+      }
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
+        border-top-color: rgba(217, 119, 6, 0.58);
+        border-right-color: rgba(234, 88, 12, 0.48);
+        border-bottom-color: rgba(217, 119, 6, 0.48);
+        background: linear-gradient(155deg, rgba(245, 158, 11, 0.16), rgba(234, 88, 12, 0.07) 58%, rgba(250, 244, 232, 0.92));
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.18), 0 4px 14px rgba(217, 119, 6, 0.20), inset 0 0 14px color-mix(in srgb, var(--nsc-tone-color, #f59e0b) 14%, transparent);
+      }
+      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        border-top-color: #d97706;
+        border-right-color: #ea580c;
+        border-bottom-color: #d97706;
+        box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.30), 0 6px 20px rgba(217, 119, 6, 0.30), inset 0 0 16px color-mix(in srgb, var(--nsc-tone-color, #f59e0b) 20%, transparent);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
+        border-top-color: rgba(56, 189, 248, 0.58);
+        border-right-color: rgba(168, 85, 247, 0.48);
+        border-bottom-color: rgba(56, 189, 248, 0.48);
+        background: linear-gradient(155deg, rgba(14, 165, 233, 0.18), rgba(168, 85, 247, 0.11) 58%, rgba(15, 20, 34, 0.90));
+        box-shadow: 0 0 16px rgba(56, 189, 248, 0.22), 0 0 6px rgba(168, 85, 247, 0.18), inset 0 0 14px color-mix(in srgb, var(--nsc-tone-color, #38bdf8) 14%, transparent);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row:hover {
+        border-top-color: #38bdf8;
+        border-right-color: #c084fc;
+        border-bottom-color: #38bdf8;
+        box-shadow: 0 0 22px rgba(56, 189, 248, 0.34), 0 0 10px rgba(168, 85, 247, 0.28), inset 0 0 18px color-mix(in srgb, var(--nsc-tone-color, #38bdf8) 20%, transparent);
       }
       .nsc-hub-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
       .nsc-hub-iframe {
@@ -14991,6 +15436,10 @@
   }
 
   function getEffectiveThemeMode() {
+    const customTheme = state.uiPresets && state.uiPresets.customTheme;
+    if (customTheme && customTheme.enabled) {
+      return customTheme.baseScheme === "dark" ? "dark" : (customTheme.baseScheme === "dusk" ? "dusk" : "light");
+    }
     if (state.themeMode && state.themeMode !== "auto") return state.themeMode;
     return document.body.classList.contains("dark-layout") ? "dark" : "light";
   }
@@ -15006,8 +15455,12 @@
     });
   }
 
-  function applyThemeMode(mode) {
+  function applyThemeMode(mode, opts = {}) {
     const targetMode = String(mode || "auto");
+    if (opts && opts.disableCustom && state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled) {
+      state.uiPresets.customTheme.enabled = false;
+      if (typeof saveJson === "function") saveJson(LS.UI_PRESETS, state.uiPresets);
+    }
     state.themeMode = targetMode;
     if (typeof safeSetLs === "function") safeSetLs(LS.THEME, targetMode);
     else try { localStorage.setItem(LS.THEME, targetMode); } catch (_) {}
@@ -15677,6 +16130,7 @@
       }
       shell._nscSyncMobileReading?.();
       if (layoutChanged) {
+        if (typeof state._syncRestockStream === "function") state._syncRestockStream();
         if (paneResizeCmTimer) clearTimeout(paneResizeCmTimer);
         paneResizeCmTimer = setTimeout(() => {
           paneResizeCmTimer = 0;
@@ -15982,6 +16436,20 @@
         if (lightbox.classList.contains("is-open")) {
           e.preventDefault();
           closeLightbox();
+          return;
+        }
+        const mailBd = document.getElementById("nsc-mail-detail-backdrop");
+        if (mailBd && mailBd.classList.contains("is-open")) {
+          e.preventDefault();
+          if (typeof mailBd._nscCloseModal === "function") mailBd._nscCloseModal();
+          else mailBd.classList.remove("is-open");
+          return;
+        }
+        const agBd = document.getElementById("nsc-agent-backdrop");
+        if (agBd && agBd.classList.contains("is-open")) {
+          e.preventDefault();
+          if (typeof agBd._nscCloseModal === "function") agBd._nscCloseModal();
+          else agBd.classList.remove("is-open");
           return;
         }
         const jumpBd = document.getElementById("nsc-jump-backdrop");
@@ -16702,6 +17170,7 @@
     }
 
     const topicScroll = shell.querySelector("#nsc-topic-scroll");
+    topicScroll._nscVScrollFallbackBound = true;
     let topicScrollRaf = 0;
     topicScroll.addEventListener("scroll", () => {
       if (topicScrollRaf) return;
@@ -16774,7 +17243,7 @@
     msgsEl.addEventListener("click", handleChatMessageLinkClick);
 
     shell.querySelectorAll("#nsc-theme-seg .nsc-theme-btn").forEach((b) => {
-      b.addEventListener("click", () => applyThemeMode(b.dataset.theme));
+      b.addEventListener("click", () => applyThemeMode(b.dataset.theme, { disableCustom: true }));
     });
     if ((state.themeMode && state.themeMode !== "auto") || (state.uiPresets && state.uiPresets.customTheme && state.uiPresets.customTheme.enabled)) {
       applyThemeMode(state.themeMode || "auto");
@@ -18071,7 +18540,10 @@
       tbHiddenByUser = nextHidden;
       toolbarEl.classList.toggle("is-toolbar-hidden", nextHidden);
       toolbarEl.style.display = "";
-      const nativeTb = box.closest(".md-editor, #nsc-composer-body, #nsc-np-editor-host, #nsc-edit-editor-host")?.querySelector(".mde-toolbar");
+      const hostContainer = box.parentElement && typeof box.parentElement.closest === "function"
+        ? box.parentElement.closest("#nsc-composer-body, #nsc-np-editor-host, #nsc-edit-editor-host")
+        : null;
+      const nativeTb = hostContainer?.querySelector(".md-editor:not(.nsc-unified-editor) .mde-toolbar");
       if (nativeTb && nativeTb !== toolbarEl) {
         nativeTb.classList.toggle("is-toolbar-hidden", nextHidden);
       }
@@ -18330,12 +18802,22 @@
   function setComposerVisibility(el, visible) {
     if (!el) return;
     const show = Boolean(visible);
-    el.hidden = !show;
-    if (el.classList) {
-      el.classList.toggle("is-nsc-hidden", !show);
-      if (!show) el.classList.remove("fullscreen", "is-fullscreen", "is-wide");
+    if (!show) {
+      if (typeof el._applyScreenMode === "function") {
+        el._applyScreenMode("default");
+      } else {
+        if (el.classList) el.classList.remove("fullscreen", "is-fullscreen", "is-wide");
+        if (el.dataset) delete el.dataset.nscScreen;
+        if (typeof positionDockWideEditor === "function") positionDockWideEditor(el, false);
+        if (typeof el.querySelectorAll === "function") {
+          el.querySelectorAll(".nsc-screen-seg, .nsc-mde-screen-seg").forEach((s) => {
+            if (typeof s.syncMode === "function") s.syncMode("default");
+          });
+        }
+      }
     }
-    if (!show && el.dataset) delete el.dataset.nscScreen;
+    el.hidden = !show;
+    if (el.classList) el.classList.toggle("is-nsc-hidden", !show);
     if (el.style) el.style.display = show ? "block" : "none";
   }
 
@@ -22052,7 +22534,9 @@
       for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
         const postId = String(it.post_id || it.postId || "");
-        const floorId = Number(it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor ?? 0) || 0;
+        const rawFloorVal = it.floor_id ?? it.floorId ?? it.floor_index ?? it.floorIndex ?? it.floor;
+        const hasFloorId = rawFloorVal !== undefined && rawFloorVal !== null && String(rawFloorVal).trim() !== "";
+        const floorId = hasFloorId ? (Number(rawFloorVal) || 0) : 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
         const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
         const rowKey = id > 0 ? `${kind}:${id}:${postId}:${floorId}`
@@ -22061,7 +22545,7 @@
         const serverViewed = [1, "1", true, "true"].includes(it.viewed) ? true
           : [0, "0", false, "false"].includes(it.viewed) ? false : null;
         items.set(rowKey, {
-          id, rowKey, postId, floorId, uid, serverViewed,
+          id, rowKey, postId, floorId, hasFloorId, uid, serverViewed,
           commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
@@ -22077,6 +22561,16 @@
       if (!added || raw.length < 20) break;
     }
     return items;
+  }
+
+  function resolveNotificationTargetFloor(it) {
+    if (!it) return "";
+    const fid = Number(it.floorId);
+    if (Number.isFinite(fid) && fid > 0) return String(fid);
+    const cid = Number(it.commentId);
+    if (Number.isFinite(cid) && cid > 0) return String(cid);
+    if (it.hasFloorId && Number.isFinite(fid) && fid === 0) return "0";
+    return "";
   }
 
   async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false } = {}) {
@@ -22614,6 +23108,7 @@
     const pmBubble = wrap.querySelector(".nsc-bubble");
     if (pmBubble) {
       runBubbleEnhancers(pmBubble, { isPm: true });
+      if (typeof bindCollapsibleBlockquotes === "function") bindCollapsibleBlockquotes(pmBubble);
     }
     return wrap;
   }
@@ -23197,6 +23692,19 @@
       }
     };
     if (typeof scrollEl.querySelectorAll === "function") {
+      if (state.activeChannel === "at-me" || state.activeChannel === "reply-me" || state.activeChannel === "sys-notice") {
+        const selKey = String(state.selectedNotifKey || "");
+        const notifRows = scrollEl.querySelectorAll(".nsc-topic-item, .nsc-sn-card");
+        for (const row of notifRows) {
+          const rk = row.dataset?.rowKey || "";
+          if (selKey && rk) {
+            row.classList.toggle("is-selected", rk === selKey);
+          } else if (pid && row.dataset?.postId) {
+            row.classList.toggle("is-selected", row.dataset.postId === pid);
+          }
+        }
+        return;
+      }
       const prevSelected = scrollEl.querySelectorAll(".nsc-topic-item.is-selected");
       let matched = false;
       for (const row of prevSelected) {
@@ -24405,13 +24913,46 @@
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
+      const existingRows = typeof scrollEl.querySelectorAll === "function"
+        ? Array.from(scrollEl.querySelectorAll(".nsc-topic-item[data-row-key]"))
+        : [];
+      const canPatchInPlace = existingRows.length === list.length &&
+        existingRows.length > 0 &&
+        existingRows.every((el, idx) => el.dataset && el.dataset.rowKey === list[idx].rowKey && el._nscNotifKind === kind);
+      if (canPatchInPlace) {
+        list.forEach((it, idx) => {
+          const row = existingRows[idx];
+          row._nscNotifItem = it;
+          row._nscNotifKind = kind;
+          row.classList.toggle("is-read", Boolean(it.viewed));
+          row.classList.toggle("is-selected", state.selectedNotifKey === it.rowKey);
+          const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
+          if (topEl && typeof topEl.querySelector === "function") {
+            const oldBadge = topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta");
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml(it);
+            }
+          }
+        });
+        if (typeof scrollEl.querySelectorAll === "function") {
+          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+        }
+        appendNotificationStatus(scrollEl, kind, list);
+        restoreScroll();
+        return;
+      }
       scrollEl.innerHTML = "";
       const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const notifHost = notifFrag || scrollEl;
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
-        if (row.dataset) row.dataset.rowKey = rowKey;
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          if (it.postId) row.dataset.postId = String(it.postId);
+        }
+        row._nscNotifItem = it;
+        row._nscNotifKind = kind;
         row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
@@ -24430,21 +24971,26 @@
         row.querySelector(".nsc-topic-title").textContent = it.title;
         row.querySelector(".nsc-topic-meta span:first-child").textContent = `${it.author} ${kind === "at-me" ? "@了你" : "回复了你"}`;
         row.addEventListener("click", () => {
-          state.selectedNotifKey = rowKey;
+          const curIt = row._nscNotifItem || it;
+          const curKind = row._nscNotifKind || kind;
+          state.selectedNotifKey = curIt.rowKey;
           if (typeof scrollEl.querySelectorAll === "function") {
             scrollEl.querySelectorAll(".nsc-topic-item.is-selected").forEach((el) => el.classList.remove("is-selected"));
           }
           row.classList.add("is-selected");
-          if (!it.viewed) {
-            markNotificationViewed(kind, it);
+          if (!curIt.viewed) {
+            markNotificationViewed(curKind, curIt);
           }
+          const tf = typeof resolveNotificationTargetFloor === "function"
+            ? resolveNotificationTargetFloor(curIt)
+            : (curIt.floorId ? String(curIt.floorId) : (curIt.commentId ? String(curIt.commentId) : ""));
           openPostInChat({
-            postId: it.postId,
-            url: it.url,
-            title: it.title,
-            author: it.author,
-            avatar: it.avatar,
-            targetFloor: it.floorId ? String(it.floorId) : (it.commentId ? String(it.commentId) : ""),
+            postId: curIt.postId,
+            url: curIt.url,
+            title: curIt.title,
+            author: curIt.author,
+            avatar: curIt.avatar,
+            targetFloor: tf,
           });
         });
         notifHost.appendChild(row);
@@ -24540,12 +25086,49 @@
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
+      const existingSnCards = typeof scrollEl.querySelectorAll === "function"
+        ? Array.from(scrollEl.querySelectorAll(".nsc-sn-card[data-row-key]"))
+        : [];
+      const listSnKeys = list.map((it) => {
+        const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
+        return `sys:${ids.join(",") || it.id}`;
+      });
+      const canPatchSnInPlace = existingSnCards.length === list.length &&
+        existingSnCards.length > 0 &&
+        existingSnCards.every((el, idx) => el.dataset && el.dataset.rowKey === listSnKeys[idx]);
+      if (canPatchSnInPlace) {
+        list.forEach((it, idx) => {
+          const card = existingSnCards[idx];
+          const rk = listSnKeys[idx];
+          card._nscSysItem = it;
+          card.classList.toggle("is-read", !it.unread);
+          card.classList.toggle("is-selected", state.selectedNotifKey === rk);
+          const timeEl = typeof card.querySelector === "function" ? card.querySelector(".nsc-sn-time") : null;
+          if (timeEl) {
+            const dot = typeof timeEl.querySelector === "function" ? timeEl.querySelector(".nsc-badge-dot") : null;
+            if (!it.unread && dot && typeof dot.remove === "function") dot.remove();
+            else if (it.unread && !dot) {
+              const sp = document.createElement("span");
+              sp.className = "nsc-badge-dot";
+              sp.style.marginTop = "0";
+              sp.title = "未读";
+              timeEl.appendChild(sp);
+            }
+          }
+        });
+        if (typeof scrollEl.querySelectorAll === "function") {
+          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+        }
+        appendNotificationStatus(scrollEl, "sys-notice");
+        restoreScroll();
+        return;
+      }
       scrollEl.innerHTML = "";
       const snFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const snHost = snFrag || scrollEl;
-      list.forEach((it) => {
+      list.forEach((it, idx) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
-        const rowKey = `sys:${ids.join(",") || it.id}`;
+        const rowKey = listSnKeys[idx];
         const rawActorAvatar = it.actorAvatar || "/avatar/5230.png";
         const actorAvatar = (typeof safeUrl === "function" ? safeUrl(rawActorAvatar, true) : rawActorAvatar) || "/avatar/5230.png";
         const actorName = it.actorName || "系统通知";
@@ -24563,6 +25146,8 @@
           : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || safeItHtml}</span>`;
 
         const card = document.createElement("div");
+        if (card.dataset) card.dataset.rowKey = rowKey;
+        card._nscSysItem = it;
         card.className =
           "nsc-sn-card" +
           (!it.unread ? " is-read" : "") +
@@ -24605,21 +25190,33 @@
           pEl.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
+            const curSn = card._nscSysItem || it;
+            const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
             state.selectedNotifKey = rowKey;
-            if (it.unread && ids.length) markSysNoticesRead(ids);
+            if (typeof scrollEl.querySelectorAll === "function") {
+              scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
+            }
+            card.classList.add("is-selected");
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
             openPostInChat({
               postId: pEl.dataset.pid,
               url: pEl.getAttribute("href"),
               title: pEl.textContent.trim(),
-              targetFloor: it.floorId ? String(it.floorId) : "",
+              targetFloor: curSn.floorId ? String(curSn.floorId) : "",
             });
           });
         });
         card.addEventListener("click", () => {
+          const curSn = card._nscSysItem || it;
+          const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
           state.selectedNotifKey = rowKey;
-          if (it.unread && ids.length) markSysNoticesRead(ids);
-          if (it.firstPost) {
-            openPostInChat(it.firstPost);
+          if (typeof scrollEl.querySelectorAll === "function") {
+            scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
+          }
+          card.classList.add("is-selected");
+          if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
+          if (curSn.firstPost) {
+            openPostInChat(curSn.firstPost);
           } else {
             ++state.chatViewSeq;
             state.activePmPeer = null;
@@ -26928,6 +27525,9 @@
           else _expandedThreadFloors.add(String(obj.floorId));
           const sp = p.querySelector("span");
           if (sp) sp.textContent = `${replyCnt} 条回复 ${collapsed ? "▸" : "▾"}`;
+          if (!collapsed && typeof refreshCollapsibleBlockquotes === "function") {
+            refreshCollapsibleBlockquotes(threadWrap);
+          }
           const chunkEl = typeof msgWrap.closest === "function" ? msgWrap.closest(".nsc-page-chunk[data-page]") : null;
           const chunkPage = Number(chunkEl?.dataset?.page);
           if (chunkEl && chunkPage && state.currentRoom) {
@@ -27051,17 +27651,137 @@
     return bar;
   }
 
+  const NSC_BQ_COLLAPSED_LIMIT = 76;
+  const NSC_BQ_INTERACTIVE_SEL = "a, button, summary, details, input, label, video, iframe, pre, .nsc-sd-card, .nsc-vote-card, .nsk-magic-tabs, .nsc-img-link-wrap, .nsc-zoomable-img";
+
+  function syncBlockquoteToggleButton(bq) {
+    if (!bq) return;
+    const isCollapsible = bq.classList.contains("is-collapsible");
+    const isExpanded = bq.classList.contains("is-expanded");
+    let btn = bq._nscBqToggleBtn || null;
+    if (isCollapsible) {
+      if (!btn && bq.parentNode && typeof document.createElement === "function") {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nsc-bq-toggle";
+        btn._nscBqTarget = bq;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleCollapsibleBlockquote(bq);
+        });
+        bq._nscBqToggleBtn = btn;
+        if (typeof bq.insertAdjacentElement === "function") {
+          bq.insertAdjacentElement("afterend", btn);
+        } else if (typeof bq.parentNode.insertBefore === "function") {
+          bq.parentNode.insertBefore(btn, bq.nextSibling || null);
+        }
+      }
+      if (btn) {
+        if (typeof btn.setAttribute === "function") {
+          btn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        }
+        btn.textContent = isExpanded ? "收起引用 ▴" : "展开完整引用 ▾";
+        btn.title = isExpanded ? "收起引用内容" : "展开查看完整引用";
+      }
+      bq.title = isExpanded ? "点击收起引用" : "点击展开完整引用";
+    } else {
+      if (btn && typeof btn.remove === "function") btn.remove();
+      bq._nscBqToggleBtn = null;
+      if (typeof bq.removeAttribute === "function") bq.removeAttribute("title");
+    }
+  }
+
+  function toggleCollapsibleBlockquote(bq) {
+    if (!bq || !bq.classList.contains("is-collapsible")) return false;
+    const expanded = bq.classList.toggle("is-expanded");
+    syncBlockquoteToggleButton(bq);
+    const chunkEl = typeof bq.closest === "function" ? bq.closest(".nsc-page-chunk[data-page]") : null;
+    const chunkPage = Number(chunkEl?.dataset?.page);
+    if (chunkEl && chunkPage && state.currentRoom && typeof syncChunkEstimatedHeight === "function") {
+      syncChunkEstimatedHeight(state.currentRoom, chunkEl, chunkPage);
+    }
+    return expanded;
+  }
+
+  function syncBlockquoteOverflow(bq) {
+    if (!bq) return false;
+    if (
+      bq.classList.contains("markdown-alert") ||
+      (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
+      (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
+    ) {
+      bq.classList.remove("is-collapsible", "is-expanded");
+      syncBlockquoteToggleButton(bq);
+      return false;
+    }
+    if (bq.classList.contains("is-expanded")) {
+      bq.classList.add("is-collapsible");
+      syncBlockquoteToggleButton(bq);
+      return true;
+    }
+    const ch = Number(bq.clientHeight) || 0;
+    const sh = Number(bq.scrollHeight) || 0;
+    if (ch <= 0 && sh <= 0) return false;
+    const overflows = sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6;
+    bq.classList.toggle("is-collapsible", overflows);
+    syncBlockquoteToggleButton(bq);
+    return overflows;
+  }
+
+  function refreshCollapsibleBlockquotes(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+    const run = () => {
+      for (const bq of rootEl.querySelectorAll("blockquote")) {
+        syncBlockquoteOverflow(bq);
+      }
+    };
+    run();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(run);
+    }
+  }
+
   function bindCollapsibleBlockquotes(containerEl) {
     if (!containerEl || typeof containerEl.querySelectorAll !== "function") return;
-    for (const bq of containerEl.querySelectorAll("blockquote")) {
-      if (bq.classList.contains("markdown-alert") || bq.querySelector(".markdown-alert")) continue;
+    const bqs = Array.from(containerEl.querySelectorAll("blockquote"));
+    if (bqs.length === 0) return;
+    const pending = [];
+    for (const bq of bqs) {
+      if (
+        bq.classList.contains("markdown-alert") ||
+        (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
+        (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
+      ) {
+        continue;
+      }
+      pending.push(bq);
       if (bq.dataset && bq.dataset.nscBqBound === "1") continue;
       if (bq.dataset) bq.dataset.nscBqBound = "1";
-      bq.title = "展开 / 收起引用";
       bq.addEventListener("click", (e) => {
-        if (e.target && e.target.closest && e.target.closest("a, button, summary, .nsc-sd-card, .nsc-vote-card")) return;
-        bq.classList.toggle("is-expanded");
+        if (!bq.classList.contains("is-collapsible")) return;
+        if (e.target && typeof e.target.closest === "function" && e.target.closest(NSC_BQ_INTERACTIVE_SEL)) return;
+        try {
+          const sel = typeof window !== "undefined" && typeof window.getSelection === "function" ? window.getSelection() : null;
+          if (sel && String(sel.toString() || "").trim().length > 0) return;
+        } catch (_) {}
+        e.stopPropagation();
+        toggleCollapsibleBlockquote(bq);
       });
+      if (typeof bq.querySelectorAll === "function") {
+        for (const img of bq.querySelectorAll("img")) {
+          if (!img.complete && typeof img.addEventListener === "function") {
+            img.addEventListener("load", () => syncBlockquoteOverflow(bq), { once: true });
+          }
+        }
+      }
+    }
+    if (pending.length === 0) return;
+    const measureAll = () => {
+      for (const bq of pending) syncBlockquoteOverflow(bq);
+    };
+    measureAll();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(measureAll);
     }
   }
 
@@ -28407,11 +29127,12 @@
   }
 
   async function ensureThreadParentLoadedForFloor(room, targetFloorId, reqSeq, current = () => true) {
-    if (!room || !targetFloorId) return;
+    if (!room || !targetFloorId) return false;
     let curId = String(targetFloorId);
+    let addedAny = false;
     for (let hop = 0; hop < 3; hop++) {
       const targetId = curId;
-      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId);
+      const curObj = room.flatComments.find((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
       if (!curObj || !curObj.replyToFloor || curObj.replyToFloor === "0") break;
       const parentId = String(curObj.replyToFloor);
       const parentLoaded = room.flatComments.some((c) => String(c.floorId) === parentId);
@@ -28421,16 +29142,43 @@
       }
       const pPage = Math.max(1, Math.ceil(Number(parentId) / 10));
       if (state.loadedPages.has(pPage)) break;
+      state._suppressWaterfallUntil = Math.max(state._suppressWaterfallUntil || 0, Date.now() + 1400);
       try {
         const pDoc = await fetchPostPageDoc(`/post-${room.pid}-${pPage}`);
-        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return;
-        mergePostPageComments(room, pDoc, pPage);
+        if (!current() || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== room.pid || state.currentRoom !== room) return addedAny;
+        const prevLoaded = Array.from(state.loadedPages);
+        const minL = prevLoaded.length > 0 ? Math.min(...prevLoaded) : pPage;
+        const maxL = prevLoaded.length > 0 ? Math.max(...prevLoaded) : pPage;
+        const isContig = prevLoaded.length === 0 || state.loadedPages.has(pPage) || pPage === minL - 1 || pPage === maxL + 1;
+        if (isContig) {
+          const added = mergePostPageComments(room, pDoc, pPage);
+          if (added > 0) addedAny = true;
+        } else {
+          // Non-contiguous ancestor page: extract only the parent floor (and pages metadata) so unrelated pages never pollute flatComments
+          const escParent = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(parentId) : parentId;
+          const parentEl = pDoc.querySelector(`ul.comments li.content-item[id="${escParent}"]`);
+          if (parentEl && typeof extractCommentObject === "function") {
+            const tempMetaMap = typeof extractPostMetaFromTempScript === "function" ? extractPostMetaFromTempScript(pDoc) : null;
+            const parentObj = extractCommentObject(parentEl, false, pPage, tempMetaMap);
+            if (parentObj && parentObj.floorId && !room.flatComments.some((c) => String(c.floorId) === String(parentObj.floorId))) {
+              if (state.opAuthor && parentObj.author === state.opAuthor) parentObj.isOp = true;
+              room.flatComments.push(parentObj);
+              room.threadReplyCache?.delete(parentObj.floorId);
+              addedAny = true;
+            }
+          }
+          for (const np of parsePagesFromDoc(pDoc, room.pid)) {
+            if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+          }
+          room.pages.sort((a, b) => a.num - b.num);
+        }
         room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
         curId = parentId;
       } catch (_) {
         break;
       }
     }
+    return addedAny;
   }
 
   function saveCurrentRoomToCache() {
@@ -28507,12 +29255,14 @@
     `;
   }
 
+  function roomContainsTargetFloor(room, targetFloorStr) {
+    if (!room || !targetFloorStr) return false;
+    if (targetFloorStr === "0") return Boolean(room.opObj);
+    const list = typeof getRoomThreadComments === "function" ? getRoomThreadComments(room) : (room.flatComments || []);
+    return list.some((c) => String(c.floorId) === targetFloorStr || String(c.commentId || "") === targetFloorStr);
+  }
+
   async function openPostInChat(itemMeta) {
-    saveCurrentRoomToCache();
-    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
-    const prevPid = state.currentPostId;
-    const reqSeq = ++state.chatViewSeq;
-    state.activePmPeer = null;
     const safeUrlNorm = typeof normalizePostUrl === "function"
       ? normalizePostUrl(itemMeta?.url, itemMeta?.postId)
       : (itemMeta?.url || (itemMeta?.postId ? `/post-${itemMeta.postId}-1` : ""));
@@ -28520,8 +29270,39 @@
     const url = safeUrlNorm;
     const pid = String(itemMeta?.postId || getPostIdFromPath(url) || "");
     if (!pid) return;
-    if (pid !== prevPid) _expandedThreadFloors.clear();
     const reqPage = parsePageNumFromUrl(url);
+    const targetFloorStr = String(itemMeta?.targetFloor ?? "").replace(/[^\d]/g, "");
+
+    // Fast path: already viewing this exact post with a target floor -> jump directly in-place without tearing down the room
+    if (!itemMeta?.forceRefresh && !state.activePmPeer && state.currentPostId === pid && state.currentRoom && targetFloorStr) {
+      if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
+      state._suppressWaterfallUntil = Date.now() + 1400;
+      const fastSeq = state.chatViewSeq;
+      if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
+        const parentAdded = await ensureThreadParentLoadedForFloor(state.currentRoom, targetFloorStr, fastSeq);
+        if (fastSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
+        if (parentAdded) renderChatRoom(state.currentRoom, true);
+      }
+      const jumped = await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+      if (fastSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
+      if (jumped) {
+        const curP = state.currentRoom.currentPageNum || reqPage;
+        state.currentPostUrl = `/post-${pid}-${curP}`;
+        if (!itemMeta?.skipUrlSync && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+          syncBrowserUrl(`/post-${pid}-${curP}`, { replace: false });
+        }
+        saveCurrentRoomToCache();
+        return;
+      }
+      // Target floor not found in existing room (e.g. brand-new reply arrived): fall through to fresh fetch
+    }
+
+    saveCurrentRoomToCache();
+    if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+    const prevPid = state.currentPostId;
+    const reqSeq = ++state.chatViewSeq;
+    state.activePmPeer = null;
+    if (pid !== prevPid) _expandedThreadFloors.clear();
     state.currentRoom = null;
     state.loadedPages.clear();
     state.loadingNextPage = false;
@@ -28542,8 +29323,15 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     const subEl = document.getElementById("nsc-chat-subtitle");
 
-    const cached = !itemMeta?.forceRefresh && !itemMeta?.targetFloor && pid ? _postRoomCache.get(pid) : null;
-    if (cached && cached.room && cached.loadedPages.includes(reqPage)) {
+    const cached = !itemMeta?.forceRefresh && pid ? _postRoomCache.get(pid) : null;
+    const canReuseCached = Boolean(
+      cached && cached.room && (
+        targetFloorStr
+          ? roomContainsTargetFloor(cached.room, targetFloorStr)
+          : cached.loadedPages.includes(reqPage)
+      )
+    );
+    if (canReuseCached) {
       markPostOpenedAsRead({
         postId: pid,
         url,
@@ -28557,7 +29345,7 @@
       _postRoomCache.delete(pid);
       _postRoomCache.set(pid, cached);
       cached.room.isNativePage = (pid === state.nativePostId);
-      cached.room.currentPageNum = reqPage;
+      cached.room.currentPageNum = targetFloorStr ? (cached.room.currentPageNum || reqPage) : reqPage;
       state.currentRoom = cached.room;
       state.loadedPages = new Set(cached.loadedPages);
       state.opAuthor = cached.opAuthor || "";
@@ -28565,6 +29353,15 @@
       renderChatRoom(cached.room, true);
       if (cached.room.title && typeof document !== "undefined") {
         try { document.title = `${cached.room.title} - NodeSeek`; } catch (_) {}
+      }
+      if (targetFloorStr) {
+        state._suppressWaterfallUntil = Date.now() + 1400;
+        const parentAdded = await ensureThreadParentLoadedForFloor(cached.room, targetFloorStr, reqSeq);
+        if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
+        if (parentAdded) renderChatRoom(cached.room, true);
+        await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+        saveCurrentRoomToCache();
+        return;
       }
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       if (Date.now() - cached.ts > 20000) {
@@ -28585,7 +29382,7 @@
       loadingRankHost.innerHTML = "";
       loadingRankHost.style.display = "none";
     }
-    if (subEl) subEl.innerHTML = `<span>正在载入帖子...</span>`;
+    if (subEl) subEl.innerHTML = `<span>${targetFloorStr ? `正在载入帖子并定位 #${escHtml(targetFloorStr)}...` : "正在载入帖子..."}</span>`;
     hideChatPager();
     hidePageRail();
     if (msgsEl) {
@@ -28597,26 +29394,61 @@
     }
 
     try {
-      const doc = await fetchPostPageDoc(url, {
-        ...(openCtrl ? { signal: openCtrl.signal } : {}),
-        includeErrorBody: true,
-        throwOnError: true,
-      });
+      let effectiveUrl = url;
+      let doc = null;
+      try {
+        doc = await fetchPostPageDoc(url, {
+          ...(openCtrl ? { signal: openCtrl.signal } : {}),
+          includeErrorBody: true,
+          throwOnError: true,
+        });
+      } catch (firstErr) {
+        if ((firstErr && firstErr.name === "AbortError") || reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) throw firstErr;
+        // Deleted floors can make Math.ceil(floorId / 10) overshoot past the real last page; fall back to page 1 to discover real pagination
+        const isOvershootCandidate = reqPage > 1 && Boolean(targetFloorStr) && (Number(firstErr?.status) === 404 || /404/i.test(String(firstErr?.message || "")));
+        if (!isOvershootCandidate) throw firstErr;
+        effectiveUrl = `/post-${pid}-1`;
+        doc = await fetchPostPageDoc(effectiveUrl, {
+          ...(openCtrl ? { signal: openCtrl.signal } : {}),
+          includeErrorBody: true,
+          throwOnError: true,
+        });
+      }
+      if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
+      // HTTP 200 overshoot page with zero comments -> fall back to page 1 so real room.pages are discovered
+      if (reqPage > 1 && targetFloorStr && effectiveUrl === url) {
+        const fetchedComments = typeof doc.querySelectorAll === "function" ? doc.querySelectorAll("ul.comments li.content-item").length : 1;
+        if (fetchedComments === 0) {
+          try {
+            const p1Doc = await fetchPostPageDoc(`/post-${pid}-1`, {
+              ...(openCtrl ? { signal: openCtrl.signal } : {}),
+              includeErrorBody: true,
+              throwOnError: true,
+            });
+            if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
+            doc = p1Doc;
+            effectiveUrl = `/post-${pid}-1`;
+          } catch (_) {}
+        }
+      }
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
       if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
-      if (msgsEl) msgsEl.classList.remove("is-switching");
-      const rendered = renderPostDocument(doc, url, pid === state.nativePostId, itemMeta, { bumpSeq: false });
-      if (rendered === false) return;
-      if (itemMeta?.targetFloor && state.currentRoom) {
-        state._suppressWaterfallUntil = Date.now() + 900;
-        const beforePages = state.loadedPages.size;
-        await ensureThreadParentLoadedForFloor(state.currentRoom, itemMeta.targetFloor, reqSeq);
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
-        if (state.loadedPages.size > beforePages) {
-          renderChatRoom(state.currentRoom, true);
-        }
-        await jumpToFloor(itemMeta.targetFloor, { instant: true });
+      const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, { bumpSeq: false });
+      if (rendered === false) {
+        if (msgsEl) msgsEl.classList.remove("is-switching");
+        return;
       }
+      if (targetFloorStr && state.currentRoom) {
+        state._suppressWaterfallUntil = Date.now() + 1800;
+        if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
+          const parentAdded = await ensureThreadParentLoadedForFloor(state.currentRoom, targetFloorStr, reqSeq);
+          if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+          if (parentAdded) renderChatRoom(state.currentRoom, true);
+        }
+        await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+      }
+      if (msgsEl) msgsEl.classList.remove("is-switching");
       saveCurrentRoomToCache();
     } catch (err) {
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
@@ -28756,9 +29588,21 @@
     state.currentRoom = { pid, url: safeUrlNorm || url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank, replyCount: liveReplies };
     renderChatRoom(state.currentRoom);
     if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
+      const prevUid = state.currentUserId;
+      const prevUser = state.currentUser;
       ensureCurrentUserId().then((resolved) => {
-        if (resolved && state.currentRoom && !state.activePmPeer && String(state.currentRoom.pid) === String(pid)) {
+        if (
+          resolved &&
+          (state.currentUserId !== prevUid || state.currentUser !== prevUser) &&
+          state.currentRoom &&
+          !state.activePmPeer &&
+          String(state.currentRoom.pid) === String(pid)
+        ) {
+          const activeJump = _activeJumpTarget && String(_activeJumpTarget.pid) === String(pid) ? _activeJumpTarget.floorId : "";
           renderChatRoom(state.currentRoom, true);
+          if (activeJump) {
+            jumpToFloor(activeJump, { instant: true, expandThread: true });
+          }
         }
       });
     }
@@ -28879,78 +29723,167 @@
       }
       const jumpCtrl = typeof AbortController === "function" ? new AbortController() : null;
       state._crossPageAbortCtrl = jumpCtrl;
-      const expectedPage = Number(targetId) < 100000 ? Math.max(1, Math.ceil(Number(targetId) / 10)) : 0;
+      const targetNum = Number(targetId);
+      const isCommentIdTarget = Number.isFinite(targetNum) && targetNum >= 100000;
+      const expectedPage = targetId === "0"
+        ? 1
+        : (!isCommentIdTarget && targetNum > 0 ? Math.max(1, Math.ceil(targetNum / 10)) : 0);
       let foundDuringLoad = false;
       let foundPageNum = 0;
 
       const isTargetPresent = () =>
         (targetId === "0" && Boolean(room.opObj)) ||
         getRoomThreadComments(room).some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
-      // A missing reply reference must not leave the reader on a random scanned page.
-      const hasReference = (doc) => targetId === "0"
-        ? doc.querySelector(".nsk-post .content-item")
-        : doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`);
+      const hasReference = (doc) => {
+        if (!doc) return false;
+        if (targetId === "0") return Boolean(doc.querySelector(".nsk-post .content-item"));
+        if (doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`)) return true;
+        if (doc.querySelector(`ul.comments li.content-item[data-comment-id="${escTargetId}"]`)) return true;
+        if (isCommentIdTarget && typeof extractPostMetaFromTempScript === "function") {
+          const metaMap = extractPostMetaFromTempScript(doc);
+          if (metaMap && typeof metaMap.values === "function") {
+            for (const m of metaMap.values()) {
+              if (String(m?.commentId || m?.comment_id || m?.id || "") === targetId) return true;
+            }
+          }
+        }
+        return false;
+      };
+      const getDocFloorBounds = (doc) => {
+        let minF = Infinity;
+        let maxF = 0;
+        if (doc && typeof doc.querySelectorAll === "function") {
+          for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
+            const n = parseInt(el.id || "", 10);
+            if (Number.isFinite(n) && n > 0) {
+              if (n < minF) minF = n;
+              if (n > maxF) maxF = n;
+            }
+          }
+        }
+        return { min: minF < Infinity ? minF : 0, max: maxF };
+      };
+      const harvestPages = (doc) => {
+        if (!doc || typeof parsePagesFromDoc !== "function") return;
+        for (const np of parsePagesFromDoc(doc, room.pid)) {
+          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+        }
+        room.pages.sort((a, b) => a.num - b.num);
+      };
+      const commitTargetDoc = (doc, pNum) => {
+        const prevLoaded = new Set(state.loadedPages);
+        const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : pNum;
+        const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : pNum;
+        const isContig = prevLoaded.size === 0 || prevLoaded.has(pNum) || pNum === minL - 1 || pNum === maxL + 1;
+        if (!isContig) {
+          room.flatComments = [];
+          if (pNum !== 1) room.opObj = null;
+          state.loadedPages = new Set([pNum]);
+          room.currentPageNum = pNum;
+        }
+        mergePostPageComments(room, doc, pNum);
+      };
+
+      const triedPages = new Set(state.loadedPages);
+      const getMaxKnownPage = () => room.pages.reduce((m, p) => Math.max(m, Number(p.num) || 1), Math.max(1, ...Array.from(state.loadedPages)));
+      let lowPage = 1;
+      let highPage = getMaxKnownPage();
+
+      // Narrow [lowPage, highPage] using floor ranges already loaded in room
+      if (!isCommentIdTarget && targetNum > 0 && Array.isArray(room.flatComments) && room.flatComments.length > 0) {
+        const pageBounds = new Map();
+        for (const c of room.flatComments) {
+          const pn = Number(c.pageNum) || 0;
+          const fn = Number(c.floorId) || 0;
+          if (pn > 0 && fn > 0 && state.loadedPages.has(pn)) {
+            const cur = pageBounds.get(pn) || { min: Infinity, max: 0 };
+            if (fn < cur.min) cur.min = fn;
+            if (fn > cur.max) cur.max = fn;
+            pageBounds.set(pn, cur);
+          }
+        }
+        for (const [pn, b] of pageBounds.entries()) {
+          if (b.min < Infinity && targetNum < b.min) highPage = Math.min(highPage, pn - 1);
+          if (b.max > 0 && targetNum > b.max) lowPage = Math.max(lowPage, pn + 1);
+        }
+      }
+
+      const pickNextProbePage = () => {
+        highPage = Math.min(highPage, getMaxKnownPage());
+        if (targetId === "0" && !triedPages.has(1)) return 1;
+        const candidates = [];
+        const maxKnown = getMaxKnownPage();
+        for (let pn = 1; pn <= maxKnown; pn++) {
+          if (!triedPages.has(pn)) candidates.push(pn);
+        }
+        if (candidates.length === 0) return 0;
+
+        if (isCommentIdTarget) {
+          // Notification commentIds are usually recent -> scan from newest page backward
+          return candidates[candidates.length - 1];
+        }
+        const inRange = candidates.filter((pn) => pn >= lowPage && pn <= highPage);
+        if (inRange.length === 0) return 0;
+        const clampedExp = expectedPage > 0 ? Math.min(highPage, Math.max(lowPage, expectedPage)) : inRange[inRange.length - 1];
+        if (inRange.includes(clampedExp)) return clampedExp;
+        // Prefer stepping directly downward from highPage (deletion shift) or nearest to mid/expected
+        if (inRange.length > 3) {
+          // Guided midpoint biased slightly toward expectedPage
+          const midIdx = Math.floor((inRange.length - 1) / 2);
+          const nearExp = inRange.reduce((best, pn) => (
+            Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
+            (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
+              ? pn
+              : best
+          ), inRange[0]);
+          return Math.abs(nearExp - clampedExp) <= 2 ? nearExp : inRange[midIdx];
+        }
+        // Small window (<=3 pages): prefer highest remaining page (directly below loaded overshoot) then downward
+        return inRange.reduce((best, pn) => (
+          Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
+          (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
+            ? pn
+            : best
+        ), inRange[inRange.length - 1]);
+      };
 
       try {
-        if (expectedPage > 0 && !state.loadedPages.has(expectedPage)) {
+        const MAX_JUMP_SCAN_PAGES = 15;
+        let scanned = 0;
+        while (scanned < MAX_JUMP_SCAN_PAGES) {
+          if (!onJumpView()) return;
+          const probePage = pickNextProbePage();
+          if (!probePage) break;
+          triedPages.add(probePage);
+          scanned++;
+          state._suppressWaterfallUntil = Date.now() + 1400;
+          const pageObj = room.pages.find((p) => p.num === probePage);
+          const probeHref = (pageObj && pageObj.href) || `/post-${room.pid}-${probePage}`;
           try {
-            const doc = await fetchPostPageDoc(`/post-${room.pid}-${expectedPage}`, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
+            const doc = await fetchPostPageDoc(probeHref, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
             if (!onJumpView()) return;
-            if (!expandThread || hasReference(doc)) {
-              const prevLoaded = new Set(state.loadedPages);
-              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : expectedPage;
-              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : expectedPage;
-              const isContig = prevLoaded.size === 0 || prevLoaded.has(expectedPage) || expectedPage === minL - 1 || expectedPage === maxL + 1;
-              if (!isContig) {
-                // 跨页跳转超出连续区间时，切换为目标页独立连续窗口，避免 {1, N} 断层
-                room.flatComments = [];
-                if (expectedPage !== 1) room.opObj = null;
-                state.loadedPages = new Set([expectedPage]);
-                room.currentPageNum = expectedPage;
-              }
-              mergePostPageComments(room, doc, expectedPage);
+            harvestPages(doc);
+            if (hasReference(doc)) {
+              commitTargetDoc(doc, probePage);
               foundDuringLoad = isTargetPresent();
-              if (foundDuringLoad) foundPageNum = expectedPage;
+              if (foundDuringLoad) {
+                foundPageNum = probePage;
+                break;
+              }
+            } else if (!isCommentIdTarget && targetNum > 0) {
+              const bounds = getDocFloorBounds(doc);
+              if (bounds.min > 0 && targetNum < bounds.min) {
+                highPage = Math.min(highPage, probePage - 1);
+              } else if (bounds.max > 0 && targetNum > bounds.max) {
+                lowPage = Math.max(lowPage, probePage + 1);
+              }
+            }
+            if (scanned < MAX_JUMP_SCAN_PAGES) {
+              await new Promise((r) => setTimeout(r, 80));
             }
           } catch (err) {
             if (err && err.name === "AbortError") return;
-          }
-        }
-
-        if (!foundDuringLoad && room.pages.length > 1) {
-          const MAX_JUMP_SCAN_PAGES = 15;
-          let scanned = 0;
-          for (const p of room.pages) {
-            if (scanned >= MAX_JUMP_SCAN_PAGES) break;
-            if (!onJumpView()) return;
-            if (state.loadedPages.has(p.num)) continue;
-            scanned++;
-            try {
-              const doc = await fetchPostPageDoc(p.href, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-              if (!onJumpView()) return;
-              if (expandThread && !hasReference(doc)) {
-                await new Promise((r) => setTimeout(r, 120));
-                continue;
-              }
-              const prevLoaded = new Set(state.loadedPages);
-              const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : p.num;
-              const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : p.num;
-              const isContig = prevLoaded.size === 0 || prevLoaded.has(p.num) || p.num === minL - 1 || p.num === maxL + 1;
-              if (!isContig) {
-                room.flatComments = [];
-                if (p.num !== 1) room.opObj = null;
-                state.loadedPages = new Set([p.num]);
-                room.currentPageNum = p.num;
-              }
-              mergePostPageComments(room, doc, p.num);
-              if (isTargetPresent()) {
-                foundPageNum = p.num;
-                break;
-              }
-              await new Promise((r) => setTimeout(r, 120));
-            } catch (err) {
-              if (err && err.name === "AbortError") return;
-            }
+            if (!isCommentIdTarget && probePage >= highPage) highPage = Math.min(highPage, probePage - 1);
           }
         }
       } finally {
@@ -28958,7 +29891,7 @@
       }
 
       if (!onJumpView()) return;
-      if (expandThread && !isTargetPresent()) return false;
+      if (!foundDuringLoad && !isTargetPresent()) return false;
       if (foundPageNum > 0) room.currentPageNum = foundPageNum;
       room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
       await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq, onJumpView);
@@ -28974,6 +29907,9 @@
       (expandThread ? target.querySelector(".nsc-thread-wrap.is-collapsed") : null);
     if (hiddenThread) {
       hiddenThread.classList.remove("is-collapsed");
+      if (typeof refreshCollapsibleBlockquotes === "function") {
+        refreshCollapsibleBlockquotes(hiddenThread);
+      }
       const parentMsg = hiddenThread.closest(".nsc-msg");
       if (parentMsg) {
         if (parentMsg.dataset.floor) _expandedThreadFloors.add(String(parentMsg.dataset.floor));
@@ -34395,8 +35331,13 @@
 
     // 4. 今日签到获得鸡腿 (deterministic fallback from state.checkinToday / state.autoCheckinDate)
     const todayStr = getBeijingDateStr();
-    const ckToday = state.checkinToday && state.checkinToday.date === todayStr ? state.checkinToday : null;
-    const signedToday = state.autoCheckinDate === todayStr || Boolean(ckToday);
+    const curUid = state.currentUserId;
+    const ckToday = (
+      state.checkinToday &&
+      state.checkinToday.date === todayStr &&
+      (!curUid || !state.checkinToday.uid || String(state.checkinToday.uid) === String(curUid))
+    ) ? state.checkinToday : null;
+    const signedToday = isCheckinDoneForUidToday(curUid, todayStr) || Boolean(ckToday);
     const ckGain = signedToday ? (ckToday && ckToday.gain !== null && ckToday.gain !== undefined ? Number(ckToday.gain) : 5) : 0;
     byKey.set("checkin", {
       label: "今日签到获得鸡腿",
@@ -34614,33 +35555,41 @@
 
   async function syncTodayCheckinGainIfNeeded() {
     const today = getBeijingDateStr();
-    if (state.checkinToday && state.checkinToday.date === today && state.checkinToday.gain !== null) {
+    const uid = state.currentUserId;
+    const scopedToday = getScopedCheckinDateKey(uid, today);
+    if (
+      state.checkinToday &&
+      state.checkinToday.date === today &&
+      state.checkinToday.gain !== null &&
+      (!uid || !state.checkinToday.uid || String(state.checkinToday.uid) === String(uid))
+    ) {
       return state.checkinToday;
     }
-    const uid = state.currentUserId;
     const authGen = _profileAuthGen;
     const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen;
     const localHit = extractTodayCheckinFromCreditRows(state.hubData.credit.items, today);
     if (localHit) {
+      if (uid) localHit.uid = String(uid);
       state.checkinToday = localHit;
       saveJson(LS.CHECKIN_TODAY, localHit);
-      state.autoCheckinDate = today;
-      safeSetLs(LS.AUTO_CHECKIN_DATE, today);
+      state.autoCheckinDate = scopedToday;
+      safeSetLs(LS.AUTO_CHECKIN_DATE, scopedToday);
       renderUserHubIfOpen();
       return localHit;
     }
-    if (_todayCheckinSyncDate === today) return null;
-    _todayCheckinSyncDate = today;
+    if (_todayCheckinSyncDate === scopedToday) return null;
+    _todayCheckinSyncDate = scopedToday;
     try {
       const json = await apiGetJson("/api/account/credit/page-1");
       if (!isCurrent()) return null;
       const rows = (json && (Array.isArray(json.data) ? json.data : json.data?.list || json.data?.records)) || [];
       const hit = extractTodayCheckinFromCreditRows(rows, today);
       if (hit) {
+        if (uid) hit.uid = String(uid);
         state.checkinToday = hit;
         saveJson(LS.CHECKIN_TODAY, hit);
-        state.autoCheckinDate = today;
-        safeSetLs(LS.AUTO_CHECKIN_DATE, today);
+        state.autoCheckinDate = scopedToday;
+        safeSetLs(LS.AUTO_CHECKIN_DATE, scopedToday);
         renderUserHubIfOpen();
         return hit;
       }
@@ -35254,7 +36203,12 @@
 
     const subbar = modal.querySelector("#nsc-hub-subbar");
     const body = modal.querySelector("#nsc-hub-body");
+    if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") {
+      const sdDrawer = typeof modal.querySelector === "function" ? modal.querySelector("#nsc-sd-drawer") : null;
+      if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
+    }
     const isHubListTab = state.hubTab === "posts" || state.hubTab === "comments" || state.hubTab === "collections";
+    const preserveHubNotifBody = sameTab && state.hubTab === "notif" && (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") && body.dataset?.nscHubNotifSub === state.hubNotifSub;
     subbar.style.display = (state.hubTab === "attendance" || state.hubTab === "progress") ? "none" : "";
     const focused = document.activeElement;
     const focusAction = sameTab && focused && subbar.contains(focused) ? focused.dataset.toolbarAction : null;
@@ -35263,7 +36217,10 @@
       subbar.innerHTML = "";
       clearSpaceTimeScope(body);
       cleanupHubIframes(body);
-      body.innerHTML = "";
+      if (!preserveHubNotifBody) {
+        if (body.dataset) delete body.dataset.nscHubNotifSub;
+        body.innerHTML = "";
+      }
     }
     body.style.padding = "";
     body.style.overflow = "";
@@ -35393,37 +36350,67 @@
         const sortedNotifs = typeof sortNotificationRows === "function"
           ? sortNotificationRows(st.items, notifKind)
           : [...st.items];
-        sortedNotifs.forEach((it) => {
-          const row = document.createElement("div");
-          row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
-          const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
-          row.innerHTML = `
-            <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
-            <div class="nsc-hub-row-main">
-              <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
-              <div class="nsc-hub-row-sub">
-                <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
-                <span>#${escHtml(String(it.floorId || 0))}</span>
-                ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
-              </div>
-            </div>
-            ${notificationReadBadgeHtml(it)}
-          `;
-          row.addEventListener("click", () => {
-            closeHub();
-            if (!it.viewed) markNotificationViewed(notifKind, it);
-            switchChannel(state.hubNotifSub, false);
-            openPostInChat({
-              postId: it.postId,
-              url: it.url,
-              title: it.title,
-              author: it.author,
-              avatar: it.avatar,
-              targetFloor: it.floorId ? String(it.floorId) : (it.commentId ? String(it.commentId) : ""),
-            });
+        const existingHubRows = preserveHubNotifBody && typeof body.querySelectorAll === "function"
+          ? Array.from(body.querySelectorAll(".nsc-hub-row[data-row-key]"))
+          : [];
+        const canPatchHubNotifs = existingHubRows.length === sortedNotifs.length &&
+          existingHubRows.length > 0 &&
+          existingHubRows.every((el, idx) => el.dataset && el.dataset.rowKey === sortedNotifs[idx].rowKey);
+        if (canPatchHubNotifs) {
+          sortedNotifs.forEach((it, idx) => {
+            const row = existingHubRows[idx];
+            row._nscNotifItem = it;
+            row.classList.toggle("is-read", Boolean(it.viewed));
+            const oldBadge = typeof row.querySelector === "function" ? row.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta") : null;
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml(it);
+            }
           });
-          body.appendChild(row);
-        });
+          if (typeof body.querySelectorAll === "function") {
+            body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+          }
+        } else {
+          if (preserveHubNotifBody) body.innerHTML = "";
+          if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+          sortedNotifs.forEach((it) => {
+            const row = document.createElement("div");
+            if (row.dataset) row.dataset.rowKey = it.rowKey;
+            row._nscNotifItem = it;
+            row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
+            const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
+            row.innerHTML = `
+              <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+              <div class="nsc-hub-row-main">
+                <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
+                <div class="nsc-hub-row-sub">
+                  <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
+                  <span>#${escHtml(String(it.floorId || 0))}</span>
+                  ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
+                </div>
+              </div>
+              ${notificationReadBadgeHtml(it)}
+            `;
+            row.addEventListener("click", () => {
+              const curIt = row._nscNotifItem || it;
+              state.selectedNotifKey = curIt.rowKey;
+              closeHub();
+              if (!curIt.viewed) markNotificationViewed(notifKind, curIt);
+              switchChannel(state.hubNotifSub, false);
+              const tf = typeof resolveNotificationTargetFloor === "function"
+                ? resolveNotificationTargetFloor(curIt)
+                : (curIt.floorId ? String(curIt.floorId) : (curIt.commentId ? String(curIt.commentId) : ""));
+              openPostInChat({
+                postId: curIt.postId,
+                url: curIt.url,
+                title: curIt.title,
+                author: curIt.author,
+                avatar: curIt.avatar,
+                targetFloor: tf,
+              });
+            });
+            body.appendChild(row);
+          });
+        }
         appendNotificationStatus(body, notifKind, sortedNotifs);
         if (unassignedHubNotice) {
           const noteEl = document.createElement("div");
@@ -35547,10 +36534,12 @@
               openUserProfileModal({ uid: uEl.dataset.uid, name: uEl.textContent.trim() });
             });
           });
+          const sysRowKey = `sys:${ids.join(",") || it.id}`;
           card.querySelectorAll(".nsc-sn-post[data-pid]").forEach((pEl) => {
             pEl.addEventListener("click", (e) => {
               e.preventDefault();
               e.stopPropagation();
+              state.selectedNotifKey = sysRowKey;
               closeHub();
               if (it.unread && ids.length) markSysNoticesRead(ids);
               switchChannel("sys-notice", false);
@@ -35563,6 +36552,7 @@
             });
           });
           card.addEventListener("click", () => {
+            state.selectedNotifKey = sysRowKey;
             if (it.firstPost) {
               closeHub();
               if (it.unread && ids.length) markSysNoticesRead(ids);
@@ -36076,26 +37066,56 @@
       const unresolvedUids = new Set();
 
       st.items.forEach((it) => {
-        const amt = Math.abs(Number(it.amount || it.diff || it.stardust || it.count || 1));
-        const isRecv = st.mode === "recv";
-        const peerId = String(isRecv ? (it.peer_id || "") : (it.member_id || "")).trim();
+        const rawDelta = Number(it.diff ?? it.amount ?? it.stardust ?? it.count ?? 0);
+        const amt = Math.abs(rawDelta || 1);
+        const isRecvQuery = st.mode === "recv";
+        const peerId = String(isRecvQuery ? (it.peer_id || "") : (it.member_id || "")).trim();
         const rawType = String(it.type || "").toLowerCase();
         const refId = parseInt(it.ref_id || it.refId || 0, 10);
         const isUpvote = refId === 10 || rawType.includes("upvote") || rawType.includes("like") || Boolean(it.comment_id);
         const cachedPeer = (peerId && (typeof isSafeDictKey !== "function" || isSafeDictKey(peerId)) && state.userCache && Object.prototype.hasOwnProperty.call(state.userCache, peerId))
           ? state.userCache[peerId]
           : null;
-        const resolvedName = (isRecv ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
+        const resolvedName = (isRecvQuery ? it.peer_name : it.member_name) || (cachedPeer && cachedPeer.name && cachedPeer.name !== "Seeker" ? cachedPeer.name : "");
         if (peerId && !resolvedName) unresolvedUids.add(peerId);
 
         const displayName = resolvedName || (peerId ? `用户 #${peerId}` : "系统");
-        const typeMeta = isUpvote
-          ? (isRecv
-            ? { label: "收到点赞", toneCls: "is-tone-upvote-in", tagCls: "is-upvote-in" }
-            : { label: "送出点赞", toneCls: "is-tone-upvote-out", tagCls: "is-upvote-out" })
-          : (isRecv
-            ? { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" }
-            : { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" });
+        let typeMeta;
+        let deltaCls = "pos";
+        let deltaText = `+${amt}`;
+        if (isUpvote) {
+          if (isRecvQuery) {
+            typeMeta = { label: "收到点赞", toneCls: "is-tone-upvote-in", tagCls: "is-upvote-in" };
+            deltaCls = "pos";
+            deltaText = `+${amt}`;
+          } else {
+            typeMeta = { label: "送出点赞", toneCls: "is-tone-upvote-out", tagCls: "is-upvote-out" };
+            deltaCls = "";
+            deltaText = "赞";
+          }
+        } else if (isRecvQuery) {
+          // member_id=uid 账簿中 diff<0 为本人转出，diff>=0 为本人收款
+          if (rawDelta < 0) {
+            typeMeta = { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" };
+            deltaCls = "neg";
+            deltaText = `-${amt}`;
+          } else {
+            typeMeta = { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" };
+            deltaCls = "pos";
+            deltaText = `+${amt}`;
+          }
+        } else {
+          // peer_id=uid 镜像行中 diff 是对方(member_id)的增减：对方 +amt 表示我方送出，对方 -amt 表示我方收到
+          if (rawDelta < 0) {
+            typeMeta = { label: "收到转账", toneCls: "is-tone-transfer-in", tagCls: "is-transfer-in" };
+            deltaCls = "pos";
+            deltaText = `+${amt}`;
+          } else {
+            typeMeta = { label: "送出转账", toneCls: "is-tone-transfer-out", tagCls: "is-transfer-out" };
+            deltaCls = "neg";
+            deltaText = `-${amt}`;
+          }
+        }
 
         const avHtml = peerId
           ? `<img class="nsc-hub-row-av" src="/avatar/${escHtml(peerId)}.png" loading="lazy" decoding="async" alt="" />`
@@ -36119,7 +37139,7 @@
               ${it.created_at ? `<span>${escHtml(formatChineseTime("", it.created_at, ""))}</span>` : ""}
             </div>
           </div>
-          <span class="nsc-hub-delta ${isRecv ? "pos" : "neg"}">${isRecv ? `+${amt}` : `-${amt}`}</span>
+          <span class="nsc-hub-delta${deltaCls ? " " + deltaCls : ""}"${!deltaCls ? ` style="color:var(--nsc-muted);"` : ""}>${escHtml(deltaText)}</span>
         `;
         const avEl = row.querySelector(".nsc-hub-row-av");
         if (avEl && peerId) {
@@ -36322,14 +37342,20 @@
       const st = state.hubData.board;
       const res = state.hubData.checkinResult;
       const todayStr = getBeijingDateStr();
-      const signedToday = state.autoCheckinDate === todayStr || (state.checkinToday && state.checkinToday.date === todayStr);
+      const attUid = state.currentUserId;
+      const attCkToday = (
+        state.checkinToday &&
+        state.checkinToday.date === todayStr &&
+        (!attUid || !state.checkinToday.uid || String(state.checkinToday.uid) === String(attUid))
+      ) ? state.checkinToday : null;
+      const signedToday = isCheckinDoneForUidToday(attUid, todayStr) || Boolean(attCkToday);
       const todayGain =
-        state.checkinToday && state.checkinToday.date === todayStr && state.checkinToday.gain !== null
-          ? state.checkinToday.gain
+        attCkToday && attCkToday.gain !== null
+          ? attCkToday.gain
           : (res && res.gain !== undefined ? Number(res.gain) : null);
       const todayCurrent =
-        state.checkinToday && state.checkinToday.date === todayStr && state.checkinToday.current !== null
-          ? state.checkinToday.current
+        attCkToday && attCkToday.current !== null
+          ? attCkToday.current
           : (res && res.current !== undefined ? Number(res.current) : null);
       const isLoadingCk = Boolean(state.hubData.checkinLoading);
       const subText = signedToday
@@ -36605,6 +37631,8 @@
   function closeUserHubModal() {
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
+    const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
+    if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
     bd.classList.remove("is-open");
     for (const k of ["posts", "comments", "collections"]) {
       abortControlledIndex(state.hubData?.[k]);
@@ -36675,7 +37703,7 @@
     const sv = state.registry && state.registry.hubSubViews && state.registry.hubSubViews.stardust;
     if (!sv || typeof sv.openForTarget !== "function") return false;
     if (typeof isPluginEnabled === "function") {
-      if (!isPluginEnabled("plugins/core-hub-analytics.js") || !isPluginEnabled("feature:hub-analytics")) return false;
+      if (!isPluginEnabled("plugins/core-hub-analytics.js")) return false;
     }
     return true;
   }
@@ -37170,7 +38198,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           </div>
         `;
         card.addEventListener("click", () => {
-          applyThemeMode(th.id);
+          applyThemeMode(th.id, { disableCustom: true });
           renderBaseModalIfOpen();
         });
         grid.appendChild(card);
@@ -39519,7 +40547,8 @@ sdk.registerUserAction({
       let initBottom = bVal;
 
       orb.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || dragging) return;
+        const activePointerId = e.pointerId;
         dragging = true;
         hasMoved = false;
         startX = e.clientX;
@@ -39527,10 +40556,10 @@ sdk.registerUserAction({
         const rect = orb.getBoundingClientRect();
         initRight = window.innerWidth - rect.right;
         initBottom = window.innerHeight - rect.bottom;
-        try { orb.setPointerCapture(e.pointerId); } catch (_) {}
+        try { orb.setPointerCapture(activePointerId); } catch (_) {}
 
         const onMove = (ev) => {
-          if (!dragging) return;
+          if (!dragging || (activePointerId !== undefined && ev.pointerId !== activePointerId)) return;
           const dx = ev.clientX - startX;
           const dy = ev.clientY - startY;
           if (Math.hypot(dx, dy) > 5) hasMoved = true;
@@ -39539,12 +40568,13 @@ sdk.registerUserAction({
           orb.style.right = `${nr}px`;
           orb.style.bottom = `${nb}px`;
         };
-        const onUp = () => {
-          if (!dragging) return;
-          dragging = false;
+        const onUp = (ev) => {
+          if (activePointerId !== undefined && ev && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return;
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
           window.removeEventListener("pointercancel", onUp);
+          if (!dragging) return;
+          dragging = false;
           if (hasMoved) {
             const rect = orb.getBoundingClientRect();
             const pos = {

@@ -289,6 +289,7 @@
     // 2. 全量星辰账本分析器（支持任意用户查询 + 分 UID 缓存 + 双向转账分类 + 侧滑预览抽屉）
     // =========================================================================
     const STARDUST_CACHE_MAX_USERS = 20;
+    const STARDUST_CACHE_SCHEMA_VERSION = 2;
     const STARDUST_FAIL_UID_TTL_MS = 10 * 60 * 1000;
     const _stardustUidCache = new Map();
     const _sdIdbChecked = new Set();
@@ -301,7 +302,10 @@
       _stardustUidCache.set(suid, entry);
       if (_stardustUidCache.size > STARDUST_CACHE_MAX_USERS) {
         const oldest = _stardustUidCache.keys().next().value;
-        if (oldest !== undefined) _stardustUidCache.delete(oldest);
+        if (oldest !== undefined) {
+          _stardustUidCache.delete(oldest);
+          _sdIdbChecked.delete(oldest);
+        }
       }
     }
 
@@ -345,15 +349,21 @@
         "diff", "amount", "stardust", "stardusts", "count", "delta", "value", "points",
         "num", "quantity", "change", "trade_stardust", "credit", "score", "gain",
       ];
+      let sawZeroPriority = false;
       for (const k of priorityKeys) {
         if (r[k] !== undefined && r[k] !== null && r[k] !== "") {
           const num = parseFloat(String(r[k]).replace(/[^\d.-]/g, ""));
-          if (!Number.isNaN(num) && num !== 0) return num;
+          if (!Number.isNaN(num)) {
+            if (num !== 0) return num;
+            sawZeroPriority = true;
+          }
         }
       }
+      if (sawZeroPriority) return 0;
 
       const ignoreKeys = new Set([
-        "id", "_id", "member_id", "peer_id", "ref_id", "post_id", "comment_id",
+        "id", "_id", "member_id", "memberId", "peer_id", "peerId", "ref_id", "refId",
+        "post_id", "postId", "comment_id", "commentId",
         "created_at", "updated_at", "timestamp", "time", "status", "code",
         "floor", "balance", "remain", "type", "_querySide",
       ]);
@@ -402,6 +412,21 @@
       const seenKeys = new Set();
 
       for (const r of rawRows || []) {
+        const mId = r.member_id ? parseInt(r.member_id, 10) : 0;
+        const pId = r.peer_id ? parseInt(r.peer_id, 10) : 0;
+        const rawType = String(r.type || "").toLowerCase();
+        const refId = parseInt(r.ref_id || r.refId || 0, 10);
+        const extractedNum = extractAmount(r);
+        const isUpvote = (refId === 10) || rawType.includes("upvote") || rawType.includes("like") || Boolean(r.comment_id);
+        const side = r._querySide || "recv";
+
+        // 复式账簿去重：NodeSeek 转账会为双方各生成一条独立 id 记录（member_id=uid 已完整覆盖收入 diff>0 与支出 diff<0）；
+        // peer_id=uid（side==="sent"）仅用于补齐单式记录的「送出点赞」，丢弃转账镜像行且必须在 seenKeys 写入前过滤，防自转乱序误吞。
+        if (!isUpvote) {
+          if (side === "sent") continue;
+          if (uidNum > 0 && mId > 0 && mId !== uidNum && pId === uidNum) continue;
+        }
+
         const rawId = (r.id !== undefined && r.id !== null && r.id !== "") ? String(r.id) : "";
         const dedupId = rawId ? `raw:${rawId}` : stardustRecordKey(r);
         if (seenKeys.has(dedupId)) continue;
@@ -410,54 +435,35 @@
         const rawCreatedAt = typeof parseFlexibleDate === "function"
           ? parseFlexibleDate(r.created_at)
           : (typeof r.created_at === "number" ? (r.created_at > 1e11 ? r.created_at : r.created_at * 1000) : 0);
-        const mId = r.member_id ? parseInt(r.member_id, 10) : 0;
-        const pId = r.peer_id ? parseInt(r.peer_id, 10) : 0;
-        const rawType = String(r.type || "").toLowerCase();
-        const refId = parseInt(r.ref_id || r.refId || 0, 10);
-        const extractedNum = extractAmount(r);
-        const isUpvote = (refId === 10) || rawType.includes("upvote") || rawType.includes("like") || Boolean(r.comment_id);
         const absAmt = Math.abs(extractedNum || 1);
-        const side = r._querySide || "recv";
-
-        // 先依据 _querySide 与 peer_id(发送方)/member_id(接收方) 判定方向，再看数额正负
-        let isOutgoing = false;
-        if (uidNum > 0 && pId === uidNum && mId !== uidNum) {
-          isOutgoing = true;
-        } else if (uidNum > 0 && mId === uidNum && pId > 0 && pId !== uidNum) {
-          isOutgoing = false;
-        } else if (side === "sent") {
-          isOutgoing = true;
-        } else if (extractedNum < 0 || rawType.includes("out") || rawType.includes("send") || rawType.includes("pay")) {
-          isOutgoing = true;
-        } else {
-          isOutgoing = false;
-        }
 
         let category;
         let finalAmount;
+        let peerUid = 0;
         if (isUpvote) {
-          category = isOutgoing ? "upvote_out" : "upvote_in";
+          const isUpvoteOut = (side === "sent") || (uidNum > 0 && pId === uidNum && mId > 0 && mId !== uidNum);
+          category = isUpvoteOut ? "upvote_out" : "upvote_in";
           finalAmount = absAmt;
+          peerUid = isUpvoteOut ? (mId > 0 ? mId : 0) : (pId > 0 ? pId : 0);
         } else {
+          let isOutgoing = false;
+          if (extractedNum < 0) {
+            isOutgoing = true;
+          } else if (extractedNum > 0) {
+            isOutgoing = false;
+          } else if (rawType.includes("out") || rawType.includes("send") || rawType.includes("pay")) {
+            isOutgoing = true;
+          }
           category = isOutgoing ? "transfer_out" : "transfer_in";
           finalAmount = isOutgoing ? -absAmt : absAmt;
-        }
-
-        let peerUid = 0;
-        if (uidNum > 0) {
-          if (isOutgoing) {
-            peerUid = (mId && mId !== uidNum) ? mId : ((pId && pId !== uidNum) ? pId : (mId || pId || 0));
-          } else {
-            peerUid = (pId && pId !== uidNum) ? pId : ((mId && mId !== uidNum) ? mId : (pId || mId || 0));
-          }
-        } else {
-          peerUid = side === "sent" ? (mId || pId || 0) : (pId || mId || 0);
+          // member_id=uid 的账簿行中，对方严格为 peer_id（0/空表示系统记录，绝不归因到本人 UID）
+          peerUid = pId > 0 ? pId : 0;
         }
 
         list.push({
           id: stardustRecordKey(r),
           rawId,
-          side,
+          side: category === "upvote_out" ? "sent" : "recv",
           rawCreatedAt: rawCreatedAt || 0,
           amount: finalAmount,
           targetUid: peerUid ? String(peerUid) : "",
@@ -561,7 +567,9 @@
       }
 
       const netCalculated = totalIncome - totalExpense;
-      const displayBal = netCalculated > 0 ? netCalculated : (getBalanceFallback(targetUid) || netCalculated);
+      const displayBal = (records.length > 0 && netCalculated >= 0)
+        ? netCalculated
+        : (getBalanceFallback(targetUid) || netCalculated);
 
       return {
         displayBal,
@@ -617,12 +625,17 @@
       try {
         const stored = await nscIdbGet("sd_ledger_" + suid);
         _sdIdbChecked.add(suid);
-        if (stored && Array.isArray(stored.records) && !_stardustUidCache.has(suid)) {
+        if (
+          stored &&
+          Number(stored.schemaVersion) === STARDUST_CACHE_SCHEMA_VERSION &&
+          Array.isArray(stored.records) &&
+          !_stardustUidCache.has(suid)
+        ) {
           const normalized = stored.records.map((r) => ({
             ...r,
             id: String(r.id || ""),
             rawId: r.rawId ? String(r.rawId) : "",
-            side: r.side || (r.category === "upvote_out" || r.category === "transfer_out" ? "sent" : "recv"),
+            side: r.side || (r.category === "upvote_out" ? "sent" : "recv"),
             targetUid: r.targetUid ? String(r.targetUid) : "",
             postId: r.postId ? String(r.postId) : "",
             commentId: r.commentId ? String(r.commentId) : "",
@@ -634,6 +647,7 @@
             records: normalized,
             lastSyncTs: Number(stored.lastSyncTs) || 0,
             fullFetched: Boolean(stored.fullFetched),
+            schemaVersion: STARDUST_CACHE_SCHEMA_VERSION,
           });
           if (state.hubTab === "stardust" && state.hubStardustView === "analytics") {
             renderUserHubIfOpen();
@@ -650,6 +664,7 @@
       const suid = String(uid || "");
       if (!suid) return;
       const entry = {
+        schemaVersion: STARDUST_CACHE_SCHEMA_VERSION,
         uid: suid,
         name: getResolvedStardustUserName(suid) || "",
         records: Array.isArray(records) ? records : [],
@@ -874,10 +889,9 @@
       if (effectiveMode === "incremental" && cached) {
         for (const r of cached.records) {
           const k = r.rawId ? `raw:${r.rawId}` : `key:${r.id}`;
-          if (r.side === "sent" || r.category === "upvote_out" || r.category === "transfer_out") {
+          if (r.side === "sent" || r.category === "upvote_out") {
             cachedSentKeys.add(k);
-          }
-          if (r.side === "recv" || r.category === "upvote_in" || r.category === "transfer_in") {
+          } else {
             cachedRecvKeys.add(k);
           }
         }
@@ -1164,7 +1178,10 @@
 
       actionsEl.innerHTML = "";
       if (qUid && pUid) {
-        const ledgerHref = `/stardust/list?member_id=${encodeURIComponent(qUid)}&peer_id=${encodeURIComponent(pUid)}${item && item.refId ? `&ref_id=${encodeURIComponent(item.refId)}` : ""}`;
+        const isUpvoteOutItem = Boolean(item && item.category === "upvote_out");
+        const qMember = isUpvoteOutItem ? pUid : qUid;
+        const qPeer = isUpvoteOutItem ? qUid : pUid;
+        const ledgerHref = `/stardust/list?member_id=${encodeURIComponent(qMember)}&peer_id=${encodeURIComponent(qPeer)}${item && item.refId ? `&ref_id=${encodeURIComponent(item.refId)}` : ""}`;
         const extLink = document.createElement("a");
         extLink.className = "nsc-mini-btn";
         extLink.href = ledgerHref;

@@ -347,7 +347,7 @@ footer { background-color: rgba(255, 255, 255, 0.15) !important; } /* 页脚更�
           </div>
         `;
         card.addEventListener("click", () => {
-          applyThemeMode(th.id);
+          applyThemeMode(th.id, { disableCustom: true });
           renderBaseModalIfOpen();
         });
         grid.appendChild(card);
@@ -2696,7 +2696,8 @@ sdk.registerUserAction({
       let initBottom = bVal;
 
       orb.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || dragging) return;
+        const activePointerId = e.pointerId;
         dragging = true;
         hasMoved = false;
         startX = e.clientX;
@@ -2704,10 +2705,10 @@ sdk.registerUserAction({
         const rect = orb.getBoundingClientRect();
         initRight = window.innerWidth - rect.right;
         initBottom = window.innerHeight - rect.bottom;
-        try { orb.setPointerCapture(e.pointerId); } catch (_) {}
+        try { orb.setPointerCapture(activePointerId); } catch (_) {}
 
         const onMove = (ev) => {
-          if (!dragging) return;
+          if (!dragging || (activePointerId !== undefined && ev.pointerId !== activePointerId)) return;
           const dx = ev.clientX - startX;
           const dy = ev.clientY - startY;
           if (Math.hypot(dx, dy) > 5) hasMoved = true;
@@ -2716,12 +2717,13 @@ sdk.registerUserAction({
           orb.style.right = `${nr}px`;
           orb.style.bottom = `${nb}px`;
         };
-        const onUp = () => {
-          if (!dragging) return;
-          dragging = false;
+        const onUp = (ev) => {
+          if (activePointerId !== undefined && ev && ev.pointerId !== undefined && ev.pointerId !== activePointerId) return;
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
           window.removeEventListener("pointercancel", onUp);
+          if (!dragging) return;
+          dragging = false;
           if (hasMoved) {
             const rect = orb.getBoundingClientRect();
             const pos = {
