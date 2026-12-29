@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.48`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.49`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -486,6 +486,9 @@ body.nsc-app-active [.nsc-head-collapsed]
 - `v7.29.48` 将信息区隐私打码升级为 **Telegram Spoiler（流动星光 / 流沙粒子剧透遮罩）** 并扩展覆盖用户名与全部账号统计数值：
   1. **全项精准数值遮罩与可逆 DOM 包装**：在 `06-channels-messages/01-nav-shell-search.js` 新增 `wrapUserCardStatValues` / `unwrapUserCardStatValues`，开启隐私模式后自动用语义标签 `<data class="nsc-spoiler-val">` 仅包裹 7 项统计行尾部数值（`Lv 8` / 鸡腿 / 星辰 / 主题帖 / 评论数 / 粉丝 / 收藏，不污染任何 `span` 选择器与 `.textContent` 读写），同时覆盖 `.Username` 与 `.notify-count` 通知计数红标，保留左侧图标与中文标签可读；并调整 `ensureUserCardMenuButtons` 先执行超 6 级扩展等级再同步遮罩，联动 `02.03` 收藏变更、`06.02` 未读红标增量更新、`08.03` 合成名片更新与 `08.04` 签到鸡腿刷新；
   2. **单循环高分 Canvas 流动星光粒子与点击消散交互**：在 `06.01` 与 `03-styles/04-right-hub-mobile.js` 实现共享 30fps 节流单 rAF 粒子引擎（浅色墨蓝星尘 / 护眼琥珀流沙 / 暗黑银青星光三主题动态色板，后台页签自动暂停、`prefers-reduced-motion` 降级为单帧静态星场零循环）；在 `#nsc-right-user` 捕获阶段拦截点击已遮罩粒子项（防止误跳转 Hub/空间），以点击坐标为圆心触发 440ms 粒子放射消散与文字去模糊显现，展开后再次点击恢复正常跳转，切换眼睛开关统一复位并在 `restoreNativeWidgets()` / 账号重置时完整清理 rAF、监听、画布与 `<data>` 节点实现零残留退场。（离线 227 项测试与 6 项 Lint 全部通过；因 `chrome-inspector` 扩展本次响应超时，真机视觉粒子动效与点击消散手感待覆盖更新后实机复核。）
+- `v7.29.49` 重构信息区隐私涂层视觉与列宽对齐，全面贴合 SeekChat macOS 设计体系：
+  1. **下方 8 项统计涂层严格等宽上下对齐**：在 `03-styles/04-right-hub-mobile.js` 为隐私态 `.stat-block a` 启用全宽 Flex 布局与 `justify-content: space-between`，统一 7 项 `<data class="nsc-spoiler-val">` 与 `.notify-count` 通知红标为等宽右对齐固定尺寸（`--nsc-spoiler-stat-w: 48px × 17px`，`<= 1120px` 窄栏自适应 `42px`），经 `chrome-inspector` 在护眼实机页面实测两列 8 行全部严格对齐（左列 `118px` / 右列 `118px`，零错位、零溢出）；用户名保持 `width: fit-content` + `min-width: 72px` 紧凑比例；
+  2. **macOS 拉丝刮刮乐金属涂层 + 极简星芒 SVG + 柔和萤火虫微光**：替换原先噪点感过重的细碎点阵，在 `03-styles/04-right-hub-mobile.js` 采用浅色阳极氧化银 / 护眼香槟金丝缎 / 暗黑深空灰三套细腻斜纹拉丝刮刮乐质感（`repeating-linear-gradient(-45deg)` + 柔和扫光 `nscFoilSheen` + 纯 CSS 遮罩着色的极简三星芒 SVG 纹饰），并在 `06.01` 将 Canvas 粒子重构为每条 6–9 颗均匀分布的径向柔光萤火虫（`createRadialGradient` 亮核 + 扩散光晕），点击刮开时萤火虫轻盈四散升空并显现清晰数值。（离线 227 项测试与 6 项 Lint 全部通过；两列 8 行等宽对齐已通过 `chrome-inspector` 实测确认，刮刮乐涂层与萤火虫动效实机观感待覆盖更新后核验。）
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

@@ -251,10 +251,22 @@ function makeDomNode(tag = "div", canvasDrawLog = null) {
         restore() {},
         setTransform() {},
         clearRect() {},
+        createRadialGradient() {
+          const stops = [];
+          return {
+            _stops: stops,
+            addColorStop(offset, color) { stops.push({ offset, color }); },
+          };
+        },
         beginPath() {},
         arc() {},
         fill() {
-          if (canvasDrawLog) canvasDrawLog.push({ fillStyle: this.fillStyle, alpha: this.globalAlpha });
+          if (canvasDrawLog) {
+            const c = typeof this.fillStyle === "string"
+              ? this.fillStyle
+              : (this.fillStyle && Array.isArray(this.fillStyle._stops) ? this.fillStyle._stops.map((s) => s.color).join("|") : "");
+            canvasDrawLog.push({ fillStyle: c, alpha: this.globalAlpha });
+          }
         },
       };
     };
@@ -433,11 +445,11 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
   assert.equal(dom.notifBadge.classList.contains("is-spoiler-masked"), true);
   assert.equal(dom.notifLabel.classList.contains("is-spoiler-masked"), false, "'通知' label stays visible while count badge is masked");
 
-  // 2) Canvas particles actually render with Dusk warm sand palette
-  assert.ok(drawLog.length >= 200, `expected >200 particle draws across 9 targets, got ${drawLog.length}`);
-  assert.ok(drawLog.some((d) => d.fillStyle === "#5c432b" || d.fillStyle === "#b8621c"), "Dusk theme must render warm amber/sand particles");
+  // 2) Canvas firefly bokeh orbs actually render with Dusk warm golden firefly palette (5-9 serene fireflies per pill)
+  assert.ok(drawLog.length >= 90, `expected >=90 halo+core firefly draws across 9 targets, got ${drawLog.length}`);
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("#fff9e6") || d.fillStyle.includes("rgba(234, 152, 46")), "Dusk theme must render warm golden firefly glow");
 
-  // Switching to Dark shifts particle palette cleanly on the next animation frame
+  // Switching to Dark shifts firefly glow palette cleanly on the next animation frame
   drawLog.length = 0;
   body.classList.remove("nsc-theme-dusk");
   body.classList.add("dark-layout");
@@ -446,7 +458,7 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
     rafQueue.delete(id);
     fn(nowMs);
   }
-  assert.ok(drawLog.some((d) => d.fillStyle === "#f8fafc" || d.fillStyle === "#7dd3fc"), "Dark theme must shift particles to luminous silver-cyan starlight");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("#fef9c3")), "Dark theme must shift fireflies to moonlight-cyan & warm-gold glow");
 
   // 3) Clicking masked '6671' intercepts Hub navigation, starts 440ms particle dispersion, then settles revealed
   const legData = dom.legs.a.querySelector("data.nsc-spoiler-val");
@@ -501,8 +513,13 @@ test("v7.29.48: Telegram Spoiler masks Username + all 8 stat values with flowing
   assert.ok(canceledCount > 0, "cancelAnimationFrame must be called on cleanup");
 });
 
-test("v7.29.48: Telegram Spoiler CSS & dynamic stat re-sync hooks preserve v7.29.46 invariants", () => {
+test("v7.29.48 & v7.29.49: macOS scratch-foil + firefly CSS, aligned stat widths & dynamic stat re-sync hooks preserve v7.29.46 invariants", () => {
   assert.match(stylesSrc, /\.nsc-right-user \.user-card data\.nsc-spoiler-val\s*\{/);
+  assert.match(stylesSrc, /--nsc-spoiler-stat-w:\s*48px;/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a > span:not\(\.notify-count\)[\s\S]*?justify-content:\s*space-between !important;/);
+  assert.match(stylesSrc, /repeating-linear-gradient\(-45deg,/);
+  assert.match(stylesSrc, /data:image\/svg\+xml/);
+  assert.match(stylesSrc, /@keyframes nscFoilSheen/);
   assert.match(stylesSrc, /\.nsc-spoiler-canvas\s*\{[\s\S]*?pointer-events:\s*none !important;/);
   assert.match(stylesSrc, /@keyframes nscSpoilerTextUnblur/);
   assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.notify-count\.nsc-spoiler-target\.is-spoiler-masked/);

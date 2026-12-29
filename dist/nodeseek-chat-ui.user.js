@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.48
+// @version      7.29.49
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -726,7 +726,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.48",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.49",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -11424,19 +11424,74 @@
         display: inline-block !important; align-self: flex-start !important;
         width: fit-content !important; max-width: 100% !important; box-sizing: border-box !important;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        padding: 1px 0; border: 1px solid transparent; border-radius: 6px; position: relative;
-        transition: background-color 0.18s ease, color 0.24s ease;
+        padding: 1px 0; border: 1px solid transparent; border-radius: 7px; position: relative;
+        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.24s ease;
       }
       .nsc-right-user .user-card data.nsc-spoiler-val {
         font-style: normal; font-weight: inherit;
         display: inline-block; position: relative; vertical-align: baseline;
-        border-radius: 5px;
-        transition: background-color 0.18s ease, color 0.24s ease;
+        border-radius: 6px;
+        transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.24s ease;
+      }
+      /* macOS 隐私刮刮乐涂层 + 萤火虫微光：下方 8 项统计数值严格等宽上下对齐 */
+      #nsc-right-user.is-nick-privacy .user-card .stat-block a {
+        display: flex !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+        align-items: center !important;
+        overflow: visible !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .stat-block a > span:not(.notify-count) {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        gap: 4px !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .stat-block a > .notify-count {
+        margin-left: auto !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-revealed {
+        margin-left: auto;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
       }
       #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked,
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-dispersing,
-      #nsc-right-user.is-nick-privacy .user-card .stat-block a {
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-dispersing {
         overflow: visible !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        min-width: 72px !important;
+        height: 22px !important;
+        padding: 0 10px !important;
+        border-radius: 7px !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card {
+        --nsc-spoiler-stat-w: 48px;
+      }
+      @media (max-width: 1120px) {
+        #nsc-right-user.is-nick-privacy .user-card {
+          --nsc-spoiler-stat-w: 42px;
+        }
+      }
+      #nsc-right-user.is-nick-privacy .user-card data.nsc-spoiler-val.is-spoiler-masked,
+      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
+        width: var(--nsc-spoiler-stat-w, 48px) !important;
+        min-width: var(--nsc-spoiler-stat-w, 48px) !important;
+        max-width: var(--nsc-spoiler-stat-w, 48px) !important;
+        height: 17px !important;
+        line-height: 17px !important;
+        padding: 0 !important;
+        flex: 0 0 var(--nsc-spoiler-stat-w, 48px) !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        box-sizing: border-box !important;
+        border-radius: 6px !important;
       }
       #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
         position: relative !important;
@@ -11445,41 +11500,94 @@
         user-select: none !important;
         -webkit-user-select: none !important;
         cursor: pointer !important;
-        border-radius: 5px !important;
-        background: rgba(100, 116, 139, 0.09) !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked {
-        padding: 1px 3px;
-        margin: 0 -3px;
-        border-radius: 6px !important;
-      }
-      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
-        background: color-mix(in srgb, var(--nsc-accent) 13%, transparent) !important;
+        background:
+          repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.24) 0 2px, transparent 2px 5px),
+          linear-gradient(135deg, #e5ebf4 0%, #f5f8fd 48%, #dce4f1 100%) !important;
+        border: 1px solid rgba(15, 23, 42, 0.11) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.05) !important;
       }
       body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
-        background: rgba(148, 108, 66, 0.11) !important;
+        background:
+          repeating-linear-gradient(-45deg, rgba(255, 252, 244, 0.28) 0 2px, transparent 2px 5px),
+          linear-gradient(135deg, #e6d6bd 0%, #f3e8d5 48%, #dbc8ab 100%) !important;
+        border: 1px solid rgba(138, 102, 62, 0.24) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 252, 245, 0.88), inset 0 -1px 0 rgba(115, 82, 46, 0.08), 0 1px 2px rgba(72, 48, 24, 0.06) !important;
       }
       body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
-        background: rgba(226, 232, 240, 0.09) !important;
+        background:
+          repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.045) 0 2px, transparent 2px 5px),
+          linear-gradient(135deg, #2b3240 0%, #394254 48%, #252c38 100%) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.28) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
-        background: rgba(100, 116, 139, 0.11) !important;
-        min-width: 26px !important;
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
+        border-color: color-mix(in srgb, var(--nsc-accent) 56%, transparent) !important;
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 14%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
       }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
-        background: rgba(148, 108, 66, 0.13) !important;
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 22%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
-        background: rgba(226, 232, 240, 0.11) !important;
+      /* 中心极简星芒装饰 SVG（纯 CSS 遮罩着色，零额外 DOM） */
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: 28px;
+        height: 12px;
+        pointer-events: none;
+        z-index: 1;
+        background-color: rgba(71, 85, 105, 0.42);
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 14'%3E%3Cpath d='M18 1.5l1.3 4.2 4.2 1.3-4.2 1.3-1.3 4.2-1.3-4.2-4.2-1.3 4.2-1.3zM7.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7zM28.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z' fill='%23000'/%3E%3C/svg%3E") center / contain no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 14'%3E%3Cpath d='M18 1.5l1.3 4.2 4.2 1.3-4.2 1.3-1.3 4.2-1.3-4.2-4.2-1.3 4.2-1.3zM7.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7zM28.5 4l.7 2.2 2.2.7-2.2.7-.7 2.2-.7-2.2-2.2-.7 2.2-.7z' fill='%23000'/%3E%3C/svg%3E") center / contain no-repeat;
+        opacity: 0.72;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
+        background-color: rgba(148, 96, 42, 0.50);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::before {
+        background-color: rgba(203, 213, 225, 0.52);
+      }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover::before {
+        opacity: 0.96;
+        transform: scale(1.06);
+      }
+      /* 刮刮乐丝缎金属反光微扫 */
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: 1;
+        background: linear-gradient(112deg, transparent 24%, rgba(255, 255, 255, 0.58) 50%, transparent 76%);
+        background-size: 240% 100%;
+        background-position: 140% 0;
+        opacity: 0.70;
+      }
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+        background: linear-gradient(112deg, transparent 24%, rgba(255, 251, 240, 0.66) 50%, transparent 76%);
+        background-size: 240% 100%;
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+        background: linear-gradient(112deg, transparent 24%, rgba(255, 255, 255, 0.22) 50%, transparent 76%);
+        background-size: 240% 100%;
+      }
+      @keyframes nscFoilSheen {
+        0%, 18% { background-position: 145% 0; }
+        52%, 100% { background-position: -45% 0; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked::after {
+          animation: nscFoilSheen 4.6s ease-in-out infinite;
+        }
       }
       .nsc-spoiler-canvas {
         position: absolute !important;
-        inset: -4px -5px !important;
-        width: calc(100% + 10px) !important;
-        height: calc(100% + 8px) !important;
+        inset: -5px -6px !important;
+        width: calc(100% + 12px) !important;
+        height: calc(100% + 10px) !important;
         pointer-events: none !important;
         display: block !important;
         z-index: 2 !important;
@@ -21533,12 +21641,21 @@
   function getRightSpoilerPalette() {
     const body = document.body;
     if (body && (body.classList?.contains("dark-layout") || body.dataset?.nscTheme === "dark")) {
-      return ["#f8fafc", "#e2e8f0", "#cbd5e1", "#7dd3fc"];
+      return [
+        { core: "#ffffff", halo: "rgba(56, 189, 248, 0.78)", edge: "rgba(56, 189, 248, 0)" },
+        { core: "#fef9c3", halo: "rgba(251, 191, 36, 0.70)", edge: "rgba(251, 191, 36, 0)" },
+      ];
     }
     if (body && body.classList?.contains("nsc-theme-dusk")) {
-      return ["#5c432b", "#7c5834", "#b8621c", "#d99b52"];
+      return [
+        { core: "#fff9e6", halo: "rgba(234, 152, 46, 0.76)", edge: "rgba(234, 152, 46, 0)" },
+        { core: "#ffffff", halo: "rgba(184, 98, 28, 0.62)", edge: "rgba(184, 98, 28, 0)" },
+      ];
     }
-    return ["#334155", "#475569", "#64748b", "#007aff"];
+    return [
+      { core: "#ffffff", halo: "rgba(0, 122, 255, 0.62)", edge: "rgba(0, 122, 255, 0)" },
+      { core: "#ffffff", halo: "rgba(99, 102, 241, 0.54)", edge: "rgba(99, 102, 241, 0)" },
+    ];
   }
 
   function prefersReducedSpoilerMotion() {
@@ -21584,28 +21701,31 @@
     }
   }
 
-  const NSC_SPOILER_PAD_X = 5;
-  const NSC_SPOILER_PAD_Y = 4;
+  const NSC_SPOILER_PAD_X = 6;
+  const NSC_SPOILER_PAD_Y = 5;
 
   function createSpoilerParticles(w, h) {
-    const innerW = Math.max(16, w - NSC_SPOILER_PAD_X * 2);
-    const innerH = Math.max(10, h - NSC_SPOILER_PAD_Y * 2);
-    const area = Math.max(220, innerW * innerH);
-    const count = Math.max(28, Math.min(120, Math.round(area * 0.16)));
+    const innerW = Math.max(24, w - NSC_SPOILER_PAD_X * 2);
+    const innerH = Math.max(12, h - NSC_SPOILER_PAD_Y * 2);
+    // Serene macOS firefly bokeh motes: 6-9 evenly spaced soft glowing fireflies instead of noisy dust
+    const count = Math.max(6, Math.min(9, Math.round(innerW / 10) + 1));
     const particles = [];
     for (let i = 0; i < count; i++) {
+      const slotX = ((i + 0.5) / count) * innerW;
+      const jitterX = (Math.random() - 0.5) * (innerW / count) * 0.72;
       const angle = Math.random() * Math.PI * 2;
-      const speed = 5.5 + Math.random() * 13;
+      const speed = 3.2 + Math.random() * 5.6;
       particles.push({
-        x: NSC_SPOILER_PAD_X + Math.random() * innerW,
-        y: NSC_SPOILER_PAD_Y + Math.random() * innerH,
+        x: NSC_SPOILER_PAD_X + Math.max(3, Math.min(innerW - 3, slotX + jitterX)),
+        y: NSC_SPOILER_PAD_Y + 2 + Math.random() * Math.max(6, innerH - 4),
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        r: 0.56 + Math.random() * 0.72,
-        phase: Math.random() * Math.PI * 2,
-        freq: 0.0026 + Math.random() * 0.0038,
-        colorIdx: Math.random() < 0.20 ? 3 : Math.floor(Math.random() * 3),
-        baseAlpha: 0.45 + Math.random() * 0.55,
+        vy: Math.sin(angle) * speed * 0.65,
+        r: 0.9 + Math.random() * 0.45,
+        haloR: 3.8 + Math.random() * 2.8,
+        phase: (i / count) * Math.PI * 2 + Math.random() * 1.1,
+        freq: 0.0017 + Math.random() * 0.0018,
+        colorIdx: i % 2,
+        baseAlpha: 0.62 + Math.random() * 0.36,
         bvx: 0,
         bvy: 0,
       });
@@ -21731,13 +21851,27 @@
             else if (p.y > maxY) p.y -= (maxY - minY);
           }
         }
-        const twinkle = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
-        const alpha = Math.max(0, Math.min(1, p.baseAlpha * twinkle * fadeMul));
-        if (alpha <= 0.02) continue;
-        ctx2d.globalAlpha = alpha;
-        ctx2d.fillStyle = palette[p.colorIdx] || palette[0];
+        const breath = 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
+        const alpha = Math.max(0, Math.min(1, p.baseAlpha * breath * fadeMul));
+        if (alpha <= 0.03) continue;
+        const tone = palette[p.colorIdx] || palette[0];
+        const haloR = Math.max(1.8, (p.haloR || 4.5) * radiusMul * (0.85 + 0.25 * breath));
+        const coreR = Math.max(0.45, p.r * radiusMul);
+        if (typeof ctx2d.createRadialGradient === "function") {
+          const grad = ctx2d.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+          grad.addColorStop(0, tone.core);
+          grad.addColorStop(0.32, tone.halo);
+          grad.addColorStop(1, tone.edge);
+          ctx2d.globalAlpha = alpha;
+          ctx2d.fillStyle = grad;
+          ctx2d.beginPath();
+          ctx2d.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+        ctx2d.globalAlpha = Math.min(1, alpha * 1.08);
+        ctx2d.fillStyle = tone.core;
         ctx2d.beginPath();
-        ctx2d.arc(p.x, p.y, Math.max(0.35, p.r * radiusMul), 0, Math.PI * 2);
+        ctx2d.arc(p.x, p.y, coreR, 0, Math.PI * 2);
         ctx2d.fill();
       }
       ctx2d.restore();
@@ -21970,7 +22104,7 @@
     for (const btn of btns) {
       btn.classList.toggle("is-active", masked);
       btn.setAttribute("aria-pressed", masked ? "true" : "false");
-      const label = masked ? "关闭隐私遮罩（点击流沙粒子可单独展开）" : "开启隐私遮罩（隐藏用户名与账号数据）";
+      const label = masked ? "关闭隐私涂层（点击单条可刮开查看）" : "开启隐私涂层（隐藏用户名与账号数据）";
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;

@@ -226,12 +226,21 @@
   function getRightSpoilerPalette() {
     const body = document.body;
     if (body && (body.classList?.contains("dark-layout") || body.dataset?.nscTheme === "dark")) {
-      return ["#f8fafc", "#e2e8f0", "#cbd5e1", "#7dd3fc"];
+      return [
+        { core: "#ffffff", halo: "rgba(56, 189, 248, 0.78)", edge: "rgba(56, 189, 248, 0)" },
+        { core: "#fef9c3", halo: "rgba(251, 191, 36, 0.70)", edge: "rgba(251, 191, 36, 0)" },
+      ];
     }
     if (body && body.classList?.contains("nsc-theme-dusk")) {
-      return ["#5c432b", "#7c5834", "#b8621c", "#d99b52"];
+      return [
+        { core: "#fff9e6", halo: "rgba(234, 152, 46, 0.76)", edge: "rgba(234, 152, 46, 0)" },
+        { core: "#ffffff", halo: "rgba(184, 98, 28, 0.62)", edge: "rgba(184, 98, 28, 0)" },
+      ];
     }
-    return ["#334155", "#475569", "#64748b", "#007aff"];
+    return [
+      { core: "#ffffff", halo: "rgba(0, 122, 255, 0.62)", edge: "rgba(0, 122, 255, 0)" },
+      { core: "#ffffff", halo: "rgba(99, 102, 241, 0.54)", edge: "rgba(99, 102, 241, 0)" },
+    ];
   }
 
   function prefersReducedSpoilerMotion() {
@@ -277,28 +286,31 @@
     }
   }
 
-  const NSC_SPOILER_PAD_X = 5;
-  const NSC_SPOILER_PAD_Y = 4;
+  const NSC_SPOILER_PAD_X = 6;
+  const NSC_SPOILER_PAD_Y = 5;
 
   function createSpoilerParticles(w, h) {
-    const innerW = Math.max(16, w - NSC_SPOILER_PAD_X * 2);
-    const innerH = Math.max(10, h - NSC_SPOILER_PAD_Y * 2);
-    const area = Math.max(220, innerW * innerH);
-    const count = Math.max(28, Math.min(120, Math.round(area * 0.16)));
+    const innerW = Math.max(24, w - NSC_SPOILER_PAD_X * 2);
+    const innerH = Math.max(12, h - NSC_SPOILER_PAD_Y * 2);
+    // Serene macOS firefly bokeh motes: 6-9 evenly spaced soft glowing fireflies instead of noisy dust
+    const count = Math.max(6, Math.min(9, Math.round(innerW / 10) + 1));
     const particles = [];
     for (let i = 0; i < count; i++) {
+      const slotX = ((i + 0.5) / count) * innerW;
+      const jitterX = (Math.random() - 0.5) * (innerW / count) * 0.72;
       const angle = Math.random() * Math.PI * 2;
-      const speed = 5.5 + Math.random() * 13;
+      const speed = 3.2 + Math.random() * 5.6;
       particles.push({
-        x: NSC_SPOILER_PAD_X + Math.random() * innerW,
-        y: NSC_SPOILER_PAD_Y + Math.random() * innerH,
+        x: NSC_SPOILER_PAD_X + Math.max(3, Math.min(innerW - 3, slotX + jitterX)),
+        y: NSC_SPOILER_PAD_Y + 2 + Math.random() * Math.max(6, innerH - 4),
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        r: 0.56 + Math.random() * 0.72,
-        phase: Math.random() * Math.PI * 2,
-        freq: 0.0026 + Math.random() * 0.0038,
-        colorIdx: Math.random() < 0.20 ? 3 : Math.floor(Math.random() * 3),
-        baseAlpha: 0.45 + Math.random() * 0.55,
+        vy: Math.sin(angle) * speed * 0.65,
+        r: 0.9 + Math.random() * 0.45,
+        haloR: 3.8 + Math.random() * 2.8,
+        phase: (i / count) * Math.PI * 2 + Math.random() * 1.1,
+        freq: 0.0017 + Math.random() * 0.0018,
+        colorIdx: i % 2,
+        baseAlpha: 0.62 + Math.random() * 0.36,
         bvx: 0,
         bvy: 0,
       });
@@ -424,13 +436,27 @@
             else if (p.y > maxY) p.y -= (maxY - minY);
           }
         }
-        const twinkle = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
-        const alpha = Math.max(0, Math.min(1, p.baseAlpha * twinkle * fadeMul));
-        if (alpha <= 0.02) continue;
-        ctx2d.globalAlpha = alpha;
-        ctx2d.fillStyle = palette[p.colorIdx] || palette[0];
+        const breath = 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
+        const alpha = Math.max(0, Math.min(1, p.baseAlpha * breath * fadeMul));
+        if (alpha <= 0.03) continue;
+        const tone = palette[p.colorIdx] || palette[0];
+        const haloR = Math.max(1.8, (p.haloR || 4.5) * radiusMul * (0.85 + 0.25 * breath));
+        const coreR = Math.max(0.45, p.r * radiusMul);
+        if (typeof ctx2d.createRadialGradient === "function") {
+          const grad = ctx2d.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+          grad.addColorStop(0, tone.core);
+          grad.addColorStop(0.32, tone.halo);
+          grad.addColorStop(1, tone.edge);
+          ctx2d.globalAlpha = alpha;
+          ctx2d.fillStyle = grad;
+          ctx2d.beginPath();
+          ctx2d.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+        ctx2d.globalAlpha = Math.min(1, alpha * 1.08);
+        ctx2d.fillStyle = tone.core;
         ctx2d.beginPath();
-        ctx2d.arc(p.x, p.y, Math.max(0.35, p.r * radiusMul), 0, Math.PI * 2);
+        ctx2d.arc(p.x, p.y, coreR, 0, Math.PI * 2);
         ctx2d.fill();
       }
       ctx2d.restore();
@@ -663,7 +689,7 @@
     for (const btn of btns) {
       btn.classList.toggle("is-active", masked);
       btn.setAttribute("aria-pressed", masked ? "true" : "false");
-      const label = masked ? "关闭隐私遮罩（点击流沙粒子可单独展开）" : "开启隐私遮罩（隐藏用户名与账号数据）";
+      const label = masked ? "关闭隐私涂层（点击单条可刮开查看）" : "开启隐私涂层（隐藏用户名与账号数据）";
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;
