@@ -203,6 +203,24 @@
         });
       });
 
+      const btnSort = document.createElement("button");
+      btnSort.type = "button";
+      const isUnreadFirst = state.notifSortUnreadFirst !== false;
+      btnSort.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
+      btnSort.setAttribute("aria-pressed", String(isUnreadFirst));
+      btnSort.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
+      btnSort.textContent = isUnreadFirst ? "未读优先" : "按时间";
+      btnSort.dataset.toolbarAction = "sort-mode";
+      btnSort.addEventListener("click", () => {
+        state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
+        if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
+          safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
+        }
+        renderListToolbar();
+        renderTopicList();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      });
+
       const btnRead = document.createElement("button");
       btnRead.type = "button";
       btnRead.className = "nsc-mini-btn" + (state.notifFilterReadOnly ? " is-active" : "");
@@ -217,6 +235,7 @@
       });
 
       actionBtns.appendChild(btnLatest);
+      actionBtns.appendChild(btnSort);
       actionBtns.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(actionBtns);
@@ -1254,6 +1273,11 @@
             if (oldBadge && typeof oldBadge.outerHTML === "string") {
               oldBadge.outerHTML = notificationReadBadgeHtml(it);
             }
+          }
+          const timeMetaEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-meta span:last-child") : null;
+          if (timeMetaEl) {
+            const nextMeta = `#${String(it.floorId || 0)}${it.timeText ? " · " + it.timeText : ""}`;
+            if (timeMetaEl.textContent !== nextMeta) timeMetaEl.textContent = nextMeta;
           }
         });
         if (typeof scrollEl.querySelectorAll === "function") {

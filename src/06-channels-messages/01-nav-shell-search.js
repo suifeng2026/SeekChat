@@ -13,6 +13,11 @@
         const unread = getChannelUnreadCount(ch.id);
         btn.classList.toggle("is-active", state.activeChannel === ch.id);
         btn._nscChannelItem = ch;
+        if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+          btn.title = unassignedMessageNotice();
+        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm")) {
+          btn.removeAttribute?.("title");
+        }
         let badge = btn.querySelector?.(".nsc-nav-badge");
         if (unread > 0) {
           const text = String(unread);
@@ -54,6 +59,9 @@
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
         ${unread > 0 ? `<span class="nsc-nav-badge">${unread}</span>` : ""}
       `;
+      if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+        btn.title = unassignedMessageNotice();
+      }
       btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
         const targetCh = btn._nscChannelItem || ch;

@@ -7,6 +7,7 @@
       : null;
     const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
+    let cappedByServer = false;
     for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
         ? `/api/notification/message/with/5230${page === 1 ? "" : `?page=${page}`}`
@@ -34,15 +35,19 @@
             if (messageViewed(row) === false && incomingMessageId(row, uid)) unreadFound++;
           }
         }
+        if (page > 1 && pageRows.length >= 20 && !added) {
+          cappedByServer = true;
+          break;
+        }
         if (pageRows.length < 20 || !added) break;
         const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
         if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
-        return { rows, error: err.message };
+        return { rows, error: err.message, cappedByServer };
       }
     }
-    return { rows, error: null };
+    return { rows, error: null, cappedByServer };
   }
 
   async function fetchMessageList(kind, silent, guard, peer, applyRows, { allowDuringMark = false } = {}) {
@@ -65,6 +70,7 @@
       store.accountId = uid;
       store.countGeneration = activeGeneration;
       store.loaded = true;
+      store.cappedByServer = Boolean(result.cappedByServer);
       store.error = result.error;
       return true;
     } catch (err) {

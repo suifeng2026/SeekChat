@@ -1389,7 +1389,7 @@
     }
     // 兼容 Safari/WebKit：显式解析 YYYY-MM-DD HH:mm:ss 与 YYYY/MM/DD HH:mm:ss
     const ymdHm = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\.(\d{1,3}))?)?(?:Z|([+-]\d{2}):?(\d{2}))?$/i);
-    if (ymdHm && !s.endsWith("Z") && !ymdHm[8]) {
+    if (ymdHm && !/z$/i.test(s) && !ymdHm[8]) {
       const yr = Number(ymdHm[1]);
       const mo = Number(ymdHm[2]);
       const dy = Number(ymdHm[3]);

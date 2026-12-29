@@ -1228,19 +1228,52 @@
 
     const msgsEl = shell.querySelector("#nsc-chat-messages");
     let chatScrollRaf = 0;
+    let lastChatScrollTop = -1;
+    let lastChatScrollPid = "";
     msgsEl.addEventListener("scroll", () => {
       if (state.activePmPeer || !state.currentRoom) return;
       if (chatScrollRaf) return;
       chatScrollRaf = requestAnimationFrame(() => {
         chatScrollRaf = 0;
-        if (state.activePmPeer || !state.currentRoom) return;
-        if (typeof syncActivePageFromScroll === "function") syncActivePageFromScroll();
-        if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
-        if (msgsEl.scrollTop < 120) {
-          tryAutoLoadPrevPage();
+        const room = state.currentRoom;
+        if (state.activePmPeer || !room) return;
+        const pid = String(room.pid || "");
+        if (pid !== lastChatScrollPid) {
+          lastChatScrollPid = pid;
+          lastChatScrollTop = -1;
         }
-        if (msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 220) {
+        // Single layout read pass before any DOM writes (prevents forced synchronous layout)
+        const curTop = msgsEl.scrollTop;
+        const curH = msgsEl.scrollHeight;
+        const viewH = msgsEl.clientHeight;
+        const distBottom = curH - curTop - viewH;
+        const scrollingUp = lastChatScrollTop >= 0 && curTop < lastChatScrollTop - 1;
+        const scrollingDown = lastChatScrollTop >= 0 && curTop > lastChatScrollTop + 1;
+        lastChatScrollTop = curTop;
+
+        if (typeof syncActivePageFromScroll === "function") {
+          syncActivePageFromScroll({ scrollTop: curTop, scrollHeight: curH, clientHeight: viewH });
+        }
+        if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
+
+        const hasPrevPrefetch = typeof hasPrefetchedPostPage === "function" && hasPrefetchedPostPage(room, "prev");
+        const hasNextPrefetch = typeof hasPrefetchedPostPage === "function" && hasPrefetchedPostPage(room, "next");
+        const prevThreshold = hasPrevPrefetch ? 320 : 220;
+        const nextThreshold = hasNextPrefetch
+          ? Math.max(520, Math.round(viewH * 0.75))
+          : Math.max(420, Math.round(viewH * 0.55));
+
+        if (scrollingUp) {
+          if (curTop < prevThreshold) {
+            tryAutoLoadPrevPage();
+          } else if (curTop < Math.max(700, viewH) && typeof scheduleAdjacentPagePrefetch === "function") {
+            scheduleAdjacentPagePrefetch(room, "prev", { immediate: true });
+          }
+        }
+        if (distBottom < nextThreshold) {
           tryAutoLoadNextPage();
+        } else if (scrollingDown && distBottom < Math.max(900, Math.round(viewH * 1.25)) && typeof scheduleAdjacentPagePrefetch === "function") {
+          scheduleAdjacentPagePrefetch(room, "next", { immediate: true });
         }
       });
     }, { passive: true });

@@ -589,6 +589,7 @@
           if (curIsTopic && state.currentRoom && state.currentRoom.pid === curPid) {
             state.currentRoom.rank = nextRank;
           }
+          if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache(curPid);
           if (sessionSeq !== _editModalSeq) return;
           edStatus.textContent = "修改成功，正在刷新内容...";
           const targetPage = curIsTopic ? 1 : curObj.pageNum || 1;
@@ -839,6 +840,7 @@
       });
       if (!current()) return;
       if (result?.active === desired) {
+        if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache(pid);
         obj.pinned = desired;
         const activeObj = room.flatComments.find((comment) => String(comment.floorId) === floorId);
         if (activeObj) activeObj.pinned = desired;

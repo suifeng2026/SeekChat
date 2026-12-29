@@ -149,11 +149,16 @@
     }
   }
 
-  function processBubbleImages(containerEl) {
+  function processBubbleImages(containerEl, ctx = null) {
     if (!containerEl) return;
+    const isOpCard = Boolean(ctx && ctx.isOpCard);
     const isolatedScopeSelector =
       'blockquote, .markdown-alert, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
     for (const img of containerEl.querySelectorAll("img")) {
+      if (typeof img.setAttribute === "function") {
+        if (!img.getAttribute("decoding")) img.setAttribute("decoding", "async");
+        if (!isOpCard && !img.getAttribute("loading")) img.setAttribute("loading", "lazy");
+      }
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
       const alt = (img.getAttribute("alt") || "").trim();

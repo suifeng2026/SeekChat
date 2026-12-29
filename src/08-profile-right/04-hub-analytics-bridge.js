@@ -1494,6 +1494,28 @@
         ops.appendChild(filterSeg);
       }
       const kind = state.hubNotifSub;
+      if (kind === "at-me" || kind === "reply-me") {
+        const sortBtn = document.createElement("button");
+        sortBtn.type = "button";
+        const isUnreadFirst = state.notifSortUnreadFirst !== false;
+        sortBtn.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
+        sortBtn.setAttribute("aria-pressed", String(isUnreadFirst));
+        sortBtn.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
+        sortBtn.textContent = isUnreadFirst ? "未读优先" : "按时间";
+        sortBtn.dataset.toolbarAction = `notif-sort-${kind}`;
+        sortBtn.addEventListener("click", () => {
+          state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
+          if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
+            safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
+          }
+          renderUserHub();
+          if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
+            if (typeof renderListToolbar === "function") renderListToolbar();
+            if (typeof renderTopicList === "function") renderTopicList();
+          }
+        });
+        ops.appendChild(sortBtn);
+      }
       const store = kind === "pm" ? state.pmList : kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
       const actGrp = document.createElement("div");
       actGrp.className = "nsc-mac-toolbar-group";
@@ -1559,6 +1581,10 @@
             if (oldBadge && typeof oldBadge.outerHTML === "string") {
               oldBadge.outerHTML = notificationReadBadgeHtml(it);
             }
+            const timeEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-hub-row-sub .nsc-hub-notif-time") : null;
+            if (timeEl && it.timeText && timeEl.textContent !== it.timeText) {
+              timeEl.textContent = it.timeText;
+            }
           });
           if (typeof body.querySelectorAll === "function") {
             body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
@@ -1579,7 +1605,7 @@
                 <div class="nsc-hub-row-sub">
                   <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
                   <span>#${escHtml(String(it.floorId || 0))}</span>
-                  ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
+                  ${it.timeText ? `<span class="nsc-hub-notif-time">${escHtml(it.timeText)}</span>` : ""}
                 </div>
               </div>
               ${notificationReadBadgeHtml(it)}
@@ -1673,7 +1699,7 @@
         if (grouped.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
-        grouped.slice(0, 100).forEach((it) => {
+        grouped.forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
           const actorAvatar = (it.actorAvatar && typeof safeUrl === "function" ? safeUrl(it.actorAvatar, true) : "") || "/avatar/5230.png";
           const actorName = it.actorName || "系统通知";

@@ -59,6 +59,7 @@
     SEARCH_HISTORY: "nsc_v7_search_history",
     TEMP_NATIVE_PID: "nsc_temp_native_pid",
     NICK_PRIVACY: "nsc_v7_nick_privacy",
+    NOTIF_SORT: "nsc_v7_notif_sort",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -559,7 +560,7 @@
       const raw = safeGetLs(LS.SYS_NOTICE_FILTER, "all") || "all";
       return raw === "upvote" || raw === "reward" ? "feed" : raw;
     })(),
-    notifSortUnreadFirst: true,
+    notifSortUnreadFirst: safeGetLs(LS.NOTIF_SORT, "unread") !== "time",
     notifFilterReadOnly: false,
     rulePosts: loadJson(LS.RULE_POSTS, []),
     ruleBannerOpen: false,
@@ -687,7 +688,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.46",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.47",
       latest: "",
       installUrl: "",
       hasUpdate: false,

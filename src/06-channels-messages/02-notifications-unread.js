@@ -67,7 +67,9 @@
         const history = count > 0 && hasNotificationReadHistory(uid, kind);
         const calibrate = skipKind !== kind && (history || store.loading || (visible && store.loaded && (store.error || count !== previous)));
         store.remoteUnreadCount = count;
-        store.countGeneration = tok.seq;
+        if (!(skipKind === kind && store.loading)) {
+          store.countGeneration = tok.seq;
+        }
         store.canDeductLocal = false;
         state.unreadCounts[countKey] = count;
         if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
@@ -207,6 +209,9 @@
       }
       const tsDiff = (Number(b?.ts) || 0) - (Number(a?.ts) || 0);
       if (tsDiff !== 0) return tsDiff;
+      const oa = typeof a?.serverOrder === "number" ? a.serverOrder : null;
+      const ob = typeof b?.serverOrder === "number" ? b.serverOrder : null;
+      if (oa !== null && ob !== null && oa !== ob) return oa - ob;
       return (Number(b?.id) || 0) - (Number(a?.id) || 0);
     });
   }
@@ -357,7 +362,11 @@
 
   function unassignedMessageNotice() {
     const count = state.unassignedMessageUnread;
-    return count > 0 ? `${count} 条未读消息尚未确定归属，仅计入用户总角标` : "";
+    if (!(count > 0)) return "";
+    if (state.sysNoticeList && state.sysNoticeList.cappedByServer) {
+      return `另有 ${count} 条较早未读消息超出官方接口单次返回窗口（100 条），仅计入用户总角标`;
+    }
+    return `${count} 条未读消息尚未确定归属，仅计入用户总角标`;
   }
 
   function syncNotificationUserBadge() {
@@ -414,26 +423,28 @@
         const floorId = hasFloorId ? (Number(rawFloorVal) || 0) : 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
         const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
+        const rawCreated = it.created_at ?? it.createdAt ?? it.updated_at ?? it.time ?? "";
         const rowKey = id > 0 ? `${kind}:${id}:${postId}:${floorId}`
-          : `${kind}:no-id:${JSON.stringify([postId, floorId, uid, it.created_at ?? ""])}`;
+          : `${kind}:no-id:${JSON.stringify([postId, floorId, uid, rawCreated])}`;
         if (items.has(rowKey)) continue;
         const serverViewed = [1, "1", true, "true"].includes(it.viewed) ? true
           : [0, "0", false, "false"].includes(it.viewed) ? false : null;
         items.set(rowKey, {
           id, rowKey, postId, floorId, hasFloorId, uid, serverViewed,
+          serverOrder: items.size,
           commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
           author: it.commenter_name || it.member_name || "Seeker",
           avatar: uid ? `/avatar/${uid}.png` : "",
-          timeText: formatChineseTime("", it.created_at, ""),
-          ts: parseFlexibleDate(it.created_at) || 0,
+          timeText: formatChineseTime("", rawCreated, ""),
+          ts: parseFlexibleDate(rawCreated) || 0,
         });
         added++;
         if (serverViewed === false) unread++;
       }
       if (unreadCount !== null && unread >= unreadCount) break;
-      if (!added || raw.length < 20) break;
+      if (raw.length < 20 || !added) break;
     }
     return items;
   }

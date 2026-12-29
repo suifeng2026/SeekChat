@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.46
+// @version      7.29.47
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -97,6 +97,7 @@
     SEARCH_HISTORY: "nsc_v7_search_history",
     TEMP_NATIVE_PID: "nsc_temp_native_pid",
     NICK_PRIVACY: "nsc_v7_nick_privacy",
+    NOTIF_SORT: "nsc_v7_notif_sort",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -597,7 +598,7 @@
       const raw = safeGetLs(LS.SYS_NOTICE_FILTER, "all") || "all";
       return raw === "upvote" || raw === "reward" ? "feed" : raw;
     })(),
-    notifSortUnreadFirst: true,
+    notifSortUnreadFirst: safeGetLs(LS.NOTIF_SORT, "unread") !== "time",
     notifFilterReadOnly: false,
     rulePosts: loadJson(LS.RULE_POSTS, []),
     ruleBannerOpen: false,
@@ -725,7 +726,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.46",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.47",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -2140,7 +2141,7 @@
     }
     // 兼容 Safari/WebKit：显式解析 YYYY-MM-DD HH:mm:ss 与 YYYY/MM/DD HH:mm:ss
     const ymdHm = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\.(\d{1,3}))?)?(?:Z|([+-]\d{2}):?(\d{2}))?$/i);
-    if (ymdHm && !s.endsWith("Z") && !ymdHm[8]) {
+    if (ymdHm && !/z$/i.test(s) && !ymdHm[8]) {
       const yr = Number(ymdHm[1]);
       const mo = Number(ymdHm[2]);
       const dy = Number(ymdHm[3]);
@@ -6697,7 +6698,7 @@
   }
 
   function abortAllPostPageRequests() {
-    for (const key of ["_openPostAbortCtrl", "_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_pinAbortCtrl"]) {
+    for (const key of ["_openPostAbortCtrl", "_nextPageAbortCtrl", "_prevPageAbortCtrl", "_crossPageAbortCtrl", "_prefetchPageAbortCtrl", "_pinAbortCtrl"]) {
       if (state[key]) {
         try { state[key].abort(); } catch (_) {}
         state[key] = null;
@@ -12448,165 +12449,242 @@
       body[data-nsc-kpi-icon="0"] .nsc-hub-kpi-chip-top svg { display: none; }
       body[data-nsc-kpi-topbar="0"] .nsc-hub-kpi-chip::before { display: none; }
 
-      /* 等级页 & 鸡腿/星辰流水：环境画布氛围（让玻璃真正产生折射、霓虹具备发光层次） */
+      /* 等级页 & 鸡腿/星辰流水：环境画布与四套美学体系（极简社论台账 / 液态水晶玻璃 / 东京午夜黑曜石霓虹） */
+      body[data-nsc-kpi-style="minimal"] .nsc-hub-body:has(> .nsc-progress-card),
+      body[data-nsc-feed-style="minimal"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        padding: 16px 20px;
+        background: #fafaf8;
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="minimal"] .nsc-hub-body:has(> .nsc-progress-card),
+      body.nsc-theme-dusk[data-nsc-feed-style="minimal"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background: #f6efe3;
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="minimal"] .nsc-hub-body:has(> .nsc-progress-card),
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="minimal"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        background: #14171e;
+      }
+
       body[data-nsc-kpi-style="glass"] .nsc-hub-body:has(> .nsc-progress-card),
       body[data-nsc-feed-style="glass"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        padding: 16px 18px;
         background:
-          radial-gradient(circle at 12% 16%, rgba(56, 189, 248, 0.24), transparent 44%),
-          radial-gradient(circle at 86% 20%, rgba(167, 139, 250, 0.22), transparent 46%),
-          radial-gradient(circle at 52% 90%, rgba(52, 211, 153, 0.18), transparent 48%),
-          linear-gradient(150deg, #e7eef9 0%, #f1eaf8 52%, #e6f4f1 100%);
+          radial-gradient(62% 52% at 10% 10%, rgba(125, 211, 252, 0.34), transparent 64%),
+          radial-gradient(54% 48% at 90% 14%, rgba(196, 181, 253, 0.30), transparent 62%),
+          radial-gradient(58% 54% at 48% 96%, rgba(110, 231, 183, 0.22), transparent 62%),
+          linear-gradient(148deg, #ebf2fc 0%, #f5f0fb 52%, #eaf6f6 100%);
       }
       body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-hub-body:has(> .nsc-progress-card),
       body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
         background:
-          radial-gradient(circle at 12% 16%, rgba(217, 119, 6, 0.24), transparent 46%),
-          radial-gradient(circle at 88% 22%, rgba(234, 88, 12, 0.16), transparent 44%),
-          radial-gradient(circle at 48% 92%, rgba(68, 104, 158, 0.18), transparent 50%),
-          linear-gradient(150deg, #e6d6bc 0%, #efe1c9 54%, #e2d5be 100%);
+          radial-gradient(62% 52% at 12% 10%, rgba(255, 248, 232, 0.72), transparent 64%),
+          radial-gradient(54% 48% at 88% 16%, rgba(217, 152, 82, 0.24), transparent 62%),
+          radial-gradient(58% 54% at 46% 96%, rgba(100, 134, 182, 0.22), transparent 64%),
+          linear-gradient(148deg, #eee2cd 0%, #f5ecdc 50%, #e5d8c2 100%);
       }
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-hub-body:has(> .nsc-progress-card),
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
         background:
-          radial-gradient(circle at 14% 18%, rgba(56, 189, 248, 0.24), transparent 44%),
-          radial-gradient(circle at 86% 24%, rgba(168, 85, 247, 0.22), transparent 46%),
-          radial-gradient(circle at 46% 90%, rgba(16, 185, 129, 0.16), transparent 48%),
-          linear-gradient(160deg, #131826 0%, #171525 55%, #111c24 100%);
+          radial-gradient(60% 50% at 12% 12%, rgba(56, 189, 248, 0.28), transparent 62%),
+          radial-gradient(54% 48% at 88% 18%, rgba(168, 85, 247, 0.26), transparent 60%),
+          radial-gradient(58% 50% at 50% 96%, rgba(20, 184, 166, 0.20), transparent 62%),
+          linear-gradient(158deg, #0d1323 0%, #161328 54%, #0d1a24 100%);
       }
+
+      /* 霓虹模式：跨浅色/护眼/深色统一开启黑曜石午夜赛博舞台，局域重绑定 --nsc-* 令牌避免内联文字与控件对比失衡 */
       body[data-nsc-kpi-style="neon"] .nsc-hub-body:has(> .nsc-progress-card),
       body[data-nsc-feed-style="neon"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
+        color-scheme: dark;
+        padding: 16px 18px;
+        --nsc-text: #f1f5f9;
+        --nsc-muted: #94a3b8;
+        --nsc-border: rgba(56, 189, 248, 0.24);
+        --nsc-hover: rgba(34, 211, 238, 0.12);
+        --nsc-bg-card: rgba(11, 17, 32, 0.86);
+        --nsc-bg-chat: #070b14;
+        --nsc-accent: #22d3ee;
+        --nsc-accent-soft: rgba(34, 211, 238, 0.18);
+        --nsc-success: #34d399;
+        --nsc-danger: #fb7185;
+        --nsc-seg-bg: rgba(15, 23, 42, 0.88);
+        --nsc-seg-border: rgba(56, 189, 248, 0.34);
+        --nsc-seg-fg: #94a3b8;
+        --nsc-seg-thumb-bg: rgba(34, 211, 238, 0.22);
+        --nsc-seg-thumb-fg: #a5f3fc;
+        --nsc-seg-thumb-shadow: 0 0 12px rgba(34, 211, 238, 0.45), inset 0 0 0 1px rgba(103, 232, 249, 0.48);
+        --nsc-sel-bg: rgba(34, 211, 238, 0.22);
+        --nsc-sel-fg: #e0f2fe;
+        color: var(--nsc-text);
         background:
-          radial-gradient(ellipse at 18% 0%, rgba(14, 165, 233, 0.16), transparent 54%),
-          radial-gradient(ellipse at 86% 100%, rgba(139, 92, 246, 0.14), transparent 54%),
-          var(--nsc-bg-chat);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-hub-body:has(> .nsc-progress-card),
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
-        background:
-          radial-gradient(ellipse at 16% 0%, rgba(245, 158, 11, 0.22), transparent 55%),
-          radial-gradient(ellipse at 86% 100%, rgba(220, 38, 38, 0.12), transparent 52%),
-          linear-gradient(180deg, #ebe0cb 0%, #e4d5ba 100%);
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-hub-body:has(> .nsc-progress-card),
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-body:has(> .nsc-hub-feed-list) {
-        background:
-          radial-gradient(ellipse at 16% 0%, rgba(6, 182, 212, 0.22), transparent 52%),
-          radial-gradient(ellipse at 88% 100%, rgba(168, 85, 247, 0.20), transparent 52%),
-          #0d111b;
+          radial-gradient(56% 46% at 14% 4%, rgba(6, 182, 212, 0.24), transparent 64%),
+          radial-gradient(54% 46% at 88% 96%, rgba(217, 70, 239, 0.20), transparent 62%),
+          radial-gradient(42% 38% at 62% 28%, rgba(99, 102, 241, 0.13), transparent 65%),
+          radial-gradient(rgba(56, 189, 248, 0.11) 1px, transparent 1px),
+          linear-gradient(162deg, #060913 0%, #0b1122 52%, #0d0c1d 100%);
+        background-size: auto, auto, auto, 22px 22px, auto;
       }
 
       /* 指标条四套预设：等级页（.nsc-progress-card 内）与流水页（.is-feed-kpi）严格隔离互不串扰 */
       body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-strip,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi {
         gap: 0;
-        border-top: 1px solid var(--nsc-border);
-        border-bottom: 1px solid var(--nsc-border);
+        border-top: 1px solid color-mix(in srgb, var(--nsc-text) 13%, transparent);
+        border-bottom: 1px solid color-mix(in srgb, var(--nsc-text) 13%, transparent);
         background: transparent;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        border: none; border-right: 1px solid var(--nsc-border);
-        border-radius: 0; background: transparent; box-shadow: none; padding: 9px 8px;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        padding: 14px 10px 13px;
+        gap: 6px;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip::before,
-      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before { display: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip:last-child,
-      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:last-child { border-right: none; }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
+        display: block;
+        top: 12px; bottom: 12px; left: auto; right: 0; width: 1px; height: auto;
+        background: color-mix(in srgb, var(--nsc-text) 10%, transparent);
+        opacity: 1;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip:last-child::before,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:last-child::before {
+        display: none;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip-top,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-top {
+        font-size: 10.5px; letter-spacing: 0.05em; font-weight: 500; opacity: 0.82;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip-top svg,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-top svg {
+        width: 12px; height: 12px; flex-basis: 12px; opacity: 0.78;
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip-val,
+      body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
+        font-size: 18px; font-weight: 500; letter-spacing: -0.025em; line-height: 1.15;
+      }
       body[data-nsc-kpi-style="minimal"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
       body[data-nsc-feed-style="minimal"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
-        transform: none; box-shadow: none; background: var(--nsc-hover);
+        transform: none;
+        background: color-mix(in srgb, var(--nsc-text) 3.5%, transparent);
+        box-shadow: inset 0 -2px 0 var(--nsc-accent);
       }
 
       body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
       body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.36));
-        backdrop-filter: blur(18px) saturate(185%);
-        border: 1px solid rgba(255, 255, 255, 0.82);
-        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 8px 22px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+        padding: 12px 11px 11px;
+        border-radius: 14px;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.24));
+        backdrop-filter: blur(22px) saturate(190%);
+        border: 1px solid rgba(255, 255, 255, 0.76);
+        box-shadow:
+          0 0 0 1px rgba(15, 23, 42, 0.045),
+          0 10px 26px -6px rgba(15, 23, 42, 0.11),
+          inset 0 1px 0 rgba(255, 255, 255, 0.96),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.34);
       }
       body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip::before,
       body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
-        height: 1px; opacity: 0.95;
-        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95), transparent);
+        height: 1px; opacity: 1;
+        background: linear-gradient(90deg, transparent 6%, rgba(255, 255, 255, 0.98) 50%, transparent 94%);
       }
-      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
-      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        background: linear-gradient(155deg, rgba(255, 251, 243, 0.64), rgba(248, 238, 220, 0.34));
-        border: 1px solid rgba(255, 252, 245, 0.84);
-        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.14), 0 8px 22px rgba(72, 48, 24, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
-        border: 1px solid rgba(255, 255, 255, 0.20);
-        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip-val,
+      body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
+        font-size: 16px; letter-spacing: -0.015em;
       }
       body[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
       body[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
         transform: translateY(-2px);
-        border-color: rgba(255, 255, 255, 0.96);
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-accent) 34%, transparent), 0 12px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.36));
+        border-color: rgba(255, 255, 255, 0.94);
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--nsc-accent) 32%, transparent),
+          0 14px 32px -6px rgba(15, 23, 42, 0.14),
+          inset 0 1px 0 rgba(255, 255, 255, 0.98);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        background: linear-gradient(155deg, rgba(255, 252, 246, 0.56), rgba(248, 239, 224, 0.24));
+        border: 1px solid rgba(255, 252, 246, 0.80);
+        box-shadow:
+          0 0 0 1px rgba(120, 86, 48, 0.12),
+          0 10px 26px -6px rgba(72, 48, 24, 0.13),
+          inset 0 1px 0 rgba(255, 255, 255, 0.92),
+          inset 0 -1px 0 rgba(255, 248, 236, 0.36);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
+      body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
+        background: linear-gradient(155deg, rgba(255, 253, 248, 0.72), rgba(250, 242, 228, 0.38));
+        border-color: rgba(255, 253, 248, 0.94);
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--nsc-accent) 36%, transparent),
+          0 14px 32px -6px rgba(72, 48, 24, 0.17),
+          inset 0 1px 0 rgba(255, 255, 255, 0.96);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.03));
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow:
+          0 12px 30px -6px rgba(0, 0, 0, 0.48),
+          inset 0 1px 0 rgba(255, 255, 255, 0.24),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip::before,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
+        background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.40) 50%, transparent 92%);
+      }
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
+      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.06));
+        border-color: rgba(255, 255, 255, 0.30);
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--nsc-accent) 44%, transparent),
+          0 14px 34px -6px rgba(0, 0, 0, 0.56),
+          inset 0 1px 0 rgba(255, 255, 255, 0.32);
       }
 
       body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip,
       body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        border: 1px solid rgba(14, 165, 233, 0.62);
-        background: linear-gradient(160deg, rgba(14, 165, 233, 0.13), rgba(139, 92, 246, 0.08) 58%, rgba(255, 255, 255, 0.88));
-        box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.16), 0 4px 16px rgba(14, 165, 233, 0.20), inset 0 0 14px rgba(56, 189, 248, 0.12);
+        padding: 12px 10px 11px;
+        border-radius: 12px;
+        border: 1px solid rgba(34, 211, 238, 0.42);
+        background: linear-gradient(160deg, rgba(14, 165, 233, 0.14), rgba(168, 85, 247, 0.08) 54%, rgba(9, 14, 27, 0.92));
+        box-shadow:
+          0 0 0 1px rgba(217, 70, 239, 0.14),
+          0 6px 20px -4px rgba(6, 182, 212, 0.28),
+          inset 0 1px 0 rgba(165, 243, 252, 0.22),
+          inset 0 0 18px rgba(34, 211, 238, 0.08);
       }
       body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip::before,
       body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
-        height: 2.5px; opacity: 1;
-        background: linear-gradient(90deg, #06b6d4, #3b82f6, #a855f7);
-        box-shadow: 0 0 10px rgba(56, 189, 248, 0.72);
+        height: 2px; opacity: 1;
+        background: linear-gradient(90deg, #22d3ee, #818cf8 52%, #e879f9);
+        box-shadow: 0 0 12px rgba(34, 211, 238, 0.88), 0 0 20px rgba(232, 121, 249, 0.46);
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-top,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-top {
+        color: #94a3b8;
+      }
+      body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-top svg,
+      body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-top svg {
+        color: #22d3ee; filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.72));
       }
       body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-val,
       body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
-        color: #0369a1;
-        text-shadow: 0 0 12px rgba(14, 165, 233, 0.28);
+        font-size: 16.5px; color: #67e8f9; letter-spacing: -0.01em;
+        text-shadow: 0 0 14px rgba(34, 211, 238, 0.65), 0 0 3px rgba(207, 250, 254, 0.55);
       }
       body[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
       body[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
         transform: translateY(-2px);
-        border-color: #06b6d4;
-        box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.34), 0 6px 22px rgba(14, 165, 233, 0.32), inset 0 0 18px rgba(56, 189, 248, 0.18);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip,
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        border: 1px solid rgba(217, 119, 6, 0.68);
-        background: linear-gradient(160deg, rgba(245, 158, 11, 0.17), rgba(234, 88, 12, 0.08) 58%, rgba(250, 244, 232, 0.90));
-        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.22), 0 4px 16px rgba(217, 119, 6, 0.22), inset 0 0 14px rgba(251, 191, 36, 0.16);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip::before,
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip::before {
-        background: linear-gradient(90deg, #f59e0b, #ea580c, #e11d48);
-        box-shadow: 0 0 10px rgba(245, 158, 11, 0.72);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-val,
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
-        color: #9a3412;
-        text-shadow: 0 0 12px rgba(245, 158, 11, 0.34);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
-        border-color: #d97706;
-        box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.34), 0 6px 22px rgba(217, 119, 6, 0.32), inset 0 0 18px rgba(251, 191, 36, 0.22);
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip,
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip {
-        border: 1px solid rgba(56, 189, 248, 0.68);
-        background: linear-gradient(160deg, rgba(14, 165, 233, 0.20), rgba(168, 85, 247, 0.13) 58%, rgba(15, 20, 34, 0.90));
-        box-shadow: 0 0 16px rgba(56, 189, 248, 0.26), 0 0 6px rgba(168, 85, 247, 0.22), inset 0 0 16px rgba(56, 189, 248, 0.12);
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip-val,
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip-val {
-        color: #7dd3fc;
-        text-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-hub-kpi-chip:hover,
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-kpi-strip.is-feed-kpi .nsc-hub-kpi-chip:hover {
-        border-color: #38bdf8;
-        box-shadow: 0 0 24px rgba(56, 189, 248, 0.38), 0 0 10px rgba(168, 85, 247, 0.32), inset 0 0 20px rgba(56, 189, 248, 0.20);
+        border-color: #22d3ee;
+        background: linear-gradient(160deg, rgba(34, 211, 238, 0.22), rgba(217, 70, 239, 0.14) 56%, rgba(11, 18, 34, 0.94));
+        box-shadow:
+          0 0 0 1px rgba(232, 121, 249, 0.36),
+          0 0 24px rgba(34, 211, 238, 0.42),
+          0 0 10px rgba(217, 70, 239, 0.30),
+          inset 0 0 22px rgba(34, 211, 238, 0.16);
       }
 
       /* 等级页：格子分段进度条 + 四种样式（极简 / 卡片 / 玻璃 / 霓虹）与纯色/渐变严格分层 */
@@ -12661,151 +12739,192 @@
         border: 1px solid color-mix(in srgb, var(--nsc-accent) 28%, transparent);
       }
 
-      /* 1) 极简模式（Swiss hairline ledger：无卡片底色与阴影、细线条分割、4px 纤细平直进度格） */
+      /* 1) 极简模式（Kyoto/Swiss 建筑社论风：呼吸感留白、发丝结构线、轻字重等宽数字与 3px 精密微格） */
       body[data-nsc-kpi-style="minimal"] .nsc-progress-card {
-        background: transparent; border: none; border-radius: 0; padding: 4px 2px; box-shadow: none;
+        background: transparent; border: none; border-radius: 0; padding: 2px 4px; box-shadow: none; gap: 16px;
       }
+      body[data-nsc-kpi-style="minimal"] .nsc-progress-head { padding-bottom: 2px; }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-list { gap: 0; }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item {
-        border: none; border-bottom: 1px solid var(--nsc-border); border-radius: 0;
-        background: transparent; padding: 11px 4px; box-shadow: none;
+        border: none;
+        border-bottom: 1px solid color-mix(in srgb, var(--nsc-text) 10%, transparent);
+        border-radius: 0;
+        background: transparent;
+        padding: 15px 6px;
+        box-shadow: none;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:last-child { border-bottom: none; }
-      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:hover { background: var(--nsc-hover); }
-      body[data-nsc-kpi-style="minimal"] .nsc-lv-cells { gap: 2px; }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-item:hover {
+        background: color-mix(in srgb, var(--nsc-text) 3%, transparent);
+        box-shadow: inset 2px 0 0 var(--nsc-accent);
+      }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-progress-top { font-weight: 500; letter-spacing: 0.01em; }
+      body[data-nsc-kpi-style="minimal"] .nsc-lv-cells { gap: 2.5px; margin-top: 10px; }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-cell {
-        height: 4px; border-radius: 1px; border: none;
+        height: 3px; border-radius: 1.5px; border: none;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
-        background: rgba(128, 128, 128, 0.22);
+        background: color-mix(in srgb, var(--nsc-text) 12%, transparent);
       }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-cell.is-filled {
         background: var(--nsc-accent); box-shadow: none;
       }
       body[data-nsc-kpi-style="minimal"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), rgba(128, 128, 128, 0.22) var(--nsc-cell-pct, 50%));
+        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), color-mix(in srgb, var(--nsc-text) 12%, transparent) var(--nsc-cell-pct, 50%));
         box-shadow: none;
       }
 
-      /* 2) 玻璃模式（Apple Frosted Glass：半透明磨砂折射、高光顶棱、圆润玻璃胶囊格） */
+      /* 2) 玻璃模式（VisionOS Liquid Crystal：通透液态霜化层、顶部镜面折射棱线、背光胶囊进度格） */
       body[data-nsc-kpi-style="glass"] .nsc-progress-card {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.34));
-        backdrop-filter: blur(20px) saturate(185%);
-        border: 1px solid rgba(255, 255, 255, 0.85);
-        border-radius: 16px;
-        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 12px 32px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        padding: 16px 18px;
+        gap: 14px;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.50), rgba(255, 255, 255, 0.20));
+        backdrop-filter: blur(24px) saturate(190%);
+        border: 1px solid rgba(255, 255, 255, 0.78);
+        border-radius: 18px;
+        box-shadow:
+          0 0 0 1px rgba(15, 23, 42, 0.045),
+          0 16px 40px -10px rgba(15, 23, 42, 0.13),
+          inset 0 1px 0 rgba(255, 255, 255, 0.98),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.32);
       }
+      body[data-nsc-kpi-style="glass"] .nsc-lv-progress-list { gap: 10px; }
       body[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.38));
-        backdrop-filter: blur(14px) saturate(175%);
-        border: 1px solid rgba(255, 255, 255, 0.82);
-        border-radius: 12px;
-        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+        padding: 12px 14px;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.24));
+        backdrop-filter: blur(18px) saturate(185%);
+        border: 1px solid rgba(255, 255, 255, 0.76);
+        border-radius: 14px;
+        box-shadow:
+          0 0 0 1px rgba(15, 23, 42, 0.04),
+          0 8px 22px -6px rgba(15, 23, 42, 0.09),
+          inset 0 1px 0 rgba(255, 255, 255, 0.95);
       }
       body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-progress-card {
-        background: linear-gradient(155deg, rgba(255, 251, 242, 0.60), rgba(246, 234, 214, 0.34));
-        border: 1px solid rgba(255, 252, 246, 0.84);
-        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.14), 0 12px 32px rgba(72, 48, 24, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+        background: linear-gradient(155deg, rgba(255, 252, 246, 0.52), rgba(247, 236, 218, 0.22));
+        border: 1px solid rgba(255, 253, 247, 0.80);
+        box-shadow:
+          0 0 0 1px rgba(120, 86, 48, 0.12),
+          0 16px 40px -10px rgba(72, 48, 24, 0.15),
+          inset 0 1px 0 rgba(255, 255, 255, 0.94),
+          inset 0 -1px 0 rgba(255, 247, 232, 0.34);
       }
       body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
-        background: linear-gradient(155deg, rgba(255, 251, 243, 0.64), rgba(248, 238, 220, 0.36));
-        border: 1px solid rgba(255, 252, 245, 0.82);
-        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.12), 0 6px 18px rgba(72, 48, 24, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+        background: linear-gradient(155deg, rgba(255, 252, 246, 0.58), rgba(248, 239, 224, 0.24));
+        border: 1px solid rgba(255, 253, 247, 0.78);
+        box-shadow:
+          0 0 0 1px rgba(120, 86, 48, 0.10),
+          0 8px 22px -6px rgba(72, 48, 24, 0.11),
+          inset 0 1px 0 rgba(255, 255, 255, 0.90);
       }
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-progress-card {
-        background: linear-gradient(155deg, rgba(44, 52, 72, 0.56), rgba(26, 31, 44, 0.42));
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow:
+          0 18px 46px -10px rgba(0, 0, 0, 0.55),
+          inset 0 1px 0 rgba(255, 255, 255, 0.22),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.05);
       }
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-lv-progress-item {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.04));
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        box-shadow:
+          0 8px 22px -6px rgba(0, 0, 0, 0.40),
+          inset 0 1px 0 rgba(255, 255, 255, 0.20);
       }
+      body[data-nsc-kpi-style="glass"] .nsc-lv-cells { gap: 4px; margin-top: 9px; }
       body[data-nsc-kpi-style="glass"] .nsc-lv-cell {
-        height: 11px; border-radius: 5px;
+        height: 10px; border-radius: 999px;
       }
       body[data-nsc-kpi-style="glass"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
-        background: rgba(255, 255, 255, 0.40);
-        border: 1px solid rgba(15, 23, 42, 0.09);
-        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+        background: rgba(255, 255, 255, 0.34);
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.07);
+      }
+      body.nsc-theme-dusk[data-nsc-kpi-style="glass"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
+        background: rgba(255, 250, 240, 0.38);
+        border: 1px solid rgba(120, 86, 48, 0.14);
+        box-shadow: inset 0 1px 2px rgba(72, 48, 24, 0.08);
       }
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="glass"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
-        background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(255, 255, 255, 0.13);
+        box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
       }
       body[data-nsc-kpi-style="glass"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.44) 0%, transparent 62%), var(--nsc-accent);
-        border: 1px solid rgba(255, 255, 255, 0.42);
-        box-shadow: 0 2px 8px color-mix(in srgb, var(--nsc-accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.08) 54%, transparent 100%), var(--nsc-accent);
+        border: 1px solid rgba(255, 255, 255, 0.46);
+        box-shadow: 0 3px 10px color-mix(in srgb, var(--nsc-accent) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.78);
       }
       body[data-nsc-kpi-style="glass"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), rgba(255, 255, 255, 0.34) var(--nsc-cell-pct, 50%));
+        background: linear-gradient(90deg, var(--nsc-accent) var(--nsc-cell-pct, 50%), rgba(255, 255, 255, 0.30) var(--nsc-cell-pct, 50%));
         border: 1px solid rgba(255, 255, 255, 0.55);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
       }
 
-      /* 3) 霓虹模式（Luminous Glow：霓虹双层光晕边框、主题协调霓虹色相、等离子发光格） */
+      /* 3) 霓虹模式（Tokyo Midnight Obsidian Cyber-Neon：深邃黑曜石舱体、青紫双光管外辉、炽烈 LED 等离子格） */
       body[data-nsc-kpi-style="neon"] .nsc-progress-card {
-        border: 1px solid rgba(14, 165, 233, 0.56);
-        background: linear-gradient(155deg, rgba(14, 165, 233, 0.10), rgba(139, 92, 246, 0.07) 55%, rgba(255, 255, 255, 0.86));
-        box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.15), 0 6px 26px rgba(14, 165, 233, 0.20), inset 0 0 20px rgba(56, 189, 248, 0.10);
+        padding: 16px 18px;
+        gap: 14px;
+        border-radius: 16px;
+        border: 1px solid rgba(34, 211, 238, 0.46);
+        background: linear-gradient(158deg, rgba(14, 165, 233, 0.11), rgba(168, 85, 247, 0.08) 52%, rgba(8, 13, 25, 0.88));
+        backdrop-filter: blur(14px) saturate(140%);
+        box-shadow:
+          0 0 0 1px rgba(217, 70, 239, 0.16),
+          0 0 32px rgba(6, 182, 212, 0.22),
+          0 0 14px rgba(217, 70, 239, 0.14),
+          inset 0 1px 0 rgba(165, 243, 252, 0.26);
       }
+      body[data-nsc-kpi-style="neon"] .nsc-lv-progress-list { gap: 10px; }
       body[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
-        border: 1px solid rgba(14, 165, 233, 0.50);
-        background: linear-gradient(165deg, rgba(14, 165, 233, 0.10), rgba(139, 92, 246, 0.05) 60%, rgba(255, 255, 255, 0.86));
-        box-shadow: 0 3px 14px rgba(14, 165, 233, 0.16), inset 0 1px 0 rgba(125, 211, 252, 0.35);
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(34, 211, 238, 0.36);
+        background: linear-gradient(164deg, rgba(14, 165, 233, 0.12), rgba(139, 92, 246, 0.07) 58%, rgba(10, 16, 30, 0.90));
+        box-shadow:
+          0 4px 18px -4px rgba(6, 182, 212, 0.24),
+          inset 0 1px 0 rgba(165, 243, 252, 0.20);
       }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-progress-card {
-        border: 1px solid rgba(217, 119, 6, 0.62);
-        background: linear-gradient(155deg, rgba(245, 158, 11, 0.16), rgba(234, 88, 12, 0.07) 55%, rgba(250, 244, 232, 0.90));
-        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.20), 0 6px 26px rgba(217, 119, 6, 0.22), inset 0 0 20px rgba(251, 191, 36, 0.14);
+      body[data-nsc-kpi-style="neon"] .nsc-lv-progress-item:hover {
+        border-color: rgba(34, 211, 238, 0.68);
+        box-shadow:
+          0 0 20px rgba(34, 211, 238, 0.28),
+          0 0 8px rgba(217, 70, 239, 0.18),
+          inset 0 1px 0 rgba(165, 243, 252, 0.32);
       }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
-        border: 1px solid rgba(217, 119, 6, 0.56);
-        background: linear-gradient(165deg, rgba(245, 158, 11, 0.14), rgba(234, 88, 12, 0.05) 60%, rgba(250, 244, 232, 0.90));
-        box-shadow: 0 3px 14px rgba(217, 119, 6, 0.18), inset 0 1px 0 rgba(253, 224, 71, 0.38);
+      body[data-nsc-kpi-style="neon"] .nsc-lv-progress-top > :last-child {
+        color: #a5f3fc; text-shadow: 0 0 10px rgba(34, 211, 238, 0.45);
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-progress-card {
-        border: 1px solid rgba(56, 189, 248, 0.60);
-        background: linear-gradient(155deg, rgba(14, 165, 233, 0.16), rgba(168, 85, 247, 0.11) 55%, rgba(15, 20, 34, 0.90));
-        box-shadow: 0 0 26px rgba(56, 189, 248, 0.24), 0 0 10px rgba(168, 85, 247, 0.18), inset 0 0 20px rgba(56, 189, 248, 0.10);
-      }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-kpi-style="neon"] .nsc-lv-progress-item {
-        border: 1px solid rgba(56, 189, 248, 0.52);
-        background: linear-gradient(165deg, rgba(14, 165, 233, 0.15), rgba(168, 85, 247, 0.08) 60%, rgba(15, 20, 34, 0.88));
-        box-shadow: 0 0 14px rgba(56, 189, 248, 0.20), inset 0 1px 0 rgba(125, 211, 252, 0.26);
-      }
+      /* 霓虹黑曜石舞台内的等级徽章荧光覆盖（特异性高于 03-chat-editor.js Dusk 规则，确保所有 Lv1–Lv9 清晰发光） */
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill { color: #67e8f9 !important; text-shadow: 0 0 8px currentColor; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="1"] { color: #fb7185 !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="2"] { color: #fb923c !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="3"] { color: #34d399 !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="4"] { color: #60a5fa !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="5"] { color: #fbbf24 !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="6"] { color: #c084fc !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="7"] { color: #22d3ee !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="8"] { color: #e879f9 !important; }
+      body.nsc-app-active[data-nsc-kpi-style="neon"] .nsc-progress-card .nsc-lv-pill[data-lv="9"] { color: #f472b6 !important; }
+      body[data-nsc-kpi-style="neon"] .nsc-lv-cells { gap: 3.5px; margin-top: 9px; }
       body[data-nsc-kpi-style="neon"] .nsc-lv-cell {
-        height: 10px; border-radius: 3.5px;
+        height: 10px; border-radius: 3px;
       }
       body[data-nsc-kpi-style="neon"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
-        background: rgba(14, 165, 233, 0.10);
-        border: 1px solid rgba(14, 165, 233, 0.30);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-cell:not(.is-filled):not(.is-partial) {
-        background: rgba(245, 158, 11, 0.12);
-        border: 1px solid rgba(217, 119, 6, 0.32);
+        background: rgba(15, 23, 42, 0.86);
+        border: 1px solid rgba(56, 189, 248, 0.24);
+        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
       }
       body[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(180deg, #38bdf8, #0284c7);
-        border: 1px solid rgba(186, 230, 253, 0.85);
-        box-shadow: 0 0 10px rgba(14, 165, 233, 0.62);
+        background: linear-gradient(180deg, #a5f3fc 0%, #22d3ee 42%, #0891b2 100%);
+        border: 1px solid rgba(207, 250, 254, 0.88);
+        box-shadow: 0 0 10px rgba(34, 211, 238, 0.82), 0 0 4px rgba(165, 243, 252, 0.65);
       }
       body[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, #38bdf8 0%, #0284c7 var(--nsc-cell-pct, 50%), rgba(14, 165, 233, 0.10) var(--nsc-cell-pct, 50%));
-        border: 1px solid rgba(56, 189, 248, 0.56);
-        box-shadow: 0 0 8px rgba(14, 165, 233, 0.40);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(180deg, #fbbf24, #d97706);
-        border: 1px solid rgba(254, 243, 199, 0.88);
-        box-shadow: 0 0 10px rgba(245, 158, 11, 0.62);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, #fbbf24 0%, #d97706 var(--nsc-cell-pct, 50%), rgba(245, 158, 11, 0.12) var(--nsc-cell-pct, 50%));
-        border: 1px solid rgba(245, 158, 11, 0.56);
-        box-shadow: 0 0 8px rgba(245, 158, 11, 0.40);
+        background: linear-gradient(90deg, #67e8f9 0%, #06b6d4 var(--nsc-cell-pct, 50%), rgba(15, 23, 42, 0.86) var(--nsc-cell-pct, 50%));
+        border: 1px solid rgba(34, 211, 238, 0.65);
+        box-shadow: 0 0 9px rgba(34, 211, 238, 0.55);
       }
 
       /* 渐变进度条覆盖（置于四种风格之后，确保在极简/卡片/玻璃/霓虹下均对 .is-filled 与 .is-partial 生效） */
@@ -12823,31 +12942,21 @@
         background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), var(--nsc-hover) var(--nsc-cell-pct, 50%));
       }
       body[data-nsc-kpi-style="glass"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, transparent 58%), linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
-        box-shadow: 0 2px 8px rgba(14, 165, 233, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.62);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.44) 0%, transparent 56%), linear-gradient(135deg, var(--nsc-cell-c1, var(--nsc-accent)), var(--nsc-cell-c2, #34c759));
+        box-shadow: 0 3px 10px rgba(14, 165, 233, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.72);
       }
       body[data-nsc-kpi-style="glass"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), rgba(255, 255, 255, 0.34) var(--nsc-cell-pct, 50%));
+        background: linear-gradient(90deg, var(--nsc-cell-c1, var(--nsc-accent)) 0%, var(--nsc-cell-c2, #34c759) var(--nsc-cell-pct, 50%), rgba(255, 255, 255, 0.30) var(--nsc-cell-pct, 50%));
       }
       body[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(135deg, #06b6d4, #6366f1 55%, #ec4899);
-        border-color: rgba(224, 242, 254, 0.85);
-        box-shadow: 0 0 11px rgba(139, 92, 246, 0.60);
+        background: linear-gradient(135deg, #22d3ee 0%, #818cf8 52%, #f472b6 100%);
+        border-color: rgba(232, 244, 255, 0.90);
+        box-shadow: 0 0 12px rgba(192, 132, 252, 0.80), 0 0 5px rgba(34, 211, 238, 0.58);
       }
       body[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, #06b6d4 0%, #a855f7 var(--nsc-cell-pct, 50%), rgba(14, 165, 233, 0.10) var(--nsc-cell-pct, 50%));
-        border-color: rgba(168, 85, 247, 0.62);
-        box-shadow: 0 0 9px rgba(139, 92, 246, 0.45);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-filled {
-        background: linear-gradient(135deg, #fbbf24, #f97316 55%, #e11d48);
-        border-color: rgba(254, 243, 199, 0.88);
-        box-shadow: 0 0 11px rgba(249, 115, 22, 0.60);
-      }
-      body.nsc-theme-dusk[data-nsc-kpi-style="neon"][data-nsc-kpi-bar="gradient"] .nsc-lv-cell.is-partial {
-        background: linear-gradient(90deg, #fbbf24 0%, #e11d48 var(--nsc-cell-pct, 50%), rgba(245, 158, 11, 0.12) var(--nsc-cell-pct, 50%));
-        border-color: rgba(249, 115, 22, 0.62);
-        box-shadow: 0 0 9px rgba(249, 115, 22, 0.45);
+        background: linear-gradient(90deg, #22d3ee 0%, #e879f9 var(--nsc-cell-pct, 50%), rgba(15, 23, 42, 0.86) var(--nsc-cell-pct, 50%));
+        border-color: rgba(232, 121, 249, 0.72);
+        box-shadow: 0 0 10px rgba(217, 70, 239, 0.62);
       }
 
       /* 鸡腿 & 星辰：根据内容适配语义风格与排版（使用 --nsc-tone-color 防止样式覆写语义色条） */
@@ -12906,106 +13015,140 @@
         font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
       }
 
-      /* 鸡腿/星辰流水四套预设：极简 / 卡片 / 玻璃 / 霓虹（含清晰 hover 与语义色条保留） */
+      /* 鸡腿/星辰流水四套预设：极简社论台账 / 卡片 / 液态水晶玻璃 / 午夜黑曜石霓虹（含防遮挡 z-index 与语义色条保留） */
+      .nsc-hub-feed-list .nsc-hub-row { position: relative; }
+      .nsc-hub-feed-list .nsc-hub-row:hover { z-index: 2; }
+
       body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list { gap: 0; }
-      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list.is-layout-grid { gap: 0 18px; }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list.is-layout-grid { gap: 0 22px; }
       body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row {
         background: transparent;
         border: none;
         border-left: 2px solid var(--nsc-tone-color, transparent);
-        border-bottom: 1px solid var(--nsc-border);
+        border-bottom: 1px solid color-mix(in srgb, var(--nsc-text) 10%, transparent);
         border-radius: 0;
-        padding: 8px 8px 8px 10px;
+        padding: 11px 10px 11px 14px;
+        margin-bottom: 0;
         box-shadow: none;
       }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list.is-layout-compact .nsc-hub-row {
+        padding: 6px 8px 6px 12px;
+      }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row-title { font-weight: 500; }
+      body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-delta { font-weight: 600; letter-spacing: -0.015em; }
       body[data-nsc-feed-style="minimal"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        background: var(--nsc-hover);
+        background: color-mix(in srgb, var(--nsc-text) 3.5%, transparent);
         transform: none;
         border-left-color: var(--nsc-tone-color, var(--nsc-accent));
       }
 
+      body[data-nsc-feed-style="glass"] .nsc-hub-feed-list:not(.is-layout-compact) { gap: 8px; }
       body[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.36));
-        backdrop-filter: blur(18px) saturate(185%);
-        border-top: 1px solid rgba(255, 255, 255, 0.84);
-        border-right: 1px solid rgba(255, 255, 255, 0.78);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.72);
-        border-left: 3.5px solid var(--nsc-tone-color, rgba(255, 255, 255, 0.84));
-        border-radius: 13px;
-        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 8px 20px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+        margin-bottom: 0;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.24));
+        backdrop-filter: blur(22px) saturate(190%);
+        border-top: 1px solid rgba(255, 255, 255, 0.80);
+        border-right: 1px solid rgba(255, 255, 255, 0.72);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.66);
+        border-left: 3.5px solid var(--nsc-tone-color, rgba(255, 255, 255, 0.82));
+        border-radius: 14px;
+        box-shadow:
+          0 0 0 1px rgba(15, 23, 42, 0.045),
+          0 10px 24px -6px rgba(15, 23, 42, 0.10),
+          inset 0 1px 0 rgba(255, 255, 255, 0.96);
       }
       body[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        transform: translateY(-1.5px);
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.48));
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 36%, transparent), 0 10px 26px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+        transform: translateY(-2px);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.40));
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 36%, transparent),
+          0 14px 30px -6px rgba(15, 23, 42, 0.14),
+          inset 0 1px 0 rgba(255, 255, 255, 0.98);
       }
       body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
-        background: linear-gradient(155deg, rgba(255, 251, 243, 0.64), rgba(248, 238, 220, 0.34));
-        border-top-color: rgba(255, 252, 245, 0.84);
-        border-right-color: rgba(255, 252, 245, 0.78);
-        border-bottom-color: rgba(255, 252, 245, 0.74);
-        box-shadow: 0 0 0 1px rgba(115, 86, 52, 0.14), 0 8px 22px rgba(72, 48, 24, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.86);
+        background: linear-gradient(155deg, rgba(255, 252, 246, 0.56), rgba(248, 239, 224, 0.24));
+        border-top-color: rgba(255, 253, 247, 0.82);
+        border-right-color: rgba(255, 253, 247, 0.74);
+        border-bottom-color: rgba(255, 253, 247, 0.68);
+        box-shadow:
+          0 0 0 1px rgba(120, 86, 48, 0.12),
+          0 10px 24px -6px rgba(72, 48, 24, 0.12),
+          inset 0 1px 0 rgba(255, 255, 255, 0.90);
       }
       body.nsc-theme-dusk[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        background: linear-gradient(155deg, rgba(255, 252, 246, 0.78), rgba(250, 241, 224, 0.48));
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 42%, transparent), 0 10px 26px rgba(72, 48, 24, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+        background: linear-gradient(155deg, rgba(255, 253, 248, 0.74), rgba(250, 242, 228, 0.42));
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 42%, transparent),
+          0 14px 30px -6px rgba(72, 48, 24, 0.16),
+          inset 0 1px 0 rgba(255, 255, 255, 0.96);
       }
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
-        border-top-color: rgba(255, 255, 255, 0.19);
-        border-right-color: rgba(255, 255, 255, 0.15);
-        border-bottom-color: rgba(255, 255, 255, 0.14);
-        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+        border-top-color: rgba(255, 255, 255, 0.17);
+        border-right-color: rgba(255, 255, 255, 0.13);
+        border-bottom-color: rgba(255, 255, 255, 0.12);
+        box-shadow:
+          0 10px 26px -6px rgba(0, 0, 0, 0.46),
+          inset 0 1px 0 rgba(255, 255, 255, 0.22);
       }
       body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="glass"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        background: linear-gradient(155deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.07));
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 42%, transparent), 0 12px 28px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06));
+        border-top-color: rgba(255, 255, 255, 0.28);
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--nsc-tone-color, var(--nsc-accent)) 44%, transparent),
+          0 14px 32px -6px rgba(0, 0, 0, 0.54),
+          inset 0 1px 0 rgba(255, 255, 255, 0.30);
       }
 
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list:not(.is-layout-compact) { gap: 8px; }
       body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
-        border-top: 1px solid rgba(14, 165, 233, 0.50);
-        border-right: 1px solid rgba(139, 92, 246, 0.42);
-        border-bottom: 1px solid rgba(14, 165, 233, 0.42);
-        border-left: 3.5px solid var(--nsc-tone-color, #06b6d4);
-        background: linear-gradient(155deg, rgba(14, 165, 233, 0.11), rgba(139, 92, 246, 0.06) 55%, rgba(255, 255, 255, 0.90));
-        box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.12), 0 4px 14px rgba(14, 165, 233, 0.18), inset 0 0 14px color-mix(in srgb, var(--nsc-tone-color, #06b6d4) 12%, transparent);
-      }
-      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row .nsc-hub-delta {
-        text-shadow: 0 0 10px currentColor;
+        margin-bottom: 0;
+        border-radius: 12px;
+        border-top: 1px solid rgba(34, 211, 238, 0.36);
+        border-right: 1px solid rgba(192, 132, 252, 0.30);
+        border-bottom: 1px solid rgba(34, 211, 238, 0.28);
+        border-left: 3.5px solid var(--nsc-tone-color, #22d3ee);
+        background: linear-gradient(158deg, rgba(14, 165, 233, 0.12), rgba(168, 85, 247, 0.07) 56%, rgba(9, 15, 29, 0.90));
+        box-shadow:
+          0 0 0 1px rgba(217, 70, 239, 0.10),
+          0 6px 18px -4px rgba(6, 182, 212, 0.24),
+          inset 0 1px 0 rgba(165, 243, 252, 0.16),
+          inset 3px 0 14px color-mix(in srgb, var(--nsc-tone-color, #22d3ee) 22%, transparent);
       }
       body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        transform: translateY(-1.5px);
-        border-top-color: #06b6d4;
-        border-right-color: #a855f7;
-        border-bottom-color: #06b6d4;
-        box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.28), 0 6px 20px rgba(14, 165, 233, 0.30), inset 0 0 16px color-mix(in srgb, var(--nsc-tone-color, #06b6d4) 18%, transparent);
+        transform: translateY(-2px);
+        border-top-color: #22d3ee;
+        border-right-color: #e879f9;
+        border-bottom-color: #22d3ee;
+        background: linear-gradient(158deg, rgba(34, 211, 238, 0.18), rgba(217, 70, 239, 0.12) 58%, rgba(11, 18, 34, 0.94));
+        box-shadow:
+          0 0 0 1px rgba(232, 121, 249, 0.32),
+          0 0 22px rgba(34, 211, 238, 0.36),
+          0 0 10px rgba(217, 70, 239, 0.26),
+          inset 4px 0 18px color-mix(in srgb, var(--nsc-tone-color, #22d3ee) 30%, transparent);
       }
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
-        border-top-color: rgba(217, 119, 6, 0.58);
-        border-right-color: rgba(234, 88, 12, 0.48);
-        border-bottom-color: rgba(217, 119, 6, 0.48);
-        background: linear-gradient(155deg, rgba(245, 158, 11, 0.16), rgba(234, 88, 12, 0.07) 58%, rgba(250, 244, 232, 0.92));
-        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.18), 0 4px 14px rgba(217, 119, 6, 0.20), inset 0 0 14px color-mix(in srgb, var(--nsc-tone-color, #f59e0b) 14%, transparent);
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row-av,
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row-av-fb {
+        border-color: rgba(34, 211, 238, 0.36);
+        box-shadow: 0 0 10px rgba(34, 211, 238, 0.18);
       }
-      body.nsc-theme-dusk[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        border-top-color: #d97706;
-        border-right-color: #ea580c;
-        border-bottom-color: #d97706;
-        box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.30), 0 6px 20px rgba(217, 119, 6, 0.30), inset 0 0 16px color-mix(in srgb, var(--nsc-tone-color, #f59e0b) 20%, transparent);
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-delta {
+        text-shadow: 0 0 12px currentColor;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row {
-        border-top-color: rgba(56, 189, 248, 0.58);
-        border-right-color: rgba(168, 85, 247, 0.48);
-        border-bottom-color: rgba(56, 189, 248, 0.48);
-        background: linear-gradient(155deg, rgba(14, 165, 233, 0.18), rgba(168, 85, 247, 0.11) 58%, rgba(15, 20, 34, 0.90));
-        box-shadow: 0 0 16px rgba(56, 189, 248, 0.22), 0 0 6px rgba(168, 85, 247, 0.18), inset 0 0 14px color-mix(in srgb, var(--nsc-tone-color, #38bdf8) 14%, transparent);
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-delta.pos { color: #34d399; }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-delta.neg { color: #fb7185; }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag {
+        border: 1px solid rgba(255, 255, 255, 0.12);
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"])[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-row:hover {
-        border-top-color: #38bdf8;
-        border-right-color: #c084fc;
-        border-bottom-color: #38bdf8;
-        box-shadow: 0 0 22px rgba(56, 189, 248, 0.34), 0 0 10px rgba(168, 85, 247, 0.28), inset 0 0 18px color-mix(in srgb, var(--nsc-tone-color, #38bdf8) 20%, transparent);
-      }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-checkin { background: rgba(251, 191, 36, 0.16); color: #fcd34d; border-color: rgba(251, 191, 36, 0.36); }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-reply { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.36); }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-post { background: rgba(192, 132, 252, 0.18); color: #d8b4fe; border-color: rgba(192, 132, 252, 0.38); }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-feed-in,
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-transfer-in { background: rgba(52, 211, 153, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.38); }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-feed-out,
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-transfer-out { background: rgba(251, 113, 133, 0.16); color: #fda4af; border-color: rgba(251, 113, 133, 0.38); }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-upvote-in { background: rgba(34, 211, 238, 0.16); color: #67e8f9; border-color: rgba(34, 211, 238, 0.38); }
+      body[data-nsc-feed-style="neon"] .nsc-hub-feed-list .nsc-hub-tone-tag.is-upvote-out { background: rgba(129, 140, 248, 0.18); color: #a5b4fc; border-color: rgba(129, 140, 248, 0.38); }
       .nsc-hub-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
       .nsc-hub-iframe {
         width: 100%; height: 100%; min-height: 460px; border: none; border-radius: 10px;
@@ -13281,12 +13424,64 @@
         font-size: 12px; color: var(--nsc-text); line-height: 1.55;
       }
 
-      @keyframes nscFlash {
-        0% { box-shadow: 0 0 0 3px var(--nsc-accent); }
-        100% { box-shadow: 0 0 0 0 transparent; }
+      @keyframes nscFlashBubble {
+        0% {
+          box-shadow: 0 0 0 1px var(--nsc-bg-chat), 0 0 0 2.5px var(--nsc-accent);
+        }
+        12%, 58% {
+          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 4.5px var(--nsc-accent), 0 0 20px color-mix(in srgb, var(--nsc-accent) 36%, transparent);
+          background-color: color-mix(in srgb, var(--nsc-accent) 14%, var(--nsc-bubble-other));
+        }
+        100% {
+          box-shadow: 0 0 0 0 transparent;
+        }
       }
-      .nsc-flash .nsc-bubble,
-      .nsc-flash > .nsc-thread-body > .nsc-thread-content { animation: nscFlash 1.5s ease; }
+      @keyframes nscFlashSelfBubble {
+        0% {
+          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 3px #f59e0b;
+        }
+        12%, 58% {
+          box-shadow: 0 0 0 2.5px var(--nsc-bg-chat), 0 0 0 5px #f59e0b, 0 0 22px rgba(245, 158, 11, 0.48);
+        }
+        100% {
+          box-shadow: 0 0 0 0 transparent;
+        }
+      }
+      @keyframes nscFlashRowWash {
+        0% {
+          background-color: color-mix(in srgb, var(--nsc-accent) 8%, transparent);
+        }
+        12%, 58% {
+          background-color: color-mix(in srgb, var(--nsc-accent) 15%, transparent);
+          box-shadow: inset 3px 0 0 var(--nsc-accent), 0 0 0 1px color-mix(in srgb, var(--nsc-accent) 34%, transparent);
+        }
+        100% {
+          background-color: transparent;
+          box-shadow: inset 0 0 0 transparent;
+        }
+      }
+      @keyframes nscFlashFloorBadge {
+        10%, 60% {
+          background: var(--nsc-accent);
+          color: #ffffff;
+          box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--nsc-accent) 30%, transparent);
+        }
+      }
+      .nsc-msg.nsc-flash:not(.is-self) > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+      .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-content {
+        animation: nscFlashBubble 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble {
+        animation: nscFlashSelfBubble 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .nsc-thread-item.nsc-flash {
+        border-radius: 9px;
+        animation: nscFlashRowWash 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .nsc-msg.nsc-flash > .nsc-msg-main .nsc-floor-tag,
+      .nsc-thread-item.nsc-flash > .nsc-thread-body .nsc-floor-tag {
+        animation: nscFlashFloorBadge 1.65s ease;
+      }
 
       /* 外链跳转提醒二级弹窗（macOS 对话框风格） */
       #nsc-jump-backdrop {
@@ -13475,6 +13670,17 @@
         #nsc-ni-backdrop * {
           animation: none !important;
           transition: none !important;
+        }
+        .nsc-msg.nsc-flash:not(.is-self) > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+        .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-content {
+          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 4.5px var(--nsc-accent) !important;
+        }
+        .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble {
+          box-shadow: 0 0 0 2.5px var(--nsc-bg-chat), 0 0 0 5px #f59e0b !important;
+        }
+        .nsc-thread-item.nsc-flash {
+          background-color: color-mix(in srgb, var(--nsc-accent) 14%, transparent) !important;
+          box-shadow: inset 3px 0 0 var(--nsc-accent) !important;
         }
       }
   `);
@@ -17185,19 +17391,52 @@
 
     const msgsEl = shell.querySelector("#nsc-chat-messages");
     let chatScrollRaf = 0;
+    let lastChatScrollTop = -1;
+    let lastChatScrollPid = "";
     msgsEl.addEventListener("scroll", () => {
       if (state.activePmPeer || !state.currentRoom) return;
       if (chatScrollRaf) return;
       chatScrollRaf = requestAnimationFrame(() => {
         chatScrollRaf = 0;
-        if (state.activePmPeer || !state.currentRoom) return;
-        if (typeof syncActivePageFromScroll === "function") syncActivePageFromScroll();
-        if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
-        if (msgsEl.scrollTop < 120) {
-          tryAutoLoadPrevPage();
+        const room = state.currentRoom;
+        if (state.activePmPeer || !room) return;
+        const pid = String(room.pid || "");
+        if (pid !== lastChatScrollPid) {
+          lastChatScrollPid = pid;
+          lastChatScrollTop = -1;
         }
-        if (msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 220) {
+        // Single layout read pass before any DOM writes (prevents forced synchronous layout)
+        const curTop = msgsEl.scrollTop;
+        const curH = msgsEl.scrollHeight;
+        const viewH = msgsEl.clientHeight;
+        const distBottom = curH - curTop - viewH;
+        const scrollingUp = lastChatScrollTop >= 0 && curTop < lastChatScrollTop - 1;
+        const scrollingDown = lastChatScrollTop >= 0 && curTop > lastChatScrollTop + 1;
+        lastChatScrollTop = curTop;
+
+        if (typeof syncActivePageFromScroll === "function") {
+          syncActivePageFromScroll({ scrollTop: curTop, scrollHeight: curH, clientHeight: viewH });
+        }
+        if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
+
+        const hasPrevPrefetch = typeof hasPrefetchedPostPage === "function" && hasPrefetchedPostPage(room, "prev");
+        const hasNextPrefetch = typeof hasPrefetchedPostPage === "function" && hasPrefetchedPostPage(room, "next");
+        const prevThreshold = hasPrevPrefetch ? 320 : 220;
+        const nextThreshold = hasNextPrefetch
+          ? Math.max(520, Math.round(viewH * 0.75))
+          : Math.max(420, Math.round(viewH * 0.55));
+
+        if (scrollingUp) {
+          if (curTop < prevThreshold) {
+            tryAutoLoadPrevPage();
+          } else if (curTop < Math.max(700, viewH) && typeof scheduleAdjacentPagePrefetch === "function") {
+            scheduleAdjacentPagePrefetch(room, "prev", { immediate: true });
+          }
+        }
+        if (distBottom < nextThreshold) {
           tryAutoLoadNextPage();
+        } else if (scrollingDown && distBottom < Math.max(900, Math.round(viewH * 1.25)) && typeof scheduleAdjacentPagePrefetch === "function") {
+          scheduleAdjacentPagePrefetch(room, "next", { immediate: true });
         }
       });
     }, { passive: true });
@@ -19891,11 +20130,16 @@
     }
   }
 
-  function processBubbleImages(containerEl) {
+  function processBubbleImages(containerEl, ctx = null) {
     if (!containerEl) return;
+    const isOpCard = Boolean(ctx && ctx.isOpCard);
     const isolatedScopeSelector =
       'blockquote, .markdown-alert, pre, code, details, .nsk-magic-tabs, .nsk-magic-tab-body, [class*="magic-tab"], [class*="tab-content"], [class*="tab-body"], [class*="tab-pane"], [role="tabpanel"]';
     for (const img of containerEl.querySelectorAll("img")) {
+      if (typeof img.setAttribute === "function") {
+        if (!img.getAttribute("decoding")) img.setAttribute("decoding", "async");
+        if (!isOpCard && !img.getAttribute("loading")) img.setAttribute("loading", "lazy");
+      }
       if (img.closest(".nsc-sd-card, .nsc-vote-card")) continue;
       const src = img.getAttribute("src") || "";
       const alt = (img.getAttribute("alt") || "").trim();
@@ -21086,6 +21330,11 @@
         const unread = getChannelUnreadCount(ch.id);
         btn.classList.toggle("is-active", state.activeChannel === ch.id);
         btn._nscChannelItem = ch;
+        if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+          btn.title = unassignedMessageNotice();
+        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm")) {
+          btn.removeAttribute?.("title");
+        }
         let badge = btn.querySelector?.(".nsc-nav-badge");
         if (unread > 0) {
           const text = String(unread);
@@ -21127,6 +21376,9 @@
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
         ${unread > 0 ? `<span class="nsc-nav-badge">${unread}</span>` : ""}
       `;
+      if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+        btn.title = unassignedMessageNotice();
+      }
       btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
         const targetCh = btn._nscChannelItem || ch;
@@ -22192,7 +22444,9 @@
         const history = count > 0 && hasNotificationReadHistory(uid, kind);
         const calibrate = skipKind !== kind && (history || store.loading || (visible && store.loaded && (store.error || count !== previous)));
         store.remoteUnreadCount = count;
-        store.countGeneration = tok.seq;
+        if (!(skipKind === kind && store.loading)) {
+          store.countGeneration = tok.seq;
+        }
         store.canDeductLocal = false;
         state.unreadCounts[countKey] = count;
         if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
@@ -22332,6 +22586,9 @@
       }
       const tsDiff = (Number(b?.ts) || 0) - (Number(a?.ts) || 0);
       if (tsDiff !== 0) return tsDiff;
+      const oa = typeof a?.serverOrder === "number" ? a.serverOrder : null;
+      const ob = typeof b?.serverOrder === "number" ? b.serverOrder : null;
+      if (oa !== null && ob !== null && oa !== ob) return oa - ob;
       return (Number(b?.id) || 0) - (Number(a?.id) || 0);
     });
   }
@@ -22482,7 +22739,11 @@
 
   function unassignedMessageNotice() {
     const count = state.unassignedMessageUnread;
-    return count > 0 ? `${count} 条未读消息尚未确定归属，仅计入用户总角标` : "";
+    if (!(count > 0)) return "";
+    if (state.sysNoticeList && state.sysNoticeList.cappedByServer) {
+      return `另有 ${count} 条较早未读消息超出官方接口单次返回窗口（100 条），仅计入用户总角标`;
+    }
+    return `${count} 条未读消息尚未确定归属，仅计入用户总角标`;
   }
 
   function syncNotificationUserBadge() {
@@ -22539,26 +22800,28 @@
         const floorId = hasFloorId ? (Number(rawFloorVal) || 0) : 0;
         const pageIndex = floorId > 0 ? Math.ceil(floorId / 10) : 1;
         const id = Number(it.id || it.notification_id || it.notify_id || it.nid || it.msg_id || it.reply_id || it.comment_id || it.commentId) || 0;
+        const rawCreated = it.created_at ?? it.createdAt ?? it.updated_at ?? it.time ?? "";
         const rowKey = id > 0 ? `${kind}:${id}:${postId}:${floorId}`
-          : `${kind}:no-id:${JSON.stringify([postId, floorId, uid, it.created_at ?? ""])}`;
+          : `${kind}:no-id:${JSON.stringify([postId, floorId, uid, rawCreated])}`;
         if (items.has(rowKey)) continue;
         const serverViewed = [1, "1", true, "true"].includes(it.viewed) ? true
           : [0, "0", false, "false"].includes(it.viewed) ? false : null;
         items.set(rowKey, {
           id, rowKey, postId, floorId, hasFloorId, uid, serverViewed,
+          serverOrder: items.size,
           commentId: Number(it.comment_id || it.commentId) || 0,
           url: `/post-${postId}-${pageIndex}`,
           title: it.title || `帖子 #${postId}`,
           author: it.commenter_name || it.member_name || "Seeker",
           avatar: uid ? `/avatar/${uid}.png` : "",
-          timeText: formatChineseTime("", it.created_at, ""),
-          ts: parseFlexibleDate(it.created_at) || 0,
+          timeText: formatChineseTime("", rawCreated, ""),
+          ts: parseFlexibleDate(rawCreated) || 0,
         });
         added++;
         if (serverViewed === false) unread++;
       }
       if (unreadCount !== null && unread >= unreadCount) break;
-      if (!added || raw.length < 20) break;
+      if (raw.length < 20 || !added) break;
     }
     return items;
   }
@@ -22844,6 +23107,7 @@
       : null;
     const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
+    let cappedByServer = false;
     for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
         ? `/api/notification/message/with/5230${page === 1 ? "" : `?page=${page}`}`
@@ -22871,15 +23135,19 @@
             if (messageViewed(row) === false && incomingMessageId(row, uid)) unreadFound++;
           }
         }
+        if (page > 1 && pageRows.length >= 20 && !added) {
+          cappedByServer = true;
+          break;
+        }
         if (pageRows.length < 20 || !added) break;
         const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
         if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
-        return { rows, error: err.message };
+        return { rows, error: err.message, cappedByServer };
       }
     }
-    return { rows, error: null };
+    return { rows, error: null, cappedByServer };
   }
 
   async function fetchMessageList(kind, silent, guard, peer, applyRows, { allowDuringMark = false } = {}) {
@@ -22902,6 +23170,7 @@
       store.accountId = uid;
       store.countGeneration = activeGeneration;
       store.loaded = true;
+      store.cappedByServer = Boolean(result.cappedByServer);
       store.error = result.error;
       return true;
     } catch (err) {
@@ -23881,6 +24150,24 @@
         });
       });
 
+      const btnSort = document.createElement("button");
+      btnSort.type = "button";
+      const isUnreadFirst = state.notifSortUnreadFirst !== false;
+      btnSort.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
+      btnSort.setAttribute("aria-pressed", String(isUnreadFirst));
+      btnSort.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
+      btnSort.textContent = isUnreadFirst ? "未读优先" : "按时间";
+      btnSort.dataset.toolbarAction = "sort-mode";
+      btnSort.addEventListener("click", () => {
+        state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
+        if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
+          safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
+        }
+        renderListToolbar();
+        renderTopicList();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      });
+
       const btnRead = document.createElement("button");
       btnRead.type = "button";
       btnRead.className = "nsc-mini-btn" + (state.notifFilterReadOnly ? " is-active" : "");
@@ -23895,6 +24182,7 @@
       });
 
       actionBtns.appendChild(btnLatest);
+      actionBtns.appendChild(btnSort);
       actionBtns.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(actionBtns);
@@ -24933,6 +25221,11 @@
               oldBadge.outerHTML = notificationReadBadgeHtml(it);
             }
           }
+          const timeMetaEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-meta span:last-child") : null;
+          if (timeMetaEl) {
+            const nextMeta = `#${String(it.floorId || 0)}${it.timeText ? " · " + it.timeText : ""}`;
+            if (timeMetaEl.textContent !== nextMeta) timeMetaEl.textContent = nextMeta;
+          }
         });
         if (typeof scrollEl.querySelectorAll === "function") {
           scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
@@ -25731,6 +26024,9 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("post-chat", () => {
       if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+      if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache();
+      if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
+      if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();
       _postRoomCache.clear();
       _expandedThreadFloors.clear();
       _roleBadgeCache.clear();
@@ -26637,7 +26933,47 @@
     const cRect = msgsEl.getBoundingClientRect();
     const cTop = Number(cRect?.top) || 0;
     const viewH = Number(msgsEl.clientHeight) || Number(cRect?.height) || 0;
-    const nodes = msgsEl.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]");
+    // Fast chunk-scoped scan: binary-search mounted page chunks so offscreen content-visibility:auto chunks are never forced to lay out.
+    let nodes = null;
+    const mountedChunks = Array.from(msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-hidden-filter):not(.is-dehydrated)"));
+    if (mountedChunks.length > 2) {
+      let lo = 0;
+      let hi = mountedChunks.length - 1;
+      let firstVis = mountedChunks.length;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = typeof mountedChunks[mid].getBoundingClientRect === "function" ? mountedChunks[mid].getBoundingClientRect() : null;
+        if (r && r.bottom > cTop + 4) {
+          firstVis = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      const scoped = [];
+      const firstChunkRect = mountedChunks[0] && typeof mountedChunks[0].getBoundingClientRect === "function"
+        ? mountedChunks[0].getBoundingClientRect()
+        : null;
+      if (firstChunkRect && firstChunkRect.top > cTop + 4) {
+        for (const topNode of msgsEl.querySelectorAll(":scope > .nsc-msg[data-floor]:not(.is-hidden-filter)")) {
+          scoped.push(topNode);
+        }
+      }
+      for (let i = Math.max(0, firstVis); i < mountedChunks.length; i++) {
+        const ch = mountedChunks[i];
+        const chR = typeof ch.getBoundingClientRect === "function" ? ch.getBoundingClientRect() : null;
+        if (viewH > 0 && chR && chR.top > cTop + viewH) break;
+        if (typeof ch.querySelectorAll === "function") {
+          for (const item of ch.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]")) {
+            scoped.push(item);
+          }
+        }
+      }
+      if (scoped.length > 0) nodes = scoped;
+    }
+    if (!nodes) {
+      nodes = msgsEl.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]");
+    }
     const list = [];
     for (const node of nodes) {
       if (!node || !node.dataset?.floor || typeof node.getBoundingClientRect !== "function") continue;
@@ -26784,13 +27120,33 @@
     return h;
   }
 
-  function dehydratePageChunk(room, chunkEl) {
+  function batchSyncChunkEstimatedHeights(room, entries) {
+    if (!room || !Array.isArray(entries) || entries.length === 0) return;
+    // Phase 1: read all chunk heights before mutating inline styles (prevents read-write layout thrash)
+    const measured = [];
+    for (const item of entries) {
+      if (!item || !item.el || !item.page) continue;
+      const h = measureChunkLayoutHeight(item.el);
+      if (h > 24) measured.push({ el: item.el, page: item.page, h });
+    }
+    if (measured.length === 0) return;
+    if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
+    // Phase 2: write all cached heights & CSS custom properties
+    for (const m of measured) {
+      room._pageChunkHeights.set(m.page, m.h);
+      if (m.el.style && typeof m.el.style.setProperty === "function") {
+        m.el.style.setProperty("--nsc-chunk-est-h", `${m.h}px`);
+      }
+    }
+  }
+
+  function dehydratePageChunk(room, chunkEl, preMeasuredH = 0) {
     if (!room || !chunkEl || (chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) return false;
     const pageNum = Number(chunkEl.dataset?.page);
     if (!pageNum) return false;
     const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pageNum) || [] : [];
     const fallbackH = estimatePageChunkHeight(pageRoots);
-    const measuredH = measureChunkLayoutHeight(chunkEl);
+    const measuredH = preMeasuredH > 24 ? preMeasuredH : measureChunkLayoutHeight(chunkEl);
     const finalH = measuredH > 24 ? measuredH : fallbackH;
     if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
     room._pageChunkHeights.set(pageNum, finalH);
@@ -26834,6 +27190,7 @@
     populatePageChunkDom(chunkEl, pageNum, pageRoots, room, showDivider);
     applyMessageFilters(chunkEl);
     observeMemberBadgesIn(chunkEl, room, state.chatViewSeq);
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
 
     if (chunkEl.classList) chunkEl.classList.add("is-measuring");
     const newH = syncChunkEstimatedHeight(room, chunkEl, pageNum);
@@ -26900,14 +27257,15 @@
     // Measure every currently-mounted chunk BEFORE engaging content-visibility: auto so offscreen chunks never collapse to stale estimates.
     if (wantTall && !wasTall) {
       const tallAnchor = captureChatScrollAnchor(host);
-      for (const p of mountedSet) {
-        syncChunkEstimatedHeight(room, byPage.get(p), p);
-      }
+      batchSyncChunkEstimatedHeights(room, Array.from(mountedSet).map((p) => ({ page: p, el: byPage.get(p) })));
       if (host.classList) host.classList.add("is-tall-thread");
       restoreChatScrollAnchor(host, tallAnchor, { allowFloorLookup: false });
     } else if (host.classList) {
       host.classList.toggle("is-tall-thread", wantTall);
     }
+
+    const effectiveFocus = focusPage || room.currentPageNum || pages[0] || 1;
+    room._lastReconcileKey = `${effectiveFocus}:${totalFloors}:${chunkEls.length}:${wantTall ? 1 : 0}`;
 
     if (!canPruneChatChunks(host, totalFloors)) {
       const toHydrateAll = pages.filter((p) => !mountedSet.has(p));
@@ -26923,19 +27281,45 @@
 
     const plan = computePageChunkPlan({
       pages,
-      activePage: focusPage || room.currentPageNum || pages[0] || 1,
+      activePage: effectiveFocus,
       totalFloors,
       currentlyMounted: mountedSet,
     });
     if (plan.toHydrate.length === 0 && plan.toDehydrate.length === 0) return;
     const batchAnchor = captureChatScrollAnchor(host);
-    for (const p of plan.toHydrate) {
-      const el = byPage.get(p);
-      if (el) hydratePageChunk(room, el, host, { preserveScrollAnchor: false });
-    }
+    // Phase 1: pre-measure all chunks slated for dehydration before any DOM mutations
+    const preMeasuredDehydrate = new Map();
     for (const p of plan.toDehydrate) {
       const el = byPage.get(p);
-      if (el) dehydratePageChunk(room, el);
+      if (el && !(el.classList && el.classList.contains("is-dehydrated"))) {
+        preMeasuredDehydrate.set(p, measureChunkLayoutHeight(el));
+      }
+    }
+    // Phase 2: apply dehydrations & populate hydrated chunks
+    for (const p of plan.toDehydrate) {
+      const el = byPage.get(p);
+      if (el) dehydratePageChunk(room, el, preMeasuredDehydrate.get(p) || 0);
+    }
+    const hydratedEntries = [];
+    const totalPages = getRoomTotalPages(room);
+    for (const p of plan.toHydrate) {
+      const el = byPage.get(p);
+      if (!el || !(el.classList && el.classList.contains("is-dehydrated"))) continue;
+      const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(p) || [] : [];
+      const showDivider = totalPages > 1 && !(room.opObj && p === 1);
+      if (el.classList) el.classList.remove("is-hidden-filter");
+      populatePageChunkDom(el, p, pageRoots, room, showDivider);
+      applyMessageFilters(el);
+      observeMemberBadgesIn(el, room, state.chatViewSeq);
+      if (el.classList) el.classList.add("is-measuring");
+      hydratedEntries.push({ page: p, el });
+    }
+    if (hydratedEntries.length > 0) {
+      if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
+      batchSyncChunkEstimatedHeights(room, hydratedEntries);
+      for (const item of hydratedEntries) {
+        if (item.el.classList) item.el.classList.remove("is-measuring");
+      }
     }
     restoreChatScrollAnchor(host, batchAnchor, { allowFloorLookup: false });
   }
@@ -27124,10 +27508,12 @@
 
     const scrollAnchor = preserveScroll ? captureChatScrollAnchor(msgsEl) : null;
     if (preserveScroll && typeof msgsEl.querySelectorAll === "function") {
+      const mountedEntries = [];
       for (const chEl of msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-dehydrated)")) {
         const p = Number(chEl.dataset?.page);
-        if (p) syncChunkEstimatedHeight(room, chEl, p);
+        if (p) mountedEntries.push({ page: p, el: chEl });
       }
+      batchSyncChunkEstimatedHeights(room, mountedEntries);
     }
     msgsEl.innerHTML = "";
     const roomFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
@@ -27197,6 +27583,7 @@
     });
     roomHost.appendChild(wfTip);
     if (roomFrag) msgsEl.appendChild(roomFrag);
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
     syncChatPagerUi(room);
     syncPageRailUi(room);
 
@@ -27350,7 +27737,7 @@
       if (hasFreshBadgeCache(uc)) {
         if (!seenCached.has(uid)) {
           seenCached.add(uid);
-          syncUserBadgeToChatDom(uid, uc);
+          syncUserBadgeToChatDom(uid, uc, scopeEl);
         }
         continue;
       }
@@ -27421,14 +27808,26 @@
     observeMemberBadgesIn(msgsEl, room);
   }
 
-  function syncUserBadgeToChatDom(uid, info) {
+  function syncUserBadgeToChatDom(uid, info, scopeRoot = null) {
     if (!uid || !info || !info.level || info.level === "--") return;
     const eff = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
     const lvLabel = (eff && eff.label) || info.level;
     const text = info.days && info.days !== "--" ? `${lvLabel} · ${info.days}` : lvLabel;
     const lvNum = eff && eff.tier > 0 ? eff.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(lvLabel) : 0);
     const escUid = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(uid)) : String(uid);
-    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${escUid}"], .nsc-thread-item[data-uid="${escUid}"]`)) {
+    const root = scopeRoot || (typeof document.getElementById === "function" ? document.getElementById("nsc-chat-messages") : null) || document;
+    const sel = `.nsc-msg[data-uid="${escUid}"], .nsc-thread-item[data-uid="${escUid}"]`;
+    const matches = [];
+    if (scopeRoot && scopeRoot.dataset && String(scopeRoot.dataset.uid) === String(uid) &&
+      scopeRoot.classList && (scopeRoot.classList.contains("nsc-msg") || scopeRoot.classList.contains("nsc-thread-item"))) {
+      matches.push(scopeRoot);
+    }
+    if (typeof root.querySelectorAll === "function") {
+      for (const n of root.querySelectorAll(sel)) {
+        if (n !== scopeRoot) matches.push(n);
+      }
+    }
+    for (const node of matches) {
       const meta = getBadgeMetaEl(node);
       if (!meta) continue;
       let pill = meta.querySelector(".nsc-lv-pill");
@@ -27439,11 +27838,19 @@
         if (authorBtn && authorBtn.nextSibling) meta.insertBefore(pill, authorBtn.nextSibling);
         else meta.appendChild(pill);
       }
-      pill.textContent = text;
-      if (lvNum > 0) pill.dataset.lv = String(lvNum);
-      else delete pill.dataset.lv;
-      if (eff && eff.tooltip) pill.title = eff.tooltip;
-      else pill.removeAttribute("title");
+      if (pill.textContent !== text) pill.textContent = text;
+      const nextLv = lvNum > 0 ? String(lvNum) : "";
+      if (nextLv) {
+        if (pill.dataset.lv !== nextLv) pill.dataset.lv = nextLv;
+      } else if (pill.dataset.lv) {
+        delete pill.dataset.lv;
+      }
+      const nextTip = (eff && eff.tooltip) || "";
+      if (nextTip) {
+        if (pill.title !== nextTip) pill.title = nextTip;
+      } else if (pill.title) {
+        pill.removeAttribute("title");
+      }
       if (_badgeIo) {
         try { _badgeIo.unobserve(node); } catch (_) {}
       }
@@ -27728,16 +28135,83 @@
     return overflows;
   }
 
+  const _bqPendingSet = new Set();
+  let _bqMeasureRaf = 0;
+
+  function clearPendingBlockquoteMeasures() {
+    if (_bqMeasureRaf && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_bqMeasureRaf); } catch (_) {}
+    }
+    _bqMeasureRaf = 0;
+    _bqPendingSet.clear();
+  }
+
+  function flushPendingBlockquoteMeasures() {
+    if (_bqMeasureRaf && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_bqMeasureRaf); } catch (_) {}
+      _bqMeasureRaf = 0;
+    }
+    if (_bqPendingSet.size === 0) return;
+    const items = Array.from(_bqPendingSet);
+    _bqPendingSet.clear();
+    // Phase 1: batch all layout reads (clientHeight / scrollHeight)
+    const decisions = [];
+    for (const bq of items) {
+      if (!bq || bq.isConnected === false) continue;
+      if (
+        bq.classList.contains("markdown-alert") ||
+        (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
+        (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
+      ) {
+        decisions.push({ bq, clear: true });
+        continue;
+      }
+      if (bq.classList.contains("is-expanded")) {
+        decisions.push({ bq, overflows: true });
+        continue;
+      }
+      const ch = Number(bq.clientHeight) || 0;
+      const sh = Number(bq.scrollHeight) || 0;
+      if (ch <= 0 && sh <= 0) continue;
+      decisions.push({ bq, overflows: sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6 });
+    }
+    // Phase 2: batch all DOM mutations (classList + toggle button insertion)
+    for (const d of decisions) {
+      if (d.clear) {
+        d.bq.classList.remove("is-collapsible", "is-expanded");
+        syncBlockquoteToggleButton(d.bq);
+      } else {
+        d.bq.classList.toggle("is-collapsible", Boolean(d.overflows));
+        syncBlockquoteToggleButton(d.bq);
+      }
+    }
+  }
+
+  function queueBlockquoteMeasures(bqs) {
+    for (const bq of bqs) {
+      if (bq) _bqPendingSet.add(bq);
+    }
+    if (_bqPendingSet.size === 0) return;
+    if (typeof requestAnimationFrame === "function") {
+      if (!_bqMeasureRaf) {
+        _bqMeasureRaf = requestAnimationFrame(() => {
+          _bqMeasureRaf = 0;
+          flushPendingBlockquoteMeasures();
+        });
+      }
+    } else {
+      flushPendingBlockquoteMeasures();
+    }
+  }
+
   function refreshCollapsibleBlockquotes(rootEl) {
     if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
-    const run = () => {
-      for (const bq of rootEl.querySelectorAll("blockquote")) {
-        syncBlockquoteOverflow(bq);
-      }
-    };
-    run();
+    const bqs = Array.from(rootEl.querySelectorAll("blockquote"));
+    if (bqs.length === 0) return;
+    for (const bq of bqs) _bqPendingSet.add(bq);
+    flushPendingBlockquoteMeasures();
     if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(run);
+      queueBlockquoteMeasures(bqs);
     }
   }
 
@@ -27770,18 +28244,17 @@
       if (typeof bq.querySelectorAll === "function") {
         for (const img of bq.querySelectorAll("img")) {
           if (!img.complete && typeof img.addEventListener === "function") {
-            img.addEventListener("load", () => syncBlockquoteOverflow(bq), { once: true });
+            img.addEventListener("load", () => queueBlockquoteMeasures([bq]), { once: true });
           }
         }
       }
     }
     if (pending.length === 0) return;
-    const measureAll = () => {
-      for (const bq of pending) syncBlockquoteOverflow(bq);
-    };
-    measureAll();
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(measureAll);
+    if (containerEl.isConnected !== false) {
+      for (const bq of pending) _bqPendingSet.add(bq);
+      flushPendingBlockquoteMeasures();
+    } else {
+      queueBlockquoteMeasures(pending);
     }
   }
 
@@ -27836,7 +28309,7 @@
     return ti;
   }
 
-  function appendThreadChildrenInPlace(parentEl, parentRoot, newChildObjs, room) {
+  function appendThreadChildrenInPlace(parentEl, parentRoot, newChildObjs, room, opts = {}) {
     if (!parentEl || !parentRoot || !Array.isArray(newChildObjs) || newChildObjs.length === 0) return false;
     const mainCol = typeof parentEl.querySelector === "function" ? parentEl.querySelector(".nsc-msg-main") : null;
     if (!mainCol) return false;
@@ -27882,10 +28355,12 @@
       renderReactionPills(reactionsEl, parentRoot, isNativePage, parentRoot.floorId === "0");
     }
 
-    const chunkEl = typeof parentEl.closest === "function" ? parentEl.closest(".nsc-page-chunk[data-page]") : null;
-    const chunkPage = Number(chunkEl?.dataset?.page);
-    if (chunkEl && chunkPage && !(chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) {
-      syncChunkEstimatedHeight(room, chunkEl, chunkPage);
+    if (!opts || !opts.skipHeightSync) {
+      const chunkEl = typeof parentEl.closest === "function" ? parentEl.closest(".nsc-page-chunk[data-page]") : null;
+      const chunkPage = Number(chunkEl?.dataset?.page);
+      if (chunkEl && chunkPage && !(chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) {
+        syncChunkEstimatedHeight(room, chunkEl, chunkPage);
+      }
     }
     return true;
   }
@@ -28064,6 +28539,310 @@
   // ==========================================================================
   // Module: 07-post-chat/03-pagination-waterfall-nav.js
   // ==========================================================================
+  const _postPageDocCache = new Map();
+  const _postPageInFlight = new Map();
+  const MAX_POST_PAGE_DOC_CACHE = 6;
+  const POST_PAGE_DOC_TTL_MS = 30000;
+  let _prefetchPageTimer = 0;
+  let _floorFlashTimer = 0;
+  let _floorFlashPulseTimer = 0;
+  let _floorFlashEl = null;
+
+  function getPostPageCacheKey(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    const pid = typeof getPostIdFromPath === "function" ? getPostIdFromPath(raw) : "";
+    const page = typeof parsePageNumFromUrl === "function" ? parsePageNumFromUrl(raw) : 1;
+    if (pid && page > 0) return `${pid}:${page}`;
+    return raw;
+  }
+
+  function cancelFloorFlashTimer() {
+    if (_floorFlashPulseTimer && typeof clearTimeout === "function") clearTimeout(_floorFlashPulseTimer);
+    if (_floorFlashTimer && typeof clearTimeout === "function") clearTimeout(_floorFlashTimer);
+    _floorFlashPulseTimer = 0;
+    _floorFlashTimer = 0;
+    if (_floorFlashEl && _floorFlashEl.classList) {
+      _floorFlashEl.classList.remove("nsc-flash");
+    }
+    _floorFlashEl = null;
+  }
+
+  function flashFloorElement(target, { replayAfterSmooth = false } = {}) {
+    if (!target || !target.classList) return;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (msgsEl && msgsEl.classList) msgsEl.classList.remove("is-switching");
+    cancelFloorFlashTimer();
+    const pulse = () => {
+      if (!target || !target.classList || target.isConnected === false) return;
+      target.classList.remove("nsc-flash");
+      void target.offsetWidth;
+      target.classList.add("nsc-flash");
+    };
+    _floorFlashEl = target;
+    pulse();
+    if (replayAfterSmooth && typeof setTimeout === "function") {
+      _floorFlashPulseTimer = setTimeout(() => {
+        _floorFlashPulseTimer = 0;
+        if (_floorFlashEl === target) pulse();
+      }, 320);
+    }
+    if (typeof setTimeout === "function") {
+      _floorFlashTimer = setTimeout(() => {
+        _floorFlashTimer = 0;
+        if (_floorFlashEl === target) {
+          target.classList.remove("nsc-flash");
+          _floorFlashEl = null;
+        }
+      }, replayAfterSmooth ? 2020 : 1700);
+    }
+  }
+
+  function cancelPostPagePrefetches({ keepUrl = "" } = {}) {
+    if (_prefetchPageTimer && typeof clearTimeout === "function") {
+      clearTimeout(_prefetchPageTimer);
+      _prefetchPageTimer = 0;
+    }
+    const keepKey = keepUrl ? getPostPageCacheKey(keepUrl) : "";
+    for (const [key, entry] of Array.from(_postPageInFlight.entries())) {
+      if (!entry || !entry.isPrefetch) continue;
+      if (keepKey && key === keepKey) continue;
+      _postPageInFlight.delete(key);
+      if (entry.ctrl) {
+        try { entry.ctrl.abort(); } catch (_) {}
+      }
+      if (state._prefetchPageAbortCtrl === entry.ctrl) state._prefetchPageAbortCtrl = null;
+    }
+    if (!keepKey && state._prefetchPageAbortCtrl) {
+      try { state._prefetchPageAbortCtrl.abort(); } catch (_) {}
+      state._prefetchPageAbortCtrl = null;
+    }
+  }
+
+  function clearPostPagePrefetchCache(pid = "") {
+    const pidStr = String(pid || "").trim();
+    if (!pidStr) {
+      cancelPostPagePrefetches();
+      _postPageDocCache.clear();
+      return;
+    }
+    const prefix = `${pidStr}:`;
+    for (const key of Array.from(_postPageDocCache.keys())) {
+      if (key.startsWith(prefix)) _postPageDocCache.delete(key);
+    }
+    for (const [key, entry] of Array.from(_postPageInFlight.entries())) {
+      if (entry && entry.isPrefetch && key.startsWith(prefix)) {
+        _postPageInFlight.delete(key);
+        if (entry.ctrl) {
+          try { entry.ctrl.abort(); } catch (_) {}
+        }
+        if (state._prefetchPageAbortCtrl === entry.ctrl) state._prefetchPageAbortCtrl = null;
+      }
+    }
+  }
+
+  function peekPrefetchedPostPageDoc(url) {
+    const key = getPostPageCacheKey(url);
+    if (!key) return null;
+    const hit = _postPageDocCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.ts > POST_PAGE_DOC_TTL_MS) {
+      _postPageDocCache.delete(key);
+      return null;
+    }
+    return hit.doc || null;
+  }
+
+  function putPrefetchedPostPageDoc(url, doc) {
+    const key = getPostPageCacheKey(url);
+    if (!key || !doc) return;
+    if (_postPageDocCache.has(key)) _postPageDocCache.delete(key);
+    _postPageDocCache.set(key, { doc, ts: Date.now() });
+    while (_postPageDocCache.size > MAX_POST_PAGE_DOC_CACHE) {
+      const oldestKey = _postPageDocCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      _postPageDocCache.delete(oldestKey);
+    }
+  }
+
+  function hasPrefetchedPostPage(room, dir = "next") {
+    if (!room || !room.pid || !Array.isArray(room.pages) || room.pages.length <= 1 || state.loadedPages.size === 0) return false;
+    const loadedArr = Array.from(state.loadedPages);
+    let targetPage = 0;
+    if (dir === "prev") {
+      const minLoaded = Math.min(...loadedArr);
+      if (minLoaded <= 1) return false;
+      targetPage = minLoaded - 1;
+    } else {
+      const maxLoaded = Math.max(...loadedArr);
+      const totalPages = getRoomTotalPages(room);
+      if (maxLoaded >= totalPages) return false;
+      targetPage = maxLoaded + 1;
+    }
+    const key = `${room.pid}:${targetPage}`;
+    const hit = _postPageDocCache.get(key);
+    if (hit && Date.now() - hit.ts <= POST_PAGE_DOC_TTL_MS) return true;
+    if (hit) _postPageDocCache.delete(key);
+    return _postPageInFlight.has(key);
+  }
+
+  function raceWithAbortSignal(promise, signal, onAbortExtra = null) {
+    if (!signal) return promise;
+    if (signal.aborted) {
+      if (typeof onAbortExtra === "function") onAbortExtra();
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (typeof onAbortExtra === "function") onAbortExtra();
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (val) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(val);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  async function loadPostPageDoc(url, opts = {}) {
+    const key = getPostPageCacheKey(url);
+    const bypassCache = Boolean(opts && (opts.cache === "no-store" || opts.bypassCache));
+    const isPrefetch = Boolean(opts && opts.prefetch);
+    const callerSignal = opts && opts.signal;
+
+    if (bypassCache) {
+      if (key) {
+        _postPageDocCache.delete(key);
+        const existing = _postPageInFlight.get(key);
+        if (existing && existing.isPrefetch) {
+          _postPageInFlight.delete(key);
+          if (existing.ctrl) {
+            try { existing.ctrl.abort(); } catch (_) {}
+          }
+          if (state._prefetchPageAbortCtrl === existing.ctrl) state._prefetchPageAbortCtrl = null;
+        }
+      }
+      const fetchOpts = { ...opts };
+      delete fetchOpts.prefetch;
+      delete fetchOpts.bypassCache;
+      return fetchPostPageDoc(url, fetchOpts);
+    }
+
+    if (key) {
+      const cached = peekPrefetchedPostPageDoc(url);
+      if (cached) {
+        if (!isPrefetch) _postPageDocCache.delete(key);
+        return cached;
+      }
+      const existing = _postPageInFlight.get(key);
+      if (existing) {
+        if (!isPrefetch && existing.isPrefetch) {
+          existing.isPrefetch = false;
+          if (state._prefetchPageAbortCtrl === existing.ctrl) state._prefetchPageAbortCtrl = null;
+        }
+        return raceWithAbortSignal(existing.promise, callerSignal, () => {
+          if (!existing.isPrefetch && existing.ctrl) {
+            try { existing.ctrl.abort(); } catch (_) {}
+          }
+        });
+      }
+    }
+
+    const fetchCtrl = isPrefetch && typeof AbortController === "function" ? new AbortController() : null;
+    if (fetchCtrl) state._prefetchPageAbortCtrl = fetchCtrl;
+    const fetchOpts = { ...opts };
+    delete fetchOpts.prefetch;
+    delete fetchOpts.bypassCache;
+    if (fetchCtrl) fetchOpts.signal = fetchCtrl.signal;
+
+    const entry = { promise: null, ctrl: fetchCtrl, isPrefetch };
+    const reqPromise = Promise.resolve().then(() => fetchPostPageDoc(url, fetchOpts)).then((doc) => {
+      if (entry.isPrefetch && doc && key) {
+        putPrefetchedPostPageDoc(url, doc);
+      }
+      return doc;
+    });
+    entry.promise = reqPromise;
+    if (key) _postPageInFlight.set(key, entry);
+    reqPromise.then(
+      () => {
+        if (key && _postPageInFlight.get(key) === entry) _postPageInFlight.delete(key);
+        if (fetchCtrl && state._prefetchPageAbortCtrl === fetchCtrl) state._prefetchPageAbortCtrl = null;
+      },
+      () => {
+        if (key && _postPageInFlight.get(key) === entry) _postPageInFlight.delete(key);
+        if (fetchCtrl && state._prefetchPageAbortCtrl === fetchCtrl) state._prefetchPageAbortCtrl = null;
+      }
+    );
+
+    return raceWithAbortSignal(reqPromise, isPrefetch ? null : callerSignal);
+  }
+
+  function scheduleAdjacentPagePrefetch(room, dir = "both", { immediate = false, delayMs = 450 } = {}) {
+    if (!room || !room.pid || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (typeof navigator !== "undefined" && navigator.connection && navigator.connection.saveData) return;
+    const totalPages = getRoomTotalPages(room);
+    if (totalPages <= 1 || state.loadedPages.size === 0) return;
+
+    const loadedArr = Array.from(state.loadedPages);
+    const minLoaded = Math.min(...loadedArr);
+    const maxLoaded = Math.max(...loadedArr);
+    const targets = [];
+    if ((dir === "next" || dir === "both") && maxLoaded < totalPages) {
+      const nextNum = maxLoaded + 1;
+      const nextObj = (room.pages || []).find((p) => p.num === nextNum) || { num: nextNum, href: `/post-${room.pid}-${nextNum}` };
+      targets.push(nextObj);
+    }
+    if ((dir === "prev" || dir === "both") && minLoaded > 1) {
+      const prevNum = minLoaded - 1;
+      const prevObj = (room.pages || []).find((p) => p.num === prevNum) || { num: prevNum, href: `/post-${room.pid}-${prevNum}` };
+      targets.push(prevObj);
+    }
+    if (targets.length === 0) return;
+
+    const runSeq = state.chatViewSeq;
+    const pid = String(room.pid);
+    const fire = () => {
+      if (runSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || String(state.currentPostId) !== pid) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      for (const t of targets) {
+        const key = `${pid}:${t.num}`;
+        if (state.loadedPages.has(t.num)) continue;
+        if (peekPrefetchedPostPageDoc(t.href)) continue;
+        if (_postPageInFlight.has(key)) return;
+        loadPostPageDoc(t.href, { prefetch: true }).catch(() => {});
+        return;
+      }
+    };
+
+    if (immediate) {
+      fire();
+      return;
+    }
+    if (_prefetchPageTimer && typeof clearTimeout === "function") {
+      clearTimeout(_prefetchPageTimer);
+      _prefetchPageTimer = 0;
+    }
+    if (typeof setTimeout === "function") {
+      _prefetchPageTimer = setTimeout(() => {
+        _prefetchPageTimer = 0;
+        fire();
+      }, Math.max(0, Number(delayMs) || 0));
+    }
+  }
+
   function preparePostedCommentRefresh(room, content, uid, current) {
     // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
     const normCompact = (s) => String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
@@ -28150,6 +28929,7 @@
     };
     return async () => {
       if (!canRefresh()) return;
+      clearPostPagePrefetchCache(room.pid);
       let refreshError;
       let tail = firstTail;
       let tailDoc = null;
@@ -28353,6 +29133,16 @@
       return chunkEl;
     };
 
+    const childToParentRoot = new Map();
+    for (const r of roots) {
+      if (!r || !Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        if (ch && ch.floorId !== undefined && ch.floorId !== null) {
+          childToParentRoot.set(String(ch.floorId), r);
+        }
+      }
+    }
+
     const groupedNewRoots = new Map();
     const groupedNewChildrenByParent = new Map();
     for (const obj of newObjs) {
@@ -28365,7 +29155,7 @@
         }
         arr.push(rootByFloor.get(String(obj.floorId)));
       } else {
-        const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
+        const parentRoot = childToParentRoot.get(String(obj.floorId));
         if (parentRoot) {
           const pidKey = String(parentRoot.floorId);
           let entry = groupedNewChildrenByParent.get(pidKey);
@@ -28378,14 +29168,24 @@
       }
     }
 
+    const dirtyHeightChunks = new Map();
+    const queueChunkHeightSync = (el) => {
+      const chEl = el && el.classList && el.classList.contains("nsc-page-chunk")
+        ? el
+        : (el && typeof el.closest === "function" ? el.closest(".nsc-page-chunk[data-page]") : null);
+      const cp = Number(chEl?.dataset?.page);
+      if (chEl && cp > 0) dirtyHeightChunks.set(cp, { page: cp, el: chEl });
+    };
+
     for (const { parentRoot, children } of groupedNewChildrenByParent.values()) {
       const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
       if (oldEl) {
         const updatedInPlace =
           typeof appendThreadChildrenInPlace === "function" &&
-          appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+          appendThreadChildrenInPlace(oldEl, parentRoot, children, room, { skipHeightSync: true });
         if (updatedInPlace) {
           touchedChunks.add(oldEl);
+          queueChunkHeightSync(oldEl);
         } else {
           const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
           if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
@@ -28393,6 +29193,7 @@
           }
           oldEl.replaceWith(nextEl);
           touchedChunks.add(nextEl);
+          queueChunkHeightSync(nextEl);
         }
       } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
         // Parent lives in a dehydrated chunk: invalidate cached estimate so re-hydration reflects the new replies
@@ -28411,6 +29212,7 @@
       }
       if (frag) chunkEl.appendChild(frag);
       touchedChunks.add(chunkEl);
+      queueChunkHeightSync(chunkEl);
     }
 
     syncChatSubtitleStats(room);
@@ -28426,6 +29228,10 @@
       }
     } else {
       applyMessageFilters();
+    }
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
+    if (dirtyHeightChunks.size > 0 && typeof batchSyncChunkEstimatedHeights === "function") {
+      batchSyncChunkEstimatedHeights(room, Array.from(dirtyHeightChunks.values()));
     }
     if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
       restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
@@ -28522,15 +29328,14 @@
       }
     }
 
-    // Remove promoted/moved child nodes that were previously rendered as roots on a later page
+    // Remove only promoted/moved child nodes that actually migrated from a later page into this newly prepended page
     const rootIdsInPage = new Set(pageRoots.map((r) => String(r.floorId)));
     const escFloor = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
-    for (const r of pageRoots) {
-      if (!Array.isArray(r.children)) continue;
-      for (const ch of r.children) {
+    if (movedFloorIds.size > 0) {
+      for (const movedId of movedFloorIds) {
         const dups = typeof msgsEl.querySelectorAll === "function"
-          ? Array.from(msgsEl.querySelectorAll(`[data-floor="${escFloor(ch.floorId)}"]`))
-          : [document.getElementById(`nsc-floor-${ch.floorId}`)].filter(Boolean);
+          ? Array.from(msgsEl.querySelectorAll(`[data-floor="${escFloor(movedId)}"]`))
+          : [document.getElementById(`nsc-floor-${movedId}`)].filter(Boolean);
         for (const dup of dups) {
           if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
             dup.remove();
@@ -28538,10 +29343,19 @@
         }
       }
     }
+    const childToParentRoot = new Map();
+    for (const r of roots) {
+      if (!r || !Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        if (ch && ch.floorId !== undefined && ch.floorId !== null) {
+          childToParentRoot.set(String(ch.floorId), r);
+        }
+      }
+    }
     const groupedPrependChildren = new Map();
     for (const obj of newObjs) {
       if (rootIdsInPage.has(String(obj.floorId))) continue;
-      const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
+      const parentRoot = childToParentRoot.get(String(obj.floorId));
       if (parentRoot && Number(parentRoot.pageNum) !== pNum) {
         const pidKey = String(parentRoot.floorId);
         let entry = groupedPrependChildren.get(pidKey);
@@ -28552,14 +29366,24 @@
         entry.children.push(obj);
       }
     }
+    const dirtyHeightChunks = new Map();
+    const queueChunkHeightSync = (el) => {
+      const chEl = el && el.classList && el.classList.contains("nsc-page-chunk")
+        ? el
+        : (el && typeof el.closest === "function" ? el.closest(".nsc-page-chunk[data-page]") : null);
+      const cp = Number(chEl?.dataset?.page);
+      if (chEl && cp > 0) dirtyHeightChunks.set(cp, { page: cp, el: chEl });
+    };
+    if (chunkEl) queueChunkHeightSync(chunkEl);
     for (const { parentRoot, children } of groupedPrependChildren.values()) {
       const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
       if (!oldEl) continue;
       const updatedInPlace =
         typeof appendThreadChildrenInPlace === "function" &&
-        appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+        appendThreadChildrenInPlace(oldEl, parentRoot, children, room, { skipHeightSync: true });
       if (updatedInPlace) {
         touchedNodes.push(oldEl);
+        queueChunkHeightSync(oldEl);
       } else {
         const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
         if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
@@ -28567,12 +29391,17 @@
         }
         oldEl.replaceWith(nextEl);
         touchedNodes.push(nextEl);
+        queueChunkHeightSync(nextEl);
       }
     }
 
     for (const node of touchedNodes) {
       applyMessageFilters(node);
       observeMemberBadgesIn(node, room, state.chatViewSeq);
+    }
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
+    if (dirtyHeightChunks.size > 0 && typeof batchSyncChunkEstimatedHeights === "function") {
+      batchSyncChunkEstimatedHeights(room, Array.from(dirtyHeightChunks.values()));
     }
 
     if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
@@ -28582,7 +29411,7 @@
     }
 
     syncChatSubtitleStats(room);
-    reconcileChatPageChunks(room, msgsEl, pNum);
+    reconcileChatPageChunks(room, msgsEl, room.currentPageNum || pNum);
     syncChatPagerUi(room);
     syncPageRailUi(room);
     return added || (gainedOp ? 1 : 0);
@@ -28592,6 +29421,8 @@
     const host = document.getElementById("nsc-header-pager-host");
     if (host) {
       host.style.display = "none";
+      if (host.dataset) delete host.dataset.pagerSig;
+      host._pagerRoom = null;
       host.innerHTML = "";
     }
   }
@@ -28712,7 +29543,16 @@
       hideChatPager();
       return;
     }
+    const totalPages = getRoomTotalPages(room);
+    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
+    const loadedKey = Array.from(state.loadedPages).sort((a, b) => a - b).join(",");
+    const sig = `${room.pid}:${totalPages}:${curPage}:${loadedKey}`;
     host.style.display = "inline-flex";
+    if (host.dataset && host.dataset.pagerSig === sig && host._pagerRoom === room && host.childElementCount > 0) {
+      return;
+    }
+    if (host.dataset) host.dataset.pagerSig = sig;
+    host._pagerRoom = room;
     renderChatPagerInto(host, room);
   }
 
@@ -28859,7 +29699,7 @@
     });
   }
 
-  function syncActivePageFromScroll() {
+  function syncActivePageFromScroll(metrics = null) {
     const room = state.currentRoom;
     if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
     if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
@@ -28868,31 +29708,36 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
 
-    const cTop = msgsEl.getBoundingClientRect().top + 56;
+    const scrollTop = metrics && typeof metrics.scrollTop === "number" ? metrics.scrollTop : msgsEl.scrollTop;
+    const scrollHeight = metrics && typeof metrics.scrollHeight === "number" ? metrics.scrollHeight : msgsEl.scrollHeight;
+    const clientHeight = metrics && typeof metrics.clientHeight === "number" ? metrics.clientHeight : msgsEl.clientHeight;
     let activePage = room.currentPageNum || 1;
     const loadedArr = Array.from(state.loadedPages);
     const chunkNodes = typeof msgsEl.querySelectorAll === "function"
       ? msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-hidden-filter)")
       : [];
-    const nodes = chunkNodes && chunkNodes.length > 0
-      ? chunkNodes
-      : msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
-    if (msgsEl.scrollTop <= 12 && loadedArr.length > 0) {
+    if (scrollTop <= 12 && loadedArr.length > 0) {
       activePage = Math.min(...loadedArr);
-    } else if (loadedArr.length > 0 && msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight <= 24) {
+    } else if (loadedArr.length > 0 && scrollHeight - scrollTop - clientHeight <= 24) {
       activePage = Math.max(...loadedArr);
-    } else if (typeof binarySearchVisiblePage === "function") {
-      const found = binarySearchVisiblePage(nodes, cTop);
-      if (found > 0) activePage = found;
     } else {
-      for (const el of nodes) {
-        const p = Number(el.dataset.page);
-        if (!p) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.top <= cTop) {
-          activePage = p;
-        } else {
-          break;
+      const cTop = msgsEl.getBoundingClientRect().top + 56;
+      const nodes = chunkNodes && chunkNodes.length > 0
+        ? chunkNodes
+        : msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
+      if (typeof binarySearchVisiblePage === "function") {
+        const found = binarySearchVisiblePage(nodes, cTop);
+        if (found > 0) activePage = found;
+      } else {
+        for (const el of nodes) {
+          const p = Number(el.dataset.page);
+          if (!p) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.top <= cTop) {
+            activePage = p;
+          } else {
+            break;
+          }
         }
       }
     }
@@ -28903,7 +29748,11 @@
       syncChatPagerUi(room);
       syncPageRailUi(room);
     }
-    if (typeof reconcileChatPageChunks === "function" && (pageChanged || countRoomTotalFloors(room) > (typeof CHAT_PRUNE_FLOOR_THRESHOLD === "number" ? CHAT_PRUNE_FLOOR_THRESHOLD : 300))) {
+    const totalFloors = countRoomTotalFloors(room);
+    const cvThreshold = typeof CHAT_CV_FLOOR_THRESHOLD === "number" ? CHAT_CV_FLOOR_THRESHOLD : 120;
+    const pruneThreshold = typeof CHAT_PRUNE_FLOOR_THRESHOLD === "number" ? CHAT_PRUNE_FLOOR_THRESHOLD : 300;
+    const expectedKey = `${activePage}:${totalFloors}:${chunkNodes.length}:${totalFloors > cvThreshold ? 1 : 0}`;
+    if (typeof reconcileChatPageChunks === "function" && (pageChanged || (totalFloors > pruneThreshold && room._lastReconcileKey !== expectedKey))) {
       reconcileChatPageChunks(room, msgsEl, activePage);
     }
   }
@@ -28915,7 +29764,7 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
 
-    const abortInFlightPageLoads = () => {
+    const abortInFlightPageLoads = ({ keepUrl = "" } = {}) => {
       if (state._nextPageAbortCtrl) {
         try { state._nextPageAbortCtrl.abort(); } catch (_) {}
         state._nextPageAbortCtrl = null;
@@ -28928,6 +29777,7 @@
         try { state._crossPageAbortCtrl.abort(); } catch (_) {}
         state._crossPageAbortCtrl = null;
       }
+      cancelPostPagePrefetches({ keepUrl });
       state.loadingNextPage = false;
       state.loadingPrevPage = false;
     };
@@ -28950,6 +29800,7 @@
       }
       if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
         msgsEl.scrollTo({ top: 0, behavior: "smooth" });
+        scheduleAdjacentPagePrefetch(room, "both");
         return;
       }
       const escP = CSS.escape(String(pageNum));
@@ -28962,11 +29813,10 @@
         const nextTop = Math.max(0, msgsEl.scrollTop + (aRect.top - mRect.top) - 10);
         msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
         if (firstMsg) {
-          firstMsg.classList.remove("nsc-flash");
-          void firstMsg.offsetWidth;
-          firstMsg.classList.add("nsc-flash");
+          flashFloorElement(firstMsg, { replayAfterSmooth: true });
         }
       }
+      scheduleAdjacentPagePrefetch(room, "both");
     };
 
     const pageObj = (room.pages || []).find((p) => p.num === target);
@@ -29034,19 +29884,22 @@
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
       const reqSeq = ++state.chatViewSeq;
-      abortInFlightPageLoads();
+      const bypassPrefetch = Boolean(toBottom || refreshLoaded);
+      abortInFlightPageLoads({ keepUrl: bypassPrefetch ? "" : targetUrl });
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       state._nextPageAbortCtrl = ctrl;
       state.loadingNextPage = true;
       let completedSelf = false;
       const wfTip = document.getElementById("nsc-waterfall-status");
-      if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
+      if (wfTip && (bypassPrefetch || !peekPrefetchedPostPageDoc(targetUrl))) {
+        wfTip.textContent = `正在加载第 ${target} 页...`;
+      }
       try {
         const fetchOpts = {
           ...(ctrl ? { signal: ctrl.signal } : {}),
-          ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+          ...(bypassPrefetch ? { cache: "no-store" } : {}),
         };
-        const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
+        const doc = pageDoc || await loadPostPageDoc(targetUrl, fetchOpts);
         if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
         appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: refreshLoaded });
         completedSelf = true;
@@ -29061,6 +29914,7 @@
           syncPageRailUi(room);
           if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
           else msgsEl.scrollTop = msgsEl.scrollHeight;
+          scheduleAdjacentPagePrefetch(room, "prev");
         } else {
           scrollToLoadedPage(target);
         }
@@ -29079,16 +29933,17 @@
 
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
-    abortInFlightPageLoads();
+    const bypassCrossPrefetch = Boolean(toBottom || refreshLoaded);
+    abortInFlightPageLoads({ keepUrl: bypassCrossPrefetch ? "" : targetUrl });
     const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
     state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
       const fetchOpts = {
         ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
-        ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+        ...(bypassCrossPrefetch ? { cache: "no-store" } : {}),
       };
-      const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
+      const doc = pageDoc || await loadPostPageDoc(targetUrl, fetchOpts);
       if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
@@ -29298,6 +30153,8 @@
     }
 
     saveCurrentRoomToCache();
+    cancelPostPagePrefetches();
+    if (itemMeta?.forceRefresh) clearPostPagePrefetchCache(pid);
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     const prevPid = state.currentPostId;
     const reqSeq = ++state.chatViewSeq;
@@ -29364,6 +30221,7 @@
         return;
       }
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
+      scheduleAdjacentPagePrefetch(cached.room, "both");
       if (Date.now() - cached.ts > 20000) {
         const lastPage = getRoomTotalPages(cached.room);
         fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store", ...(openCtrl ? { signal: openCtrl.signal } : {}) }).then((pDoc) => {
@@ -29433,11 +30291,15 @@
       }
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
       if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
-      const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, { bumpSeq: false });
+      const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, {
+        bumpSeq: false,
+        skipPrefetch: Boolean(targetFloorStr),
+      });
       if (rendered === false) {
         if (msgsEl) msgsEl.classList.remove("is-switching");
         return;
       }
+      if (msgsEl) msgsEl.classList.remove("is-switching");
       if (targetFloorStr && state.currentRoom) {
         state._suppressWaterfallUntil = Date.now() + 1800;
         if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
@@ -29448,7 +30310,6 @@
         await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
         if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
       }
-      if (msgsEl) msgsEl.classList.remove("is-switching");
       saveCurrentRoomToCache();
     } catch (err) {
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
@@ -29587,6 +30448,9 @@
 
     state.currentRoom = { pid, url: safeUrlNorm || url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank, replyCount: liveReplies };
     renderChatRoom(state.currentRoom);
+    if (!opts.skipPrefetch) {
+      scheduleAdjacentPagePrefetch(state.currentRoom, "both");
+    }
     if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
       const prevUid = state.currentUserId;
       const prevUser = state.currentUser;
@@ -29625,15 +30489,18 @@
     state._nextPageAbortCtrl = ctrl;
     state.loadingNextPage = true;
     const footerTip = document.getElementById("nsc-waterfall-status");
-    if (footerTip) footerTip.textContent = `正在瀑布流预加载第 ${nextPageObj.num} 页...`;
+    const isWarmHit = Boolean(peekPrefetchedPostPageDoc(nextPageObj.href));
+    if (footerTip && !isWarmHit) footerTip.textContent = `正在瀑布流加载第 ${nextPageObj.num} 页...`;
 
     try {
-      const doc = await fetchPostPageDoc(nextPageObj.href, ctrl ? { signal: ctrl.signal } : {});
+      const doc = await loadPostPageDoc(nextPageObj.href, ctrl ? { signal: ctrl.signal } : {});
       if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const added = appendRoomCommentsIncrementally(room, doc, nextPageObj.num);
       if (added === 0 && footerTip) {
         footerTip.textContent = `已加载第 ${Array.from(state.loadedPages).sort((a, b) => a - b).join("/")} 页`;
       }
+      saveCurrentRoomToCache();
+      scheduleAdjacentPagePrefetch(room, "next", { delayMs: 260 });
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (reqSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && footerTip) footerTip.textContent = "加载下一页失败";
@@ -29664,15 +30531,18 @@
     state._prevPageAbortCtrl = ctrl;
     state.loadingPrevPage = true;
     const prevTip = document.getElementById("nsc-prev-waterfall-status");
-    if (prevTip) prevTip.textContent = `正在瀑布流加载第 ${prevPageObj.num} 页...`;
+    const isWarmHit = Boolean(peekPrefetchedPostPageDoc(prevPageObj.href));
+    if (prevTip && !isWarmHit) prevTip.textContent = `正在瀑布流加载第 ${prevPageObj.num} 页...`;
 
     try {
-      const doc = await fetchPostPageDoc(prevPageObj.href, ctrl ? { signal: ctrl.signal } : {});
+      const doc = await loadPostPageDoc(prevPageObj.href, ctrl ? { signal: ctrl.signal } : {});
       if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const prepended = prependRoomCommentsIncrementally(room, doc, prevPageObj.num);
       if (prepended === 0 && prevTip) {
         prevTip.textContent = `已加载至第 ${prevPageObj.num} 页`;
       }
+      saveCurrentRoomToCache();
+      scheduleAdjacentPagePrefetch(room, "prev", { delayMs: 260 });
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (reqSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && prevTip) prevTip.textContent = "加载上一页失败，点击重试";
@@ -29945,9 +30815,7 @@
         }
       });
     }
-    target.classList.remove("nsc-flash");
-    void target.offsetWidth;
-    target.classList.add("nsc-flash");
+    flashFloorElement(target, { replayAfterSmooth: !useInstant });
     return true;
   }
 
@@ -30545,6 +31413,7 @@
           if (curIsTopic && state.currentRoom && state.currentRoom.pid === curPid) {
             state.currentRoom.rank = nextRank;
           }
+          if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache(curPid);
           if (sessionSeq !== _editModalSeq) return;
           edStatus.textContent = "修改成功，正在刷新内容...";
           const targetPage = curIsTopic ? 1 : curObj.pageNum || 1;
@@ -30795,6 +31664,7 @@
       });
       if (!current()) return;
       if (result?.active === desired) {
+        if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache(pid);
         obj.pinned = desired;
         const activeObj = room.flatComments.find((comment) => String(comment.floorId) === floorId);
         if (activeObj) activeObj.pinned = desired;
@@ -36300,6 +37170,28 @@
         ops.appendChild(filterSeg);
       }
       const kind = state.hubNotifSub;
+      if (kind === "at-me" || kind === "reply-me") {
+        const sortBtn = document.createElement("button");
+        sortBtn.type = "button";
+        const isUnreadFirst = state.notifSortUnreadFirst !== false;
+        sortBtn.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
+        sortBtn.setAttribute("aria-pressed", String(isUnreadFirst));
+        sortBtn.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
+        sortBtn.textContent = isUnreadFirst ? "未读优先" : "按时间";
+        sortBtn.dataset.toolbarAction = `notif-sort-${kind}`;
+        sortBtn.addEventListener("click", () => {
+          state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
+          if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
+            safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
+          }
+          renderUserHub();
+          if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
+            if (typeof renderListToolbar === "function") renderListToolbar();
+            if (typeof renderTopicList === "function") renderTopicList();
+          }
+        });
+        ops.appendChild(sortBtn);
+      }
       const store = kind === "pm" ? state.pmList : kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
       const actGrp = document.createElement("div");
       actGrp.className = "nsc-mac-toolbar-group";
@@ -36365,6 +37257,10 @@
             if (oldBadge && typeof oldBadge.outerHTML === "string") {
               oldBadge.outerHTML = notificationReadBadgeHtml(it);
             }
+            const timeEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-hub-row-sub .nsc-hub-notif-time") : null;
+            if (timeEl && it.timeText && timeEl.textContent !== it.timeText) {
+              timeEl.textContent = it.timeText;
+            }
           });
           if (typeof body.querySelectorAll === "function") {
             body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
@@ -36385,7 +37281,7 @@
                 <div class="nsc-hub-row-sub">
                   <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
                   <span>#${escHtml(String(it.floorId || 0))}</span>
-                  ${it.timeText ? `<span>${escHtml(it.timeText)}</span>` : ""}
+                  ${it.timeText ? `<span class="nsc-hub-notif-time">${escHtml(it.timeText)}</span>` : ""}
                 </div>
               </div>
               ${notificationReadBadgeHtml(it)}
@@ -36479,7 +37375,7 @@
         if (grouped.length === 0) {
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
         }
-        grouped.slice(0, 100).forEach((it) => {
+        grouped.forEach((it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
           const actorAvatar = (it.actorAvatar && typeof safeUrl === "function" ? safeUrl(it.actorAvatar, true) : "") || "/avatar/5230.png";
           const actorName = it.actorName || "系统通知";

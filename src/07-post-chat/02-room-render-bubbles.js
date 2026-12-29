@@ -164,7 +164,47 @@
     const cRect = msgsEl.getBoundingClientRect();
     const cTop = Number(cRect?.top) || 0;
     const viewH = Number(msgsEl.clientHeight) || Number(cRect?.height) || 0;
-    const nodes = msgsEl.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]");
+    // Fast chunk-scoped scan: binary-search mounted page chunks so offscreen content-visibility:auto chunks are never forced to lay out.
+    let nodes = null;
+    const mountedChunks = Array.from(msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-hidden-filter):not(.is-dehydrated)"));
+    if (mountedChunks.length > 2) {
+      let lo = 0;
+      let hi = mountedChunks.length - 1;
+      let firstVis = mountedChunks.length;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = typeof mountedChunks[mid].getBoundingClientRect === "function" ? mountedChunks[mid].getBoundingClientRect() : null;
+        if (r && r.bottom > cTop + 4) {
+          firstVis = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      const scoped = [];
+      const firstChunkRect = mountedChunks[0] && typeof mountedChunks[0].getBoundingClientRect === "function"
+        ? mountedChunks[0].getBoundingClientRect()
+        : null;
+      if (firstChunkRect && firstChunkRect.top > cTop + 4) {
+        for (const topNode of msgsEl.querySelectorAll(":scope > .nsc-msg[data-floor]:not(.is-hidden-filter)")) {
+          scoped.push(topNode);
+        }
+      }
+      for (let i = Math.max(0, firstVis); i < mountedChunks.length; i++) {
+        const ch = mountedChunks[i];
+        const chR = typeof ch.getBoundingClientRect === "function" ? ch.getBoundingClientRect() : null;
+        if (viewH > 0 && chR && chR.top > cTop + viewH) break;
+        if (typeof ch.querySelectorAll === "function") {
+          for (const item of ch.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]")) {
+            scoped.push(item);
+          }
+        }
+      }
+      if (scoped.length > 0) nodes = scoped;
+    }
+    if (!nodes) {
+      nodes = msgsEl.querySelectorAll(".nsc-msg[data-floor]:not(.is-hidden-filter), .nsc-thread-item[data-floor]");
+    }
     const list = [];
     for (const node of nodes) {
       if (!node || !node.dataset?.floor || typeof node.getBoundingClientRect !== "function") continue;
@@ -311,13 +351,33 @@
     return h;
   }
 
-  function dehydratePageChunk(room, chunkEl) {
+  function batchSyncChunkEstimatedHeights(room, entries) {
+    if (!room || !Array.isArray(entries) || entries.length === 0) return;
+    // Phase 1: read all chunk heights before mutating inline styles (prevents read-write layout thrash)
+    const measured = [];
+    for (const item of entries) {
+      if (!item || !item.el || !item.page) continue;
+      const h = measureChunkLayoutHeight(item.el);
+      if (h > 24) measured.push({ el: item.el, page: item.page, h });
+    }
+    if (measured.length === 0) return;
+    if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
+    // Phase 2: write all cached heights & CSS custom properties
+    for (const m of measured) {
+      room._pageChunkHeights.set(m.page, m.h);
+      if (m.el.style && typeof m.el.style.setProperty === "function") {
+        m.el.style.setProperty("--nsc-chunk-est-h", `${m.h}px`);
+      }
+    }
+  }
+
+  function dehydratePageChunk(room, chunkEl, preMeasuredH = 0) {
     if (!room || !chunkEl || (chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) return false;
     const pageNum = Number(chunkEl.dataset?.page);
     if (!pageNum) return false;
     const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(pageNum) || [] : [];
     const fallbackH = estimatePageChunkHeight(pageRoots);
-    const measuredH = measureChunkLayoutHeight(chunkEl);
+    const measuredH = preMeasuredH > 24 ? preMeasuredH : measureChunkLayoutHeight(chunkEl);
     const finalH = measuredH > 24 ? measuredH : fallbackH;
     if (!(room._pageChunkHeights instanceof Map)) room._pageChunkHeights = new Map();
     room._pageChunkHeights.set(pageNum, finalH);
@@ -361,6 +421,7 @@
     populatePageChunkDom(chunkEl, pageNum, pageRoots, room, showDivider);
     applyMessageFilters(chunkEl);
     observeMemberBadgesIn(chunkEl, room, state.chatViewSeq);
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
 
     if (chunkEl.classList) chunkEl.classList.add("is-measuring");
     const newH = syncChunkEstimatedHeight(room, chunkEl, pageNum);
@@ -427,14 +488,15 @@
     // Measure every currently-mounted chunk BEFORE engaging content-visibility: auto so offscreen chunks never collapse to stale estimates.
     if (wantTall && !wasTall) {
       const tallAnchor = captureChatScrollAnchor(host);
-      for (const p of mountedSet) {
-        syncChunkEstimatedHeight(room, byPage.get(p), p);
-      }
+      batchSyncChunkEstimatedHeights(room, Array.from(mountedSet).map((p) => ({ page: p, el: byPage.get(p) })));
       if (host.classList) host.classList.add("is-tall-thread");
       restoreChatScrollAnchor(host, tallAnchor, { allowFloorLookup: false });
     } else if (host.classList) {
       host.classList.toggle("is-tall-thread", wantTall);
     }
+
+    const effectiveFocus = focusPage || room.currentPageNum || pages[0] || 1;
+    room._lastReconcileKey = `${effectiveFocus}:${totalFloors}:${chunkEls.length}:${wantTall ? 1 : 0}`;
 
     if (!canPruneChatChunks(host, totalFloors)) {
       const toHydrateAll = pages.filter((p) => !mountedSet.has(p));
@@ -450,19 +512,45 @@
 
     const plan = computePageChunkPlan({
       pages,
-      activePage: focusPage || room.currentPageNum || pages[0] || 1,
+      activePage: effectiveFocus,
       totalFloors,
       currentlyMounted: mountedSet,
     });
     if (plan.toHydrate.length === 0 && plan.toDehydrate.length === 0) return;
     const batchAnchor = captureChatScrollAnchor(host);
-    for (const p of plan.toHydrate) {
-      const el = byPage.get(p);
-      if (el) hydratePageChunk(room, el, host, { preserveScrollAnchor: false });
-    }
+    // Phase 1: pre-measure all chunks slated for dehydration before any DOM mutations
+    const preMeasuredDehydrate = new Map();
     for (const p of plan.toDehydrate) {
       const el = byPage.get(p);
-      if (el) dehydratePageChunk(room, el);
+      if (el && !(el.classList && el.classList.contains("is-dehydrated"))) {
+        preMeasuredDehydrate.set(p, measureChunkLayoutHeight(el));
+      }
+    }
+    // Phase 2: apply dehydrations & populate hydrated chunks
+    for (const p of plan.toDehydrate) {
+      const el = byPage.get(p);
+      if (el) dehydratePageChunk(room, el, preMeasuredDehydrate.get(p) || 0);
+    }
+    const hydratedEntries = [];
+    const totalPages = getRoomTotalPages(room);
+    for (const p of plan.toHydrate) {
+      const el = byPage.get(p);
+      if (!el || !(el.classList && el.classList.contains("is-dehydrated"))) continue;
+      const pageRoots = room._chunkRootsMap instanceof Map ? room._chunkRootsMap.get(p) || [] : [];
+      const showDivider = totalPages > 1 && !(room.opObj && p === 1);
+      if (el.classList) el.classList.remove("is-hidden-filter");
+      populatePageChunkDom(el, p, pageRoots, room, showDivider);
+      applyMessageFilters(el);
+      observeMemberBadgesIn(el, room, state.chatViewSeq);
+      if (el.classList) el.classList.add("is-measuring");
+      hydratedEntries.push({ page: p, el });
+    }
+    if (hydratedEntries.length > 0) {
+      if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
+      batchSyncChunkEstimatedHeights(room, hydratedEntries);
+      for (const item of hydratedEntries) {
+        if (item.el.classList) item.el.classList.remove("is-measuring");
+      }
     }
     restoreChatScrollAnchor(host, batchAnchor, { allowFloorLookup: false });
   }
@@ -651,10 +739,12 @@
 
     const scrollAnchor = preserveScroll ? captureChatScrollAnchor(msgsEl) : null;
     if (preserveScroll && typeof msgsEl.querySelectorAll === "function") {
+      const mountedEntries = [];
       for (const chEl of msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-dehydrated)")) {
         const p = Number(chEl.dataset?.page);
-        if (p) syncChunkEstimatedHeight(room, chEl, p);
+        if (p) mountedEntries.push({ page: p, el: chEl });
       }
+      batchSyncChunkEstimatedHeights(room, mountedEntries);
     }
     msgsEl.innerHTML = "";
     const roomFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
@@ -724,6 +814,7 @@
     });
     roomHost.appendChild(wfTip);
     if (roomFrag) msgsEl.appendChild(roomFrag);
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
     syncChatPagerUi(room);
     syncPageRailUi(room);
 
@@ -877,7 +968,7 @@
       if (hasFreshBadgeCache(uc)) {
         if (!seenCached.has(uid)) {
           seenCached.add(uid);
-          syncUserBadgeToChatDom(uid, uc);
+          syncUserBadgeToChatDom(uid, uc, scopeEl);
         }
         continue;
       }
@@ -948,14 +1039,26 @@
     observeMemberBadgesIn(msgsEl, room);
   }
 
-  function syncUserBadgeToChatDom(uid, info) {
+  function syncUserBadgeToChatDom(uid, info, scopeRoot = null) {
     if (!uid || !info || !info.level || info.level === "--") return;
     const eff = typeof resolveEffectiveLevel === "function" ? resolveEffectiveLevel(info.level, info.legs) : null;
     const lvLabel = (eff && eff.label) || info.level;
     const text = info.days && info.days !== "--" ? `${lvLabel} · ${info.days}` : lvLabel;
     const lvNum = eff && eff.tier > 0 ? eff.tier : (typeof getLevelTierNumber === "function" ? getLevelTierNumber(lvLabel) : 0);
     const escUid = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(uid)) : String(uid);
-    for (const node of document.querySelectorAll(`.nsc-msg[data-uid="${escUid}"], .nsc-thread-item[data-uid="${escUid}"]`)) {
+    const root = scopeRoot || (typeof document.getElementById === "function" ? document.getElementById("nsc-chat-messages") : null) || document;
+    const sel = `.nsc-msg[data-uid="${escUid}"], .nsc-thread-item[data-uid="${escUid}"]`;
+    const matches = [];
+    if (scopeRoot && scopeRoot.dataset && String(scopeRoot.dataset.uid) === String(uid) &&
+      scopeRoot.classList && (scopeRoot.classList.contains("nsc-msg") || scopeRoot.classList.contains("nsc-thread-item"))) {
+      matches.push(scopeRoot);
+    }
+    if (typeof root.querySelectorAll === "function") {
+      for (const n of root.querySelectorAll(sel)) {
+        if (n !== scopeRoot) matches.push(n);
+      }
+    }
+    for (const node of matches) {
       const meta = getBadgeMetaEl(node);
       if (!meta) continue;
       let pill = meta.querySelector(".nsc-lv-pill");
@@ -966,11 +1069,19 @@
         if (authorBtn && authorBtn.nextSibling) meta.insertBefore(pill, authorBtn.nextSibling);
         else meta.appendChild(pill);
       }
-      pill.textContent = text;
-      if (lvNum > 0) pill.dataset.lv = String(lvNum);
-      else delete pill.dataset.lv;
-      if (eff && eff.tooltip) pill.title = eff.tooltip;
-      else pill.removeAttribute("title");
+      if (pill.textContent !== text) pill.textContent = text;
+      const nextLv = lvNum > 0 ? String(lvNum) : "";
+      if (nextLv) {
+        if (pill.dataset.lv !== nextLv) pill.dataset.lv = nextLv;
+      } else if (pill.dataset.lv) {
+        delete pill.dataset.lv;
+      }
+      const nextTip = (eff && eff.tooltip) || "";
+      if (nextTip) {
+        if (pill.title !== nextTip) pill.title = nextTip;
+      } else if (pill.title) {
+        pill.removeAttribute("title");
+      }
       if (_badgeIo) {
         try { _badgeIo.unobserve(node); } catch (_) {}
       }
@@ -1255,16 +1366,83 @@
     return overflows;
   }
 
+  const _bqPendingSet = new Set();
+  let _bqMeasureRaf = 0;
+
+  function clearPendingBlockquoteMeasures() {
+    if (_bqMeasureRaf && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_bqMeasureRaf); } catch (_) {}
+    }
+    _bqMeasureRaf = 0;
+    _bqPendingSet.clear();
+  }
+
+  function flushPendingBlockquoteMeasures() {
+    if (_bqMeasureRaf && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_bqMeasureRaf); } catch (_) {}
+      _bqMeasureRaf = 0;
+    }
+    if (_bqPendingSet.size === 0) return;
+    const items = Array.from(_bqPendingSet);
+    _bqPendingSet.clear();
+    // Phase 1: batch all layout reads (clientHeight / scrollHeight)
+    const decisions = [];
+    for (const bq of items) {
+      if (!bq || bq.isConnected === false) continue;
+      if (
+        bq.classList.contains("markdown-alert") ||
+        (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
+        (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
+      ) {
+        decisions.push({ bq, clear: true });
+        continue;
+      }
+      if (bq.classList.contains("is-expanded")) {
+        decisions.push({ bq, overflows: true });
+        continue;
+      }
+      const ch = Number(bq.clientHeight) || 0;
+      const sh = Number(bq.scrollHeight) || 0;
+      if (ch <= 0 && sh <= 0) continue;
+      decisions.push({ bq, overflows: sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6 });
+    }
+    // Phase 2: batch all DOM mutations (classList + toggle button insertion)
+    for (const d of decisions) {
+      if (d.clear) {
+        d.bq.classList.remove("is-collapsible", "is-expanded");
+        syncBlockquoteToggleButton(d.bq);
+      } else {
+        d.bq.classList.toggle("is-collapsible", Boolean(d.overflows));
+        syncBlockquoteToggleButton(d.bq);
+      }
+    }
+  }
+
+  function queueBlockquoteMeasures(bqs) {
+    for (const bq of bqs) {
+      if (bq) _bqPendingSet.add(bq);
+    }
+    if (_bqPendingSet.size === 0) return;
+    if (typeof requestAnimationFrame === "function") {
+      if (!_bqMeasureRaf) {
+        _bqMeasureRaf = requestAnimationFrame(() => {
+          _bqMeasureRaf = 0;
+          flushPendingBlockquoteMeasures();
+        });
+      }
+    } else {
+      flushPendingBlockquoteMeasures();
+    }
+  }
+
   function refreshCollapsibleBlockquotes(rootEl) {
     if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
-    const run = () => {
-      for (const bq of rootEl.querySelectorAll("blockquote")) {
-        syncBlockquoteOverflow(bq);
-      }
-    };
-    run();
+    const bqs = Array.from(rootEl.querySelectorAll("blockquote"));
+    if (bqs.length === 0) return;
+    for (const bq of bqs) _bqPendingSet.add(bq);
+    flushPendingBlockquoteMeasures();
     if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(run);
+      queueBlockquoteMeasures(bqs);
     }
   }
 
@@ -1297,18 +1475,17 @@
       if (typeof bq.querySelectorAll === "function") {
         for (const img of bq.querySelectorAll("img")) {
           if (!img.complete && typeof img.addEventListener === "function") {
-            img.addEventListener("load", () => syncBlockquoteOverflow(bq), { once: true });
+            img.addEventListener("load", () => queueBlockquoteMeasures([bq]), { once: true });
           }
         }
       }
     }
     if (pending.length === 0) return;
-    const measureAll = () => {
-      for (const bq of pending) syncBlockquoteOverflow(bq);
-    };
-    measureAll();
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(measureAll);
+    if (containerEl.isConnected !== false) {
+      for (const bq of pending) _bqPendingSet.add(bq);
+      flushPendingBlockquoteMeasures();
+    } else {
+      queueBlockquoteMeasures(pending);
     }
   }
 
@@ -1363,7 +1540,7 @@
     return ti;
   }
 
-  function appendThreadChildrenInPlace(parentEl, parentRoot, newChildObjs, room) {
+  function appendThreadChildrenInPlace(parentEl, parentRoot, newChildObjs, room, opts = {}) {
     if (!parentEl || !parentRoot || !Array.isArray(newChildObjs) || newChildObjs.length === 0) return false;
     const mainCol = typeof parentEl.querySelector === "function" ? parentEl.querySelector(".nsc-msg-main") : null;
     if (!mainCol) return false;
@@ -1409,10 +1586,12 @@
       renderReactionPills(reactionsEl, parentRoot, isNativePage, parentRoot.floorId === "0");
     }
 
-    const chunkEl = typeof parentEl.closest === "function" ? parentEl.closest(".nsc-page-chunk[data-page]") : null;
-    const chunkPage = Number(chunkEl?.dataset?.page);
-    if (chunkEl && chunkPage && !(chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) {
-      syncChunkEstimatedHeight(room, chunkEl, chunkPage);
+    if (!opts || !opts.skipHeightSync) {
+      const chunkEl = typeof parentEl.closest === "function" ? parentEl.closest(".nsc-page-chunk[data-page]") : null;
+      const chunkPage = Number(chunkEl?.dataset?.page);
+      if (chunkEl && chunkPage && !(chunkEl.classList && chunkEl.classList.contains("is-dehydrated"))) {
+        syncChunkEstimatedHeight(room, chunkEl, chunkPage);
+      }
     }
     return true;
   }

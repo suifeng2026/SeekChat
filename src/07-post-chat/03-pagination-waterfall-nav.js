@@ -1,3 +1,307 @@
+  const _postPageDocCache = new Map();
+  const _postPageInFlight = new Map();
+  const MAX_POST_PAGE_DOC_CACHE = 6;
+  const POST_PAGE_DOC_TTL_MS = 30000;
+  let _prefetchPageTimer = 0;
+  let _floorFlashTimer = 0;
+  let _floorFlashPulseTimer = 0;
+  let _floorFlashEl = null;
+
+  function getPostPageCacheKey(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    const pid = typeof getPostIdFromPath === "function" ? getPostIdFromPath(raw) : "";
+    const page = typeof parsePageNumFromUrl === "function" ? parsePageNumFromUrl(raw) : 1;
+    if (pid && page > 0) return `${pid}:${page}`;
+    return raw;
+  }
+
+  function cancelFloorFlashTimer() {
+    if (_floorFlashPulseTimer && typeof clearTimeout === "function") clearTimeout(_floorFlashPulseTimer);
+    if (_floorFlashTimer && typeof clearTimeout === "function") clearTimeout(_floorFlashTimer);
+    _floorFlashPulseTimer = 0;
+    _floorFlashTimer = 0;
+    if (_floorFlashEl && _floorFlashEl.classList) {
+      _floorFlashEl.classList.remove("nsc-flash");
+    }
+    _floorFlashEl = null;
+  }
+
+  function flashFloorElement(target, { replayAfterSmooth = false } = {}) {
+    if (!target || !target.classList) return;
+    const msgsEl = document.getElementById("nsc-chat-messages");
+    if (msgsEl && msgsEl.classList) msgsEl.classList.remove("is-switching");
+    cancelFloorFlashTimer();
+    const pulse = () => {
+      if (!target || !target.classList || target.isConnected === false) return;
+      target.classList.remove("nsc-flash");
+      void target.offsetWidth;
+      target.classList.add("nsc-flash");
+    };
+    _floorFlashEl = target;
+    pulse();
+    if (replayAfterSmooth && typeof setTimeout === "function") {
+      _floorFlashPulseTimer = setTimeout(() => {
+        _floorFlashPulseTimer = 0;
+        if (_floorFlashEl === target) pulse();
+      }, 320);
+    }
+    if (typeof setTimeout === "function") {
+      _floorFlashTimer = setTimeout(() => {
+        _floorFlashTimer = 0;
+        if (_floorFlashEl === target) {
+          target.classList.remove("nsc-flash");
+          _floorFlashEl = null;
+        }
+      }, replayAfterSmooth ? 2020 : 1700);
+    }
+  }
+
+  function cancelPostPagePrefetches({ keepUrl = "" } = {}) {
+    if (_prefetchPageTimer && typeof clearTimeout === "function") {
+      clearTimeout(_prefetchPageTimer);
+      _prefetchPageTimer = 0;
+    }
+    const keepKey = keepUrl ? getPostPageCacheKey(keepUrl) : "";
+    for (const [key, entry] of Array.from(_postPageInFlight.entries())) {
+      if (!entry || !entry.isPrefetch) continue;
+      if (keepKey && key === keepKey) continue;
+      _postPageInFlight.delete(key);
+      if (entry.ctrl) {
+        try { entry.ctrl.abort(); } catch (_) {}
+      }
+      if (state._prefetchPageAbortCtrl === entry.ctrl) state._prefetchPageAbortCtrl = null;
+    }
+    if (!keepKey && state._prefetchPageAbortCtrl) {
+      try { state._prefetchPageAbortCtrl.abort(); } catch (_) {}
+      state._prefetchPageAbortCtrl = null;
+    }
+  }
+
+  function clearPostPagePrefetchCache(pid = "") {
+    const pidStr = String(pid || "").trim();
+    if (!pidStr) {
+      cancelPostPagePrefetches();
+      _postPageDocCache.clear();
+      return;
+    }
+    const prefix = `${pidStr}:`;
+    for (const key of Array.from(_postPageDocCache.keys())) {
+      if (key.startsWith(prefix)) _postPageDocCache.delete(key);
+    }
+    for (const [key, entry] of Array.from(_postPageInFlight.entries())) {
+      if (entry && entry.isPrefetch && key.startsWith(prefix)) {
+        _postPageInFlight.delete(key);
+        if (entry.ctrl) {
+          try { entry.ctrl.abort(); } catch (_) {}
+        }
+        if (state._prefetchPageAbortCtrl === entry.ctrl) state._prefetchPageAbortCtrl = null;
+      }
+    }
+  }
+
+  function peekPrefetchedPostPageDoc(url) {
+    const key = getPostPageCacheKey(url);
+    if (!key) return null;
+    const hit = _postPageDocCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.ts > POST_PAGE_DOC_TTL_MS) {
+      _postPageDocCache.delete(key);
+      return null;
+    }
+    return hit.doc || null;
+  }
+
+  function putPrefetchedPostPageDoc(url, doc) {
+    const key = getPostPageCacheKey(url);
+    if (!key || !doc) return;
+    if (_postPageDocCache.has(key)) _postPageDocCache.delete(key);
+    _postPageDocCache.set(key, { doc, ts: Date.now() });
+    while (_postPageDocCache.size > MAX_POST_PAGE_DOC_CACHE) {
+      const oldestKey = _postPageDocCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      _postPageDocCache.delete(oldestKey);
+    }
+  }
+
+  function hasPrefetchedPostPage(room, dir = "next") {
+    if (!room || !room.pid || !Array.isArray(room.pages) || room.pages.length <= 1 || state.loadedPages.size === 0) return false;
+    const loadedArr = Array.from(state.loadedPages);
+    let targetPage = 0;
+    if (dir === "prev") {
+      const minLoaded = Math.min(...loadedArr);
+      if (minLoaded <= 1) return false;
+      targetPage = minLoaded - 1;
+    } else {
+      const maxLoaded = Math.max(...loadedArr);
+      const totalPages = getRoomTotalPages(room);
+      if (maxLoaded >= totalPages) return false;
+      targetPage = maxLoaded + 1;
+    }
+    const key = `${room.pid}:${targetPage}`;
+    const hit = _postPageDocCache.get(key);
+    if (hit && Date.now() - hit.ts <= POST_PAGE_DOC_TTL_MS) return true;
+    if (hit) _postPageDocCache.delete(key);
+    return _postPageInFlight.has(key);
+  }
+
+  function raceWithAbortSignal(promise, signal, onAbortExtra = null) {
+    if (!signal) return promise;
+    if (signal.aborted) {
+      if (typeof onAbortExtra === "function") onAbortExtra();
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (typeof onAbortExtra === "function") onAbortExtra();
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (val) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(val);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  async function loadPostPageDoc(url, opts = {}) {
+    const key = getPostPageCacheKey(url);
+    const bypassCache = Boolean(opts && (opts.cache === "no-store" || opts.bypassCache));
+    const isPrefetch = Boolean(opts && opts.prefetch);
+    const callerSignal = opts && opts.signal;
+
+    if (bypassCache) {
+      if (key) {
+        _postPageDocCache.delete(key);
+        const existing = _postPageInFlight.get(key);
+        if (existing && existing.isPrefetch) {
+          _postPageInFlight.delete(key);
+          if (existing.ctrl) {
+            try { existing.ctrl.abort(); } catch (_) {}
+          }
+          if (state._prefetchPageAbortCtrl === existing.ctrl) state._prefetchPageAbortCtrl = null;
+        }
+      }
+      const fetchOpts = { ...opts };
+      delete fetchOpts.prefetch;
+      delete fetchOpts.bypassCache;
+      return fetchPostPageDoc(url, fetchOpts);
+    }
+
+    if (key) {
+      const cached = peekPrefetchedPostPageDoc(url);
+      if (cached) {
+        if (!isPrefetch) _postPageDocCache.delete(key);
+        return cached;
+      }
+      const existing = _postPageInFlight.get(key);
+      if (existing) {
+        if (!isPrefetch && existing.isPrefetch) {
+          existing.isPrefetch = false;
+          if (state._prefetchPageAbortCtrl === existing.ctrl) state._prefetchPageAbortCtrl = null;
+        }
+        return raceWithAbortSignal(existing.promise, callerSignal, () => {
+          if (!existing.isPrefetch && existing.ctrl) {
+            try { existing.ctrl.abort(); } catch (_) {}
+          }
+        });
+      }
+    }
+
+    const fetchCtrl = isPrefetch && typeof AbortController === "function" ? new AbortController() : null;
+    if (fetchCtrl) state._prefetchPageAbortCtrl = fetchCtrl;
+    const fetchOpts = { ...opts };
+    delete fetchOpts.prefetch;
+    delete fetchOpts.bypassCache;
+    if (fetchCtrl) fetchOpts.signal = fetchCtrl.signal;
+
+    const entry = { promise: null, ctrl: fetchCtrl, isPrefetch };
+    const reqPromise = Promise.resolve().then(() => fetchPostPageDoc(url, fetchOpts)).then((doc) => {
+      if (entry.isPrefetch && doc && key) {
+        putPrefetchedPostPageDoc(url, doc);
+      }
+      return doc;
+    });
+    entry.promise = reqPromise;
+    if (key) _postPageInFlight.set(key, entry);
+    reqPromise.then(
+      () => {
+        if (key && _postPageInFlight.get(key) === entry) _postPageInFlight.delete(key);
+        if (fetchCtrl && state._prefetchPageAbortCtrl === fetchCtrl) state._prefetchPageAbortCtrl = null;
+      },
+      () => {
+        if (key && _postPageInFlight.get(key) === entry) _postPageInFlight.delete(key);
+        if (fetchCtrl && state._prefetchPageAbortCtrl === fetchCtrl) state._prefetchPageAbortCtrl = null;
+      }
+    );
+
+    return raceWithAbortSignal(reqPromise, isPrefetch ? null : callerSignal);
+  }
+
+  function scheduleAdjacentPagePrefetch(room, dir = "both", { immediate = false, delayMs = 450 } = {}) {
+    if (!room || !room.pid || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (typeof navigator !== "undefined" && navigator.connection && navigator.connection.saveData) return;
+    const totalPages = getRoomTotalPages(room);
+    if (totalPages <= 1 || state.loadedPages.size === 0) return;
+
+    const loadedArr = Array.from(state.loadedPages);
+    const minLoaded = Math.min(...loadedArr);
+    const maxLoaded = Math.max(...loadedArr);
+    const targets = [];
+    if ((dir === "next" || dir === "both") && maxLoaded < totalPages) {
+      const nextNum = maxLoaded + 1;
+      const nextObj = (room.pages || []).find((p) => p.num === nextNum) || { num: nextNum, href: `/post-${room.pid}-${nextNum}` };
+      targets.push(nextObj);
+    }
+    if ((dir === "prev" || dir === "both") && minLoaded > 1) {
+      const prevNum = minLoaded - 1;
+      const prevObj = (room.pages || []).find((p) => p.num === prevNum) || { num: prevNum, href: `/post-${room.pid}-${prevNum}` };
+      targets.push(prevObj);
+    }
+    if (targets.length === 0) return;
+
+    const runSeq = state.chatViewSeq;
+    const pid = String(room.pid);
+    const fire = () => {
+      if (runSeq !== state.chatViewSeq || state.activePmPeer || state.currentRoom !== room || String(state.currentPostId) !== pid) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      for (const t of targets) {
+        const key = `${pid}:${t.num}`;
+        if (state.loadedPages.has(t.num)) continue;
+        if (peekPrefetchedPostPageDoc(t.href)) continue;
+        if (_postPageInFlight.has(key)) return;
+        loadPostPageDoc(t.href, { prefetch: true }).catch(() => {});
+        return;
+      }
+    };
+
+    if (immediate) {
+      fire();
+      return;
+    }
+    if (_prefetchPageTimer && typeof clearTimeout === "function") {
+      clearTimeout(_prefetchPageTimer);
+      _prefetchPageTimer = 0;
+    }
+    if (typeof setTimeout === "function") {
+      _prefetchPageTimer = setTimeout(() => {
+        _prefetchPageTimer = 0;
+        fire();
+      }, Math.max(0, Number(delayMs) || 0));
+    }
+  }
+
   function preparePostedCommentRefresh(room, content, uid, current) {
     // 不假设提交响应含楼层 ID；读回不能明确识别新回复时，回到引用楼层。
     const normCompact = (s) => String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
@@ -84,6 +388,7 @@
     };
     return async () => {
       if (!canRefresh()) return;
+      clearPostPagePrefetchCache(room.pid);
       let refreshError;
       let tail = firstTail;
       let tailDoc = null;
@@ -287,6 +592,16 @@
       return chunkEl;
     };
 
+    const childToParentRoot = new Map();
+    for (const r of roots) {
+      if (!r || !Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        if (ch && ch.floorId !== undefined && ch.floorId !== null) {
+          childToParentRoot.set(String(ch.floorId), r);
+        }
+      }
+    }
+
     const groupedNewRoots = new Map();
     const groupedNewChildrenByParent = new Map();
     for (const obj of newObjs) {
@@ -299,7 +614,7 @@
         }
         arr.push(rootByFloor.get(String(obj.floorId)));
       } else {
-        const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
+        const parentRoot = childToParentRoot.get(String(obj.floorId));
         if (parentRoot) {
           const pidKey = String(parentRoot.floorId);
           let entry = groupedNewChildrenByParent.get(pidKey);
@@ -312,14 +627,24 @@
       }
     }
 
+    const dirtyHeightChunks = new Map();
+    const queueChunkHeightSync = (el) => {
+      const chEl = el && el.classList && el.classList.contains("nsc-page-chunk")
+        ? el
+        : (el && typeof el.closest === "function" ? el.closest(".nsc-page-chunk[data-page]") : null);
+      const cp = Number(chEl?.dataset?.page);
+      if (chEl && cp > 0) dirtyHeightChunks.set(cp, { page: cp, el: chEl });
+    };
+
     for (const { parentRoot, children } of groupedNewChildrenByParent.values()) {
       const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
       if (oldEl) {
         const updatedInPlace =
           typeof appendThreadChildrenInPlace === "function" &&
-          appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+          appendThreadChildrenInPlace(oldEl, parentRoot, children, room, { skipHeightSync: true });
         if (updatedInPlace) {
           touchedChunks.add(oldEl);
+          queueChunkHeightSync(oldEl);
         } else {
           const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
           if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
@@ -327,6 +652,7 @@
           }
           oldEl.replaceWith(nextEl);
           touchedChunks.add(nextEl);
+          queueChunkHeightSync(nextEl);
         }
       } else if (room._pageChunkHeights instanceof Map && parentRoot.pageNum) {
         // Parent lives in a dehydrated chunk: invalidate cached estimate so re-hydration reflects the new replies
@@ -345,6 +671,7 @@
       }
       if (frag) chunkEl.appendChild(frag);
       touchedChunks.add(chunkEl);
+      queueChunkHeightSync(chunkEl);
     }
 
     syncChatSubtitleStats(room);
@@ -360,6 +687,10 @@
       }
     } else {
       applyMessageFilters();
+    }
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
+    if (dirtyHeightChunks.size > 0 && typeof batchSyncChunkEstimatedHeights === "function") {
+      batchSyncChunkEstimatedHeights(room, Array.from(dirtyHeightChunks.values()));
     }
     if (scrollAnchor && typeof restoreChatScrollAnchor === "function") {
       restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
@@ -456,15 +787,14 @@
       }
     }
 
-    // Remove promoted/moved child nodes that were previously rendered as roots on a later page
+    // Remove only promoted/moved child nodes that actually migrated from a later page into this newly prepended page
     const rootIdsInPage = new Set(pageRoots.map((r) => String(r.floorId)));
     const escFloor = (v) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(v)) : String(v));
-    for (const r of pageRoots) {
-      if (!Array.isArray(r.children)) continue;
-      for (const ch of r.children) {
+    if (movedFloorIds.size > 0) {
+      for (const movedId of movedFloorIds) {
         const dups = typeof msgsEl.querySelectorAll === "function"
-          ? Array.from(msgsEl.querySelectorAll(`[data-floor="${escFloor(ch.floorId)}"]`))
-          : [document.getElementById(`nsc-floor-${ch.floorId}`)].filter(Boolean);
+          ? Array.from(msgsEl.querySelectorAll(`[data-floor="${escFloor(movedId)}"]`))
+          : [document.getElementById(`nsc-floor-${movedId}`)].filter(Boolean);
         for (const dup of dups) {
           if (dup && dup.closest && dup.closest(".nsc-page-chunk") !== chunkEl && !dup.dataset?.promoted) {
             dup.remove();
@@ -472,10 +802,19 @@
         }
       }
     }
+    const childToParentRoot = new Map();
+    for (const r of roots) {
+      if (!r || !Array.isArray(r.children)) continue;
+      for (const ch of r.children) {
+        if (ch && ch.floorId !== undefined && ch.floorId !== null) {
+          childToParentRoot.set(String(ch.floorId), r);
+        }
+      }
+    }
     const groupedPrependChildren = new Map();
     for (const obj of newObjs) {
       if (rootIdsInPage.has(String(obj.floorId))) continue;
-      const parentRoot = roots.find((r) => r.children && r.children.some((ch) => String(ch.floorId) === String(obj.floorId)));
+      const parentRoot = childToParentRoot.get(String(obj.floorId));
       if (parentRoot && Number(parentRoot.pageNum) !== pNum) {
         const pidKey = String(parentRoot.floorId);
         let entry = groupedPrependChildren.get(pidKey);
@@ -486,14 +825,24 @@
         entry.children.push(obj);
       }
     }
+    const dirtyHeightChunks = new Map();
+    const queueChunkHeightSync = (el) => {
+      const chEl = el && el.classList && el.classList.contains("nsc-page-chunk")
+        ? el
+        : (el && typeof el.closest === "function" ? el.closest(".nsc-page-chunk[data-page]") : null);
+      const cp = Number(chEl?.dataset?.page);
+      if (chEl && cp > 0) dirtyHeightChunks.set(cp, { page: cp, el: chEl });
+    };
+    if (chunkEl) queueChunkHeightSync(chunkEl);
     for (const { parentRoot, children } of groupedPrependChildren.values()) {
       const oldEl = document.getElementById(`nsc-floor-${parentRoot.floorId}`);
       if (!oldEl) continue;
       const updatedInPlace =
         typeof appendThreadChildrenInPlace === "function" &&
-        appendThreadChildrenInPlace(oldEl, parentRoot, children, room);
+        appendThreadChildrenInPlace(oldEl, parentRoot, children, room, { skipHeightSync: true });
       if (updatedInPlace) {
         touchedNodes.push(oldEl);
+        queueChunkHeightSync(oldEl);
       } else {
         const nextEl = createMessageNode(parentRoot, false, room.isNativePage);
         if (oldEl.dataset && oldEl.dataset.promoted && nextEl && nextEl.dataset) {
@@ -501,12 +850,17 @@
         }
         oldEl.replaceWith(nextEl);
         touchedNodes.push(nextEl);
+        queueChunkHeightSync(nextEl);
       }
     }
 
     for (const node of touchedNodes) {
       applyMessageFilters(node);
       observeMemberBadgesIn(node, room, state.chatViewSeq);
+    }
+    if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
+    if (dirtyHeightChunks.size > 0 && typeof batchSyncChunkEstimatedHeights === "function") {
+      batchSyncChunkEstimatedHeights(room, Array.from(dirtyHeightChunks.values()));
     }
 
     if (_activeJumpTarget.floorId && _activeJumpTarget.pid === room.pid && Date.now() - _activeJumpTarget.ts < 3000 && (!_activeJumpTarget.current || _activeJumpTarget.current())) {
@@ -516,7 +870,7 @@
     }
 
     syncChatSubtitleStats(room);
-    reconcileChatPageChunks(room, msgsEl, pNum);
+    reconcileChatPageChunks(room, msgsEl, room.currentPageNum || pNum);
     syncChatPagerUi(room);
     syncPageRailUi(room);
     return added || (gainedOp ? 1 : 0);
@@ -526,6 +880,8 @@
     const host = document.getElementById("nsc-header-pager-host");
     if (host) {
       host.style.display = "none";
+      if (host.dataset) delete host.dataset.pagerSig;
+      host._pagerRoom = null;
       host.innerHTML = "";
     }
   }
@@ -646,7 +1002,16 @@
       hideChatPager();
       return;
     }
+    const totalPages = getRoomTotalPages(room);
+    const curPage = Math.min(totalPages, Math.max(1, room.currentPageNum || parsePageNumFromUrl(room.url) || 1));
+    const loadedKey = Array.from(state.loadedPages).sort((a, b) => a - b).join(",");
+    const sig = `${room.pid}:${totalPages}:${curPage}:${loadedKey}`;
     host.style.display = "inline-flex";
+    if (host.dataset && host.dataset.pagerSig === sig && host._pagerRoom === room && host.childElementCount > 0) {
+      return;
+    }
+    if (host.dataset) host.dataset.pagerSig = sig;
+    host._pagerRoom = room;
     renderChatPagerInto(host, room);
   }
 
@@ -793,7 +1158,7 @@
     });
   }
 
-  function syncActivePageFromScroll() {
+  function syncActivePageFromScroll(metrics = null) {
     const room = state.currentRoom;
     if (state.activePmPeer || !room || state.currentPostId !== room.pid) return;
     if (Date.now() < (state._suppressWaterfallUntil || 0)) return;
@@ -802,31 +1167,36 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
 
-    const cTop = msgsEl.getBoundingClientRect().top + 56;
+    const scrollTop = metrics && typeof metrics.scrollTop === "number" ? metrics.scrollTop : msgsEl.scrollTop;
+    const scrollHeight = metrics && typeof metrics.scrollHeight === "number" ? metrics.scrollHeight : msgsEl.scrollHeight;
+    const clientHeight = metrics && typeof metrics.clientHeight === "number" ? metrics.clientHeight : msgsEl.clientHeight;
     let activePage = room.currentPageNum || 1;
     const loadedArr = Array.from(state.loadedPages);
     const chunkNodes = typeof msgsEl.querySelectorAll === "function"
       ? msgsEl.querySelectorAll(".nsc-page-chunk[data-page]:not(.is-hidden-filter)")
       : [];
-    const nodes = chunkNodes && chunkNodes.length > 0
-      ? chunkNodes
-      : msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
-    if (msgsEl.scrollTop <= 12 && loadedArr.length > 0) {
+    if (scrollTop <= 12 && loadedArr.length > 0) {
       activePage = Math.min(...loadedArr);
-    } else if (loadedArr.length > 0 && msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight <= 24) {
+    } else if (loadedArr.length > 0 && scrollHeight - scrollTop - clientHeight <= 24) {
       activePage = Math.max(...loadedArr);
-    } else if (typeof binarySearchVisiblePage === "function") {
-      const found = binarySearchVisiblePage(nodes, cTop);
-      if (found > 0) activePage = found;
     } else {
-      for (const el of nodes) {
-        const p = Number(el.dataset.page);
-        if (!p) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.top <= cTop) {
-          activePage = p;
-        } else {
-          break;
+      const cTop = msgsEl.getBoundingClientRect().top + 56;
+      const nodes = chunkNodes && chunkNodes.length > 0
+        ? chunkNodes
+        : msgsEl.querySelectorAll(".nsc-page-divider[data-page], .nsc-msg[data-page]:not(.is-hidden-filter):not([data-promoted])");
+      if (typeof binarySearchVisiblePage === "function") {
+        const found = binarySearchVisiblePage(nodes, cTop);
+        if (found > 0) activePage = found;
+      } else {
+        for (const el of nodes) {
+          const p = Number(el.dataset.page);
+          if (!p) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.top <= cTop) {
+            activePage = p;
+          } else {
+            break;
+          }
         }
       }
     }
@@ -837,7 +1207,11 @@
       syncChatPagerUi(room);
       syncPageRailUi(room);
     }
-    if (typeof reconcileChatPageChunks === "function" && (pageChanged || countRoomTotalFloors(room) > (typeof CHAT_PRUNE_FLOOR_THRESHOLD === "number" ? CHAT_PRUNE_FLOOR_THRESHOLD : 300))) {
+    const totalFloors = countRoomTotalFloors(room);
+    const cvThreshold = typeof CHAT_CV_FLOOR_THRESHOLD === "number" ? CHAT_CV_FLOOR_THRESHOLD : 120;
+    const pruneThreshold = typeof CHAT_PRUNE_FLOOR_THRESHOLD === "number" ? CHAT_PRUNE_FLOOR_THRESHOLD : 300;
+    const expectedKey = `${activePage}:${totalFloors}:${chunkNodes.length}:${totalFloors > cvThreshold ? 1 : 0}`;
+    if (typeof reconcileChatPageChunks === "function" && (pageChanged || (totalFloors > pruneThreshold && room._lastReconcileKey !== expectedKey))) {
       reconcileChatPageChunks(room, msgsEl, activePage);
     }
   }
@@ -849,7 +1223,7 @@
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (!msgsEl) return;
 
-    const abortInFlightPageLoads = () => {
+    const abortInFlightPageLoads = ({ keepUrl = "" } = {}) => {
       if (state._nextPageAbortCtrl) {
         try { state._nextPageAbortCtrl.abort(); } catch (_) {}
         state._nextPageAbortCtrl = null;
@@ -862,6 +1236,7 @@
         try { state._crossPageAbortCtrl.abort(); } catch (_) {}
         state._crossPageAbortCtrl = null;
       }
+      cancelPostPagePrefetches({ keepUrl });
       state.loadingNextPage = false;
       state.loadingPrevPage = false;
     };
@@ -884,6 +1259,7 @@
       }
       if (pageNum === 1 && (room.opObj || !msgsEl.querySelector('.nsc-page-divider[data-page="1"]'))) {
         msgsEl.scrollTo({ top: 0, behavior: "smooth" });
+        scheduleAdjacentPagePrefetch(room, "both");
         return;
       }
       const escP = CSS.escape(String(pageNum));
@@ -896,11 +1272,10 @@
         const nextTop = Math.max(0, msgsEl.scrollTop + (aRect.top - mRect.top) - 10);
         msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
         if (firstMsg) {
-          firstMsg.classList.remove("nsc-flash");
-          void firstMsg.offsetWidth;
-          firstMsg.classList.add("nsc-flash");
+          flashFloorElement(firstMsg, { replayAfterSmooth: true });
         }
       }
+      scheduleAdjacentPagePrefetch(room, "both");
     };
 
     const pageObj = (room.pages || []).find((p) => p.num === target);
@@ -968,19 +1343,22 @@
 
     if (target === maxLoaded + 1 && maxLoaded > 0) {
       const reqSeq = ++state.chatViewSeq;
-      abortInFlightPageLoads();
+      const bypassPrefetch = Boolean(toBottom || refreshLoaded);
+      abortInFlightPageLoads({ keepUrl: bypassPrefetch ? "" : targetUrl });
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       state._nextPageAbortCtrl = ctrl;
       state.loadingNextPage = true;
       let completedSelf = false;
       const wfTip = document.getElementById("nsc-waterfall-status");
-      if (wfTip) wfTip.textContent = `正在加载第 ${target} 页...`;
+      if (wfTip && (bypassPrefetch || !peekPrefetchedPostPageDoc(targetUrl))) {
+        wfTip.textContent = `正在加载第 ${target} 页...`;
+      }
       try {
         const fetchOpts = {
           ...(ctrl ? { signal: ctrl.signal } : {}),
-          ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+          ...(bypassPrefetch ? { cache: "no-store" } : {}),
         };
-        const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
+        const doc = pageDoc || await loadPostPageDoc(targetUrl, fetchOpts);
         if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
         appendRoomCommentsIncrementally(room, doc, target, { refreshExisting: refreshLoaded });
         completedSelf = true;
@@ -995,6 +1373,7 @@
           syncPageRailUi(room);
           if (typeof msgsEl.scrollTo === "function") msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
           else msgsEl.scrollTop = msgsEl.scrollHeight;
+          scheduleAdjacentPagePrefetch(room, "prev");
         } else {
           scrollToLoadedPage(target);
         }
@@ -1013,16 +1392,17 @@
 
     const preservedPages = Array.isArray(room.pages) ? [...room.pages] : [];
     const navSeq = ++state.chatViewSeq;
-    abortInFlightPageLoads();
+    const bypassCrossPrefetch = Boolean(toBottom || refreshLoaded);
+    abortInFlightPageLoads({ keepUrl: bypassCrossPrefetch ? "" : targetUrl });
     const crossCtrl = typeof AbortController === "function" ? new AbortController() : null;
     state._crossPageAbortCtrl = crossCtrl;
     msgsEl.classList.add("is-switching");
     try {
       const fetchOpts = {
         ...(crossCtrl ? { signal: crossCtrl.signal } : {}),
-        ...(toBottom || refreshLoaded ? { cache: "no-store" } : {}),
+        ...(bypassCrossPrefetch ? { cache: "no-store" } : {}),
       };
-      const doc = pageDoc || await fetchPostPageDoc(targetUrl, fetchOpts);
+      const doc = pageDoc || await loadPostPageDoc(targetUrl, fetchOpts);
       if (navSeq !== state.chatViewSeq || (crossCtrl && crossCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== room.pid) return;
       msgsEl.classList.remove("is-switching");
       renderPostDocument(
@@ -1232,6 +1612,8 @@
     }
 
     saveCurrentRoomToCache();
+    cancelPostPagePrefetches();
+    if (itemMeta?.forceRefresh) clearPostPagePrefetchCache(pid);
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     const prevPid = state.currentPostId;
     const reqSeq = ++state.chatViewSeq;
@@ -1298,6 +1680,7 @@
         return;
       }
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
+      scheduleAdjacentPagePrefetch(cached.room, "both");
       if (Date.now() - cached.ts > 20000) {
         const lastPage = getRoomTotalPages(cached.room);
         fetchPostPageDoc(`/post-${pid}-${lastPage}`, { cache: "no-store", ...(openCtrl ? { signal: openCtrl.signal } : {}) }).then((pDoc) => {
@@ -1367,11 +1750,15 @@
       }
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
       if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
-      const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, { bumpSeq: false });
+      const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, {
+        bumpSeq: false,
+        skipPrefetch: Boolean(targetFloorStr),
+      });
       if (rendered === false) {
         if (msgsEl) msgsEl.classList.remove("is-switching");
         return;
       }
+      if (msgsEl) msgsEl.classList.remove("is-switching");
       if (targetFloorStr && state.currentRoom) {
         state._suppressWaterfallUntil = Date.now() + 1800;
         if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
@@ -1382,7 +1769,6 @@
         await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
         if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
       }
-      if (msgsEl) msgsEl.classList.remove("is-switching");
       saveCurrentRoomToCache();
     } catch (err) {
       if (state._openPostAbortCtrl === openCtrl) state._openPostAbortCtrl = null;
@@ -1521,6 +1907,9 @@
 
     state.currentRoom = { pid, url: safeUrlNorm || url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank, replyCount: liveReplies };
     renderChatRoom(state.currentRoom);
+    if (!opts.skipPrefetch) {
+      scheduleAdjacentPagePrefetch(state.currentRoom, "both");
+    }
     if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
       const prevUid = state.currentUserId;
       const prevUser = state.currentUser;
@@ -1559,15 +1948,18 @@
     state._nextPageAbortCtrl = ctrl;
     state.loadingNextPage = true;
     const footerTip = document.getElementById("nsc-waterfall-status");
-    if (footerTip) footerTip.textContent = `正在瀑布流预加载第 ${nextPageObj.num} 页...`;
+    const isWarmHit = Boolean(peekPrefetchedPostPageDoc(nextPageObj.href));
+    if (footerTip && !isWarmHit) footerTip.textContent = `正在瀑布流加载第 ${nextPageObj.num} 页...`;
 
     try {
-      const doc = await fetchPostPageDoc(nextPageObj.href, ctrl ? { signal: ctrl.signal } : {});
+      const doc = await loadPostPageDoc(nextPageObj.href, ctrl ? { signal: ctrl.signal } : {});
       if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const added = appendRoomCommentsIncrementally(room, doc, nextPageObj.num);
       if (added === 0 && footerTip) {
         footerTip.textContent = `已加载第 ${Array.from(state.loadedPages).sort((a, b) => a - b).join("/")} 页`;
       }
+      saveCurrentRoomToCache();
+      scheduleAdjacentPagePrefetch(room, "next", { delayMs: 260 });
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (reqSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && footerTip) footerTip.textContent = "加载下一页失败";
@@ -1598,15 +1990,18 @@
     state._prevPageAbortCtrl = ctrl;
     state.loadingPrevPage = true;
     const prevTip = document.getElementById("nsc-prev-waterfall-status");
-    if (prevTip) prevTip.textContent = `正在瀑布流加载第 ${prevPageObj.num} 页...`;
+    const isWarmHit = Boolean(peekPrefetchedPostPageDoc(prevPageObj.href));
+    if (prevTip && !isWarmHit) prevTip.textContent = `正在瀑布流加载第 ${prevPageObj.num} 页...`;
 
     try {
-      const doc = await fetchPostPageDoc(prevPageObj.href, ctrl ? { signal: ctrl.signal } : {});
+      const doc = await loadPostPageDoc(prevPageObj.href, ctrl ? { signal: ctrl.signal } : {});
       if (reqSeq !== state.chatViewSeq || (ctrl && ctrl.signal.aborted) || state.activePmPeer || state.currentRoom !== room || state.currentPostId !== room.pid) return;
       const prepended = prependRoomCommentsIncrementally(room, doc, prevPageObj.num);
       if (prepended === 0 && prevTip) {
         prevTip.textContent = `已加载至第 ${prevPageObj.num} 页`;
       }
+      saveCurrentRoomToCache();
+      scheduleAdjacentPagePrefetch(room, "prev", { delayMs: 260 });
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (reqSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && prevTip) prevTip.textContent = "加载上一页失败，点击重试";
@@ -1879,8 +2274,6 @@
         }
       });
     }
-    target.classList.remove("nsc-flash");
-    void target.offsetWidth;
-    target.classList.add("nsc-flash");
+    flashFloorElement(target, { replayAfterSmooth: !useInstant });
     return true;
   }

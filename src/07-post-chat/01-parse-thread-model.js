@@ -26,6 +26,9 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("post-chat", () => {
       if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
+      if (typeof clearPostPagePrefetchCache === "function") clearPostPagePrefetchCache();
+      if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
+      if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();
       _postRoomCache.clear();
       _expandedThreadFloors.clear();
       _roleBadgeCache.clear();
