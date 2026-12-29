@@ -376,10 +376,19 @@
       : (Number(state.unreadCounts.atMe) || 0) +
         (Number(state.unreadCounts.reply) || 0) +
         (state.totalMessageUnread ?? ((Number(state.unreadCounts.message) || 0) + (Number(state.unreadCounts.sysNotice) || 0)));
+    let badgeMutated = false;
+    const nextText = String(total);
     for (const el of (document.querySelectorAll?.(".user-card .notify-count") || [])) {
-      el.textContent = String(total);
       const isSynth = Boolean(el.closest?.(".nsc-synth-user-card"));
-      el.style.display = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
+      const nextDisp = total > 0 ? (isSynth ? "inline-flex" : "inline") : "none";
+      if (el.textContent !== nextText) {
+        el.textContent = nextText;
+        badgeMutated = true;
+      }
+      if (el.style.display !== nextDisp) {
+        el.style.display = nextDisp;
+        badgeMutated = true;
+      }
       if (notice) {
         el.dataset.nscUnassignedMessage = "1";
         el.title = notice;
@@ -387,6 +396,9 @@
         delete el.dataset.nscUnassignedMessage;
         el.removeAttribute("title");
       }
+    }
+    if (badgeMutated && state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") {
+      syncRightNickPrivacyUi();
     }
   }
 

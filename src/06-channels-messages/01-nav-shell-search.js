@@ -214,28 +214,509 @@
       });
   }
 
+  const _revealedRightSpoilerKeys = new Set();
+  const _rightSpoilerState = {
+    entries: new Map(),
+    rafId: 0,
+    lastFrameTs: 0,
+    visBound: false,
+    onVisChange: null,
+  };
+
+  function getRightSpoilerPalette() {
+    const body = document.body;
+    if (body && (body.classList?.contains("dark-layout") || body.dataset?.nscTheme === "dark")) {
+      return ["#f8fafc", "#e2e8f0", "#cbd5e1", "#7dd3fc"];
+    }
+    if (body && body.classList?.contains("nsc-theme-dusk")) {
+      return ["#5c432b", "#7c5834", "#b8621c", "#d99b52"];
+    }
+    return ["#334155", "#475569", "#64748b", "#007aff"];
+  }
+
+  function prefersReducedSpoilerMotion() {
+    try {
+      return Boolean(typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function stopRightSpoilerLoop() {
+    if (_rightSpoilerState.rafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(_rightSpoilerState.rafId);
+    }
+    _rightSpoilerState.rafId = 0;
+    _rightSpoilerState.lastFrameTs = 0;
+    if (_rightSpoilerState.visBound && _rightSpoilerState.onVisChange && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", _rightSpoilerState.onVisChange);
+      _rightSpoilerState.visBound = false;
+      _rightSpoilerState.onVisChange = null;
+    }
+  }
+
+  function detachRightSpoilerEntry(el) {
+    const entry = _rightSpoilerState.entries.get(el);
+    if (!entry) return;
+    if (entry.canvas && entry.canvas.parentNode) {
+      entry.canvas.remove();
+    }
+    _rightSpoilerState.entries.delete(el);
+    if (_rightSpoilerState.entries.size === 0) {
+      stopRightSpoilerLoop();
+    }
+  }
+
+  function clearAllRightSpoilerCanvases() {
+    stopRightSpoilerLoop();
+    for (const [el, entry] of Array.from(_rightSpoilerState.entries.entries())) {
+      if (entry && entry.canvas && entry.canvas.parentNode) {
+        entry.canvas.remove();
+      }
+      _rightSpoilerState.entries.delete(el);
+    }
+  }
+
+  const NSC_SPOILER_PAD_X = 5;
+  const NSC_SPOILER_PAD_Y = 4;
+
+  function createSpoilerParticles(w, h) {
+    const innerW = Math.max(16, w - NSC_SPOILER_PAD_X * 2);
+    const innerH = Math.max(10, h - NSC_SPOILER_PAD_Y * 2);
+    const area = Math.max(220, innerW * innerH);
+    const count = Math.max(28, Math.min(120, Math.round(area * 0.16)));
+    const particles = [];
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 5.5 + Math.random() * 13;
+      particles.push({
+        x: NSC_SPOILER_PAD_X + Math.random() * innerW,
+        y: NSC_SPOILER_PAD_Y + Math.random() * innerH,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        r: 0.56 + Math.random() * 0.72,
+        phase: Math.random() * Math.PI * 2,
+        freq: 0.0026 + Math.random() * 0.0038,
+        colorIdx: Math.random() < 0.20 ? 3 : Math.floor(Math.random() * 3),
+        baseAlpha: 0.45 + Math.random() * 0.55,
+        bvx: 0,
+        bvy: 0,
+      });
+    }
+    return particles;
+  }
+
+  function measureSpoilerBox(el) {
+    let w = Number(el.offsetWidth) || 0;
+    let h = Number(el.offsetHeight) || 0;
+    if ((w <= 0 || h <= 0) && typeof el.getBoundingClientRect === "function") {
+      const r = el.getBoundingClientRect();
+      if (r) {
+        if (w <= 0) w = Number(r.width) || 0;
+        if (h <= 0) h = Number(r.height) || 0;
+      }
+    }
+    if (w <= 0) w = Math.max(26, String(el.textContent || "").trim().length * 7.5 + 4);
+    if (h <= 0) h = 15;
+    return { w: Math.ceil(w) + NSC_SPOILER_PAD_X * 2, h: Math.ceil(h) + NSC_SPOILER_PAD_Y * 2 };
+  }
+
+  function ensureRightSpoilerCanvas(el) {
+    if (!el || !el.isConnected) return null;
+    let entry = _rightSpoilerState.entries.get(el);
+    const { w, h } = measureSpoilerBox(el);
+    const dpr = Math.min(Number(typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1, 2);
+    if (!entry || !entry.canvas || entry.canvas.parentNode !== el) {
+      el.querySelectorAll?.(":scope > .nsc-spoiler-canvas").forEach((c) => c.remove());
+      const canvas = document.createElement("canvas");
+      canvas.className = "nsc-spoiler-canvas";
+      canvas.setAttribute("aria-hidden", "true");
+      let ctx2d = null;
+      try {
+        ctx2d = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+      } catch (_) {
+        ctx2d = null;
+      }
+      el.appendChild(canvas);
+      entry = {
+        el,
+        canvas,
+        ctx2d,
+        w: 0,
+        h: 0,
+        dpr,
+        particles: [],
+        disperseStart: 0,
+        disperseMs: 440,
+      };
+      _rightSpoilerState.entries.set(el, entry);
+    }
+    if (Math.abs(entry.w - w) > 2 || Math.abs(entry.h - h) > 2 || entry.dpr !== dpr || entry.particles.length === 0) {
+      entry.w = w;
+      entry.h = h;
+      entry.dpr = dpr;
+      entry.canvas.width = Math.max(1, Math.round(w * dpr));
+      entry.canvas.height = Math.max(1, Math.round(h * dpr));
+      entry.particles = createSpoilerParticles(w, h);
+    }
+    return entry;
+  }
+
+  function drawRightSpoilerFrame(now, dtSec) {
+    const palette = getRightSpoilerPalette();
+    let activeCount = 0;
+    for (const [el, entry] of Array.from(_rightSpoilerState.entries.entries())) {
+      if (!el || el.isConnected === false || !entry.canvas || entry.canvas.parentNode !== el) {
+        detachRightSpoilerEntry(el);
+        continue;
+      }
+      const isDispersing = entry.disperseStart > 0;
+      if (!isDispersing && !el.classList.contains("is-spoiler-masked")) {
+        detachRightSpoilerEntry(el);
+        continue;
+      }
+      if (!isDispersing) {
+        const box = measureSpoilerBox(el);
+        if (Math.abs(box.w - entry.w) > 4 || Math.abs(box.h - entry.h) > 3) {
+          entry.w = box.w;
+          entry.h = box.h;
+          entry.canvas.width = Math.max(1, Math.round(box.w * entry.dpr));
+          entry.canvas.height = Math.max(1, Math.round(box.h * entry.dpr));
+          entry.particles = createSpoilerParticles(box.w, box.h);
+        }
+      }
+      let disperseProgress = 0;
+      if (isDispersing) {
+        disperseProgress = Math.min(1, Math.max(0, (now - entry.disperseStart) / entry.disperseMs));
+        if (disperseProgress >= 1) {
+          el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+          el.classList.add("is-spoiler-revealed");
+          detachRightSpoilerEntry(el);
+          continue;
+        }
+      }
+      activeCount++;
+      const ctx2d = entry.ctx2d;
+      if (!ctx2d) continue;
+      ctx2d.save();
+      ctx2d.setTransform(entry.dpr, 0, 0, entry.dpr, 0, 0);
+      ctx2d.clearRect(0, 0, entry.w, entry.h);
+      const fadeMul = isDispersing ? Math.pow(1 - disperseProgress, 1.55) : 1;
+      const radiusMul = isDispersing ? (1 - disperseProgress * 0.35) : 1;
+      const drag = isDispersing ? Math.max(0.18, 1 - disperseProgress * 0.72) : 1;
+      for (let i = 0; i < entry.particles.length; i++) {
+        const p = entry.particles[i];
+        if (dtSec > 0) {
+          if (isDispersing) {
+            p.x += p.bvx * drag * dtSec;
+            p.y += p.bvy * drag * dtSec;
+          } else {
+            const curl = Math.sin(now * 0.0014 + p.phase) * 3.2;
+            p.x += (p.vx + curl) * dtSec;
+            p.y += (p.vy + Math.cos(now * 0.0012 + p.phase) * 2.4) * dtSec;
+            const minX = NSC_SPOILER_PAD_X;
+            const maxX = Math.max(minX + 4, entry.w - NSC_SPOILER_PAD_X);
+            const minY = NSC_SPOILER_PAD_Y;
+            const maxY = Math.max(minY + 4, entry.h - NSC_SPOILER_PAD_Y);
+            if (p.x < minX) p.x += (maxX - minX);
+            else if (p.x > maxX) p.x -= (maxX - minX);
+            if (p.y < minY) p.y += (maxY - minY);
+            else if (p.y > maxY) p.y -= (maxY - minY);
+          }
+        }
+        const twinkle = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(now * p.freq + p.phase));
+        const alpha = Math.max(0, Math.min(1, p.baseAlpha * twinkle * fadeMul));
+        if (alpha <= 0.02) continue;
+        ctx2d.globalAlpha = alpha;
+        ctx2d.fillStyle = palette[p.colorIdx] || palette[0];
+        ctx2d.beginPath();
+        ctx2d.arc(p.x, p.y, Math.max(0.35, p.r * radiusMul), 0, Math.PI * 2);
+        ctx2d.fill();
+      }
+      ctx2d.restore();
+    }
+    return activeCount;
+  }
+
+  function startRightSpoilerLoop() {
+    if (_rightSpoilerState.entries.size === 0) {
+      stopRightSpoilerLoop();
+      return;
+    }
+    const now0 = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    drawRightSpoilerFrame(now0, 0);
+    if (prefersReducedSpoilerMotion() || typeof requestAnimationFrame !== "function") {
+      // Static 1-frame starfield rendered; no continuous animation under reduced motion
+      return;
+    }
+    if (!_rightSpoilerState.visBound && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      _rightSpoilerState.onVisChange = () => {
+        if (document.visibilityState === "hidden") {
+          if (_rightSpoilerState.rafId && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(_rightSpoilerState.rafId);
+            _rightSpoilerState.rafId = 0;
+          }
+          _rightSpoilerState.lastFrameTs = 0;
+        } else if (state.nickPrivacy && _rightSpoilerState.entries.size > 0 && document.body?.classList?.contains("nsc-app-active")) {
+          startRightSpoilerLoop();
+        }
+      };
+      document.addEventListener("visibilitychange", _rightSpoilerState.onVisChange);
+      _rightSpoilerState.visBound = true;
+    }
+    if (_rightSpoilerState.rafId) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const tick = (ts) => {
+      _rightSpoilerState.rafId = 0;
+      if (!state.nickPrivacy || !document.body?.classList?.contains("nsc-app-active") || document.visibilityState === "hidden") {
+        _rightSpoilerState.lastFrameTs = 0;
+        return;
+      }
+      const prevTs = _rightSpoilerState.lastFrameTs;
+      const elapsed = prevTs > 0 ? ts - prevTs : 33;
+      if (prevTs > 0 && elapsed < 30) {
+        _rightSpoilerState.rafId = requestAnimationFrame(tick);
+        return;
+      }
+      _rightSpoilerState.lastFrameTs = ts;
+      const dtSec = Math.min(0.08, Math.max(0.008, elapsed / 1000));
+      const remaining = drawRightSpoilerFrame(ts, dtSec);
+      if (remaining > 0) {
+        _rightSpoilerState.rafId = requestAnimationFrame(tick);
+      } else {
+        stopRightSpoilerLoop();
+      }
+    };
+    _rightSpoilerState.rafId = requestAnimationFrame(tick);
+  }
+
+  function revealRightSpoilerTarget(el, clickEvent = null) {
+    if (!el || !el.classList) return;
+    const key = String(el.dataset?.nscSpoilerKey || "").trim();
+    if (key) _revealedRightSpoilerKeys.add(key);
+    el.removeAttribute("data-nsc-spoiler-masked");
+    const entry = _rightSpoilerState.entries.get(el);
+    if (!entry || !entry.ctx2d || prefersReducedSpoilerMotion() || typeof requestAnimationFrame !== "function") {
+      el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+      el.classList.add("is-spoiler-revealed");
+      detachRightSpoilerEntry(el);
+      return;
+    }
+    let ox = entry.w * 0.5;
+    let oy = entry.h * 0.5;
+    if (clickEvent && typeof clickEvent.clientX === "number" && typeof el.getBoundingClientRect === "function") {
+      const r = el.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        ox = Math.max(0, Math.min(entry.w, clickEvent.clientX - r.left + NSC_SPOILER_PAD_X));
+        oy = Math.max(0, Math.min(entry.h, clickEvent.clientY - r.top + NSC_SPOILER_PAD_Y));
+      }
+    }
+    for (const p of entry.particles) {
+      const dx = p.x - ox + (Math.random() - 0.5) * 6;
+      const dy = p.y - oy + (Math.random() - 0.5) * 6;
+      const dist = Math.hypot(dx, dy) || 1;
+      const burst = 34 + Math.random() * 58;
+      p.bvx = (dx / dist) * burst + (Math.random() - 0.5) * 18;
+      p.bvy = (dy / dist) * burst - (4 + Math.random() * 14);
+    }
+    entry.disperseStart = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    el.classList.remove("is-spoiler-masked");
+    el.classList.add("is-spoiler-dispersing");
+    startRightSpoilerLoop();
+  }
+
+  function wrapUserCardStatValues(userCard) {
+    if (!userCard || typeof userCard.querySelectorAll !== "function") return [];
+    const targets = [];
+    const nameEl = userCard.querySelector(".user-head .Username");
+    if (nameEl) {
+      nameEl.classList.add("nsc-spoiler-target");
+      if (nameEl.dataset) nameEl.dataset.nscSpoilerKey = "username";
+      targets.push(nameEl);
+    }
+    const notifyBadge = userCard.querySelector(".user-stat .notify-count");
+    if (notifyBadge) {
+      notifyBadge.classList.add("nsc-spoiler-target", "is-spoiler-badge");
+      if (notifyBadge.dataset) notifyBadge.dataset.nscSpoilerKey = "notif";
+      if (!notifyBadge.style || notifyBadge.style.display !== "none") {
+        targets.push(notifyBadge);
+      }
+    }
+    const statLinks = userCard.querySelectorAll(".user-stat a");
+    const valRe = /^(.*?)((?:Lv\.?\s*\d[\d,+]*|[\d,]+(?:\.\d+)?|--))\s*$/i;
+    const findTrailingValueTextNode = (root) => {
+      if (!root || !root.childNodes) return null;
+      for (let i = root.childNodes.length - 1; i >= 0; i--) {
+        const node = root.childNodes[i];
+        if (!node) continue;
+        if (node.nodeType === 3) {
+          const raw = String(node.nodeValue || "");
+          if (valRe.test(raw)) return node;
+        } else if (node.nodeType === 1) {
+          const tag = String(node.tagName || "").toUpperCase();
+          if (tag === "SVG" || tag === "CANVAS" || node.classList?.contains("notify-count") || node.classList?.contains("nsc-spoiler-val")) {
+            continue;
+          }
+          const hit = findTrailingValueTextNode(node);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    let statIdx = 0;
+    for (const a of statLinks) {
+      statIdx++;
+      const href = (typeof a.getAttribute === "function" ? a.getAttribute("href") : "") || "";
+      const statKey = (a.dataset && a.dataset.nscStat) ||
+        (href.includes("/notification") ? "notif" :
+          href.includes("/progress") ? "level" :
+          href.includes("/credit") ? "legs" :
+          href.includes("/stardust") ? "stars" :
+          href.includes("#discussions") ? "posts" :
+          href.includes("#comments") ? "comments" :
+          href.includes("/fans") ? "fans" :
+          href.includes("#collections") ? "collections" : `stat-${statIdx}`);
+      if (statKey === "notif") continue;
+      let valEl = typeof a.querySelector === "function" ? a.querySelector("data.nsc-spoiler-val") : null;
+      if (!valEl) {
+        const txtNode = findTrailingValueTextNode(a);
+        if (txtNode && txtNode.parentNode) {
+          const raw = String(txtNode.nodeValue || "");
+          const m = raw.match(valRe);
+          if (m && m[2]) {
+            const parent = txtNode.parentNode;
+            if (m[1] && typeof document.createTextNode === "function") {
+              parent.insertBefore(document.createTextNode(m[1]), txtNode);
+            }
+            valEl = document.createElement("data");
+            valEl.className = "nsc-spoiler-val nsc-spoiler-target";
+            valEl.textContent = m[2];
+            if (valEl.dataset) valEl.dataset.nscSpoilerKey = statKey;
+            parent.insertBefore(valEl, txtNode);
+            parent.removeChild(txtNode);
+          }
+        }
+      }
+      if (valEl) {
+        valEl.classList.add("nsc-spoiler-target");
+        if (valEl.dataset) valEl.dataset.nscSpoilerKey = statKey;
+        targets.push(valEl);
+      }
+    }
+    return targets;
+  }
+
+  function unwrapUserCardStatValues(userCard) {
+    if (!userCard) return;
+    const toRemoveCanvases = typeof userCard.querySelectorAll === "function"
+      ? userCard.querySelectorAll(".nsc-spoiler-canvas")
+      : [];
+    for (const c of toRemoveCanvases) c.remove?.();
+    const valNodes = typeof userCard.querySelectorAll === "function"
+      ? Array.from(userCard.querySelectorAll("data.nsc-spoiler-val"))
+      : [];
+    for (const valEl of valNodes) {
+      detachRightSpoilerEntry(valEl);
+      const parent = valEl.parentNode;
+      if (parent && typeof document.createTextNode === "function") {
+        const textNode = document.createTextNode(valEl.textContent || "");
+        parent.insertBefore(textNode, valEl);
+        parent.removeChild(valEl);
+        if (typeof parent.normalize === "function") parent.normalize();
+      }
+    }
+    const targetNodes = typeof userCard.querySelectorAll === "function"
+      ? userCard.querySelectorAll(".nsc-spoiler-target")
+      : [];
+    for (const el of targetNodes) {
+      detachRightSpoilerEntry(el);
+      el.classList?.remove("nsc-spoiler-target", "is-spoiler-masked", "is-spoiler-dispersing", "is-spoiler-revealed", "is-spoiler-badge");
+      if (el.dataset) delete el.dataset.nscSpoilerKey;
+      el.removeAttribute?.("data-nsc-spoiler-masked");
+    }
+  }
+
+  function bindRightSpoilerClick(host) {
+    if (!host || !host.dataset || host.dataset.nscSpoilerClickBound === "1" || typeof host.addEventListener !== "function") return;
+    host.dataset.nscSpoilerClickBound = "1";
+    host.addEventListener("click", (e) => {
+      if (!state.nickPrivacy || !document.body?.classList?.contains("nsc-app-active")) return;
+      const target = e.target && typeof e.target.closest === "function"
+        ? e.target.closest(".nsc-spoiler-target.is-spoiler-masked")
+        : null;
+      if (!target || (typeof host.contains === "function" && !host.contains(target))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      revealRightSpoilerTarget(target, e);
+    }, true);
+  }
+
   function syncRightNickPrivacyUi(rootEl = null) {
     const host = rootEl || document.getElementById("nsc-right-user");
     const masked = Boolean(state.nickPrivacy);
     if (host && host.classList) {
       host.classList.toggle("is-nick-privacy", masked);
+      bindRightSpoilerClick(host);
     }
     const btns = (host || document).querySelectorAll ? (host || document).querySelectorAll(".nsc-menu-privacy-btn") : [];
     for (const btn of btns) {
       btn.classList.toggle("is-active", masked);
       btn.setAttribute("aria-pressed", masked ? "true" : "false");
-      const label = masked ? "显示用户名（当前隐私打码）" : "隐藏用户名（隐私打码）";
+      const label = masked ? "关闭隐私遮罩（点击流沙粒子可单独展开）" : "开启隐私遮罩（隐藏用户名与账号数据）";
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;
     }
+    const card = host && typeof host.querySelector === "function" ? host.querySelector(".user-card") : null;
+    if (!card) {
+      if (!masked) clearAllRightSpoilerCanvases();
+      return;
+    }
+    if (!masked) {
+      clearAllRightSpoilerCanvases();
+      unwrapUserCardStatValues(card);
+      return;
+    }
+    const targets = wrapUserCardStatValues(card);
+    let hasActiveSpoiler = false;
+    for (const el of targets) {
+      if (el.classList && el.classList.contains("is-spoiler-dispersing")) {
+        hasActiveSpoiler = true;
+        continue;
+      }
+      const key = String(el.dataset?.nscSpoilerKey || "");
+      const alreadyRevealed = key && _revealedRightSpoilerKeys.has(key);
+      if (alreadyRevealed) {
+        el.classList.remove("is-spoiler-masked", "is-spoiler-dispersing");
+        el.classList.add("is-spoiler-revealed");
+        el.removeAttribute?.("data-nsc-spoiler-masked");
+        detachRightSpoilerEntry(el);
+      } else {
+        el.classList.remove("is-spoiler-revealed", "is-spoiler-dispersing");
+        el.classList.add("is-spoiler-masked");
+        el.setAttribute?.("data-nsc-spoiler-masked", "1");
+        ensureRightSpoilerCanvas(el);
+        hasActiveSpoiler = true;
+      }
+    }
+    if (hasActiveSpoiler) startRightSpoilerLoop();
+    else stopRightSpoilerLoop();
   }
 
   function toggleRightNickPrivacy() {
     state.nickPrivacy = !state.nickPrivacy;
+    _revealedRightSpoilerKeys.clear();
     if (typeof safeSetLs === "function") safeSetLs(LS.NICK_PRIVACY, state.nickPrivacy ? "1" : "0");
     else try { localStorage.setItem(LS.NICK_PRIVACY, state.nickPrivacy ? "1" : "0"); } catch (_) {}
     syncRightNickPrivacyUi();
+  }
+
+  if (typeof registerAuthResetHook === "function") {
+    registerAuthResetHook("right-spoiler", () => {
+      _revealedRightSpoilerKeys.clear();
+      clearAllRightSpoilerCanvases();
+    });
   }
 
   function ensureUserCardMenuButtons(userCard) {
@@ -274,8 +755,8 @@
         menuRow.appendChild(privBtn);
       }
     }
-    syncRightNickPrivacyUi();
     syncNativeUserCardExtendedLevel(userCard);
+    syncRightNickPrivacyUi();
   }
 
   function syncNativeUserCardExtendedLevel(userCard) {
@@ -479,6 +960,7 @@
     else if (typeof window.nscCloseRestockStream === "function") window.nscCloseRestockStream();
 
     disconnectRightUserObserver();
+    clearAllRightSpoilerCanvases();
     const rightUserHost = document.getElementById("nsc-right-user");
     if (rightUserHost && rightUserHost.classList) rightUserHost.classList.remove("is-nick-privacy");
     document.querySelectorAll("#nsc-right-user .nsc-synth-user-card").forEach((el) => el.remove());
@@ -486,6 +968,7 @@
     const rightPanel = document.getElementById("nsk-right-panel-container");
     const userCard = document.querySelector("#nsc-right-user .user-card:not(.nsc-synth-user-card)");
     if (userCard) {
+      unwrapUserCardStatValues(userCard);
       userCard.querySelectorAll(".nsc-menu-mail-btn, .nsc-menu-privacy-btn").forEach((el) => el.remove());
       userCard.querySelectorAll('[data-nsc-orig-lv]').forEach((el) => {
         el.textContent = el.dataset.nscOrigLv;

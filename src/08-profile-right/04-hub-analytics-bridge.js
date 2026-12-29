@@ -852,7 +852,10 @@
       };
       if (json && json.current !== undefined) {
         const legSpan = document.querySelector('.user-card .user-stat a[href="/credit"] span');
-        if (legSpan) legSpan.textContent = `鸡腿 ${json.current}`;
+        if (legSpan) {
+          legSpan.textContent = `鸡腿 ${json.current}`;
+          if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") syncRightNickPrivacyUi();
+        }
       }
       if (ok && !silent) {
         loadHubAttendanceBoard(true);

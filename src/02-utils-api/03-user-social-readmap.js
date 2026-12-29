@@ -988,6 +988,7 @@
             colStatSpan.textContent = `收藏 ${nextCnt}`;
           }
         }
+        if (state.nickPrivacy && typeof syncRightNickPrivacyUi === "function") syncRightNickPrivacyUi();
         return { ok: true, collected: action === "add" };
       } catch (err) {
         return { ok: false, message: err.message };

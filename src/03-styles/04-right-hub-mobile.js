@@ -64,91 +64,80 @@
         display: inline-block !important; align-self: flex-start !important;
         width: fit-content !important; max-width: 100% !important; box-sizing: border-box !important;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        padding: 1px 0; border: 1px solid transparent; border-radius: 999px; position: relative;
-        transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+        padding: 1px 0; border: 1px solid transparent; border-radius: 6px; position: relative;
+        transition: background-color 0.18s ease, color 0.24s ease;
       }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
+      .nsc-right-user .user-card data.nsc-spoiler-val {
+        font-style: normal; font-weight: inherit;
+        display: inline-block; position: relative; vertical-align: baseline;
+        border-radius: 5px;
+        transition: background-color 0.18s ease, color 0.24s ease;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked,
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-dispersing,
+      #nsc-right-user.is-nick-privacy .user-card .stat-block a {
+        overflow: visible !important;
+      }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
+        position: relative !important;
         color: transparent !important;
         text-shadow: none !important;
         user-select: none !important;
         -webkit-user-select: none !important;
-        min-width: 46px;
-        padding: 1px 9px;
-        border-radius: 999px;
-        overflow: hidden;
-        background: linear-gradient(135deg, rgba(148, 163, 184, 0.32), rgba(100, 116, 139, 0.22)) !important;
-        border-color: rgba(15, 23, 42, 0.12) !important;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), 0 1px 2px rgba(15, 23, 42, 0.05);
-        backdrop-filter: blur(8px) saturate(140%);
+        cursor: pointer !important;
+        border-radius: 5px !important;
+        background: rgba(100, 116, 139, 0.09) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username:hover {
-        border-color: color-mix(in srgb, var(--nsc-accent) 42%, transparent) !important;
+      #nsc-right-user.is-nick-privacy .user-card .user-head .Username.is-spoiler-masked {
+        padding: 1px 3px;
+        margin: 0 -3px;
+        border-radius: 6px !important;
       }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
-        background: linear-gradient(135deg, rgba(184, 98, 28, 0.22), rgba(120, 88, 52, 0.17)) !important;
-        border-color: rgba(115, 86, 52, 0.24) !important;
-        box-shadow: inset 0 1px 0 rgba(255, 252, 244, 0.72), 0 1px 2px rgba(72, 48, 24, 0.06);
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked:hover {
+        background: color-mix(in srgb, var(--nsc-accent) 13%, transparent) !important;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .user-head .Username {
-        background: linear-gradient(135deg, rgba(255, 255, 255, 0.17), rgba(148, 163, 184, 0.11)) !important;
-        border-color: rgba(255, 255, 255, 0.20) !important;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 4px rgba(0, 0, 0, 0.26);
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
+        background: rgba(148, 108, 66, 0.11) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before,
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-        content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-masked {
+        background: rgba(226, 232, 240, 0.09) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
-        background-image:
-          radial-gradient(circle, rgba(51, 65, 85, 0.56) 0.85px, transparent 1.15px),
-          radial-gradient(circle, color-mix(in srgb, var(--nsc-accent) 52%, transparent) 0.8px, transparent 1.1px),
-          radial-gradient(circle, rgba(255, 255, 255, 0.72) 0.7px, transparent 1.0px);
-        background-size: 7px 7px, 11px 9px, 13px 11px;
-        background-position: 0 0, 4px 3px, 2px 6px;
-        opacity: 0.74;
+      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
+        background: rgba(100, 116, 139, 0.11) !important;
+        min-width: 26px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
       }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
-        background-image:
-          radial-gradient(circle, rgba(102, 87, 70, 0.55) 0.85px, transparent 1.15px),
-          radial-gradient(circle, rgba(184, 98, 28, 0.52) 0.8px, transparent 1.1px),
-          radial-gradient(circle, rgba(255, 250, 240, 0.78) 0.7px, transparent 1.0px);
+      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
+        background: rgba(148, 108, 66, 0.13) !important;
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
-        background-image:
-          radial-gradient(circle, rgba(242, 242, 247, 0.62) 0.85px, transparent 1.15px),
-          radial-gradient(circle, rgba(56, 189, 248, 0.54) 0.8px, transparent 1.1px),
-          radial-gradient(circle, rgba(255, 255, 255, 0.36) 0.7px, transparent 1.0px);
+      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-masked {
+        background: rgba(226, 232, 240, 0.11) !important;
       }
-      #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-        background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.58) 50%, transparent 78%);
-        background-size: 220% 100%;
-        background-position: 130% 0;
-        opacity: 0.65;
+      .nsc-spoiler-canvas {
+        position: absolute !important;
+        inset: -4px -5px !important;
+        width: calc(100% + 10px) !important;
+        height: calc(100% + 8px) !important;
+        pointer-events: none !important;
+        display: block !important;
+        z-index: 2 !important;
       }
-      body.nsc-theme-dusk #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-        background: linear-gradient(110deg, transparent 22%, rgba(255, 250, 240, 0.62) 50%, transparent 78%);
-        background-size: 220% 100%;
+      @keyframes nscSpoilerTextUnblur {
+        0% { color: transparent; text-shadow: 0 0 8px var(--nsc-text); }
+        45% { color: color-mix(in srgb, var(--nsc-text) 55%, transparent); text-shadow: 0 0 3px var(--nsc-text); }
+        100% { text-shadow: none; }
       }
-      body:is(.dark-layout, [data-nsc-theme="dark"]) #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-        background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.24) 50%, transparent 78%);
-        background-size: 220% 100%;
+      @keyframes nscSpoilerBadgeBloom {
+        0% { color: transparent; opacity: 0.45; transform: scale(0.92); }
+        100% { opacity: 1; transform: scale(1); }
       }
-      @keyframes nscSpoilerDrift {
-        0% { background-position: 0 0, 4px 3px, 2px 6px; }
-        50% { background-position: 7px -5px, -4px 8px, 8px 1px; }
-        100% { background-position: 0 0, 4px 3px, 2px 6px; }
+      #nsc-right-user.is-nick-privacy .user-card .nsc-spoiler-target.is-spoiler-dispersing:not(.is-spoiler-badge) {
+        animation: nscSpoilerTextUnblur 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       }
-      @keyframes nscSpoilerSheen {
-        0% { background-position: 135% 0; }
-        100% { background-position: -35% 0; }
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        #nsc-right-user.is-nick-privacy .user-card .user-head .Username::before {
-          animation: nscSpoilerDrift 5.2s linear infinite;
-        }
-        #nsc-right-user.is-nick-privacy .user-card .user-head .Username::after {
-          animation: nscSpoilerSheen 3.8s ease-in-out infinite;
-        }
+      #nsc-right-user.is-nick-privacy .user-card .notify-count.nsc-spoiler-target.is-spoiler-dispersing {
+        animation: nscSpoilerBadgeBloom 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       }
       .nsc-right-user .user-card .user-head .menu > div {
         display: flex !important; align-items: center !important; flex-wrap: wrap !important; gap: 5px !important;
