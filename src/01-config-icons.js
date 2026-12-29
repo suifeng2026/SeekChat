@@ -553,8 +553,8 @@
       "at-me": { items: [], loading: false, loaded: false, error: null },
       "reply-me": { items: [], loading: false, loaded: false, error: null },
     },
-    pmList: { items: [], loading: false, loaded: false, error: null },
-    sysNoticeList: { items: [], loading: false, loaded: false, error: null },
+    pmList: { items: [], unreadMsgIds: [], loading: false, loaded: false, error: null },
+    sysNoticeList: { items: [], unreadMsgIds: [], loading: false, loaded: false, error: null },
     sysNoticeFilter: (function () {
       const raw = safeGetLs(LS.SYS_NOTICE_FILTER, "all") || "all";
       return raw === "upvote" || raw === "reward" ? "feed" : raw;
@@ -687,7 +687,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.51",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.52",
       latest: "",
       installUrl: "",
       hasUpdate: false,

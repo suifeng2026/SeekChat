@@ -1555,7 +1555,11 @@
           return;
         }
         if (st.items.length === 0) {
-          appendNotificationStatus(body, notifKind);
+          if (preserveHubNotifBody) body.innerHTML = "";
+          if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+          const hubEmptyBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, []) : null;
+          if (hubEmptyBanner) body.appendChild(hubEmptyBanner);
+          appendNotificationStatus(body, notifKind, []);
           if (unassignedHubNotice) {
             const noteEl = document.createElement("div");
             noteEl.className = "nsc-notification-status";
@@ -1593,11 +1597,17 @@
             }
           });
           if (typeof body.querySelectorAll === "function") {
-            body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+            body.querySelectorAll(".nsc-notif-hidden-banner, .nsc-notification-status").forEach((el) => el.remove && el.remove());
+          }
+          const hubTopBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, sortedNotifs) : null;
+          if (hubTopBanner && existingHubRows[0] && typeof body.insertBefore === "function") {
+            body.insertBefore(hubTopBanner, existingHubRows[0]);
           }
         } else {
           if (preserveHubNotifBody) body.innerHTML = "";
           if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+          const hubTopBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, sortedNotifs) : null;
+          if (hubTopBanner) body.appendChild(hubTopBanner);
           sortedNotifs.forEach((it) => {
             const row = document.createElement("div");
             if (row.dataset) row.dataset.rowKey = it.rowKey;

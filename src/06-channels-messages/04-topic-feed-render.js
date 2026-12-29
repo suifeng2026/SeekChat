@@ -1260,7 +1260,13 @@
       );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
+        scrollEl.innerHTML = "";
+        const emptyBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
+        if (emptyBanner) scrollEl.appendChild(emptyBanner);
+        const emptyEl = document.createElement("div");
+        emptyEl.className = "nsc-empty-state";
+        emptyEl.textContent = `暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}`;
+        scrollEl.appendChild(emptyEl);
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
@@ -1291,7 +1297,11 @@
           }
         });
         if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+          scrollEl.querySelectorAll(".nsc-notif-hidden-banner, .nsc-notification-status").forEach((el) => el.remove && el.remove());
+        }
+        const topBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
+        if (topBanner && existingRows[0] && typeof scrollEl.insertBefore === "function") {
+          scrollEl.insertBefore(topBanner, existingRows[0]);
         }
         appendNotificationStatus(scrollEl, kind, list);
         restoreScroll();
@@ -1300,6 +1310,8 @@
       scrollEl.innerHTML = "";
       const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const notifHost = notifFrag || scrollEl;
+      const topBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
+      if (topBanner) notifHost.appendChild(topBanner);
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
@@ -2045,6 +2057,7 @@
       state.activePmPeer = null;
       state.pmMessages = [];
       state.selectedNotifKey = "";
+      state.notifFilterReadOnly = false;
       try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
       renderLeftNav();
       syncNotificationUserBadge();

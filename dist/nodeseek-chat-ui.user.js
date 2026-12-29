@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.51
+// @version      7.29.52
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -591,8 +591,8 @@
       "at-me": { items: [], loading: false, loaded: false, error: null },
       "reply-me": { items: [], loading: false, loaded: false, error: null },
     },
-    pmList: { items: [], loading: false, loaded: false, error: null },
-    sysNoticeList: { items: [], loading: false, loaded: false, error: null },
+    pmList: { items: [], unreadMsgIds: [], loading: false, loaded: false, error: null },
+    sysNoticeList: { items: [], unreadMsgIds: [], loading: false, loaded: false, error: null },
     sysNoticeFilter: (function () {
       const raw = safeGetLs(LS.SYS_NOTICE_FILTER, "all") || "all";
       return raw === "upvote" || raw === "reward" ? "feed" : raw;
@@ -725,7 +725,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.51",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.52",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -8399,6 +8399,29 @@
       }
       .nsc-notification-status a { color: var(--nsc-accent); text-decoration: none; }
       .nsc-notification-status a:hover { text-decoration: underline; }
+      .nsc-notif-hidden-banner {
+        display: flex; flex-direction: column; gap: 6px;
+        margin: 2px 2px 6px; padding: 8px 10px; border-radius: 9px;
+        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
+        font-size: 11px; line-height: 1.45; color: var(--nsc-text);
+      }
+      .nsc-notif-hidden-banner.is-error {
+        border-color: color-mix(in srgb, var(--nsc-danger) 35%, var(--nsc-border));
+        background: color-mix(in srgb, var(--nsc-danger) 7%, transparent);
+      }
+      .nsc-notif-hidden-text { color: var(--nsc-muted); }
+      .nsc-notif-hidden-banner.is-error .nsc-notif-hidden-text { color: var(--nsc-danger); }
+      .nsc-notif-hidden-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+      .nsc-notif-hidden-actions .nsc-mini-btn.is-accent {
+        color: var(--nsc-accent); border-color: color-mix(in srgb, var(--nsc-accent) 42%, var(--nsc-border));
+        background: var(--nsc-accent-soft);
+      }
+      .nsc-notif-hidden-link {
+        margin-left: auto; font-size: 11px; font-weight: 600;
+        color: var(--nsc-accent); text-decoration: none;
+      }
+      .nsc-notif-hidden-link:hover { text-decoration: underline; }
+      .nsc-nav-badge.is-unassigned { opacity: 0.72; }
       .nsc-sn-kw-warn {
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
@@ -21725,6 +21748,35 @@
   // ==========================================================================
   // Module: 06-channels-messages/01-nav-shell-search.js
   // ==========================================================================
+  function resolveLeftNavBadgeDisplay(chId) {
+    const unread = getChannelUnreadCount(chId);
+    if (unread > 0) return { text: String(unread), unassignedFallback: false };
+    if (
+      chId === "sys-notice" &&
+      state.sysNoticeList?.cappedByServer &&
+      state.pmList?.loaded &&
+      !state.pmList?.error &&
+      (state.unassignedMessageUnread || 0) > 0
+    ) {
+      return { text: String(state.unassignedMessageUnread), unassignedFallback: true };
+    }
+    return { text: "", unassignedFallback: false };
+  }
+
+  function resolveLeftNavChannelTitle(chId) {
+    if ((chId === "sys-notice" || chId === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+      return unassignedMessageNotice();
+    }
+    if ((chId === "at-me" || chId === "reply-me") && typeof describeHiddenNotificationUnread === "function") {
+      const st = state.notifData?.[chId];
+      if (st && st.loaded && !st.loading) {
+        const info = describeHiddenNotificationUnread(chId);
+        if (info && info.offWindowUnread > 0 && info.summary) return info.summary;
+      }
+    }
+    return "";
+  }
+
   function renderLeftNav() {
     const nav = document.getElementById("nsc-pane-nav");
     if (!nav) return;
@@ -21737,23 +21789,26 @@
     if (nav._nscNavSig === sig && existingBtns.length === items.length && items.length > 0) {
       items.forEach((ch, idx) => {
         const btn = existingBtns[idx];
-        const unread = getChannelUnreadCount(ch.id);
+        const badgeInfo = resolveLeftNavBadgeDisplay(ch.id);
         btn.classList.toggle("is-active", state.activeChannel === ch.id);
         btn._nscChannelItem = ch;
-        if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
-          btn.title = unassignedMessageNotice();
-        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm")) {
+        const tip = resolveLeftNavChannelTitle(ch.id);
+        if (tip) {
+          btn.title = tip;
+        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm" || ch.id === "at-me" || ch.id === "reply-me")) {
           btn.removeAttribute?.("title");
         }
         let badge = btn.querySelector?.(".nsc-nav-badge");
-        if (unread > 0) {
-          const text = String(unread);
+        if (badgeInfo.text) {
           if (!badge && typeof document.createElement === "function") {
             badge = document.createElement("span");
             badge.className = "nsc-nav-badge";
             btn.appendChild?.(badge);
           }
-          if (badge && badge.textContent !== text) badge.textContent = text;
+          if (badge) {
+            if (badge.textContent !== badgeInfo.text) badge.textContent = badgeInfo.text;
+            badge.classList?.toggle?.("is-unassigned", badgeInfo.unassignedFallback);
+          }
         } else if (badge) {
           badge.remove?.();
         }
@@ -21778,17 +21833,16 @@
       const grpCls = `group-${grp}`;
       btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
       if (btn.dataset) btn.dataset.channelId = ch.id;
-      const unread = getChannelUnreadCount(ch.id);
+      const badgeInfo = resolveLeftNavBadgeDisplay(ch.id);
       const navIconHtml = typeof sanitizeNavIconHtml === "function"
         ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
         : (ch.icon || ICONS.layers);
       btn.innerHTML = `
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
-        ${unread > 0 ? `<span class="nsc-nav-badge">${unread}</span>` : ""}
+        ${badgeInfo.text ? `<span class="nsc-nav-badge${badgeInfo.unassignedFallback ? " is-unassigned" : ""}">${escHtml(badgeInfo.text)}</span>` : ""}
       `;
-      if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
-        btn.title = unassignedMessageNotice();
-      }
+      const tip = resolveLeftNavChannelTitle(ch.id);
+      if (tip) btn.title = tip;
       btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
         const targetCh = btn._nscChannelItem || ch;
@@ -22648,7 +22702,10 @@
               if (_synthCardHydratingUid === "pending") _synthCardHydratingUid = "";
               if (resolved && document.body.classList.contains("nsc-app-active")) {
                 mountNativeWidgetsIntoApp();
-                if (typeof fetchUnreadCounts === "function") fetchUnreadCounts();
+                if (typeof checkAuthStateChange === "function") checkAuthStateChange();
+                if (typeof fetchUnreadCounts === "function" && (!state.unreadLoaded && (typeof _lastUnreadTriggerAt !== "number" || Date.now() - _lastUnreadTriggerAt > 300))) {
+                  fetchUnreadCounts();
+                }
               }
             })
             .catch(() => {
@@ -23313,6 +23370,7 @@
     }
     if (state.activeChannel !== channelId) {
       state.readFilterMode = "all";
+      state.notifFilterReadOnly = false;
       state.boardUnreadTopChannel = "";
       state._unreadBtnRefreshing = "";
       if (!opts.keepSearch && typeof getSearchDispatcher === "function" && state.searchSession.active) {
@@ -23453,6 +23511,15 @@
     "reply-me": { path: "reply-to-me", countKey: "reply" },
   };
 
+  function needsMessageBadgeHydration() {
+    const uid = notificationAccountId();
+    if (!uid || !(state.totalMessageUnread > 0)) return false;
+    const gen = state.messageCountGeneration;
+    const pmReady = state.pmList.loaded && !state.pmList.error && state.pmList.accountId === uid && gen != null && state.pmList.countGeneration === gen;
+    const sysReady = state.sysNoticeList.loaded && !state.sysNoticeList.error && state.sysNoticeList.accountId === uid && gen != null && state.sysNoticeList.countGeneration === gen;
+    return !(pmReady && sysReady);
+  }
+
   function startUnreadPoller() {
     if (_unreadPollerStarted) return;
     _unreadPollerStarted = true;
@@ -23472,12 +23539,13 @@
         fetchUnreadCounts();
       }
     }, 45000);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") triggerPoll(15000);
-    });
-    window.addEventListener("focus", () => {
-      triggerPoll(15000);
-    });
+    const onVisibleWake = () => {
+      if (document.visibilityState !== "visible") return;
+      const needNow = needsMessageBadgeHydration() && !state.pmList.loading && !state.sysNoticeList.loading;
+      triggerPoll(needNow ? 0 : 15000);
+    };
+    document.addEventListener("visibilitychange", onVisibleWake);
+    window.addEventListener("focus", onVisibleWake);
   }
 
   async function fetchUnreadCounts(skipKind, { allowDuringMark = false, skipMessageRefresh = false, forceMessageRefresh = false } = {}) {
@@ -23503,7 +23571,9 @@
         if (!(skipKind === kind && store.loading)) {
           store.countGeneration = tok.seq;
         }
-        store.canDeductLocal = false;
+        if (!store.loaded || count !== previous || calibrate) {
+          store.canDeductLocal = false;
+        }
         state.unreadCounts[countKey] = count;
         if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
       }
@@ -23532,11 +23602,18 @@
           projectMessageUnread();
         } else {
           state.messageCountGeneration = tok.seq;
-          const pmForegroundLoading = skipKind === "pm" && state.pmList.loading;
-          const sysForegroundLoading = skipKind === "sys-notice" && state.sysNoticeList.loading;
+          const nowTs = Date.now();
+          const pmForegroundLoading = skipKind === "pm" && Boolean(state.pmList.loading && state.pmList._foregroundLoading);
+          const sysForegroundLoading = skipKind === "sys-notice" && Boolean(state.sysNoticeList.loading && state.sysNoticeList._foregroundLoading);
+          const pmJustFetched = !forceMessageRefresh && skipKind === "pm" && !state.pmList.loading && state.pmList.loaded &&
+            !state.pmList.error && state.pmList.accountId === uid && state.pmList.fetchedAt > 0 && (nowTs - state.pmList.fetchedAt) < 2500;
+          const sysJustFetched = !forceMessageRefresh && skipKind === "sys-notice" && !state.sysNoticeList.loading && state.sysNoticeList.loaded &&
+            !state.sysNoticeList.error && state.sysNoticeList.accountId === uid && state.sysNoticeList.fetchedAt > 0 && (nowTs - state.sysNoticeList.fetchedAt) < 2500;
+          if (pmJustFetched) state.pmList.countGeneration = tok.seq;
+          if (sysJustFetched) state.sysNoticeList.countGeneration = tok.seq;
           const wantRefresh = !skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading || state.sysNoticeList.loading);
-          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading);
-          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading);
+          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading && !pmJustFetched);
+          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading && !sysJustFetched);
           const activeSettling = needPm || needSys || pmForegroundLoading || sysForegroundLoading;
           if (activeSettling) {
             state._messageSettlingGeneration = tok.seq;
@@ -23693,7 +23770,14 @@
   function projectMessageUnread() {
     const uid = notificationAccountId();
     const generation = state.messageCountGeneration;
-    const evidence = (store) => store.accountId === uid && store.countGeneration === generation ? store.unreadMsgIds : [];
+    const evidence = (store) => {
+      if (!store || store.accountId !== uid) return [];
+      if (store.countGeneration === generation) return store.unreadMsgIds || [];
+      if (store.error && store.loaded && !store.loading && Array.isArray(store.unreadMsgIds)) {
+        return store.unreadMsgIds;
+      }
+      return [];
+    };
     const pm = new Set(evidence(state.pmList));
     const sys = new Set(evidence(state.sysNoticeList));
     for (const id of sys) {
@@ -23710,12 +23794,14 @@
       const sysReady = state.sysNoticeList.accountId === uid && state.sysNoticeList.countGeneration === generation && !state.sysNoticeList.loading;
       const prevPm = Number(state.unreadCounts.message) || 0;
       const prevSys = Number(state.unreadCounts.sysNotice) || 0;
-      if (pmReady && !sysReady && pm.size <= total) {
-        state.unreadCounts.message = pm.size;
-        state.unreadCounts.sysNotice = Math.min(prevSys, total - pm.size);
-      } else if (sysReady && !pmReady && sys.size <= total) {
-        state.unreadCounts.sysNotice = sys.size;
-        state.unreadCounts.message = Math.min(prevPm, total - sys.size);
+      if (pmReady && !sysReady) {
+        const nextPm = Math.min(pm.size, total);
+        state.unreadCounts.message = nextPm;
+        state.unreadCounts.sysNotice = Math.min(prevSys, Math.max(0, total - nextPm));
+      } else if (sysReady && !pmReady) {
+        const nextSys = Math.min(sys.size, total);
+        state.unreadCounts.sysNotice = nextSys;
+        state.unreadCounts.message = Math.min(prevPm, Math.max(0, total - nextSys));
       }
       state.unassignedMessageUnread = 0;
       return;
@@ -23849,16 +23935,30 @@
     const endpoint = `/api/notification/${_notificationChannels[kind].path}/list`;
     const items = new Map();
     let unread = 0;
+    let cappedByServer = false;
+    let hitPageCap = false;
+    let pageError = null;
     for (let page = 1; page <= 8; page++) {
-      const json = await fetchJsonWithTimeout(`${endpoint}${page > 1 ? `?page=${page}` : ""}`, {
-        headers: { Accept: "application/json, text/plain, */*" },
-        credentials: "include",
-        cache: "no-store",
-        timeoutMs: 12000,
-        signal,
-      });
+      let json;
+      try {
+        json = await fetchJsonWithTimeout(`${endpoint}${page > 1 ? `?page=${page}` : ""}`, {
+          headers: { Accept: "application/json, text/plain, */*" },
+          credentials: "include",
+          cache: "no-store",
+          timeoutMs: 12000,
+          signal,
+        });
+      } catch (err) {
+        if (page === 1 || err?.name === "AbortError") throw err;
+        pageError = err?.message || "后续分页加载失败";
+        break;
+      }
       const raw = Array.isArray(json?.data) ? json.data : json?.notifications;
-      if (json?.success === false || !Array.isArray(raw)) throw new Error("通知列表响应无效");
+      if (json?.success === false || !Array.isArray(raw)) {
+        if (page === 1) throw new Error("通知列表响应无效");
+        pageError = "后续分页响应无效";
+        break;
+      }
       let added = 0;
       for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
@@ -23888,9 +23988,19 @@
         added++;
         if (serverViewed === false) unread++;
       }
+      if (page > 1 && raw.length >= 20 && !added) {
+        cappedByServer = true;
+        break;
+      }
       if (unreadCount !== null && unread >= unreadCount) break;
       if (raw.length < 20 || !added) break;
+      if (page === 8 && unreadCount !== null && unread < unreadCount) {
+        hitPageCap = true;
+      }
     }
+    items._cappedByServer = cappedByServer;
+    items._hitPageCap = hitPageCap;
+    items._pageError = pageError;
     return items;
   }
 
@@ -23926,6 +24036,9 @@
       store.items = [...items.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
       store.loaded = true;
       store.accountId = uid;
+      store.cappedByServer = Boolean(items._cappedByServer);
+      store.hitPageCap = Boolean(items._hitPageCap);
+      store.error = items._pageError || null;
       store.canDeductLocal = count !== null && count === notificationRemoteCount(kind, store);
       updateNotificationReadState(store, uid, !cold);
     } catch (err) {
@@ -23948,10 +24061,16 @@
   }
 
   async function postNotificationViewed(url, body, signal) {
+    const rawHeaders = { ...(getNodeSeekPostHeaders() || {}) };
+    if (body === null || body === undefined) {
+      for (const k of Object.keys(rawHeaders)) {
+        if (k.toLowerCase() === "content-type") delete rawHeaders[k];
+      }
+    }
     const opts = {
       method: "POST",
       credentials: "include",
-      headers: getNodeSeekPostHeaders(),
+      headers: rawHeaders,
       timeoutMs: 10000,
       signal,
     };
@@ -24032,9 +24151,22 @@
         store.items = [...itemsMap.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
         store.loaded = true;
         store.accountId = uid;
-        store.error = null;
+        store.cappedByServer = Boolean(itemsMap._cappedByServer);
+        store.hitPageCap = Boolean(itemsMap._hitPageCap);
+        store.error = itemsMap._pageError || null;
         store.canDeductLocal = remoteCount !== null;
         updateNotificationReadState(store, uid, true);
+        if (isAll && remoteCount === 0 && state.readNotifs && typeof state.readNotifs === "object") {
+          const prefix = `${uid}|${kind}:`;
+          let pruned = false;
+          for (const k of Object.keys(state.readNotifs)) {
+            if (k.startsWith(prefix)) {
+              delete state.readNotifs[k];
+              pruned = true;
+            }
+          }
+          if (pruned) saveJson(LS.READ_NOTIFS, state.readNotifs);
+        }
         const finalRemote = notificationRemoteCount(kind, store);
         state.unreadCounts[config.countKey] = notificationBadgeCount(store, finalRemote);
         if (counts) {
@@ -24048,6 +24180,9 @@
           }
           const totalMsg = parseUnreadCount(counts, "message");
           reconcileMessageTotalFromRead(totalMsg, uid);
+        }
+        if (isAll && remoteCount !== null && remoteCount > 0) {
+          throw new Error(`官方接口返回成功，但仍有 ${remoteCount} 条未读未消除（可能为较早或已删帖通知），请前往官方通知页核查`);
         }
       });
     }
@@ -24134,6 +24269,121 @@
       `<span class="nsc-badge-dot" title="未读" aria-label="未读"></span>`;
   }
 
+  function describeHiddenNotificationUnread(kind, visibleList = null) {
+    const config = _notificationChannels[kind];
+    const store = config ? state.notifData[kind] : null;
+    if (!config || !store) return null;
+    const remoteCount = Number(state.unreadCounts[config.countKey]) || 0;
+    const items = Array.isArray(store.items) ? store.items : [];
+    const loadedUnread = items.filter((row) => !row.viewed).length;
+    const listArr = Array.isArray(visibleList) ? visibleList : items;
+    const visibleUnread = listArr.filter((row) => !row.viewed).length;
+    const missingTotal = Math.max(0, remoteCount - visibleUnread);
+    const hiddenByBlacklist = items.filter(
+      (row) => !row.viewed && typeof isMemberHidden === "function" && isMemberHidden(row.author)
+    ).length;
+    const nonBlockedUnread = Math.max(0, loadedUnread - hiddenByBlacklist);
+    const hiddenByReadOnly = Array.isArray(visibleList) && state.notifFilterReadOnly ? nonBlockedUnread : 0;
+    const hiddenBySearch = Array.isArray(visibleList) && state.searchKeyword
+      ? Math.max(0, nonBlockedUnread - hiddenByReadOnly - visibleUnread)
+      : 0;
+    const offWindowUnread = Math.max(0, remoteCount - loadedUnread);
+    const reasons = [];
+    if (hiddenByReadOnly > 0) reasons.push(`当前已开启「已读」筛选，隐藏了 ${hiddenByReadOnly} 条未读`);
+    if (hiddenByBlacklist > 0) reasons.push(`含 ${hiddenByBlacklist} 条来自已屏蔽/黑名单用户的未读`);
+    if (hiddenBySearch > 0) reasons.push(`当前搜索词过滤掉了 ${hiddenBySearch} 条未读`);
+    if (offWindowUnread > 0) {
+      const capDetail = store.cappedByServer
+        ? `超出官方单次返回窗口（最新 ${items.length} 条）`
+        : store.hitPageCap
+          ? "超出当前已扫描 8 页"
+          : "可能为较早历史未读或原帖/评论已删除";
+      reasons.push(`另有 ${offWindowUnread} 条官方未读不在当前列表（${capDetail}）`);
+    }
+    return {
+      kind,
+      remoteCount,
+      loadedUnread,
+      visibleUnread,
+      missingTotal,
+      hiddenByReadOnly,
+      hiddenByBlacklist,
+      hiddenBySearch,
+      offWindowUnread,
+      summary: reasons.join("；"),
+      nativeHref: kind === "at-me" ? "/notification#/atMe" : "/notification#/reply",
+    };
+  }
+
+  function buildHiddenNotificationBanner(kind, visibleList = null) {
+    const config = _notificationChannels[kind];
+    const store = config ? state.notifData[kind] : null;
+    if (!config || !store || !store.loaded || store.loading) return null;
+    const info = describeHiddenNotificationUnread(kind, visibleList);
+    if (!info || (info.missingTotal <= 0 && !store.markError)) return null;
+    const banner = document.createElement("div");
+    banner.className = "nsc-notif-hidden-banner" + (store.markError ? " is-error" : "");
+    banner.setAttribute("role", "status");
+    const txt = document.createElement("div");
+    txt.className = "nsc-notif-hidden-text";
+    txt.textContent = store.markError
+      ? store.markError
+      : (info.summary || `角标显示 ${info.remoteCount} 条未读，但当前列表未全部显示`);
+    banner.appendChild(txt);
+
+    const actions = document.createElement("div");
+    actions.className = "nsc-notif-hidden-actions";
+    if (info.hiddenByReadOnly > 0) {
+      const showBtn = document.createElement("button");
+      showBtn.type = "button";
+      showBtn.className = "nsc-mini-btn";
+      showBtn.textContent = "显示全部";
+      showBtn.addEventListener("click", () => {
+        state.notifFilterReadOnly = false;
+        renderListToolbar();
+        renderTopicList();
+      });
+      actions.appendChild(showBtn);
+    }
+    if (info.offWindowUnread > 0 || info.hiddenByBlacklist > 0 || store.markError) {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "nsc-mini-btn is-accent";
+      const busy = _busyNotifToolbarStores.has(store) || Boolean(store.marking);
+      clearBtn.disabled = busy;
+      clearBtn.textContent = busy ? "清除中..." : "一键清除未读";
+      clearBtn.addEventListener("click", async () => {
+        if (store.marking || _busyNotifToolbarStores.has(store)) return;
+        _busyNotifToolbarStores.add(store);
+        try {
+          if (state.activeChannel === kind) {
+            renderListToolbar();
+            renderTopicList();
+          }
+          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+          await markCategoryNotificationsRead(kind, "all");
+        } finally {
+          _busyNotifToolbarStores.delete(store);
+          if (state.activeChannel === kind) {
+            renderListToolbar();
+            renderTopicList();
+          }
+          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        }
+      });
+      actions.appendChild(clearBtn);
+    }
+    const link = document.createElement("a");
+    link.className = "nsc-notif-hidden-link";
+    link.href = info.nativeHref;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "官方通知 ↗";
+    actions.appendChild(link);
+    banner.appendChild(actions);
+    return banner;
+  }
+
   function appendNotificationStatus(container, kind, list = []) {
     const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
     const countKey = _notificationChannels[kind]?.countKey;
@@ -24143,8 +24393,9 @@
     if (unknown) messages.push(unknown);
     const localOnly = countKey && store.items.some((row) => row.localViewed);
     if (localOnly) messages.push("仅本机标读，未更改官方读态");
-    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
-      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
+    const hiddenInfo = countKey && store.loaded && !store.loading ? describeHiddenNotificationUnread(kind, list) : null;
+    if (hiddenInfo && hiddenInfo.missingTotal > 0) {
+      messages.push(hiddenInfo.summary || (store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示"));
     }
     if (!messages.length) return;
     const status = document.createElement("div");
@@ -24210,6 +24461,11 @@
         if (pageRows.length < 20 || !added) break;
         const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
         if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
+        // Official /api/notification/message/with/5230 ignores ?page=2 and caps at the latest 100 rows.
+        if (peer === 5230 && page === 1 && pageRows.length >= 100 && reqSatisfied && (expectedUnread === null || unreadFound < expectedUnread)) {
+          cappedByServer = true;
+          break;
+        }
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
         return { rows, error: err.message, cappedByServer };
@@ -24228,6 +24484,7 @@
     const generation = state.messageCountGeneration;
     const current = () => store === getStore() && uid === notificationAccountId() && guard.isCurrent(tok.seq);
     store.loading = true;
+    store._foregroundLoading = !silent;
     store.error = null;
     if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     try {
@@ -24238,6 +24495,7 @@
       store.accountId = uid;
       store.countGeneration = activeGeneration;
       store.loaded = true;
+      store.fetchedAt = Date.now();
       store.cappedByServer = Boolean(result.cappedByServer);
       store.error = result.error;
       return true;
@@ -24246,6 +24504,7 @@
     } finally {
       if (current()) {
         store.loading = false;
+        store._foregroundLoading = false;
         if (state._messageSettlingGeneration === state.messageCountGeneration && !state.pmList.loading && !state.sysNoticeList.loading) {
           state._messageSettlingGeneration = null;
         }
@@ -26275,7 +26534,13 @@
       );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
-        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
+        scrollEl.innerHTML = "";
+        const emptyBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
+        if (emptyBanner) scrollEl.appendChild(emptyBanner);
+        const emptyEl = document.createElement("div");
+        emptyEl.className = "nsc-empty-state";
+        emptyEl.textContent = `暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}`;
+        scrollEl.appendChild(emptyEl);
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
@@ -26306,7 +26571,11 @@
           }
         });
         if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+          scrollEl.querySelectorAll(".nsc-notif-hidden-banner, .nsc-notification-status").forEach((el) => el.remove && el.remove());
+        }
+        const topBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
+        if (topBanner && existingRows[0] && typeof scrollEl.insertBefore === "function") {
+          scrollEl.insertBefore(topBanner, existingRows[0]);
         }
         appendNotificationStatus(scrollEl, kind, list);
         restoreScroll();
@@ -26315,6 +26584,8 @@
       scrollEl.innerHTML = "";
       const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const notifHost = notifFrag || scrollEl;
+      const topBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
+      if (topBanner) notifHost.appendChild(topBanner);
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
@@ -27060,6 +27331,7 @@
       state.activePmPeer = null;
       state.pmMessages = [];
       state.selectedNotifKey = "";
+      state.notifFilterReadOnly = false;
       try { sessionStorage.removeItem(HOME_SWR_KEY); } catch (_) {}
       renderLeftNav();
       syncNotificationUserBadge();
@@ -38366,7 +38638,11 @@
           return;
         }
         if (st.items.length === 0) {
-          appendNotificationStatus(body, notifKind);
+          if (preserveHubNotifBody) body.innerHTML = "";
+          if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+          const hubEmptyBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, []) : null;
+          if (hubEmptyBanner) body.appendChild(hubEmptyBanner);
+          appendNotificationStatus(body, notifKind, []);
           if (unassignedHubNotice) {
             const noteEl = document.createElement("div");
             noteEl.className = "nsc-notification-status";
@@ -38404,11 +38680,17 @@
             }
           });
           if (typeof body.querySelectorAll === "function") {
-            body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
+            body.querySelectorAll(".nsc-notif-hidden-banner, .nsc-notification-status").forEach((el) => el.remove && el.remove());
+          }
+          const hubTopBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, sortedNotifs) : null;
+          if (hubTopBanner && existingHubRows[0] && typeof body.insertBefore === "function") {
+            body.insertBefore(hubTopBanner, existingHubRows[0]);
           }
         } else {
           if (preserveHubNotifBody) body.innerHTML = "";
           if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+          const hubTopBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, sortedNotifs) : null;
+          if (hubTopBanner) body.appendChild(hubTopBanner);
           sortedNotifs.forEach((it) => {
             const row = document.createElement("div");
             if (row.dataset) row.dataset.rowKey = it.rowKey;

@@ -42,6 +42,11 @@
         if (pageRows.length < 20 || !added) break;
         const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
         if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
+        // Official /api/notification/message/with/5230 ignores ?page=2 and caps at the latest 100 rows.
+        if (peer === 5230 && page === 1 && pageRows.length >= 100 && reqSatisfied && (expectedUnread === null || unreadFound < expectedUnread)) {
+          cappedByServer = true;
+          break;
+        }
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
         return { rows, error: err.message, cappedByServer };
@@ -60,6 +65,7 @@
     const generation = state.messageCountGeneration;
     const current = () => store === getStore() && uid === notificationAccountId() && guard.isCurrent(tok.seq);
     store.loading = true;
+    store._foregroundLoading = !silent;
     store.error = null;
     if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     try {
@@ -70,6 +76,7 @@
       store.accountId = uid;
       store.countGeneration = activeGeneration;
       store.loaded = true;
+      store.fetchedAt = Date.now();
       store.cappedByServer = Boolean(result.cappedByServer);
       store.error = result.error;
       return true;
@@ -78,6 +85,7 @@
     } finally {
       if (current()) {
         store.loading = false;
+        store._foregroundLoading = false;
         if (state._messageSettlingGeneration === state.messageCountGeneration && !state.pmList.loading && !state.sysNoticeList.loading) {
           state._messageSettlingGeneration = null;
         }
