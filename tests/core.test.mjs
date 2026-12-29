@@ -1062,13 +1062,7 @@ test("STATE-4: togglePostCollection serializes concurrent clicks and ensureColle
   assert.equal(sbox.state.collectionsLoaded, false);
 });
 
-test("NET-2: extractCookiePairFromHeaders merges multiple set-cookie lines and fetchFromRulingsWeb sets anonymous: true with cookiePair", async () => {
-  const merged = ctx.extractCookiePairFromHeaders(
-    "set-cookie: ns_search_session=tok1; Path=/\r\nset-cookie: ns_search_session=tok2; HttpOnly",
-    "ns_search_session"
-  );
-  assert.equal(merged, "ns_search_session=tok1; ns_search_session=tok2");
-
+test("NET-2: fetchFromXxboxxSeek falls back to GM_xmlhttpRequest with anonymous: true and never touches removed rulings-web host", async () => {
   const gmCalls = [];
   const sbox = {
     console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
@@ -1079,32 +1073,27 @@ test("NET-2: extractCookiePairFromHeaders merges multiple set-cookie lines and f
     document: { ...ctx.document, cookie: "" },
     LS: { ...ctx.LS },
     CHANNELS: ctx.CHANNELS,
-    state: { ...ctx.state },
+    state: { ...ctx.state, rulingCache: {} },
+    fetch: async () => { throw new Error("cors_blocked"); },
     GM_xmlhttpRequest: (opts) => {
       gmCalls.push({ url: opts.url, anonymous: opts.anonymous, headers: opts.headers });
-      if (opts.url.includes("/search/session")) {
-        opts.onload({
-          status: 200,
-          responseHeaders: "set-cookie: ns_search_session=tok1; Path=/\r\n",
-          responseText: JSON.stringify({ success: true, csrfToken: "c1" }),
-        });
-      } else {
-        opts.onload({
-          status: 200,
-          responseHeaders: "",
-          responseText: JSON.stringify({ success: true, data: { records: [] } }),
-        });
-      }
+      opts.onload({
+        status: 200,
+        responseHeaders: "",
+        responseText: JSON.stringify({ ok: true, rows: [] }),
+      });
     },
   };
   sbox.window = sbox;
   const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
-  await sbox.fetchFromRulingsWeb("Alice");
-  const searchCall = gmCalls.find((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
-  assert.ok(searchCall);
-  assert.equal(searchCall.headers.Cookie, "ns_search_session=tok1");
-  assert.equal(searchCall.anonymous, true);
+  const res = await sbox.fetchUserRulingRecords("Alice", true);
+  assert.equal(res.ok, true);
+  assert.equal(res.source, "xxboxx");
+  assert.equal(gmCalls.length, 1);
+  assert.ok(gmCalls[0].url.startsWith("https://api.xxboxx.de/api/seek?username=Alice"));
+  assert.equal(gmCalls[0].anonymous, true);
+  assert.equal(typeof sbox.fetchFromRulingsWeb, "undefined", "removed rulings-web helper must not remain in bundle");
 });
 
 test("NET-3: NodeImage.gmRequest sets anonymous: true when withAuth sends X-API-Key and false for cookie auth", async () => {
@@ -1417,31 +1406,29 @@ test("isSafeDictKey and cache/JSON guards block __proto__/constructor/prototype 
   assert.equal(({}).polluted, undefined);
 });
 
-test("fetchRemoteMetaText and ensureRulingsWebSession send anonymous: true", async () => {
+test("fetchRemoteMetaText sends anonymous: true", async () => {
   const utilsSrc = readCoreModule("02-utils-api");
   const gmCalls = [];
   const sbox = {
     console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
     AbortController, setTimeout, clearTimeout,
     LS: {},
-    state: { updateInfo: { current: "7.29.21" } },
+    state: { updateInfo: { current: "7.29.45" } },
     document: { getElementById: () => null, querySelector: () => null },
     GM_xmlhttpRequest(opts) {
       gmCalls.push(opts);
       opts.onload({
         status: 200,
-        responseText: opts.url.includes("session") ? '{"success":true,"csrfToken":"tok"}' : "// ==UserScript==",
-        responseHeaders: "set-cookie: ns_search_session=abc; Path=/\r\n",
+        responseText: "// ==UserScript==",
+        responseHeaders: "",
       });
     },
   };
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
 
   await sbox.fetchRemoteMetaText("https://example.com/meta.js");
-  await sbox.ensureRulingsWebSession(true);
-  assert.equal(gmCalls.length, 2);
+  assert.equal(gmCalls.length, 1);
   assert.equal(gmCalls[0].anonymous, true);
-  assert.equal(gmCalls[1].anonymous, true);
 });
 
 test("04-nodeimage reuses LS.NODEIMAGE_API_KEY + secure storage, focuses modal on open, blocks dock paste hijack, and inserts into edit modal with _ensureWriteMode", () => {
@@ -2241,10 +2228,11 @@ test("04-nodeimage captures modal image paste even from title focus and redirect
   assert.equal(cmChangeHandler, null);
 });
 
-test("v7.29.30: dual-source ruling calibration merges parallel sources, degrades cleanly, and scheduleSaveJson supports lazy getters", async () => {
+test("v7.29.30 & v7.29.45: ruling records query api.xxboxx.de single-source cleanly, and scheduleSaveJson supports lazy getters", async () => {
   const utilsSrc = readCoreModule("02-utils-api");
   const lsStore = new Map();
   let navRenders = 0;
+  const fetchCalls = [];
   const gmCalls = [];
   const sbox = {
     console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
@@ -2260,35 +2248,18 @@ test("v7.29.30: dual-source ruling calibration merges parallel sources, degrades
     document: { body: { classList: { contains: () => true } }, getElementById: () => null },
     GM_xmlhttpRequest: (opts) => {
       gmCalls.push(opts);
-      if (opts.url.includes("/api/v1/search/session")) {
-        opts.onload({ status: 200, responseHeaders: "", responseText: JSON.stringify({ success: true, csrfToken: "tok1" }) });
-      } else if (opts.url.includes("/api/v1/search")) {
-        opts.onload({
-          status: 200,
-          responseHeaders: "",
-          responseText: JSON.stringify({
-            success: true,
-            data: {
-              records: [
-                { id: "r1", postId: 100, floorIndex: 3, createdAt: "2026-10-01T10:00:00Z", request: { reason: "web-richer-reason", changeCoin: -10 } },
-                { id: "r2", postId: 200, floorIndex: 5, createdAt: "2026-10-02T10:00:00Z", request: { reason: "only-in-web", muteDays: 3 } },
-              ],
-            },
-          }),
-        });
-      } else if (typeof opts.onerror === "function") {
-        opts.onerror(new Error("gm_network_down"));
-      }
+      if (typeof opts.onerror === "function") opts.onerror(new Error("gm_network_down"));
     },
-    fetch: async (url) => {
+    fetch: async (url, opts) => {
+      fetchCalls.push({ url: String(url), opts });
       if (String(url).includes("api.xxboxx.de")) {
         return {
           ok: true,
           text: async () => JSON.stringify({
             ok: true,
             rows: [
-              { record_id: "r1", reason_text: "-", actions_text: "扣鸡腿 10/1/2026, 10:00:00 AM", action_points_delta: -10, action_category: "punish", post_url: "/post-100-1#3" },
-              { record_id: "r3", reason_text: "only-in-xxboxx", actions_text: "警告 10/3/2026, 10:00:00 AM", action_points_delta: -5, action_category: "punish", post_url: "/post-300-1#1" },
+              { record_id: "r1", reason_text: "违规广告", actions_text: "扣鸡腿 10/1/2026, 10:00:00 AM", action_points_delta: -10, action_category: "punish", post_url: "/post-100-1#3" },
+              { record_id: "r3", reason_text: "灌水警告", actions_text: "警告 10/3/2026, 10:00:00 AM", action_points_delta: -5, action_category: "punish", post_url: "/post-300-1#1" },
             ],
           }),
         };
@@ -2300,28 +2271,29 @@ test("v7.29.30: dual-source ruling calibration merges parallel sources, degrades
   vm.createContext(sbox);
   vm.runInContext(utilsSrc, sbox);
 
-  // 1) Dual-source parallel calibration merges r1/r2/r3, preserves richer reason on r1, and keeps anonymous: true even without cookiePair
-  const dualRes = await sbox.fetchUserRulingRecords("Alice", true);
-  assert.equal(dualRes.ok, true);
-  assert.equal(dualRes.calibrated, true);
-  assert.equal(dualRes.source, "dual");
-  assert.deepEqual(Array.from(dualRes.sources), ["xxboxx", "rulings-web"]);
-  assert.equal(dualRes.rows.length, 3);
-  const r1 = dualRes.rows.find((r) => r.recordId === "r1");
-  assert.equal(r1.reasonText, "web-richer-reason");
-  const webSearchReq = gmCalls.find((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
-  assert.equal(webSearchReq.anonymous, true, "third-party rulings-web must keep anonymous: true even if cookiePair is empty");
+  // 1) Pure api.xxboxx.de single-source query with credentials: omit and zero GM requests to removed backup host
+  const res = await sbox.fetchUserRulingRecords("Alice", true);
+  assert.equal(res.ok, true);
+  assert.equal(res.source, "xxboxx");
+  assert.equal(res.rows.length, 2);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].opts.credentials, "omit");
+  assert.equal(gmCalls.length, 0, "must not send any background requests to removed nodeseek-rulings host");
 
-  // 2) Single-source degradation when xxboxx fails
+  // 2) Cached hit within 60 min skips network fetch
+  const cachedRes = await sbox.fetchUserRulingRecords("Alice", false);
+  assert.equal(cachedRes.ok, true);
+  assert.equal(cachedRes.fromCache, true);
+  assert.equal(fetchCalls.length, 1);
+
+  // 3) Failure returns error and preserves stale rows when available
   sbox.fetch = async () => { throw new Error("network_down"); };
-  const degRes = await sbox.fetchUserRulingRecords("Bob", true);
-  assert.equal(degRes.ok, true);
-  assert.equal(degRes.calibrated, false);
-  assert.equal(degRes.degraded, true);
-  assert.equal(degRes.source, "rulings-web");
-  assert.equal(degRes.rows.length, 2);
+  const errRes = await sbox.fetchUserRulingRecords("Alice", true);
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.rows.length, 2, "stale cached rows must remain available on error");
+  assert.equal(errRes.fromCache, true);
 
-  // 3) Lazy scheduleSaveJson getter does NOT evaluate synchronously; markPostOpenedAsRead deduplicates rapid identical-reply nav renders
+  // 4) Lazy scheduleSaveJson getter does NOT evaluate synchronously; markPostOpenedAsRead deduplicates rapid identical-reply nav renders
   let getterCalls = 0;
   sbox.scheduleSaveJson("lazy_k", () => { getterCalls++; return { ok: 1 }; }, 15);
   assert.equal(getterCalls, 0);
@@ -2796,12 +2768,15 @@ test("v7.29.43: strict post rank extraction ignores .post-info comment counts, d
   assert.ok(chatEditorCss.includes("text-decoration: underline !important;"), "body hyperlinks must enforce underline styling");
 });
 
-test("v7.29.44: rulings-web supports fingerprint dedup, 401 cookieless cookie-jar fallback, HTTP 521 outage cooldown, short degraded cache TTL, and sourceErrors", async () => {
+test("v7.29.45: removed nodeseek-rulings.898252.xyz from @connect, source, and ruling queries; api.xxboxx.de enforces rate-limit cooldown", async () => {
+  const metaSrc = fs.readFileSync(path.join(process.cwd(), "src/00-meta.js"), "utf8");
   const utilsSrc = readCoreModule("02-utils-api");
-  const gmCalls = [];
-  let webMode = "cookie_jar_required";
-  let xxCalls = 0;
+  const profileSrc = readCoreModule("08-profile-right");
+  assert.doesNotMatch(metaSrc, /898252\.xyz/, "@connect must not retain dead nodeseek-rulings.898252.xyz host");
+  assert.doesNotMatch(utilsSrc, /898252\.xyz|fetchFromRulingsWeb|ensureRulingsWebSession|mergeCalibratedRulingRows/, "dead rulings-web code must be fully removed");
+  assert.doesNotMatch(profileSrc, /双源校准|单源·主源|单源·备用/, "single-source ruling strip must not display dual/degraded source badges");
 
+  let xxCalls = 0;
   const sbox = {
     console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
     TextDecoder, TextEncoder, setTimeout, clearTimeout,
@@ -2817,96 +2792,23 @@ test("v7.29.44: rulings-web supports fingerprint dedup, 401 cookieless cookie-ja
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({
-          ok: true,
-          rows: [{
-            id: "",
-            reason: "违规广告",
-            actions: "扣除鸡腿 5",
-            created_at: "2026-06-01T10:00:00Z",
-            post_id: 9901,
-          }],
-        }),
+        text: async () => JSON.stringify({ ok: false, error: "rate_limited", retry_after: 45 }),
       };
     },
-    GM_xmlhttpRequest: (opts) => {
-      gmCalls.push({ url: opts.url, anonymous: opts.anonymous, headers: opts.headers, timeout: opts.timeout });
-      if (webMode === "cf521") {
-        opts.onload({ status: 521, responseHeaders: "", responseText: "Web server is down" });
-        return;
-      }
-      if (opts.url.includes("/api/v1/search/session")) {
-        opts.onload({
-          status: 200,
-          responseHeaders: "", // Simulate MV3/Violentmonkey stripping Set-Cookie
-          responseText: JSON.stringify({ success: true, csrfToken: opts.anonymous ? "anon-tok" : "jar-tok" }),
-        });
-        return;
-      }
-      if (opts.anonymous) {
-        opts.onload({ status: 401, responseHeaders: "", responseText: JSON.stringify({ success: false, message: "missing session cookie" }) });
-        return;
-      }
-      opts.onload({
-        status: 200,
-        responseHeaders: "",
-        responseText: JSON.stringify({
-          success: true,
-          data: {
-            records: [{
-              id: 7788,
-              reason: "违规广告（详细）",
-              actions: [{ type: "deduct_coin", value: 5 }],
-              created_at: "2026-06-01T10:00:00Z",
-              post_id: 9901,
-            }],
-          },
-        }),
-      });
-    },
+    GM_xmlhttpRequest: () => { throw new Error("should not call GM_xmlhttpRequest on HTTP 200 rate_limited"); },
   };
   sbox.window = sbox;
   vm.createContext(sbox);
   vm.runInContext(utilsSrc, sbox);
 
-  // 1) Anonymous attempt gets 401 (stripped Set-Cookie) -> retries with isolated 898252.xyz cookie jar -> succeeds dual-source & dedups via fingerprint!
-  const dual = await sbox.fetchUserRulingRecords("Tester1", true);
-  assert.equal(dual.ok, true);
-  assert.equal(dual.calibrated, true);
-  assert.equal(dual.source, "dual");
-  assert.equal(dual.rows.length, 1, "fingerprint dedup must merge web record with recordId and xxboxx row without recordId");
-  assert.equal(dual.rows[0].recordId, "7788");
-  const searchCalls = gmCalls.filter((c) => c.url.includes("/api/v1/search") && !c.url.includes("/session"));
-  assert.equal(searchCalls[0].anonymous, true, "first search must remain anonymous: true");
-  assert.equal(searchCalls[1].anonymous, false, "401 retry without cookiePair falls back to isolated 898252.xyz cookie jar");
-  assert.equal(searchCalls[0].timeout, 6000, "rulings-web timeout must be tightened to 6s");
+  const first = await sbox.fetchUserRulingRecords("UserLimit1", true);
+  assert.equal(first.ok, false);
+  assert.equal(first.error, "rate_limited");
+  assert.equal(first.retryAfter, 45);
+  assert.equal(xxCalls, 1);
 
-  // 2) Cloudflare HTTP 521 -> degrades to xxboxx, surfaces sourceErrors["rulings-web"] = "HTTP 521", enters cooldown, and expires degraded cache after 3 min
-  webMode = "cf521";
-  const gmBefore521 = gmCalls.length;
-  const deg = await sbox.fetchUserRulingRecords("Tester521", true);
-  assert.equal(deg.ok, true);
-  assert.equal(deg.calibrated, false);
-  assert.equal(deg.source, "xxboxx");
-  assert.equal(deg.sourceErrors["rulings-web"], "HTTP 521");
-
-  // Second user during 90s outage cooldown does NOT hit rulings-web again
-  const gmAfterFirst521 = gmCalls.length;
-  const deg2 = await sbox.fetchUserRulingRecords("TesterCooldown", false);
-  assert.equal(deg2.ok, true);
-  assert.equal(deg2.source, "xxboxx");
-  assert.equal(gmCalls.length, gmAfterFirst521, "outage cooldown must avoid stalling on dead rulings-web");
-
-  // Degraded cache entry older than 3 min expires (unlike 60 min calibrated cache)
-  sbox.state.rulingCache.tester521.ts = Date.now() - 4 * 60 * 1000;
-  const xxBeforeRevalidate = xxCalls;
-  await sbox.fetchUserRulingRecords("Tester521", false);
-  assert.equal(xxCalls, xxBeforeRevalidate + 1, "degraded single-source cache must expire after 3 min");
-
-  // Manual force refresh clears non-429 outage cooldown and recovers when rulings-web comes back online
-  webMode = "cookie_jar_required";
-  const recovered = await sbox.fetchUserRulingRecords("Tester521", true);
-  assert.equal(recovered.ok, true);
-  assert.equal(recovered.calibrated, true, "manual force refresh must probe recovery after outage");
-  assert.ok(gmCalls.length > gmBefore521);
+  const second = await sbox.fetchUserRulingRecords("UserLimit2", false);
+  assert.equal(second.ok, false);
+  assert.equal(second.error, "rate_limited");
+  assert.equal(xxCalls, 1, "active rate-limit cooldown must short-circuit subsequent requests");
 });

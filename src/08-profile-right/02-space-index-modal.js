@@ -1609,7 +1609,6 @@
       targetName: "",
       rows: [],
       source: "",
-      sourceErrors: {},
       error: "",
       retryAfter: 0,
       request: 0,
@@ -1659,8 +1658,8 @@
       if (rulingState.status === "error" && rulingState.rows.length === 0) {
         const isLimited = rulingState.error === "rate_limited";
         const msg = isLimited
-          ? `双源均限流中 (${rulingState.retryAfter || 60}s)`
-          : "双源均暂不可用";
+          ? `限流中 (${rulingState.retryAfter || 60}s)`
+          : "查询暂不可用";
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <span class="${isLimited ? "nsc-ruling-warn-text" : "nsc-ruling-status"}"><span class="nsc-ruling-prefix">管理记录</span>${escHtml(msg)}</span>
@@ -1674,38 +1673,15 @@
       }
 
       const rows = rulingState.rows || [];
-      const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
-      const formatDegradeReason = (rawErr) => {
-        const s = String(rawErr || "").trim();
-        if (!s) return "";
-        if (s === "rate_limited") return "限流冷却中";
-        return s;
-      };
-      const webErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors["rulings-web"]);
-      const xxErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors.xxboxx);
-      const srcLabel = isCalibrated
-        ? "双源并行校准 (api.xxboxx.de + nodeseek-rulings)"
-        : rulingState.source === "rulings-web"
-          ? `单源 nodeseek-rulings（主源 api.xxboxx.de 暂不可用${xxErrText ? `：${xxErrText}` : ""}）`
-          : rulingState.source === "xxboxx"
-            ? `单源 api.xxboxx.de（备用源 nodeseek-rulings 暂不可用${webErrText ? `：${webErrText}` : ""}）`
-            : "";
-      const srcBadgeText = isCalibrated
-        ? "双源校准"
-        : rulingState.source === "rulings-web"
-          ? "单源·备用"
-          : rulingState.source === "xxboxx"
-            ? "单源·主源"
-            : "";
+      const srcLabel = "管理记录 (api.xxboxx.de)";
       if (rows.length === 0) {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <div class="nsc-ruling-tags">
-              <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
+              <span class="nsc-ruling-prefix" title="${escHtml(srcLabel)}">管理记录</span>
               <span class="nsc-ruling-empty-ok">无管理记录</span>
             </div>
             <div class="nsc-ruling-ops">
-              ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
               <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${ICONS.refresh}</button>
             </div>
           </div>
@@ -1729,11 +1705,10 @@
       strip.innerHTML = `
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
-            <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
+            <span class="nsc-ruling-prefix" title="${escHtml(srcLabel)}">管理记录</span>
             ${activeMuteHtml}${tagsHtml}
           </div>
           <div class="nsc-ruling-ops">
-            ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
             ${rulingState.error === "rate_limited" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">冷却 ${rulingState.retryAfter}s</span>` : ""}
             <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${rulingState.status === "loading" ? "…" : ICONS.refresh}</button>
           </div>
@@ -1819,17 +1794,13 @@
       if (res && res.ok) {
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
-        rulingState.source = res.source || "";
-        rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
-        rulingState.sourceErrors = res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
+        rulingState.source = res.source || "xxboxx";
         rulingState.error = "";
       } else {
         rulingState.error = (res && res.error) || "query_failed";
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
-        rulingState.sourceErrors = res && res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
-        rulingState.calibrated = false;
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
       renderRulingStrip({ name: cleanName });

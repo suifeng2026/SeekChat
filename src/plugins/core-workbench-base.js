@@ -2355,14 +2355,12 @@ sdk.registerUserAction({
             ],
           },
           {
-            name: "管理记录网页版查询源",
+            name: "管理记录网页版查询参考",
             author: "昶-",
             uid: "24766",
-            tag: "备用源",
-            desc: "分享 nodeseek-rulings.898252.xyz 网页查询页，组成双源容灾。",
-            links: [
-              { label: "rulings", url: "https://nodeseek-rulings.898252.xyz/" },
-            ],
+            tag: "管理记录",
+            desc: "曾分享 nodeseek-rulings 网页查询思路与结构参考。",
+            links: [],
           },
           {
             name: "主题 / 评论 / 收藏 全量增量检索",

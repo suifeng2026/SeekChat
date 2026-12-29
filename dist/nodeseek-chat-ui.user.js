@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.44
+// @version      7.29.45
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -22,7 +22,6 @@
 // @connect      api.github.com
 // @connect      github.com
 // @connect      api.xxboxx.de
-// @connect      nodeseek-rulings.898252.xyz
 // @connect      seek.li
 // @connect      stockping.meowvps.com
 // @connect      agent-api.nodeseek.org
@@ -726,7 +725,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.44",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.45",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -1644,7 +1643,6 @@
         method: opts.method || "GET",
         url: opts.url,
         headers: opts.headers || {},
-        ...(opts.cookie ? { cookie: opts.cookie } : {}),
         data: opts.data,
         timeout: opts.timeout || 12000,
         anonymous: opts.anonymous !== false,
@@ -6556,300 +6554,9 @@
     };
   }
 
-  const RULING_CAT_MAP = {
-    inside: "内板",
-    trade: "交易",
-    meaningless: "无意义",
-    promotion: "推广",
-    info: "情报",
-    tech: "技术",
-    dev: "Dev",
-    carpool: "拼车",
-    review: "测评",
-    daily: "日常",
-    expose: "曝光",
-    life: "生活",
-    sandbox: "沙盒",
-    "photo-share": "贴图",
-  };
-
-  function normalizeRulingsWebRecord(rec) {
-    const req = (rec && rec.request && typeof rec.request === "object") ? rec.request : {};
-    const actions = [];
-    const reasonParts = [];
-    let pointsDelta = null;
-    let muteDays = 0;
-    let moveTo = "";
-    let readLevel = null;
-
-    if (req.coin && typeof req.coin === "object") {
-      const diff = Number(req.coin.coin_diff);
-      if (Number.isFinite(diff)) {
-        pointsDelta = diff;
-        actions.push(`${diff > 0 ? "+" : ""}${diff}鸡腿`);
-      }
-      if (req.coin.reason) reasonParts.push(String(req.coin.reason).trim());
-    }
-    if (req.stardust && typeof req.stardust === "object") {
-      const sd = Number(req.stardust.stardust_diff);
-      if (Number.isFinite(sd)) actions.push(`${sd > 0 ? "+" : ""}${sd}星辰`);
-    }
-    if (req.postSummary && typeof req.postSummary === "object") {
-      if (req.postSummary.category) {
-        const rawCat = String(req.postSummary.category).trim();
-        moveTo = RULING_CAT_MAP[rawCat] || rawCat;
-        actions.push(`移动到 ${moveTo} 版块`);
-      }
-      if (req.postSummary.award === true) actions.push("设为推荐阅读");
-      if (req.postSummary.locked === true) actions.push("锁定修改");
-      else if (req.postSummary.locked === false) actions.push("解除锁定");
-      if (req.postSummary.rank !== undefined && req.postSummary.rank !== null) {
-        readLevel = req.postSummary.rank;
-        actions.push(`阅读等级 ${req.postSummary.rank}`);
-      }
-    }
-    if (req.suspend && typeof req.suspend === "object") {
-      const st = req.suspend.status;
-      const val = Number(req.suspend.value);
-      if (st === false) {
-        actions.push("解除禁言");
-      } else if (Number.isFinite(val) && val > 0) {
-        muteDays = val;
-        actions.push(`用户被禁言${val}天`);
-      } else if (st === true) {
-        actions.push("用户禁言");
-      }
-    }
-    if (req.hideComment && typeof req.hideComment === "object" && typeof req.hideComment.status === "boolean") {
-      actions.push(req.hideComment.status ? "隐藏内容" : "恢复内容");
-    }
-    if (req.pinComment !== undefined) {
-      const pinned = (req.pinComment && typeof req.pinComment === "object") ? req.pinComment.status : req.pinComment;
-      if (typeof pinned === "boolean") actions.push(pinned ? "置顶评论" : "取消置顶");
-    }
-    if (req.reason) reasonParts.push(String(req.reason).trim());
-    if (rec && rec.adminName) actions.push(String(rec.adminName).trim());
-
-    const utcMs = rec && rec.createdAt ? parseFlexibleDate(rec.createdAt) : 0;
-    const validMs = Number.isFinite(utcMs) && utcMs > 0 ? utcMs : 0;
-    const pidNum = Number(rec && rec.postId);
-    const floorRaw = rec && rec.floorIndex;
-    const hasFloor = typeof floorRaw === "number" && floorRaw >= 0;
-    let postTarget = null;
-    if (Number.isFinite(pidNum) && pidNum > 0) {
-      const pidStr = String(pidNum);
-      const floorStr = hasFloor ? String(floorRaw) : "";
-      const pageNum = hasFloor && floorRaw > 0 ? String(Math.floor((floorRaw - 1) / 10) + 1) : "1";
-      postTarget = {
-        postId: pidStr,
-        page: pageNum,
-        floorId: floorStr,
-        href: `/post-${pidStr}-${pageNum}${floorStr !== "" ? `#${floorStr}` : ""}`,
-        label: floorStr !== "" ? `帖子 #${pidStr} · #${floorStr}` : `帖子 #${pidStr}`,
-      };
-    }
-
-    let kind = "other";
-    let kindLabel = "管理";
-    if ((pointsDelta !== null && pointsDelta < 0) || muteDays > 0 || (req.hideComment && req.hideComment.status === true)) {
-      kind = "punish";
-      kindLabel = "处罚";
-    } else if ((pointsDelta !== null && pointsDelta > 0) || (req.postSummary && req.postSummary.award === true)) {
-      kind = "reward";
-      kindLabel = "奖励";
-    }
-
-    return {
-      recordId: rec && rec.id ? String(rec.id) : "",
-      reasonText: reasonParts.filter(Boolean).join(" / ") || "-",
-      cleanActions: actions.join(" ") || "-",
-      pointsDelta,
-      muteDays,
-      moveTo,
-      readLevel,
-      postTarget,
-      utcMs: validMs,
-      beijingTime: formatUtcMsToBeijingStr(validMs),
-      relTime: formatRelativeFromMs(validMs),
-      kind,
-      kindLabel,
-    };
-  }
-
   let _xxboxxCooldownUntil = 0;
-  let _rulingsWebCooldownUntil = 0;
-  let _rulingsWebLastError = "";
-  let _rulingsWebSession = { csrfToken: "", cookiePair: "", useCookieJar: false, ts: 0 };
   const _rulingInFlight = new Map();
   const RULING_CACHE_TTL_MS = 60 * 60 * 1000;
-  const RULING_DEGRADED_CACHE_TTL_MS = 3 * 60 * 1000;
-  const RULING_WEB_OUTAGE_COOLDOWN_MS = 90 * 1000;
-  const RULING_WEB_TIMEOUT_MS = 6000;
-
-  function extractCookiePairFromHeaders(rawHeaders, cookieName) {
-    if (!rawHeaders) return "";
-    const pairs = [];
-    const seen = new Set();
-    const targetName = cookieName ? String(cookieName).trim().toLowerCase() : "";
-    const escName = targetName ? targetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[a-zA-Z0-9_.-]+";
-    const pairRe = new RegExp(`^(${escName})=([^;,\\s]+)`, "i");
-    for (const ln of String(rawHeaders).split(/\r?\n/)) {
-      const headerMatch = ln.match(/^set-cookie:\s*(.+)$/i);
-      if (!headerMatch) continue;
-      const segments = headerMatch[1].split(/,\s*(?=[a-zA-Z0-9_.-]+=)/);
-      for (const seg of segments) {
-        const m = seg.trim().match(pairRe);
-        if (!m) continue;
-        const pair = `${m[1]}=${m[2]}`;
-        if (!seen.has(pair)) {
-          seen.add(pair);
-          pairs.push(pair);
-        }
-      }
-    }
-    return pairs.join("; ");
-  }
-
-  const _rulingSessionCoalescer = createKeyedInFlight();
-
-  async function ensureRulingsWebSession(forceRefresh = false, { useCookieJar = false } = {}) {
-    const wantJar = Boolean(useCookieJar);
-    if (
-      !forceRefresh &&
-      _rulingsWebSession.csrfToken &&
-      Boolean(_rulingsWebSession.useCookieJar) === wantJar &&
-      Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000
-    ) {
-      return _rulingsWebSession;
-    }
-    const runKey = `${forceRefresh ? "force" : "cur"}:${wantJar ? "jar" : "anon"}`;
-    return _rulingSessionCoalescer.run(runKey, async () => {
-      if (
-        !forceRefresh &&
-        _rulingsWebSession.csrfToken &&
-        Boolean(_rulingsWebSession.useCookieJar) === wantJar &&
-        Date.now() - _rulingsWebSession.ts < 8 * 60 * 1000
-      ) {
-        return _rulingsWebSession;
-      }
-      let res;
-      try {
-        res = await gmHttpRequest({
-          method: "POST",
-          url: "https://nodeseek-rulings.898252.xyz/api/v1/search/session",
-          headers: {
-            Accept: "application/json",
-            "X-Requested-With": "NodeSeek-Rulings-Web",
-            Origin: "https://nodeseek-rulings.898252.xyz",
-            Referer: "https://nodeseek-rulings.898252.xyz/",
-            "Sec-Fetch-Site": "same-origin",
-            "Sec-Fetch-Mode": "cors",
-            "Sec-Fetch-Dest": "empty",
-          },
-          anonymous: !wantJar,
-          timeout: RULING_WEB_TIMEOUT_MS,
-        });
-      } catch (err) {
-        const msg = (err && err.message) || "网络请求失败";
-        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
-        _rulingsWebLastError = msg;
-        throw err;
-      }
-      if (res.status === 429) {
-        _rulingsWebCooldownUntil = Date.now() + 60 * 1000;
-        _rulingsWebLastError = "rate_limited";
-        throw Object.assign(new Error("rate_limited"), { retryAfter: 60 });
-      }
-      if (res.status >= 500 || res.status === 0) {
-        const msg = res.status ? `HTTP ${res.status}` : "连接中断";
-        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
-        _rulingsWebLastError = msg;
-        throw new Error(msg);
-      }
-      const json = safeJsonParse(res.responseText || "", null);
-      if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.csrfToken) {
-        throw new Error((json && json.message) || `HTTP ${res.status}`);
-      }
-      const cookiePair = extractCookiePairFromHeaders(res.responseHeaders, "ns_search_session");
-      _rulingsWebLastError = "";
-      _rulingsWebSession = {
-        csrfToken: String(json.csrfToken),
-        cookiePair,
-        useCookieJar: wantJar,
-        ts: Date.now(),
-      };
-      return _rulingsWebSession;
-    });
-  }
-
-  async function fetchFromRulingsWeb(username) {
-    if (_rulingsWebCooldownUntil > Date.now()) {
-      return {
-        ok: false,
-        error: _rulingsWebLastError || "rate_limited",
-        retryAfter: Math.max(1, Math.ceil((_rulingsWebCooldownUntil - Date.now()) / 1000)),
-      };
-    }
-    let sess = await ensureRulingsWebSession(false, { useCookieJar: Boolean(_rulingsWebSession.useCookieJar) });
-    const doSearch = async (s) => {
-      const headers = {
-        Accept: "application/json",
-        "Content-Type": "application/json; charset=utf-8",
-        "X-CSRF-Token": s.csrfToken,
-        "X-Requested-With": "NodeSeek-Rulings-Web",
-        Origin: "https://nodeseek-rulings.898252.xyz",
-        Referer: "https://nodeseek-rulings.898252.xyz/",
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-      };
-      if (s.cookiePair && !s.useCookieJar) headers.Cookie = s.cookiePair;
-      try {
-        return await gmHttpRequest({
-          method: "POST",
-          url: "https://nodeseek-rulings.898252.xyz/api/v1/search",
-          headers,
-          ...(s.cookiePair && !s.useCookieJar ? { cookie: s.cookiePair } : {}),
-          data: JSON.stringify({ target: username }),
-          timeout: RULING_WEB_TIMEOUT_MS,
-          anonymous: !s.useCookieJar,
-        });
-      } catch (err) {
-        const msg = (err && err.message) || "网络请求失败";
-        _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
-        _rulingsWebLastError = msg;
-        throw err;
-      }
-    };
-
-    let res = await doSearch(sess);
-    if (res.status === 404 || res.status === 401 || res.status === 403) {
-      // If the userscript manager hid Set-Cookie on the anonymous handshake, retry once with the
-      // isolated 898252.xyz cookie jar (never touches nodeseek.com credentials).
-      const nextUseJar = !sess.cookiePair;
-      sess = await ensureRulingsWebSession(true, { useCookieJar: nextUseJar });
-      res = await doSearch(sess);
-    }
-    if (res.status === 429) {
-      const retryAfter = 60;
-      _rulingsWebCooldownUntil = Date.now() + retryAfter * 1000;
-      _rulingsWebLastError = "rate_limited";
-      return { ok: false, error: "rate_limited", retryAfter };
-    }
-    if (res.status >= 500 || res.status === 0) {
-      const msg = res.status ? `HTTP ${res.status}` : "连接中断";
-      _rulingsWebCooldownUntil = Date.now() + RULING_WEB_OUTAGE_COOLDOWN_MS;
-      _rulingsWebLastError = msg;
-      throw new Error(msg);
-    }
-    const json = safeJsonParse(res.responseText || "", null);
-    if (res.status < 200 || res.status >= 300 || !json || !json.success || !json.data) {
-      throw new Error((json && json.message) || `HTTP ${res.status}`);
-    }
-    _rulingsWebLastError = "";
-    const list = Array.isArray(json.data.records) ? json.data.records : [];
-    return { ok: true, rows: list.map(normalizeRulingsWebRecord), source: "rulings-web" };
-  }
 
   async function fetchFromXxboxxSeek(username) {
     if (_xxboxxCooldownUntil > Date.now()) {
@@ -6879,91 +6586,6 @@
     return { ok: true, rows: (Array.isArray(data.rows) ? data.rows : []).map(normalizeRulingRow), source: "xxboxx" };
   }
 
-  function _rulingRowFingerprint(row) {
-    if (!row || typeof row !== "object") return "";
-    if (row.recordId) return `id:${String(row.recordId)}`;
-    const pt = row.postTarget;
-    const postKey = pt ? `${pt.postId || ""}:${pt.floorId || ""}` : "";
-    const minBucket = row.utcMs ? Math.round(Number(row.utcMs) / 60000) : 0;
-    const pts = row.pointsDelta === null || row.pointsDelta === undefined ? "" : String(row.pointsDelta);
-    return `fp:${postKey}|${minBucket}|${row.kind || ""}|${pts}|${Number(row.muteDays) || 0}`;
-  }
-
-  function _mergeRulingPair(primary, secondary) {
-    if (!primary) return secondary;
-    if (!secondary) return primary;
-    const pickText = (a, b) => {
-      const sa = String(a || "").trim();
-      const sb = String(b || "").trim();
-      if (sa && sa !== "-") return sa;
-      if (sb && sb !== "-") return sb;
-      return sa || sb || "-";
-    };
-    const utcMs = Number(primary.utcMs) > 0 ? Number(primary.utcMs) : (Number(secondary.utcMs) || 0);
-    const kind = primary.kind && primary.kind !== "other" ? primary.kind : (secondary.kind || "other");
-    const kindLabel = kind === "punish" ? "处罚" : (kind === "reward" ? "奖励" : "管理");
-    const pointsDelta = primary.pointsDelta !== null && primary.pointsDelta !== undefined
-      ? primary.pointsDelta
-      : (secondary.pointsDelta !== null && secondary.pointsDelta !== undefined ? secondary.pointsDelta : null);
-    const readLevel = primary.readLevel !== null && primary.readLevel !== undefined
-      ? primary.readLevel
-      : (secondary.readLevel !== null && secondary.readLevel !== undefined ? secondary.readLevel : null);
-    const muteDays = Math.max(Number(primary.muteDays) || 0, Number(secondary.muteDays) || 0);
-    return {
-      recordId: primary.recordId || secondary.recordId || "",
-      reasonText: pickText(primary.reasonText, secondary.reasonText),
-      cleanActions: pickText(primary.cleanActions, secondary.cleanActions),
-      pointsDelta,
-      muteDays,
-      moveTo: primary.moveTo || secondary.moveTo || "",
-      readLevel,
-      postTarget: primary.postTarget || secondary.postTarget || null,
-      utcMs,
-      beijingTime: primary.beijingTime || secondary.beijingTime || formatUtcMsToBeijingStr(utcMs),
-      relTime: primary.relTime || secondary.relTime || formatRelativeFromMs(utcMs),
-      kind,
-      kindLabel,
-    };
-  }
-
-  function mergeCalibratedRulingRows(xxboxxRows, webRows) {
-    const byKey = new Map();
-    const byId = new Map();
-    const ingest = (rows, preferNew) => {
-      for (const r of Array.isArray(rows) ? rows : []) {
-        if (!r || typeof r !== "object") continue;
-        const idKey = r.recordId ? `id:${String(r.recordId)}` : "";
-        const fpKey = _rulingRowFingerprint({ ...r, recordId: "" });
-        const existingKey = (idKey && byId.get(idKey)) || (fpKey && (byKey.has(fpKey) ? fpKey : byId.get(fpKey))) || "";
-        if (existingKey && byKey.has(existingKey)) {
-          const cur = byKey.get(existingKey);
-          const merged = preferNew ? _mergeRulingPair(r, cur) : _mergeRulingPair(cur, r);
-          byKey.set(existingKey, merged);
-          if (idKey) byId.set(idKey, existingKey);
-        } else {
-          const storeKey = idKey || fpKey || `idx:${byKey.size}`;
-          byKey.set(storeKey, r);
-          if (idKey) byId.set(idKey, storeKey);
-          if (fpKey && fpKey !== storeKey && !byKey.has(fpKey)) {
-            byId.set(fpKey, storeKey);
-          }
-        }
-      }
-    };
-    // 优先采用结构化更完整的 rulings-web 字段，再用 xxboxx 补齐并合并缺失记录
-    ingest(webRows, true);
-    ingest(xxboxxRows, false);
-    const deduped = [];
-    const seenObjs = new Set();
-    for (const row of byKey.values()) {
-      if (seenObjs.has(row)) continue;
-      seenObjs.add(row);
-      deduped.push(row);
-    }
-    deduped.sort((a, b) => (Number(b.utcMs) || 0) - (Number(a.utcMs) || 0) || String(b.recordId || "").localeCompare(String(a.recordId || "")));
-    return deduped;
-  }
-
   async function fetchUserRulingRecords(username, force = false) {
     const cleanName = String(username || "").trim();
     if (!cleanName || cleanName === "Seeker") {
@@ -6974,24 +6596,14 @@
     const cached = safeCacheKey && state.rulingCache && Object.prototype.hasOwnProperty.call(state.rulingCache, cacheKey)
       ? state.rulingCache[cacheKey]
       : null;
-    const cachedCalibrated = Boolean(cached && (cached.calibrated || cached.source === "dual"));
-    const cacheTtl = cachedCalibrated ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
-    if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < cacheTtl) {
+    if (!force && cached && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < RULING_CACHE_TTL_MS) {
       return {
         ok: true,
         rows: cached.rows,
         fromCache: true,
         ts: cached.ts,
-        source: cached.source || "cache",
-        sources: Array.isArray(cached.sources) ? cached.sources : (cached.source === "dual" ? ["xxboxx", "rulings-web"] : (cached.source ? [cached.source] : [])),
-        calibrated: cachedCalibrated,
-        degraded: !cachedCalibrated,
-        sourceErrors: cached.sourceErrors && typeof cached.sourceErrors === "object" ? { ...cached.sourceErrors } : {},
+        source: cached.source || "xxboxx",
       };
-    }
-
-    if (force && _rulingsWebLastError !== "rate_limited") {
-      _rulingsWebCooldownUntil = 0;
     }
 
     if (!force && _rulingInFlight.has(cacheKey)) {
@@ -7001,73 +6613,43 @@
     const reqPromise = (async () => {
       let lastErr = "query_failed";
       let lastRetryAfter = 0;
-      const sourceErrors = {};
 
-      const trySource = async (sourceKey, fn) => {
-        try {
-          const res = await fn(cleanName);
-          if (res && res.ok) return res;
-          if (res && res.error === "rate_limited") {
-            lastErr = "rate_limited";
-            lastRetryAfter = Math.max(lastRetryAfter, Number(res.retryAfter) || 60);
-            sourceErrors[sourceKey] = "rate_limited";
-          } else if (res && res.error) {
-            lastErr = res.error;
-            sourceErrors[sourceKey] = String(res.error);
+      try {
+        const res = await fetchFromXxboxxSeek(cleanName);
+        if (res && res.ok) {
+          const rows = Array.isArray(res.rows) ? res.rows : [];
+          const nowTs = Date.now();
+          if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
+            state.rulingCache[cacheKey] = {
+              ts: nowTs,
+              username: cleanName,
+              source: "xxboxx",
+              rows,
+            };
+            pruneTimedCache(state.rulingCache, 180, 120);
+            scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
           }
-        } catch (err) {
-          if (err && err.message === "rate_limited") {
-            lastErr = "rate_limited";
-            lastRetryAfter = Math.max(lastRetryAfter, Number(err.retryAfter) || 60);
-            sourceErrors[sourceKey] = "rate_limited";
-          } else {
-            const msg = (err && err.message) || "query_failed";
-            lastErr = msg;
-            sourceErrors[sourceKey] = msg;
-          }
-        }
-        return null;
-      };
-
-      const [xxRes, webRes] = await Promise.all([
-        trySource("xxboxx", fetchFromXxboxxSeek),
-        trySource("rulings-web", fetchFromRulingsWeb),
-      ]);
-      const okSources = [];
-      if (xxRes && xxRes.ok) okSources.push("xxboxx");
-      if (webRes && webRes.ok) okSources.push("rulings-web");
-
-      if (okSources.length > 0) {
-        const calibrated = okSources.length === 2;
-        const mergedRows = calibrated
-          ? mergeCalibratedRulingRows(xxRes.rows, webRes.rows)
-          : ((xxRes && xxRes.ok ? xxRes.rows : webRes.rows) || []);
-        const sourceLabel = calibrated ? "dual" : okSources[0];
-        const nowTs = Date.now();
-        if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
-          state.rulingCache[cacheKey] = {
+          return {
+            ok: true,
+            rows,
+            fromCache: false,
             ts: nowTs,
-            username: cleanName,
-            source: sourceLabel,
-            sources: okSources,
-            calibrated,
-            sourceErrors,
-            rows: mergedRows,
+            source: "xxboxx",
           };
-          pruneTimedCache(state.rulingCache, 180, 120);
-          scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
         }
-        return {
-          ok: true,
-          rows: mergedRows,
-          fromCache: false,
-          ts: nowTs,
-          source: sourceLabel,
-          sources: okSources,
-          calibrated,
-          degraded: !calibrated,
-          sourceErrors,
-        };
+        if (res && res.error === "rate_limited") {
+          lastErr = "rate_limited";
+          lastRetryAfter = Math.max(lastRetryAfter, Number(res.retryAfter) || 60);
+        } else if (res && res.error) {
+          lastErr = String(res.error);
+        }
+      } catch (err) {
+        if (err && err.message === "rate_limited") {
+          lastErr = "rate_limited";
+          lastRetryAfter = Math.max(lastRetryAfter, Number(err.retryAfter) || 60);
+        } else {
+          lastErr = (err && err.message) || "query_failed";
+        }
       }
 
       const staleRows = cached && Array.isArray(cached.rows) ? cached.rows : [];
@@ -7078,9 +6660,6 @@
         rows: staleRows,
         fromCache: staleRows.length > 0,
         source: (cached && cached.source) || "",
-        sources: [],
-        calibrated: false,
-        sourceErrors,
       };
     })().finally(() => {
       if (_rulingInFlight.get(cacheKey) === reqPromise) {
@@ -32731,7 +32310,6 @@
       targetName: "",
       rows: [],
       source: "",
-      sourceErrors: {},
       error: "",
       retryAfter: 0,
       request: 0,
@@ -32781,8 +32359,8 @@
       if (rulingState.status === "error" && rulingState.rows.length === 0) {
         const isLimited = rulingState.error === "rate_limited";
         const msg = isLimited
-          ? `双源均限流中 (${rulingState.retryAfter || 60}s)`
-          : "双源均暂不可用";
+          ? `限流中 (${rulingState.retryAfter || 60}s)`
+          : "查询暂不可用";
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <span class="${isLimited ? "nsc-ruling-warn-text" : "nsc-ruling-status"}"><span class="nsc-ruling-prefix">管理记录</span>${escHtml(msg)}</span>
@@ -32796,38 +32374,15 @@
       }
 
       const rows = rulingState.rows || [];
-      const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
-      const formatDegradeReason = (rawErr) => {
-        const s = String(rawErr || "").trim();
-        if (!s) return "";
-        if (s === "rate_limited") return "限流冷却中";
-        return s;
-      };
-      const webErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors["rulings-web"]);
-      const xxErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors.xxboxx);
-      const srcLabel = isCalibrated
-        ? "双源并行校准 (api.xxboxx.de + nodeseek-rulings)"
-        : rulingState.source === "rulings-web"
-          ? `单源 nodeseek-rulings（主源 api.xxboxx.de 暂不可用${xxErrText ? `：${xxErrText}` : ""}）`
-          : rulingState.source === "xxboxx"
-            ? `单源 api.xxboxx.de（备用源 nodeseek-rulings 暂不可用${webErrText ? `：${webErrText}` : ""}）`
-            : "";
-      const srcBadgeText = isCalibrated
-        ? "双源校准"
-        : rulingState.source === "rulings-web"
-          ? "单源·备用"
-          : rulingState.source === "xxboxx"
-            ? "单源·主源"
-            : "";
+      const srcLabel = "管理记录 (api.xxboxx.de)";
       if (rows.length === 0) {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <div class="nsc-ruling-tags">
-              <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
+              <span class="nsc-ruling-prefix" title="${escHtml(srcLabel)}">管理记录</span>
               <span class="nsc-ruling-empty-ok">无管理记录</span>
             </div>
             <div class="nsc-ruling-ops">
-              ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
               <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${ICONS.refresh}</button>
             </div>
           </div>
@@ -32851,11 +32406,10 @@
       strip.innerHTML = `
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
-            <span class="nsc-ruling-prefix" title="${escHtml(srcLabel || "管理记录")}">管理记录</span>
+            <span class="nsc-ruling-prefix" title="${escHtml(srcLabel)}">管理记录</span>
             ${activeMuteHtml}${tagsHtml}
           </div>
           <div class="nsc-ruling-ops">
-            ${srcBadgeText ? `<span class="nsc-ruling-status" style="font-size:10.5px;" title="${escHtml(srcLabel)}">${escHtml(srcBadgeText)}</span>` : ""}
             ${rulingState.error === "rate_limited" ? `<span class="nsc-ruling-status" style="font-size:10.5px;">冷却 ${rulingState.retryAfter}s</span>` : ""}
             <button type="button" class="nsc-ruling-link-btn" id="nsc-ruling-ref-btn" title="刷新管理记录" aria-label="刷新管理记录">${rulingState.status === "loading" ? "…" : ICONS.refresh}</button>
           </div>
@@ -32941,17 +32495,13 @@
       if (res && res.ok) {
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
-        rulingState.source = res.source || "";
-        rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
-        rulingState.sourceErrors = res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
+        rulingState.source = res.source || "xxboxx";
         rulingState.error = "";
       } else {
         rulingState.error = (res && res.error) || "query_failed";
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
-        rulingState.sourceErrors = res && res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
-        rulingState.calibrated = false;
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
       renderRulingStrip({ name: cleanName });
@@ -45029,14 +44579,12 @@ sdk.registerUserAction({
             ],
           },
           {
-            name: "管理记录网页版查询源",
+            name: "管理记录网页版查询参考",
             author: "昶-",
             uid: "24766",
-            tag: "备用源",
-            desc: "分享 nodeseek-rulings.898252.xyz 网页查询页，组成双源容灾。",
-            links: [
-              { label: "rulings", url: "https://nodeseek-rulings.898252.xyz/" },
-            ],
+            tag: "管理记录",
+            desc: "曾分享 nodeseek-rulings 网页查询思路与结构参考。",
+            links: [],
           },
           {
             name: "主题 / 评论 / 收藏 全量增量检索",
