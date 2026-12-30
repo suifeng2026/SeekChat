@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.52
+// @version      7.29.53
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -725,7 +725,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.52",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.53",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -8399,29 +8399,6 @@
       }
       .nsc-notification-status a { color: var(--nsc-accent); text-decoration: none; }
       .nsc-notification-status a:hover { text-decoration: underline; }
-      .nsc-notif-hidden-banner {
-        display: flex; flex-direction: column; gap: 6px;
-        margin: 2px 2px 6px; padding: 8px 10px; border-radius: 9px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
-        font-size: 11px; line-height: 1.45; color: var(--nsc-text);
-      }
-      .nsc-notif-hidden-banner.is-error {
-        border-color: color-mix(in srgb, var(--nsc-danger) 35%, var(--nsc-border));
-        background: color-mix(in srgb, var(--nsc-danger) 7%, transparent);
-      }
-      .nsc-notif-hidden-text { color: var(--nsc-muted); }
-      .nsc-notif-hidden-banner.is-error .nsc-notif-hidden-text { color: var(--nsc-danger); }
-      .nsc-notif-hidden-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-      .nsc-notif-hidden-actions .nsc-mini-btn.is-accent {
-        color: var(--nsc-accent); border-color: color-mix(in srgb, var(--nsc-accent) 42%, var(--nsc-border));
-        background: var(--nsc-accent-soft);
-      }
-      .nsc-notif-hidden-link {
-        margin-left: auto; font-size: 11px; font-weight: 600;
-        color: var(--nsc-accent); text-decoration: none;
-      }
-      .nsc-notif-hidden-link:hover { text-decoration: underline; }
-      .nsc-nav-badge.is-unassigned { opacity: 0.72; }
       .nsc-sn-kw-warn {
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
@@ -21748,35 +21725,6 @@
   // ==========================================================================
   // Module: 06-channels-messages/01-nav-shell-search.js
   // ==========================================================================
-  function resolveLeftNavBadgeDisplay(chId) {
-    const unread = getChannelUnreadCount(chId);
-    if (unread > 0) return { text: String(unread), unassignedFallback: false };
-    if (
-      chId === "sys-notice" &&
-      state.sysNoticeList?.cappedByServer &&
-      state.pmList?.loaded &&
-      !state.pmList?.error &&
-      (state.unassignedMessageUnread || 0) > 0
-    ) {
-      return { text: String(state.unassignedMessageUnread), unassignedFallback: true };
-    }
-    return { text: "", unassignedFallback: false };
-  }
-
-  function resolveLeftNavChannelTitle(chId) {
-    if ((chId === "sys-notice" || chId === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
-      return unassignedMessageNotice();
-    }
-    if ((chId === "at-me" || chId === "reply-me") && typeof describeHiddenNotificationUnread === "function") {
-      const st = state.notifData?.[chId];
-      if (st && st.loaded && !st.loading) {
-        const info = describeHiddenNotificationUnread(chId);
-        if (info && info.offWindowUnread > 0 && info.summary) return info.summary;
-      }
-    }
-    return "";
-  }
-
   function renderLeftNav() {
     const nav = document.getElementById("nsc-pane-nav");
     if (!nav) return;
@@ -21789,26 +21737,26 @@
     if (nav._nscNavSig === sig && existingBtns.length === items.length && items.length > 0) {
       items.forEach((ch, idx) => {
         const btn = existingBtns[idx];
-        const badgeInfo = resolveLeftNavBadgeDisplay(ch.id);
+        const unread = getChannelUnreadCount(ch.id);
+        const badgeText = unread > 0 ? String(unread) : "";
         btn.classList.toggle("is-active", state.activeChannel === ch.id);
         btn._nscChannelItem = ch;
-        const tip = resolveLeftNavChannelTitle(ch.id);
-        if (tip) {
-          btn.title = tip;
-        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm" || ch.id === "at-me" || ch.id === "reply-me")) {
+        const msgTip = (ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function"
+          ? unassignedMessageNotice()
+          : "";
+        if (msgTip) {
+          btn.title = msgTip;
+        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm")) {
           btn.removeAttribute?.("title");
         }
         let badge = btn.querySelector?.(".nsc-nav-badge");
-        if (badgeInfo.text) {
+        if (badgeText) {
           if (!badge && typeof document.createElement === "function") {
             badge = document.createElement("span");
             badge.className = "nsc-nav-badge";
             btn.appendChild?.(badge);
           }
-          if (badge) {
-            if (badge.textContent !== badgeInfo.text) badge.textContent = badgeInfo.text;
-            badge.classList?.toggle?.("is-unassigned", badgeInfo.unassignedFallback);
-          }
+          if (badge && badge.textContent !== badgeText) badge.textContent = badgeText;
         } else if (badge) {
           badge.remove?.();
         }
@@ -21833,16 +21781,17 @@
       const grpCls = `group-${grp}`;
       btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
       if (btn.dataset) btn.dataset.channelId = ch.id;
-      const badgeInfo = resolveLeftNavBadgeDisplay(ch.id);
+      const unread = getChannelUnreadCount(ch.id);
       const navIconHtml = typeof sanitizeNavIconHtml === "function"
         ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
         : (ch.icon || ICONS.layers);
       btn.innerHTML = `
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
-        ${badgeInfo.text ? `<span class="nsc-nav-badge${badgeInfo.unassignedFallback ? " is-unassigned" : ""}">${escHtml(badgeInfo.text)}</span>` : ""}
+        ${unread > 0 ? `<span class="nsc-nav-badge">${unread}</span>` : ""}
       `;
-      const tip = resolveLeftNavChannelTitle(ch.id);
-      if (tip) btn.title = tip;
+      if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+        btn.title = unassignedMessageNotice();
+      }
       btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
         const targetCh = btn._nscChannelItem || ch;
@@ -23492,6 +23441,22 @@
   const _unreadCountGuard = createLatestGuard();
   let _unreadPollerStarted = false;
   let _lastUnreadTriggerAt = 0;
+  const _autoClearedOlderNotifKey = Object.create(null);
+  let _coldMessageRetryTimer = 0;
+  let _coldMessageRetryUsed = false;
+
+  function clearColdMessageRetryTimer() {
+    if (_coldMessageRetryTimer) {
+      try { clearTimeout(_coldMessageRetryTimer); } catch (_) {}
+      _coldMessageRetryTimer = 0;
+    }
+  }
+
+  function resetNotificationAutoClearState() {
+    for (const k of Object.keys(_autoClearedOlderNotifKey)) delete _autoClearedOlderNotifKey[k];
+    clearColdMessageRetryTimer();
+    _coldMessageRetryUsed = false;
+  }
 
   const _notifGuards = {
     "at-me": createLatestGuard(),
@@ -23552,6 +23517,7 @@
     detectCurrentUser();
     const uid = notificationAccountId();
     if (!uid) return;
+    clearColdMessageRetryTimer();
     _lastUnreadTriggerAt = Date.now();
     const tok = _unreadCountGuard.next();
     try {
@@ -23609,16 +23575,20 @@
             !state.pmList.error && state.pmList.accountId === uid && state.pmList.fetchedAt > 0 && (nowTs - state.pmList.fetchedAt) < 2500;
           const sysJustFetched = !forceMessageRefresh && skipKind === "sys-notice" && !state.sysNoticeList.loading && state.sysNoticeList.loaded &&
             !state.sysNoticeList.error && state.sysNoticeList.accountId === uid && state.sysNoticeList.fetchedAt > 0 && (nowTs - state.sysNoticeList.fetchedAt) < 2500;
-          if (pmJustFetched) state.pmList.countGeneration = tok.seq;
-          if (sysJustFetched) state.sysNoticeList.countGeneration = tok.seq;
+          // Clicking sys-notice when total hasn't changed and PM is already synced does not need to re-crawl PM pages (and vice versa).
+          const pmReuseUnchanged = !forceMessageRefresh && skipKind === "sys-notice" && state.unreadLoaded && prevTotal === total && pmSynced;
+          const sysReuseUnchanged = !forceMessageRefresh && skipKind === "pm" && state.unreadLoaded && prevTotal === total && sysSynced;
+          if (pmJustFetched || pmReuseUnchanged) state.pmList.countGeneration = tok.seq;
+          if (sysJustFetched || sysReuseUnchanged) state.sysNoticeList.countGeneration = tok.seq;
           const wantRefresh = !skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading || state.sysNoticeList.loading);
-          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading && !pmJustFetched);
-          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading && !sysJustFetched);
+          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading && !pmJustFetched && !pmReuseUnchanged);
+          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading && !sysJustFetched && !sysReuseUnchanged);
           const activeSettling = needPm || needSys || pmForegroundLoading || sysForegroundLoading;
           if (activeSettling) {
             state._messageSettlingGeneration = tok.seq;
-            if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
+            // Start fast 1-request sys-notice fetch before PM scan so cappedByServer is known early.
             if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
+            if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
             projectMessageUnread();
             if (msgRefreshes.length) {
               const msgAll = Promise.all(msgRefreshes).finally(() => {
@@ -23628,6 +23598,25 @@
                 if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
                   projectMessageUnread();
                   updateNotificationViews();
+                  if (state.sysNoticeList.loaded && !state.sysNoticeList.error) {
+                    _coldMessageRetryUsed = false;
+                  } else if (
+                    !state.sysNoticeList.loaded &&
+                    state.sysNoticeList.error &&
+                    state.totalMessageUnread > 0 &&
+                    document.visibilityState === "visible" &&
+                    !_coldMessageRetryUsed &&
+                    typeof setTimeout === "function"
+                  ) {
+                    _coldMessageRetryUsed = true;
+                    clearColdMessageRetryTimer();
+                    _coldMessageRetryTimer = setTimeout(() => {
+                      _coldMessageRetryTimer = 0;
+                      if (uid === notificationAccountId() && !state.sysNoticeList.loaded && state.totalMessageUnread > 0 && document.visibilityState === "visible") {
+                        fetchUnreadCounts(undefined, { forceMessageRefresh: true });
+                      }
+                    }, 2500);
+                  }
                 }
               });
               refreshes.push(msgAll);
@@ -23799,7 +23788,10 @@
         state.unreadCounts.message = nextPm;
         state.unreadCounts.sysNotice = Math.min(prevSys, Math.max(0, total - nextPm));
       } else if (sysReady && !pmReady) {
-        const nextSys = Math.min(sys.size, total);
+        const clampedPrevPm = Math.min(prevPm, total);
+        const nextSys = state.sysNoticeList.cappedByServer && prevSys > sys.size
+          ? Math.min(prevSys, Math.max(0, total - clampedPrevPm))
+          : Math.min(sys.size, total);
         state.unreadCounts.sysNotice = nextSys;
         state.unreadCounts.message = Math.min(prevPm, Math.max(0, total - nextSys));
       }
@@ -23809,6 +23801,31 @@
     if (total === 0) {
       state.unreadCounts.message = 0;
       state.unreadCounts.sysNotice = 0;
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    // When with/5230 hit the official 100-row API window cap while PM list completed its scan
+    // cleanly for the same account, the full remaining total (total - pm) belongs to 5230.
+    const sysHasEvidence = Boolean(
+      state.sysNoticeList &&
+      state.sysNoticeList.accountId === uid &&
+      state.sysNoticeList.loaded &&
+      !state.sysNoticeList.loading &&
+      (state.sysNoticeList.countGeneration === generation || state.sysNoticeList.error)
+    );
+    const pmHasEvidence = Boolean(
+      state.pmList &&
+      state.pmList.accountId === uid &&
+      state.pmList.loaded &&
+      !state.pmList.loading &&
+      (state.pmList.countGeneration === generation || state.pmList.error)
+    );
+    const sysCapped = Boolean(sysHasEvidence && state.sysNoticeList.cappedByServer);
+    const pmScanComplete = Boolean(pmHasEvidence && state.pmList.scanComplete && !state.pmList.error);
+    if (total != null && total > 0 && sysCapped && pmScanComplete) {
+      const nextPm = Math.min(pm.size, total);
+      state.unreadCounts.message = nextPm;
+      state.unreadCounts.sysNotice = Math.max(sys.size, Math.max(0, total - nextPm));
       state.unassignedMessageUnread = 0;
       return;
     }
@@ -24048,14 +24065,35 @@
       }
     } finally {
       if (current()) {
+        let shouldAutoClearOffWindow = false;
+        let autoClearCount = 0;
         if (generation === store.countGeneration) {
           const remoteCount = notificationRemoteCount(kind, store);
           store.remoteUnreadCount = remoteCount;
           state.unreadCounts[config.countKey] = notificationBadgeCount(store, remoteCount);
+          if (
+            !silent &&
+            store.loaded &&
+            !store.error &&
+            !store.marking &&
+            store.items.length > 0 &&
+            remoteCount > 0 &&
+            store.items.every((row) => row.serverViewed === true)
+          ) {
+            const clearKey = `${uid}:${remoteCount}`;
+            if (_autoClearedOlderNotifKey[kind] !== clearKey) {
+              _autoClearedOlderNotifKey[kind] = clearKey;
+              shouldAutoClearOffWindow = true;
+              autoClearCount = remoteCount;
+            }
+          }
         }
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
         updateNotificationViews(kind);
+        if (shouldAutoClearOffWindow && autoClearCount > 0) {
+          markCategoryNotificationsRead(kind, "all", { silentError: true }).catch(() => {});
+        }
       }
     }
   }
@@ -24082,7 +24120,7 @@
     if (!resp.ok || result?.success === false) throw new Error("标记已读失败，请重试");
   }
 
-  function runNotificationMark(kind, store, guard, isCurrentStore, mark) {
+  function runNotificationMark(kind, store, guard, isCurrentStore, mark, { silentError = false } = {}) {
     const tok = guard.next();
     store.loading = false;
     const hadMarkError = Boolean(store.markError);
@@ -24094,7 +24132,7 @@
     store.marking = Promise.resolve().then(async () => {
       if (current()) await mark(tok.signal, current);
     }).catch((err) => {
-      if (current()) store.markError = err.message;
+      if (current() && !silentError) store.markError = err.message;
     }).finally(() => {
       if (!current()) return;
       _unreadCountGuard.abort();
@@ -24109,7 +24147,7 @@
     return store.marking;
   }
 
-  async function markCategoryNotificationsRead(kind, idsOrAll) {
+  async function markCategoryNotificationsRead(kind, idsOrAll, { silentError = false } = {}) {
     const uid = notificationAccountId();
     if (!uid) return;
     if (kind === "at-me" || kind === "reply-me") {
@@ -24181,10 +24219,10 @@
           const totalMsg = parseUnreadCount(counts, "message");
           reconcileMessageTotalFromRead(totalMsg, uid);
         }
-        if (isAll && remoteCount !== null && remoteCount > 0) {
+        if (isAll && remoteCount !== null && remoteCount > 0 && !silentError) {
           throw new Error(`官方接口返回成功，但仍有 ${remoteCount} 条未读未消除（可能为较早或已删帖通知），请前往官方通知页核查`);
         }
-      });
+      }, { silentError });
     }
     if (kind === "pm" || kind === "sys-notice") {
       const isPm = kind === "pm";
@@ -24269,121 +24307,6 @@
       `<span class="nsc-badge-dot" title="未读" aria-label="未读"></span>`;
   }
 
-  function describeHiddenNotificationUnread(kind, visibleList = null) {
-    const config = _notificationChannels[kind];
-    const store = config ? state.notifData[kind] : null;
-    if (!config || !store) return null;
-    const remoteCount = Number(state.unreadCounts[config.countKey]) || 0;
-    const items = Array.isArray(store.items) ? store.items : [];
-    const loadedUnread = items.filter((row) => !row.viewed).length;
-    const listArr = Array.isArray(visibleList) ? visibleList : items;
-    const visibleUnread = listArr.filter((row) => !row.viewed).length;
-    const missingTotal = Math.max(0, remoteCount - visibleUnread);
-    const hiddenByBlacklist = items.filter(
-      (row) => !row.viewed && typeof isMemberHidden === "function" && isMemberHidden(row.author)
-    ).length;
-    const nonBlockedUnread = Math.max(0, loadedUnread - hiddenByBlacklist);
-    const hiddenByReadOnly = Array.isArray(visibleList) && state.notifFilterReadOnly ? nonBlockedUnread : 0;
-    const hiddenBySearch = Array.isArray(visibleList) && state.searchKeyword
-      ? Math.max(0, nonBlockedUnread - hiddenByReadOnly - visibleUnread)
-      : 0;
-    const offWindowUnread = Math.max(0, remoteCount - loadedUnread);
-    const reasons = [];
-    if (hiddenByReadOnly > 0) reasons.push(`当前已开启「已读」筛选，隐藏了 ${hiddenByReadOnly} 条未读`);
-    if (hiddenByBlacklist > 0) reasons.push(`含 ${hiddenByBlacklist} 条来自已屏蔽/黑名单用户的未读`);
-    if (hiddenBySearch > 0) reasons.push(`当前搜索词过滤掉了 ${hiddenBySearch} 条未读`);
-    if (offWindowUnread > 0) {
-      const capDetail = store.cappedByServer
-        ? `超出官方单次返回窗口（最新 ${items.length} 条）`
-        : store.hitPageCap
-          ? "超出当前已扫描 8 页"
-          : "可能为较早历史未读或原帖/评论已删除";
-      reasons.push(`另有 ${offWindowUnread} 条官方未读不在当前列表（${capDetail}）`);
-    }
-    return {
-      kind,
-      remoteCount,
-      loadedUnread,
-      visibleUnread,
-      missingTotal,
-      hiddenByReadOnly,
-      hiddenByBlacklist,
-      hiddenBySearch,
-      offWindowUnread,
-      summary: reasons.join("；"),
-      nativeHref: kind === "at-me" ? "/notification#/atMe" : "/notification#/reply",
-    };
-  }
-
-  function buildHiddenNotificationBanner(kind, visibleList = null) {
-    const config = _notificationChannels[kind];
-    const store = config ? state.notifData[kind] : null;
-    if (!config || !store || !store.loaded || store.loading) return null;
-    const info = describeHiddenNotificationUnread(kind, visibleList);
-    if (!info || (info.missingTotal <= 0 && !store.markError)) return null;
-    const banner = document.createElement("div");
-    banner.className = "nsc-notif-hidden-banner" + (store.markError ? " is-error" : "");
-    banner.setAttribute("role", "status");
-    const txt = document.createElement("div");
-    txt.className = "nsc-notif-hidden-text";
-    txt.textContent = store.markError
-      ? store.markError
-      : (info.summary || `角标显示 ${info.remoteCount} 条未读，但当前列表未全部显示`);
-    banner.appendChild(txt);
-
-    const actions = document.createElement("div");
-    actions.className = "nsc-notif-hidden-actions";
-    if (info.hiddenByReadOnly > 0) {
-      const showBtn = document.createElement("button");
-      showBtn.type = "button";
-      showBtn.className = "nsc-mini-btn";
-      showBtn.textContent = "显示全部";
-      showBtn.addEventListener("click", () => {
-        state.notifFilterReadOnly = false;
-        renderListToolbar();
-        renderTopicList();
-      });
-      actions.appendChild(showBtn);
-    }
-    if (info.offWindowUnread > 0 || info.hiddenByBlacklist > 0 || store.markError) {
-      const clearBtn = document.createElement("button");
-      clearBtn.type = "button";
-      clearBtn.className = "nsc-mini-btn is-accent";
-      const busy = _busyNotifToolbarStores.has(store) || Boolean(store.marking);
-      clearBtn.disabled = busy;
-      clearBtn.textContent = busy ? "清除中..." : "一键清除未读";
-      clearBtn.addEventListener("click", async () => {
-        if (store.marking || _busyNotifToolbarStores.has(store)) return;
-        _busyNotifToolbarStores.add(store);
-        try {
-          if (state.activeChannel === kind) {
-            renderListToolbar();
-            renderTopicList();
-          }
-          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-          await markCategoryNotificationsRead(kind, "all");
-        } finally {
-          _busyNotifToolbarStores.delete(store);
-          if (state.activeChannel === kind) {
-            renderListToolbar();
-            renderTopicList();
-          }
-          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-        }
-      });
-      actions.appendChild(clearBtn);
-    }
-    const link = document.createElement("a");
-    link.className = "nsc-notif-hidden-link";
-    link.href = info.nativeHref;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "官方通知 ↗";
-    actions.appendChild(link);
-    banner.appendChild(actions);
-    return banner;
-  }
-
   function appendNotificationStatus(container, kind, list = []) {
     const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
     const countKey = _notificationChannels[kind]?.countKey;
@@ -24393,9 +24316,8 @@
     if (unknown) messages.push(unknown);
     const localOnly = countKey && store.items.some((row) => row.localViewed);
     if (localOnly) messages.push("仅本机标读，未更改官方读态");
-    const hiddenInfo = countKey && store.loaded && !store.loading ? describeHiddenNotificationUnread(kind, list) : null;
-    if (hiddenInfo && hiddenInfo.missingTotal > 0) {
-      messages.push(hiddenInfo.summary || (store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示"));
+    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
+      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
     }
     if (!messages.length) return;
     const status = document.createElement("div");
@@ -24426,7 +24348,9 @@
       : null;
     const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
+    let streamUnreadFound = 0;
     let cappedByServer = false;
+    let scanComplete = false;
     for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
         ? `/api/notification/message/with/5230${page === 1 ? "" : `?page=${page}`}`
@@ -24436,7 +24360,7 @@
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include", cache: "no-store", timeoutMs: 12000, signal,
         });
-        if (signal?.aborted) return { rows: [], error: null };
+        if (signal?.aborted) return { rows: [], error: null, cappedByServer: false, scanComplete: false };
         const pageRows = json?.msgArray;
         if (json?.success === false || !Array.isArray(pageRows)) throw new Error("消息列表响应无效");
         let added = 0;
@@ -24449,29 +24373,44 @@
           if (id) seenMsgIds.add(id);
           added++;
           const owner = messagePeerId(row, uid, peer);
+          const isIncomingUnread = Boolean(owner && messageViewed(row) === false && incomingMessageId(row, uid));
+          if (isIncomingUnread) streamUnreadFound++;
           if (owner && (peer !== null || owner !== 5230)) {
             rows.push({ row, owner });
-            if (messageViewed(row) === false && incomingMessageId(row, uid)) unreadFound++;
+            if (isIncomingUnread) unreadFound++;
           }
         }
         if (page > 1 && pageRows.length >= 20 && !added) {
-          cappedByServer = true;
+          if (peer === 5230) cappedByServer = true;
+          else scanComplete = true;
           break;
         }
-        if (pageRows.length < 20 || !added) break;
+        if (pageRows.length < 20 || !added) {
+          scanComplete = true;
+          break;
+        }
         const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
-        if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
+        if (expectedUnread !== null && (unreadFound >= expectedUnread || streamUnreadFound >= expectedUnread) && reqSatisfied) {
+          scanComplete = true;
+          break;
+        }
         // Official /api/notification/message/with/5230 ignores ?page=2 and caps at the latest 100 rows.
         if (peer === 5230 && page === 1 && pageRows.length >= 100 && reqSatisfied && (expectedUnread === null || unreadFound < expectedUnread)) {
           cappedByServer = true;
           break;
         }
+        // Avoid 20-page PM refresh storm (and 429 rate-limits) when 5230 already hit its 100-row cap
+        // and the latest 5 PM pages (100+ messages) contain zero unread PMs.
+        if (peer === null && page >= 5 && unreadFound === 0 && reqSatisfied && state.sysNoticeList?.loaded && state.sysNoticeList?.cappedByServer) {
+          scanComplete = true;
+          break;
+        }
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
-        return { rows, error: err.message, cappedByServer };
+        return { rows, error: err.message, cappedByServer, scanComplete: false };
       }
     }
-    return { rows, error: null, cappedByServer };
+    return { rows, error: null, cappedByServer, scanComplete };
   }
 
   async function fetchMessageList(kind, silent, guard, peer, applyRows, { allowDuringMark = false } = {}) {
@@ -24497,6 +24436,7 @@
       store.loaded = true;
       store.fetchedAt = Date.now();
       store.cappedByServer = Boolean(result.cappedByServer);
+      store.scanComplete = Boolean(result.scanComplete);
       store.error = result.error;
       return true;
     } catch (err) {
@@ -25225,6 +25165,9 @@
       applyRows(store, result.rows, uid);
       store.accountId = uid;
       store.loaded = true;
+      store.fetchedAt = Date.now();
+      store.cappedByServer = Boolean(result.cappedByServer);
+      store.scanComplete = Boolean(result.scanComplete);
       store.error = result.error;
       store.countGeneration = state.messageCountGeneration;
       let otherRefresh = null;
@@ -26534,13 +26477,7 @@
       );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
-        scrollEl.innerHTML = "";
-        const emptyBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
-        if (emptyBanner) scrollEl.appendChild(emptyBanner);
-        const emptyEl = document.createElement("div");
-        emptyEl.className = "nsc-empty-state";
-        emptyEl.textContent = `暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}`;
-        scrollEl.appendChild(emptyEl);
+        scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
@@ -26571,11 +26508,7 @@
           }
         });
         if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notif-hidden-banner, .nsc-notification-status").forEach((el) => el.remove && el.remove());
-        }
-        const topBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
-        if (topBanner && existingRows[0] && typeof scrollEl.insertBefore === "function") {
-          scrollEl.insertBefore(topBanner, existingRows[0]);
+          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
         }
         appendNotificationStatus(scrollEl, kind, list);
         restoreScroll();
@@ -26584,8 +26517,6 @@
       scrollEl.innerHTML = "";
       const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
       const notifHost = notifFrag || scrollEl;
-      const topBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(kind, list) : null;
-      if (topBanner) notifHost.appendChild(topBanner);
       list.forEach((it) => {
         const rowKey = it.rowKey;
         const row = document.createElement("div");
@@ -27309,6 +27240,7 @@
       if (_sysNoticeGuard) _sysNoticeGuard.abort();
       for (const mg of Object.values(_markGuards)) { if (mg) mg.abort(); }
       _unreadCountGuard.abort();
+      if (typeof resetNotificationAutoClearState === "function") resetNotificationAutoClearState();
       for (const chSt of Object.values(state.channelData || {})) {
         if (chSt && chSt._abortCtrl) {
           try { chSt._abortCtrl.abort(); } catch (_) {}
@@ -38640,9 +38572,7 @@
         if (st.items.length === 0) {
           if (preserveHubNotifBody) body.innerHTML = "";
           if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
-          const hubEmptyBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, []) : null;
-          if (hubEmptyBanner) body.appendChild(hubEmptyBanner);
-          appendNotificationStatus(body, notifKind, []);
+          appendNotificationStatus(body, notifKind);
           if (unassignedHubNotice) {
             const noteEl = document.createElement("div");
             noteEl.className = "nsc-notification-status";
@@ -38680,17 +38610,11 @@
             }
           });
           if (typeof body.querySelectorAll === "function") {
-            body.querySelectorAll(".nsc-notif-hidden-banner, .nsc-notification-status").forEach((el) => el.remove && el.remove());
-          }
-          const hubTopBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, sortedNotifs) : null;
-          if (hubTopBanner && existingHubRows[0] && typeof body.insertBefore === "function") {
-            body.insertBefore(hubTopBanner, existingHubRows[0]);
+            body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
           }
         } else {
           if (preserveHubNotifBody) body.innerHTML = "";
           if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
-          const hubTopBanner = typeof buildHiddenNotificationBanner === "function" ? buildHiddenNotificationBanner(notifKind, sortedNotifs) : null;
-          if (hubTopBanner) body.appendChild(hubTopBanner);
           sortedNotifs.forEach((it) => {
             const row = document.createElement("div");
             if (row.dataset) row.dataset.rowKey = it.rowKey;

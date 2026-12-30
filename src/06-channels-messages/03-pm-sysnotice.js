@@ -7,7 +7,9 @@
       : null;
     const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
+    let streamUnreadFound = 0;
     let cappedByServer = false;
+    let scanComplete = false;
     for (let page = 1; page <= 20; page++) {
       const url = peer === 5230
         ? `/api/notification/message/with/5230${page === 1 ? "" : `?page=${page}`}`
@@ -17,7 +19,7 @@
           headers: { Accept: "application/json, text/plain, */*" },
           credentials: "include", cache: "no-store", timeoutMs: 12000, signal,
         });
-        if (signal?.aborted) return { rows: [], error: null };
+        if (signal?.aborted) return { rows: [], error: null, cappedByServer: false, scanComplete: false };
         const pageRows = json?.msgArray;
         if (json?.success === false || !Array.isArray(pageRows)) throw new Error("消息列表响应无效");
         let added = 0;
@@ -30,29 +32,44 @@
           if (id) seenMsgIds.add(id);
           added++;
           const owner = messagePeerId(row, uid, peer);
+          const isIncomingUnread = Boolean(owner && messageViewed(row) === false && incomingMessageId(row, uid));
+          if (isIncomingUnread) streamUnreadFound++;
           if (owner && (peer !== null || owner !== 5230)) {
             rows.push({ row, owner });
-            if (messageViewed(row) === false && incomingMessageId(row, uid)) unreadFound++;
+            if (isIncomingUnread) unreadFound++;
           }
         }
         if (page > 1 && pageRows.length >= 20 && !added) {
-          cappedByServer = true;
+          if (peer === 5230) cappedByServer = true;
+          else scanComplete = true;
           break;
         }
-        if (pageRows.length < 20 || !added) break;
+        if (pageRows.length < 20 || !added) {
+          scanComplete = true;
+          break;
+        }
         const reqSatisfied = !reqSet || [...reqSet].every((id) => seenMsgIds.has(id));
-        if (expectedUnread !== null && unreadFound >= expectedUnread && reqSatisfied) break;
+        if (expectedUnread !== null && (unreadFound >= expectedUnread || streamUnreadFound >= expectedUnread) && reqSatisfied) {
+          scanComplete = true;
+          break;
+        }
         // Official /api/notification/message/with/5230 ignores ?page=2 and caps at the latest 100 rows.
         if (peer === 5230 && page === 1 && pageRows.length >= 100 && reqSatisfied && (expectedUnread === null || unreadFound < expectedUnread)) {
           cappedByServer = true;
           break;
         }
+        // Avoid 20-page PM refresh storm (and 429 rate-limits) when 5230 already hit its 100-row cap
+        // and the latest 5 PM pages (100+ messages) contain zero unread PMs.
+        if (peer === null && page >= 5 && unreadFound === 0 && reqSatisfied && state.sysNoticeList?.loaded && state.sysNoticeList?.cappedByServer) {
+          scanComplete = true;
+          break;
+        }
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
-        return { rows, error: err.message, cappedByServer };
+        return { rows, error: err.message, cappedByServer, scanComplete: false };
       }
     }
-    return { rows, error: null, cappedByServer };
+    return { rows, error: null, cappedByServer, scanComplete };
   }
 
   async function fetchMessageList(kind, silent, guard, peer, applyRows, { allowDuringMark = false } = {}) {
@@ -78,6 +95,7 @@
       store.loaded = true;
       store.fetchedAt = Date.now();
       store.cappedByServer = Boolean(result.cappedByServer);
+      store.scanComplete = Boolean(result.scanComplete);
       store.error = result.error;
       return true;
     } catch (err) {
@@ -806,6 +824,9 @@
       applyRows(store, result.rows, uid);
       store.accountId = uid;
       store.loaded = true;
+      store.fetchedAt = Date.now();
+      store.cappedByServer = Boolean(result.cappedByServer);
+      store.scanComplete = Boolean(result.scanComplete);
       store.error = result.error;
       store.countGeneration = state.messageCountGeneration;
       let otherRefresh = null;

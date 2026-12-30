@@ -177,6 +177,8 @@ function makeHarness() {
 
   const docListeners = new Map();
   const winListeners = new Map();
+  const timers = [];
+  let timerSeq = 1;
   const postWrites = [];
   const state = {
     enabled: true,
@@ -237,8 +239,15 @@ function makeHarness() {
     },
     location: { origin: "https://www.nodeseek.com", pathname: "/" },
     setInterval: () => 1,
-    setTimeout: () => 1,
-    clearTimeout() {},
+    setTimeout: (fn, ms) => {
+      const id = timerSeq++;
+      timers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const hit = timers.find((t) => t.id === id);
+      if (hit) hit.cleared = true;
+    },
     safeSetLs() {},
     safeGetLs: () => "",
     loadJson: () => ({}),
@@ -250,17 +259,18 @@ function makeHarness() {
     setToolbarActionBusy: (btn, _b, disabled) => { btn.disabled = Boolean(disabled); },
   });
   vm.runInContext(utilsSrc + channelsSrc, ctx);
+  ctx.sanitizeSignatureHtml = (s) => String(s || "");
   ctx.fetchJsonWithTimeout = async (url, opts) => hooks.read(url, opts);
   ctx.fetchWithTimeout = async (url, opts) => {
     postWrites.push({ url, headers: opts?.headers || {}, body: opts?.body ?? null });
     return hooks.write ? hooks.write(url, opts) : { ok: true, json: async () => ({ success: true }) };
   };
   ctx.getNodeSeekPostHeaders = () => ({ "Content-Type": "application/json", "csrf-token": "csrf-tok" });
-  return { ctx, state, navEl, topicEl, hooks, postWrites, docListeners, winListeners };
+  return { ctx, state, navEl, topicEl, hooks, postWrites, docListeners, winListeners, timers };
 }
 
-test("v7.29.52: @me phantom unread detects 50-row cap, preserves page-1 on page-2 failure, resets notifFilterReadOnly on switch, renders actionable top banner, and surfaces un-cleared ?all=true error", async () => {
-  const { ctx, state, topicEl, navEl, hooks, postWrites } = makeHarness();
+test("v7.29.53: @me/reply-me silently clears unreachable off-window ghost unreads once with zero extra banner/button, guards silent/unread/refusal cases, and resets notifFilterReadOnly", async () => {
+  const { ctx, state, topicEl, hooks, postWrites } = makeHarness();
 
   const page1Rows = Array.from({ length: 50 }, (_, i) => ({
     id: 1000 - i,
@@ -273,89 +283,93 @@ test("v7.29.52: @me phantom unread detects 50-row cap, preserves page-1 on page-
     created_at: "2026-12-29T12:00:00Z",
   }));
 
-  // 1) Server reports atMe=1, but /at-me/list repeats the exact 50 read rows on ?page=2 -> cappedByServer=true
-  let atMeCalls = 0;
+  // 1) Silent background fetch must NEVER trigger automatic ?all=true write
+  let serverAtMe = 1;
   hooks.read = async (url) => {
-    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 1, reply: 0, message: 0 } };
-    if (url.startsWith("/api/notification/at-me/list")) {
-      atMeCalls++;
-      return { data: page1Rows };
-    }
-    return { data: [], msgArray: [] };
-  };
-
-  state.activeChannel = "at-me";
-  await ctx.fetchNotifications("at-me", false);
-  assert.equal(atMeCalls, 2, "checks page 2 once and stops when server repeats identical 50 rows");
-  assert.equal(state.notifData["at-me"].cappedByServer, true, "must flag cappedByServer when page 2 repeats page 1");
-  assert.equal(state.notifData["at-me"].items.length, 50);
-
-  // Diagnostic breakdown & actionable top banner explain why @me=1 has 0 visible unread rows
-  const info = ctx.describeHiddenNotificationUnread("at-me", state.notifData["at-me"].items);
-  assert.equal(info.offWindowUnread, 1);
-  assert.match(info.summary, /另有 1 条官方未读不在当前列表.*超出官方单次返回窗口（最新 50 条）/);
-
-  ctx.renderTopicListInner(topicEl, null, () => {});
-  const banner = topicEl.querySelector(".nsc-notif-hidden-banner");
-  assert.ok(banner, "must render actionable top banner when @me badge > visible unread");
-  assert.equal(topicEl.children[0], banner, "banner must sit at the top so user sees it immediately without scrolling");
-  assert.match(banner.textContent, /另有 1 条官方未读不在当前列表/);
-
-  // Left-nav @me button carries explanatory tooltip
-  ctx.renderLeftNav();
-  const atNavBtn = navEl.children.find((b) => b.dataset?.channelId === "at-me");
-  assert.match(atNavBtn.title, /另有 1 条官方未读不在当前列表/);
-
-  // 2) ?page=2 failure preserves page-1 items instead of wiping the list
-  hooks.read = async (url) => {
-    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 1, reply: 0, message: 0 } };
-    if (url === "/api/notification/at-me/list") return { data: page1Rows };
-    if (url === "/api/notification/at-me/list?page=2") throw new Error("HTTP 502");
-    return { data: [], msgArray: [] };
-  };
-  await ctx.fetchNotifications("at-me", false);
-  assert.equal(state.notifData["at-me"].items.length, 50, "page 2 failure must preserve page-1 items");
-
-  // 3) Blacklisted author unread is diagnosed distinctly
-  state.notifData["at-me"].items = [{
-    id: 9001, rowKey: "at-me:9001:5:1", postId: "5", floorId: 1, viewed: false, serverViewed: false,
-    title: "Blocked mention", author: "BlockedUser", ts: 1000,
-  }];
-  const visibleAfterBlock = state.notifData["at-me"].items.filter((it) => !ctx.isMemberHidden(it.author));
-  const blockInfo = ctx.describeHiddenNotificationUnread("at-me", visibleAfterBlock);
-  assert.equal(blockInfo.hiddenByBlacklist, 1);
-  assert.match(blockInfo.summary, /含 1 条来自已屏蔽\/黑名单用户的未读/);
-
-  // 4) switchChannel resets sticky notifFilterReadOnly so reply-me "已读" filter cannot hide unread @me items
-  state.activeChannel = "reply-me";
-  state.notifFilterReadOnly = true;
-  ctx.switchChannel("at-me", false);
-  assert.equal(state.notifFilterReadOnly, false, "switching channels must clear notifFilterReadOnly");
-
-  // 5) ?all=true omits Content-Type on empty-body POST, surfaces explicit markError if server still returns atMe=1, and prunes readNotifs when cleared
-  postWrites.length = 0;
-  let serverAtMeAfterAll = 1;
-  hooks.read = async (url) => {
-    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: serverAtMeAfterAll, reply: 0, message: 0 } };
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: serverAtMe, reply: 0, message: 0 } };
     if (url.startsWith("/api/notification/at-me/list")) return { data: page1Rows };
     return { data: [], msgArray: [] };
   };
-  await ctx.markCategoryNotificationsRead("at-me", "all");
+  await ctx.fetchNotifications("at-me", true);
+  assert.equal(postWrites.length, 0, "silent background fetch must never auto-clear");
+  assert.equal(state.notifData["at-me"].cappedByServer, true);
+
+  // 2) Active foreground visit when all 50 rows are already serverViewed=true silently clears off-window ghost unread once (no extra banner/button)
+  hooks.write = async () => {
+    serverAtMe = 0;
+    return { ok: true, json: async () => ({ success: true }) };
+  };
+  state.activeChannel = "at-me";
+  await ctx.fetchNotifications("at-me", false);
+  if (state.notifData["at-me"].marking) await state.notifData["at-me"].marking;
   assert.equal(postWrites.length, 1);
   assert.equal(postWrites[0].url, "/api/notification/at-me/markViewed?all=true");
   assert.equal(postWrites[0].body, null);
   assert.equal("Content-Type" in postWrites[0].headers, false, "empty-body ?all=true POST must omit Content-Type");
-  assert.match(state.notifData["at-me"].markError, /仍有 1 条未读未消除/, "must surface error instead of silent no-op when ?all=true leaves unread > 0");
+  assert.equal(state.unreadCounts.atMe, 0, "ghost @me unread must drop to 0 silently");
+  assert.equal("7|at-me:99:1:1" in state.readNotifs, false, "clearing ghost @me prunes stale legacy readNotifs");
 
-  serverAtMeAfterAll = 0;
-  await ctx.markCategoryNotificationsRead("at-me", "all");
-  assert.equal(state.notifData["at-me"].markError, "");
-  assert.equal(state.unreadCounts.atMe, 0);
-  assert.equal("7|at-me:99:1:1" in state.readNotifs, false, "clearing all @me prunes stale legacy readNotifs");
+  // Render list must have ZERO redundant banner or '一键清除未读' button
+  ctx.renderTopicListInner(topicEl, null, () => {});
+  assert.equal(topicEl.querySelector(".nsc-notif-hidden-banner"), null, "must not render redundant top banner");
+  assert.doesNotMatch(stylesSrc, /\.nsc-notif-hidden-banner/, "redundant banner CSS must be removed");
+
+  // 3) If even ONE raw row (even from a blacklisted author) is serverViewed=false, auto-clear MUST NOT run
+  postWrites.length = 0;
+  let serverReply = 2;
+  const rowsWithBlockedUnread = [
+    { ...page1Rows[0], id: 9001, viewed: 0, commenter_name: "BlockedUser" },
+    ...page1Rows.slice(1),
+  ];
+  hooks.read = async (url) => {
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: serverReply, message: 0 } };
+    if (url.startsWith("/api/notification/reply-to-me/list")) return { data: rowsWithBlockedUnread };
+    return { data: [], msgArray: [] };
+  };
+  state.activeChannel = "reply-me";
+  await ctx.fetchNotifications("reply-me", false);
+  if (state.notifData["reply-me"].marking) await state.notifData["reply-me"].marking;
+  assert.equal(postWrites.length, 0, "must NOT auto-clear when an unread row exists in raw server rows (even blacklisted)");
+
+  // 4) If server refuses or still returns reply=92 after silent auto-clear, try AT MOST ONCE (no retry loop, no red noise)
+  postWrites.length = 0;
+  serverReply = 92;
+  hooks.read = async (url) => {
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: serverReply, message: 0 } };
+    if (url.startsWith("/api/notification/reply-to-me/list")) return { data: page1Rows };
+    return { data: [], msgArray: [] };
+  };
+  hooks.write = async () => ({ ok: true, json: async () => ({ success: true }) });
+  await ctx.fetchNotifications("reply-me", false);
+  if (state.notifData["reply-me"].marking) await state.notifData["reply-me"].marking;
+  assert.equal(postWrites.length, 1);
+  assert.equal(state.notifData["reply-me"].markError, "", "silent auto-clear refusal must stay quiet without error banner noise");
+  // Re-opening reply-me with same count=92 must NOT retry write
+  await ctx.fetchNotifications("reply-me", false);
+  if (state.notifData["reply-me"].marking) await state.notifData["reply-me"].marking;
+  assert.equal(postWrites.length, 1, "must NOT auto-retry write for same (uid, kind, count)");
+
+  // Explicit manual bulk-read click STILL surfaces clear error if server leaves unread > 0
+  await ctx.markCategoryNotificationsRead("reply-me", "all");
+  assert.match(state.notifData["reply-me"].markError, /仍有 92 条未读未消除/);
+
+  // 5) page-2 failure preserves page-1 items and switchChannel clears sticky notifFilterReadOnly
+  hooks.read = async (url) => {
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: 92, message: 0 } };
+    if (url === "/api/notification/reply-to-me/list") return { data: page1Rows };
+    if (url === "/api/notification/reply-to-me/list?page=2") throw new Error("HTTP 502");
+    return { data: [], msgArray: [] };
+  };
+  await ctx.fetchNotifications("reply-me", true);
+  assert.equal(state.notifData["reply-me"].items.length, 50, "page 2 failure must preserve page-1 items");
+
+  state.notifFilterReadOnly = true;
+  ctx.switchChannel("at-me", false);
+  assert.equal(state.notifFilterReadOnly, false, "switching channels must clear notifFilterReadOnly");
 });
 
-test("v7.29.52: left-nav sys-notice badge survives silent-vs-foreground race, refresh 429 error, 100-row cap single-fetch, hidden-tab F5 wake, settling clamp, and all-100-read fallback", async () => {
-  const { ctx, state, navEl, hooks, docListeners } = makeHarness();
+test("v7.29.53: sys-notice shows full exact count (823) when 5230 hits 100-row cap, avoids 20-page PM storm & cross-channel refetch, and survives races/429/hidden F5", async () => {
+  const { ctx, state, navEl, hooks, docListeners, timers } = makeHarness();
 
   const sysBatch100 = Array.from({ length: 100 }, (_, i) => ({
     id: 9000 - i,
@@ -365,30 +379,73 @@ test("v7.29.52: left-nav sys-notice badge survives silent-vs-foreground race, re
     content: `通知 ${i}`,
     created_at: "2026-12-29T10:00:00Z",
   }));
+  const makeReadPmPage = (page) => Array.from({ length: 20 }, (_, i) => ({
+    id: 50000 - page * 100 - i,
+    viewed: 1,
+    sender_id: 30 + (i % 5),
+    receiver_id: 7,
+    content: `历史私信 ${page}-${i}`,
+    created_at: "2026-12-20T10:00:00Z",
+  }));
 
-  // 1) Initial load: with/5230 returns 100 rows (99 unread) with total=823 -> stops at page 1 (ZERO ?page=2 call) and sets cappedByServer=true
-  let sysUrls = [];
+  // 1) Initial load with total=823, 5230 capped at 100 rows (99 unread), and 10+ pages of historical read PMs:
+  //    - with/5230 stops at page 1 (ZERO ?page=2)
+  //    - PM stops at page 5 (NOT 20!) once 5230 cappedByServer is known and pages 1..5 have 0 unread PMs
+  //    - sysNotice shows FULL 823 (not capped at 99!) with 0 unassigned
+  const sysUrls = [];
+  const pmUrls = [];
   hooks.read = async (url) => {
-    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 1, reply: 92, message: 823 } };
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: 0, message: 823 } };
     if (url.startsWith("/api/notification/message/with/5230")) {
       sysUrls.push(url);
       return { msgArray: sysBatch100 };
     }
+    if (url.startsWith("/api/notification/message/list?page=")) {
+      pmUrls.push(url);
+      const pg = Number(url.split("page=")[1]);
+      return { msgArray: makeReadPmPage(pg) };
+    }
+    return { data: [] };
+  };
+  await ctx.fetchUnreadCounts();
+  assert.deepEqual(sysUrls, ["/api/notification/message/with/5230"], "with/5230 >=100 rows stops at page 1");
+  assert.equal(pmUrls.length, 5, "PM scan must stop at page 5 (not 20!) when 5230 is capped and PM pages 1..5 have 0 unread");
+  assert.equal(state.sysNoticeList.cappedByServer, true);
+  assert.equal(state.pmList.scanComplete, true);
+  assert.equal(state.unreadCounts.message, 0);
+  assert.equal(state.unreadCounts.sysNotice, 823, "left-nav sys-notice must show full exact count 823, not capped 99");
+  assert.equal(state.unassignedMessageUnread, 0);
+  ctx.renderLeftNav();
+  const sysNavBtn = navEl.children.find((b) => b.dataset?.channelId === "sys-notice");
+  assert.equal(sysNavBtn.querySelector(".nsc-nav-badge")?.textContent, "823");
+
+  // 2) Clicking sys-notice when total=823 is unchanged & PM is already synced must NOT re-crawl PM pages and must keep 823
+  pmUrls.length = 0;
+  ctx.switchChannel("sys-notice", true);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(pmUrls.length, 0, "clicking sys-notice with unchanged total must reuse synced PM store without refetching");
+  assert.equal(state.unreadCounts.sysNotice, 823);
+
+  // 3) Even when all top-100 with/5230 rows are read while 724 older notices remain, sysNotice seamlessly stays 724 (never blank)
+  const allReadSys100 = sysBatch100.map((r) => ({ ...r, viewed: 1 }));
+  hooks.read = async (url) => {
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: 0, message: 724 } };
+    if (url.startsWith("/api/notification/message/with/5230")) return { msgArray: allReadSys100 };
     if (url.startsWith("/api/notification/message/list")) return { msgArray: [] };
     return { data: [] };
   };
   await ctx.fetchUnreadCounts();
-  assert.deepEqual(sysUrls, ["/api/notification/message/with/5230"], "with/5230 >=100 rows must stop at page 1 without pointless ?page=2");
-  assert.equal(state.sysNoticeList.cappedByServer, true);
-  assert.equal(state.unreadCounts.sysNotice, 99);
-  assert.equal(state.unassignedMessageUnread, 724);
+  assert.equal(state.unreadCounts.sysNotice, 724);
+  assert.equal(state.unassignedMessageUnread, 0);
 
-  // 2) Pure logic race fix: in-flight SILENT fetchSysNotices(true) must NOT fool sysForegroundLoading when fetchUnreadCounts('sys-notice') runs
+  // 4) Pure logic race fix: in-flight SILENT fetchSysNotices(true) must NOT fool sysForegroundLoading when fetchUnreadCounts('sys-notice') runs
   const silentSysDef = deferred();
   const freshSysDef = deferred();
   let sysCallN = 0;
   hooks.read = (url) => {
-    if (url === "/api/notification/unread-count") return Promise.resolve({ unreadCount: { atMe: 1, reply: 92, message: 823 } });
+    if (url === "/api/notification/unread-count") return Promise.resolve({ unreadCount: { atMe: 0, reply: 0, message: 823 } });
     if (url.startsWith("/api/notification/message/with/5230")) {
       sysCallN++;
       return sysCallN === 1 ? silentSysDef.promise : freshSysDef.promise;
@@ -401,55 +458,51 @@ test("v7.29.52: left-nav sys-notice badge survives silent-vs-foreground race, re
   assert.equal(state.sysNoticeList._foregroundLoading, false);
   const ucSkipJob = ctx.fetchUnreadCounts("sys-notice");
   await new Promise(setImmediate);
-  assert.equal(sysCallN, 2, "fetchUnreadCounts('sys-notice') must supersede an in-flight silent fetch instead of skipping needSys");
+  assert.equal(sysCallN, 2, "fetchUnreadCounts('sys-notice') must supersede in-flight silent fetch");
   silentSysDef.resolve({ msgArray: sysBatch100 });
   freshSysDef.resolve({ msgArray: sysBatch100 });
   await Promise.all([bgSilentJob, ucSkipJob]);
-  assert.equal(state.unreadCounts.sysNotice, 99, "sys-notice badge must NEVER drop to 0 after silent-vs-skipKind race");
+  assert.equal(state.unreadCounts.sysNotice, 823);
 
-  // 3) Transient refresh error (HTTP 429) on with/5230 preserves same-account settled sysNotice=99 instead of wiping to 0
+  // 5) Transient 429 refresh error on with/5230 preserves settled 823 instead of wiping to 0
   hooks.read = async (url) => {
-    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 1, reply: 92, message: 823 } };
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: 0, message: 823 } };
     if (url.startsWith("/api/notification/message/with/5230")) throw new Error("HTTP 429");
     if (url.startsWith("/api/notification/message/list")) return { msgArray: [] };
     return { data: [] };
   };
   await ctx.fetchUnreadCounts(undefined, { forceMessageRefresh: true });
   assert.ok(state.sysNoticeList.error);
-  assert.equal(state.unreadCounts.sysNotice, 99, "transient 429 error on same account must preserve settled sysNotice badge");
-  assert.equal(state.unassignedMessageUnread, 724);
+  assert.equal(state.unreadCounts.sysNotice, 823, "transient 429 error on same account must preserve settled 823");
 
-  // 4) Settling clamp when sys.size > total (new notice arrived mid-poll) does NOT skip and leave sysNotice=0
-  const pmSlow = deferred();
-  state.unreadCounts.sysNotice = 0;
-  state.sysNoticeList.error = null;
-  hooks.read = (url) => {
-    if (url === "/api/notification/unread-count") return Promise.resolve({ unreadCount: { atMe: 0, reply: 0, message: 2 } });
+  // 6) Cold-boot 429 on with/5230 schedules ONE bounded recovery retry (2500ms) and hydrates badge when retry succeeds
+  const { ctx: ctxCold, state: stCold, hooks: hCold, timers: coldTimers } = makeHarness();
+  let coldAttempts = 0;
+  hCold.read = async (url) => {
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: 0, message: 823 } };
     if (url.startsWith("/api/notification/message/with/5230")) {
-      return Promise.resolve({
-        msgArray: [
-          { id: 1, viewed: 0, sender_id: 5230, receiver_id: 7, content: "a", created_at: "2026-12-29T10:00:00Z" },
-          { id: 2, viewed: 0, sender_id: 5230, receiver_id: 7, content: "b", created_at: "2026-12-29T10:00:00Z" },
-          { id: 3, viewed: 0, sender_id: 5230, receiver_id: 7, content: "c", created_at: "2026-12-29T10:00:00Z" },
-        ],
-      });
+      coldAttempts++;
+      if (coldAttempts === 1) throw new Error("HTTP 429");
+      return { msgArray: sysBatch100 };
     }
-    if (url.startsWith("/api/notification/message/list")) return pmSlow.promise;
-    return Promise.resolve({ data: [] });
+    if (url.startsWith("/api/notification/message/list")) return { msgArray: [] };
+    return { data: [] };
   };
-  const midPoll = ctx.fetchUnreadCounts(undefined, { forceMessageRefresh: true });
+  await ctxCold.fetchUnreadCounts();
+  assert.equal(stCold.sysNoticeList.loaded, false);
+  const retryTimer = coldTimers.find((t) => !t.cleared && t.ms === 2500);
+  assert.ok(retryTimer, "cold-boot 429 must schedule bounded 2500ms recovery retry");
+  retryTimer.fn();
   await new Promise(setImmediate);
   await new Promise(setImmediate);
-  assert.equal(state.unreadCounts.sysNotice, 2, "settling must clamp sys.size > total to 2 instead of leaving badge blank");
-  pmSlow.resolve({ msgArray: [] });
-  await midPoll;
-  assert.equal(state.unreadCounts.sysNotice, 2);
+  await new Promise(setImmediate);
+  assert.equal(stCold.unreadCounts.sysNotice, 823, "bounded cold recovery retry hydrates full sysNotice=823");
 
-  // 5) Hidden-tab F5 refresh followed immediately by visibilitychange -> visible bypasses 15s throttle and hydrates sysNotice
+  // 7) Hidden-tab F5 refresh followed immediately by visibilitychange -> visible bypasses 15s throttle and hydrates sysNotice
   const { ctx: ctx2, state: st2, hooks: h2, docListeners: dl2 } = makeHarness();
   ctx2.document.visibilityState = "hidden";
   h2.read = async (url) => {
-    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 1, reply: 0, message: 5 } };
+    if (url === "/api/notification/unread-count") return { unreadCount: { atMe: 0, reply: 0, message: 5 } };
     if (url.startsWith("/api/notification/message/with/5230")) {
       return { msgArray: [{ id: 501, viewed: 0, sender_id: 5230, receiver_id: 7, content: "n", created_at: "2026-12-29T10:00:00Z" }] };
     }
@@ -458,33 +511,15 @@ test("v7.29.52: left-nav sys-notice badge survives silent-vs-foreground race, re
   };
   ctx2.startUnreadPoller();
   await ctx2.fetchUnreadCounts();
-  assert.equal(st2.unreadCounts.sysNotice, 0, "hidden boot skips message list fetch");
+  assert.equal(st2.unreadCounts.sysNotice, 0);
   assert.equal(ctx2.needsMessageBadgeHydration(), true);
   ctx2.document.visibilityState = "visible";
   for (const fn of dl2.get("visibilitychange") || []) fn();
   await new Promise(setImmediate);
   await new Promise(setImmediate);
   await new Promise(setImmediate);
-  assert.equal(st2.unreadCounts.sysNotice, 1, "activating tab immediately after hidden F5 must bypass 15s throttle and populate sysNotice");
+  assert.equal(st2.unreadCounts.sysNotice, 1);
 
-  // 6) Left-nav fallback displays unassignedMessageUnread when top-100 with/5230 are all read while 724 older notices exist
-  state.unreadCounts.sysNotice = 0;
-  state.sysNoticeList.cappedByServer = true;
-  state.pmList.loaded = true;
-  state.pmList.error = null;
-  state.unassignedMessageUnread = 724;
-  // 6a) In-place patch path of renderLeftNav
-  ctx.renderLeftNav();
-  const sysNavBtn = navEl.children.find((b) => b.dataset?.channelId === "sys-notice");
-  const patchedBadge = sysNavBtn.querySelector(".nsc-nav-badge");
-  assert.ok(patchedBadge, "in-place renderLeftNav must mount fallback badge for unassigned unread");
-  assert.equal(patchedBadge.textContent, "724");
-  assert.equal(patchedBadge.classList.contains("is-unassigned"), true);
-  // 6b) Fresh full-render path of renderLeftNav
-  navEl._nscNavSig = "";
-  ctx.renderLeftNav();
-  const freshSysBtn = navEl.children.find((b) => b.dataset?.channelId === "sys-notice");
-  assert.match(freshSysBtn.innerHTML, /nsc-nav-badge is-unassigned">724</, "full renderLeftNav shows older unassigned unread count instead of going blank");
   assert.match(configSrc, /pmList:\s*\{\s*items:\s*\[\],\s*unreadMsgIds:\s*\[\]/);
-  assert.match(stylesSrc, /\.nsc-notif-hidden-banner\s*\{/);
+  void timers;
 });

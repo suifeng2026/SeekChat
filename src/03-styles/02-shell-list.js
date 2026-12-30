@@ -220,29 +220,6 @@
       }
       .nsc-notification-status a { color: var(--nsc-accent); text-decoration: none; }
       .nsc-notification-status a:hover { text-decoration: underline; }
-      .nsc-notif-hidden-banner {
-        display: flex; flex-direction: column; gap: 6px;
-        margin: 2px 2px 6px; padding: 8px 10px; border-radius: 9px;
-        border: 1px solid var(--nsc-border); background: var(--nsc-hover);
-        font-size: 11px; line-height: 1.45; color: var(--nsc-text);
-      }
-      .nsc-notif-hidden-banner.is-error {
-        border-color: color-mix(in srgb, var(--nsc-danger) 35%, var(--nsc-border));
-        background: color-mix(in srgb, var(--nsc-danger) 7%, transparent);
-      }
-      .nsc-notif-hidden-text { color: var(--nsc-muted); }
-      .nsc-notif-hidden-banner.is-error .nsc-notif-hidden-text { color: var(--nsc-danger); }
-      .nsc-notif-hidden-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-      .nsc-notif-hidden-actions .nsc-mini-btn.is-accent {
-        color: var(--nsc-accent); border-color: color-mix(in srgb, var(--nsc-accent) 42%, var(--nsc-border));
-        background: var(--nsc-accent-soft);
-      }
-      .nsc-notif-hidden-link {
-        margin-left: auto; font-size: 11px; font-weight: 600;
-        color: var(--nsc-accent); text-decoration: none;
-      }
-      .nsc-notif-hidden-link:hover { text-decoration: underline; }
-      .nsc-nav-badge.is-unassigned { opacity: 0.72; }
       .nsc-sn-kw-warn {
         color: #dc2626; font-weight: 600; background: rgba(255, 59, 48, 0.14);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;

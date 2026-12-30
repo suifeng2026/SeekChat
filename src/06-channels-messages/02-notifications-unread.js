@@ -1,6 +1,22 @@
   const _unreadCountGuard = createLatestGuard();
   let _unreadPollerStarted = false;
   let _lastUnreadTriggerAt = 0;
+  const _autoClearedOlderNotifKey = Object.create(null);
+  let _coldMessageRetryTimer = 0;
+  let _coldMessageRetryUsed = false;
+
+  function clearColdMessageRetryTimer() {
+    if (_coldMessageRetryTimer) {
+      try { clearTimeout(_coldMessageRetryTimer); } catch (_) {}
+      _coldMessageRetryTimer = 0;
+    }
+  }
+
+  function resetNotificationAutoClearState() {
+    for (const k of Object.keys(_autoClearedOlderNotifKey)) delete _autoClearedOlderNotifKey[k];
+    clearColdMessageRetryTimer();
+    _coldMessageRetryUsed = false;
+  }
 
   const _notifGuards = {
     "at-me": createLatestGuard(),
@@ -61,6 +77,7 @@
     detectCurrentUser();
     const uid = notificationAccountId();
     if (!uid) return;
+    clearColdMessageRetryTimer();
     _lastUnreadTriggerAt = Date.now();
     const tok = _unreadCountGuard.next();
     try {
@@ -118,16 +135,20 @@
             !state.pmList.error && state.pmList.accountId === uid && state.pmList.fetchedAt > 0 && (nowTs - state.pmList.fetchedAt) < 2500;
           const sysJustFetched = !forceMessageRefresh && skipKind === "sys-notice" && !state.sysNoticeList.loading && state.sysNoticeList.loaded &&
             !state.sysNoticeList.error && state.sysNoticeList.accountId === uid && state.sysNoticeList.fetchedAt > 0 && (nowTs - state.sysNoticeList.fetchedAt) < 2500;
-          if (pmJustFetched) state.pmList.countGeneration = tok.seq;
-          if (sysJustFetched) state.sysNoticeList.countGeneration = tok.seq;
+          // Clicking sys-notice when total hasn't changed and PM is already synced does not need to re-crawl PM pages (and vice versa).
+          const pmReuseUnchanged = !forceMessageRefresh && skipKind === "sys-notice" && state.unreadLoaded && prevTotal === total && pmSynced;
+          const sysReuseUnchanged = !forceMessageRefresh && skipKind === "pm" && state.unreadLoaded && prevTotal === total && sysSynced;
+          if (pmJustFetched || pmReuseUnchanged) state.pmList.countGeneration = tok.seq;
+          if (sysJustFetched || sysReuseUnchanged) state.sysNoticeList.countGeneration = tok.seq;
           const wantRefresh = !skipMessageRefresh && ((total > 0 && visible) || state.pmList.loading || state.sysNoticeList.loading);
-          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading && !pmJustFetched);
-          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading && !sysJustFetched);
+          const needPm = forceMessageRefresh || (wantRefresh && !pmForegroundLoading && !pmJustFetched && !pmReuseUnchanged);
+          const needSys = forceMessageRefresh || (wantRefresh && !sysForegroundLoading && !sysJustFetched && !sysReuseUnchanged);
           const activeSettling = needPm || needSys || pmForegroundLoading || sysForegroundLoading;
           if (activeSettling) {
             state._messageSettlingGeneration = tok.seq;
-            if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
+            // Start fast 1-request sys-notice fetch before PM scan so cappedByServer is known early.
             if (needSys) msgRefreshes.push(fetchSysNotices(true, { allowDuringMark }));
+            if (needPm) msgRefreshes.push(fetchPmList(true, { allowDuringMark }));
             projectMessageUnread();
             if (msgRefreshes.length) {
               const msgAll = Promise.all(msgRefreshes).finally(() => {
@@ -137,6 +158,25 @@
                 if (_unreadCountGuard.isCurrent(tok.seq) && uid === notificationAccountId()) {
                   projectMessageUnread();
                   updateNotificationViews();
+                  if (state.sysNoticeList.loaded && !state.sysNoticeList.error) {
+                    _coldMessageRetryUsed = false;
+                  } else if (
+                    !state.sysNoticeList.loaded &&
+                    state.sysNoticeList.error &&
+                    state.totalMessageUnread > 0 &&
+                    document.visibilityState === "visible" &&
+                    !_coldMessageRetryUsed &&
+                    typeof setTimeout === "function"
+                  ) {
+                    _coldMessageRetryUsed = true;
+                    clearColdMessageRetryTimer();
+                    _coldMessageRetryTimer = setTimeout(() => {
+                      _coldMessageRetryTimer = 0;
+                      if (uid === notificationAccountId() && !state.sysNoticeList.loaded && state.totalMessageUnread > 0 && document.visibilityState === "visible") {
+                        fetchUnreadCounts(undefined, { forceMessageRefresh: true });
+                      }
+                    }, 2500);
+                  }
                 }
               });
               refreshes.push(msgAll);
@@ -308,7 +348,10 @@
         state.unreadCounts.message = nextPm;
         state.unreadCounts.sysNotice = Math.min(prevSys, Math.max(0, total - nextPm));
       } else if (sysReady && !pmReady) {
-        const nextSys = Math.min(sys.size, total);
+        const clampedPrevPm = Math.min(prevPm, total);
+        const nextSys = state.sysNoticeList.cappedByServer && prevSys > sys.size
+          ? Math.min(prevSys, Math.max(0, total - clampedPrevPm))
+          : Math.min(sys.size, total);
         state.unreadCounts.sysNotice = nextSys;
         state.unreadCounts.message = Math.min(prevPm, Math.max(0, total - nextSys));
       }
@@ -318,6 +361,31 @@
     if (total === 0) {
       state.unreadCounts.message = 0;
       state.unreadCounts.sysNotice = 0;
+      state.unassignedMessageUnread = 0;
+      return;
+    }
+    // When with/5230 hit the official 100-row API window cap while PM list completed its scan
+    // cleanly for the same account, the full remaining total (total - pm) belongs to 5230.
+    const sysHasEvidence = Boolean(
+      state.sysNoticeList &&
+      state.sysNoticeList.accountId === uid &&
+      state.sysNoticeList.loaded &&
+      !state.sysNoticeList.loading &&
+      (state.sysNoticeList.countGeneration === generation || state.sysNoticeList.error)
+    );
+    const pmHasEvidence = Boolean(
+      state.pmList &&
+      state.pmList.accountId === uid &&
+      state.pmList.loaded &&
+      !state.pmList.loading &&
+      (state.pmList.countGeneration === generation || state.pmList.error)
+    );
+    const sysCapped = Boolean(sysHasEvidence && state.sysNoticeList.cappedByServer);
+    const pmScanComplete = Boolean(pmHasEvidence && state.pmList.scanComplete && !state.pmList.error);
+    if (total != null && total > 0 && sysCapped && pmScanComplete) {
+      const nextPm = Math.min(pm.size, total);
+      state.unreadCounts.message = nextPm;
+      state.unreadCounts.sysNotice = Math.max(sys.size, Math.max(0, total - nextPm));
       state.unassignedMessageUnread = 0;
       return;
     }
@@ -557,14 +625,35 @@
       }
     } finally {
       if (current()) {
+        let shouldAutoClearOffWindow = false;
+        let autoClearCount = 0;
         if (generation === store.countGeneration) {
           const remoteCount = notificationRemoteCount(kind, store);
           store.remoteUnreadCount = remoteCount;
           state.unreadCounts[config.countKey] = notificationBadgeCount(store, remoteCount);
+          if (
+            !silent &&
+            store.loaded &&
+            !store.error &&
+            !store.marking &&
+            store.items.length > 0 &&
+            remoteCount > 0 &&
+            store.items.every((row) => row.serverViewed === true)
+          ) {
+            const clearKey = `${uid}:${remoteCount}`;
+            if (_autoClearedOlderNotifKey[kind] !== clearKey) {
+              _autoClearedOlderNotifKey[kind] = clearKey;
+              shouldAutoClearOffWindow = true;
+              autoClearCount = remoteCount;
+            }
+          }
         }
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
         updateNotificationViews(kind);
+        if (shouldAutoClearOffWindow && autoClearCount > 0) {
+          markCategoryNotificationsRead(kind, "all", { silentError: true }).catch(() => {});
+        }
       }
     }
   }
@@ -591,7 +680,7 @@
     if (!resp.ok || result?.success === false) throw new Error("标记已读失败，请重试");
   }
 
-  function runNotificationMark(kind, store, guard, isCurrentStore, mark) {
+  function runNotificationMark(kind, store, guard, isCurrentStore, mark, { silentError = false } = {}) {
     const tok = guard.next();
     store.loading = false;
     const hadMarkError = Boolean(store.markError);
@@ -603,7 +692,7 @@
     store.marking = Promise.resolve().then(async () => {
       if (current()) await mark(tok.signal, current);
     }).catch((err) => {
-      if (current()) store.markError = err.message;
+      if (current() && !silentError) store.markError = err.message;
     }).finally(() => {
       if (!current()) return;
       _unreadCountGuard.abort();
@@ -618,7 +707,7 @@
     return store.marking;
   }
 
-  async function markCategoryNotificationsRead(kind, idsOrAll) {
+  async function markCategoryNotificationsRead(kind, idsOrAll, { silentError = false } = {}) {
     const uid = notificationAccountId();
     if (!uid) return;
     if (kind === "at-me" || kind === "reply-me") {
@@ -690,10 +779,10 @@
           const totalMsg = parseUnreadCount(counts, "message");
           reconcileMessageTotalFromRead(totalMsg, uid);
         }
-        if (isAll && remoteCount !== null && remoteCount > 0) {
+        if (isAll && remoteCount !== null && remoteCount > 0 && !silentError) {
           throw new Error(`官方接口返回成功，但仍有 ${remoteCount} 条未读未消除（可能为较早或已删帖通知），请前往官方通知页核查`);
         }
-      });
+      }, { silentError });
     }
     if (kind === "pm" || kind === "sys-notice") {
       const isPm = kind === "pm";
@@ -778,121 +867,6 @@
       `<span class="nsc-badge-dot" title="未读" aria-label="未读"></span>`;
   }
 
-  function describeHiddenNotificationUnread(kind, visibleList = null) {
-    const config = _notificationChannels[kind];
-    const store = config ? state.notifData[kind] : null;
-    if (!config || !store) return null;
-    const remoteCount = Number(state.unreadCounts[config.countKey]) || 0;
-    const items = Array.isArray(store.items) ? store.items : [];
-    const loadedUnread = items.filter((row) => !row.viewed).length;
-    const listArr = Array.isArray(visibleList) ? visibleList : items;
-    const visibleUnread = listArr.filter((row) => !row.viewed).length;
-    const missingTotal = Math.max(0, remoteCount - visibleUnread);
-    const hiddenByBlacklist = items.filter(
-      (row) => !row.viewed && typeof isMemberHidden === "function" && isMemberHidden(row.author)
-    ).length;
-    const nonBlockedUnread = Math.max(0, loadedUnread - hiddenByBlacklist);
-    const hiddenByReadOnly = Array.isArray(visibleList) && state.notifFilterReadOnly ? nonBlockedUnread : 0;
-    const hiddenBySearch = Array.isArray(visibleList) && state.searchKeyword
-      ? Math.max(0, nonBlockedUnread - hiddenByReadOnly - visibleUnread)
-      : 0;
-    const offWindowUnread = Math.max(0, remoteCount - loadedUnread);
-    const reasons = [];
-    if (hiddenByReadOnly > 0) reasons.push(`当前已开启「已读」筛选，隐藏了 ${hiddenByReadOnly} 条未读`);
-    if (hiddenByBlacklist > 0) reasons.push(`含 ${hiddenByBlacklist} 条来自已屏蔽/黑名单用户的未读`);
-    if (hiddenBySearch > 0) reasons.push(`当前搜索词过滤掉了 ${hiddenBySearch} 条未读`);
-    if (offWindowUnread > 0) {
-      const capDetail = store.cappedByServer
-        ? `超出官方单次返回窗口（最新 ${items.length} 条）`
-        : store.hitPageCap
-          ? "超出当前已扫描 8 页"
-          : "可能为较早历史未读或原帖/评论已删除";
-      reasons.push(`另有 ${offWindowUnread} 条官方未读不在当前列表（${capDetail}）`);
-    }
-    return {
-      kind,
-      remoteCount,
-      loadedUnread,
-      visibleUnread,
-      missingTotal,
-      hiddenByReadOnly,
-      hiddenByBlacklist,
-      hiddenBySearch,
-      offWindowUnread,
-      summary: reasons.join("；"),
-      nativeHref: kind === "at-me" ? "/notification#/atMe" : "/notification#/reply",
-    };
-  }
-
-  function buildHiddenNotificationBanner(kind, visibleList = null) {
-    const config = _notificationChannels[kind];
-    const store = config ? state.notifData[kind] : null;
-    if (!config || !store || !store.loaded || store.loading) return null;
-    const info = describeHiddenNotificationUnread(kind, visibleList);
-    if (!info || (info.missingTotal <= 0 && !store.markError)) return null;
-    const banner = document.createElement("div");
-    banner.className = "nsc-notif-hidden-banner" + (store.markError ? " is-error" : "");
-    banner.setAttribute("role", "status");
-    const txt = document.createElement("div");
-    txt.className = "nsc-notif-hidden-text";
-    txt.textContent = store.markError
-      ? store.markError
-      : (info.summary || `角标显示 ${info.remoteCount} 条未读，但当前列表未全部显示`);
-    banner.appendChild(txt);
-
-    const actions = document.createElement("div");
-    actions.className = "nsc-notif-hidden-actions";
-    if (info.hiddenByReadOnly > 0) {
-      const showBtn = document.createElement("button");
-      showBtn.type = "button";
-      showBtn.className = "nsc-mini-btn";
-      showBtn.textContent = "显示全部";
-      showBtn.addEventListener("click", () => {
-        state.notifFilterReadOnly = false;
-        renderListToolbar();
-        renderTopicList();
-      });
-      actions.appendChild(showBtn);
-    }
-    if (info.offWindowUnread > 0 || info.hiddenByBlacklist > 0 || store.markError) {
-      const clearBtn = document.createElement("button");
-      clearBtn.type = "button";
-      clearBtn.className = "nsc-mini-btn is-accent";
-      const busy = _busyNotifToolbarStores.has(store) || Boolean(store.marking);
-      clearBtn.disabled = busy;
-      clearBtn.textContent = busy ? "清除中..." : "一键清除未读";
-      clearBtn.addEventListener("click", async () => {
-        if (store.marking || _busyNotifToolbarStores.has(store)) return;
-        _busyNotifToolbarStores.add(store);
-        try {
-          if (state.activeChannel === kind) {
-            renderListToolbar();
-            renderTopicList();
-          }
-          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-          await markCategoryNotificationsRead(kind, "all");
-        } finally {
-          _busyNotifToolbarStores.delete(store);
-          if (state.activeChannel === kind) {
-            renderListToolbar();
-            renderTopicList();
-          }
-          if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-        }
-      });
-      actions.appendChild(clearBtn);
-    }
-    const link = document.createElement("a");
-    link.className = "nsc-notif-hidden-link";
-    link.href = info.nativeHref;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "官方通知 ↗";
-    actions.appendChild(link);
-    banner.appendChild(actions);
-    return banner;
-  }
-
   function appendNotificationStatus(container, kind, list = []) {
     const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
     const countKey = _notificationChannels[kind]?.countKey;
@@ -902,9 +876,8 @@
     if (unknown) messages.push(unknown);
     const localOnly = countKey && store.items.some((row) => row.localViewed);
     if (localOnly) messages.push("仅本机标读，未更改官方读态");
-    const hiddenInfo = countKey && store.loaded && !store.loading ? describeHiddenNotificationUnread(kind, list) : null;
-    if (hiddenInfo && hiddenInfo.missingTotal > 0) {
-      messages.push(hiddenInfo.summary || (store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示"));
+    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
+      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
     }
     if (!messages.length) return;
     const status = document.createElement("div");

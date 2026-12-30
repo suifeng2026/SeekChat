@@ -1,32 +1,3 @@
-  function resolveLeftNavBadgeDisplay(chId) {
-    const unread = getChannelUnreadCount(chId);
-    if (unread > 0) return { text: String(unread), unassignedFallback: false };
-    if (
-      chId === "sys-notice" &&
-      state.sysNoticeList?.cappedByServer &&
-      state.pmList?.loaded &&
-      !state.pmList?.error &&
-      (state.unassignedMessageUnread || 0) > 0
-    ) {
-      return { text: String(state.unassignedMessageUnread), unassignedFallback: true };
-    }
-    return { text: "", unassignedFallback: false };
-  }
-
-  function resolveLeftNavChannelTitle(chId) {
-    if ((chId === "sys-notice" || chId === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
-      return unassignedMessageNotice();
-    }
-    if ((chId === "at-me" || chId === "reply-me") && typeof describeHiddenNotificationUnread === "function") {
-      const st = state.notifData?.[chId];
-      if (st && st.loaded && !st.loading) {
-        const info = describeHiddenNotificationUnread(chId);
-        if (info && info.offWindowUnread > 0 && info.summary) return info.summary;
-      }
-    }
-    return "";
-  }
-
   function renderLeftNav() {
     const nav = document.getElementById("nsc-pane-nav");
     if (!nav) return;
@@ -39,26 +10,26 @@
     if (nav._nscNavSig === sig && existingBtns.length === items.length && items.length > 0) {
       items.forEach((ch, idx) => {
         const btn = existingBtns[idx];
-        const badgeInfo = resolveLeftNavBadgeDisplay(ch.id);
+        const unread = getChannelUnreadCount(ch.id);
+        const badgeText = unread > 0 ? String(unread) : "";
         btn.classList.toggle("is-active", state.activeChannel === ch.id);
         btn._nscChannelItem = ch;
-        const tip = resolveLeftNavChannelTitle(ch.id);
-        if (tip) {
-          btn.title = tip;
-        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm" || ch.id === "at-me" || ch.id === "reply-me")) {
+        const msgTip = (ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function"
+          ? unassignedMessageNotice()
+          : "";
+        if (msgTip) {
+          btn.title = msgTip;
+        } else if (btn.title && (ch.id === "sys-notice" || ch.id === "pm")) {
           btn.removeAttribute?.("title");
         }
         let badge = btn.querySelector?.(".nsc-nav-badge");
-        if (badgeInfo.text) {
+        if (badgeText) {
           if (!badge && typeof document.createElement === "function") {
             badge = document.createElement("span");
             badge.className = "nsc-nav-badge";
             btn.appendChild?.(badge);
           }
-          if (badge) {
-            if (badge.textContent !== badgeInfo.text) badge.textContent = badgeInfo.text;
-            badge.classList?.toggle?.("is-unassigned", badgeInfo.unassignedFallback);
-          }
+          if (badge && badge.textContent !== badgeText) badge.textContent = badgeText;
         } else if (badge) {
           badge.remove?.();
         }
@@ -83,16 +54,17 @@
       const grpCls = `group-${grp}`;
       btn.className = `nsc-nav-item ${grpCls}` + (state.activeChannel === ch.id ? " is-active" : "");
       if (btn.dataset) btn.dataset.channelId = ch.id;
-      const badgeInfo = resolveLeftNavBadgeDisplay(ch.id);
+      const unread = getChannelUnreadCount(ch.id);
       const navIconHtml = typeof sanitizeNavIconHtml === "function"
         ? (sanitizeNavIconHtml(ch.icon) || ICONS.layers)
         : (ch.icon || ICONS.layers);
       btn.innerHTML = `
         <span class="nsc-nav-left">${navIconHtml}<span>${escHtml(ch.name)}</span></span>
-        ${badgeInfo.text ? `<span class="nsc-nav-badge${badgeInfo.unassignedFallback ? " is-unassigned" : ""}">${escHtml(badgeInfo.text)}</span>` : ""}
+        ${unread > 0 ? `<span class="nsc-nav-badge">${unread}</span>` : ""}
       `;
-      const tip = resolveLeftNavChannelTitle(ch.id);
-      if (tip) btn.title = tip;
+      if ((ch.id === "sys-notice" || ch.id === "pm") && (state.unassignedMessageUnread || 0) > 0 && typeof unassignedMessageNotice === "function") {
+        btn.title = unassignedMessageNotice();
+      }
       btn._nscChannelItem = ch;
       btn.addEventListener("click", () => {
         const targetCh = btn._nscChannelItem || ch;

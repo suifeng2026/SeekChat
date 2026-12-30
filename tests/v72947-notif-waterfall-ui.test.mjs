@@ -225,8 +225,14 @@ test("v7.29.47: Hub skipCounts fetchNotifications survives concurrent fetchUnrea
     "chronological mode keeps strictly newest-first order without pinning old unread items on top"
   );
 
-  // 4) Official with/5230 100-row cap detection surfaces explicit 100-row window notice
+  // 4) Official with/5230 100-row cap detection:
+  //    - When PM scan completed cleanly (0 unread PMs), full remaining count (812) attributes to sys-notice with 0 unassigned.
+  //    - When PM scan is incomplete/errored, unassignedMessageNotice still explains the 100-row server window cap.
   assert.equal(state.sysNoticeList.cappedByServer, true, "repeated page 2 rows from with/5230 must set cappedByServer");
+  assert.equal(state.unreadCounts.sysNotice, 812);
+  assert.equal(state.unassignedMessageUnread, 0);
+  state.pmList.scanComplete = false;
+  ctx.projectMessageUnread();
   assert.equal(state.unreadCounts.sysNotice, 100);
   assert.equal(state.unassignedMessageUnread, 712);
   assert.match(ctx.unassignedMessageNotice(), /另有 712 条较早未读消息超出官方接口单次返回窗口（100 条）/);
