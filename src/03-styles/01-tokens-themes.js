@@ -263,4 +263,98 @@
       .nsc-empty-state.is-danger { color: var(--nsc-danger); }
       .nsc-inline-err { display: none; font-size: 11.5px; color: var(--nsc-danger); }
       .nsc-mini-btn.is-danger { color: var(--nsc-danger); }
+
+      /* macOS 列表选中态 & 楼层微光自适应令牌（壳层解析以继承 body 上所有内置/自定义主题的 --nsc-accent） */
+      :is(#nsc-app-shell, #nsc-hub-backdrop) {
+        --nsc-item-hover-bg: rgba(15, 23, 42, 0.038);
+        --nsc-item-hover-bd: rgba(15, 23, 42, 0.055);
+        --nsc-item-press-bg: rgba(15, 23, 42, 0.068);
+        --nsc-item-sel-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 7.5%, rgba(255, 255, 255, 0.96)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 10.5%, rgba(248, 250, 255, 0.92)) 100%
+        );
+        --nsc-item-sel-hover-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 9.5%, rgba(255, 255, 255, 0.98)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 12.5%, rgba(246, 249, 255, 0.94)) 100%
+        );
+        --nsc-item-sel-bd: color-mix(in srgb, var(--nsc-accent) 24%, rgba(15, 23, 42, 0.06));
+        --nsc-item-sel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 3px color-mix(in srgb, var(--nsc-accent) 10%, rgba(15, 23, 42, 0.055));
+        --nsc-item-sel-bar: var(--nsc-accent);
+
+        --nsc-bubble-base-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 3px 10px rgba(0, 0, 0, 0.025);
+        --nsc-bubble-self-base-shadow: 0 2px 8px color-mix(in srgb, var(--nsc-bubble-self) 22%, transparent);
+        --nsc-flash-ring: color-mix(in srgb, var(--nsc-accent) 52%, transparent);
+        --nsc-flash-halo: color-mix(in srgb, var(--nsc-accent) 14%, transparent);
+        --nsc-flash-wash: color-mix(in srgb, var(--nsc-accent) 9%, transparent);
+        --nsc-flash-drop: color-mix(in srgb, var(--nsc-accent) 14%, rgba(15, 23, 42, 0.06));
+        --nsc-flash-self-rim: rgba(255, 255, 255, 0.78);
+        --nsc-flash-self-halo: color-mix(in srgb, var(--nsc-bubble-self) 28%, transparent);
+        --nsc-flash-self-drop: color-mix(in srgb, var(--nsc-bubble-self) 24%, rgba(15, 23, 42, 0.08));
+        --nsc-flash-row-wash: color-mix(in srgb, var(--nsc-accent) 7%, transparent);
+        --nsc-focus-ring: color-mix(in srgb, var(--nsc-accent) 58%, transparent);
+      }
+
+      body:is(.dark-layout, [data-nsc-theme="dark"]) :is(#nsc-app-shell, #nsc-hub-backdrop) {
+        --nsc-item-hover-bg: rgba(255, 255, 255, 0.058);
+        --nsc-item-hover-bd: rgba(255, 255, 255, 0.075);
+        --nsc-item-press-bg: rgba(255, 255, 255, 0.095);
+        --nsc-item-sel-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 14%, rgba(255, 255, 255, 0.065)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 10.5%, rgba(255, 255, 255, 0.032)) 100%
+        );
+        --nsc-item-sel-hover-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 17%, rgba(255, 255, 255, 0.085)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 13%, rgba(255, 255, 255, 0.048)) 100%
+        );
+        --nsc-item-sel-bd: color-mix(in srgb, var(--nsc-accent) 34%, rgba(255, 255, 255, 0.11));
+        --nsc-item-sel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 8px rgba(0, 0, 0, 0.26);
+        --nsc-item-sel-bar: color-mix(in srgb, var(--nsc-accent) 84%, #ffffff);
+
+        --nsc-bubble-base-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.22);
+        --nsc-bubble-self-base-shadow: 0 2px 10px color-mix(in srgb, var(--nsc-bubble-self) 28%, rgba(0, 0, 0, 0.30));
+        --nsc-flash-ring: color-mix(in srgb, var(--nsc-accent) 62%, rgba(255, 255, 255, 0.18));
+        --nsc-flash-halo: color-mix(in srgb, var(--nsc-accent) 18%, transparent);
+        --nsc-flash-wash: color-mix(in srgb, var(--nsc-accent) 12%, transparent);
+        --nsc-flash-drop: rgba(0, 0, 0, 0.34);
+        --nsc-flash-self-rim: rgba(255, 255, 255, 0.68);
+        --nsc-flash-self-halo: color-mix(in srgb, var(--nsc-bubble-self) 36%, transparent);
+        --nsc-flash-self-drop: color-mix(in srgb, var(--nsc-bubble-self) 28%, rgba(0, 0, 0, 0.36));
+        --nsc-flash-row-wash: color-mix(in srgb, var(--nsc-accent) 9%, transparent);
+        --nsc-focus-ring: color-mix(in srgb, var(--nsc-accent) 72%, #ffffff);
+      }
+
+      body.nsc-app-active.nsc-theme-dusk :is(#nsc-app-shell, #nsc-hub-backdrop) {
+        --nsc-item-hover-bg: rgba(120, 88, 52, 0.062);
+        --nsc-item-hover-bd: rgba(115, 86, 52, 0.11);
+        --nsc-item-press-bg: rgba(120, 88, 52, 0.105);
+        --nsc-item-sel-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 7%, rgba(255, 252, 245, 0.96)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 10.5%, rgba(250, 243, 230, 0.92)) 100%
+        );
+        --nsc-item-sel-hover-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 9%, rgba(255, 253, 248, 0.98)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 12.5%, rgba(249, 241, 226, 0.95)) 100%
+        );
+        --nsc-item-sel-bd: color-mix(in srgb, var(--nsc-accent) 28%, rgba(115, 86, 52, 0.12));
+        --nsc-item-sel-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.88), 0 1px 4px rgba(92, 62, 28, 0.09);
+        --nsc-item-sel-bar: var(--nsc-accent);
+
+        --nsc-bubble-base-shadow: 0 1px 2px rgba(72, 48, 24, 0.05), 0 3px 10px rgba(72, 48, 24, 0.035);
+        --nsc-bubble-self-base-shadow: 0 2px 8px rgba(61, 96, 148, 0.22);
+        --nsc-flash-ring: color-mix(in srgb, var(--nsc-accent) 50%, transparent);
+        --nsc-flash-halo: color-mix(in srgb, var(--nsc-accent) 15%, transparent);
+        --nsc-flash-wash: color-mix(in srgb, var(--nsc-accent) 9%, transparent);
+        --nsc-flash-drop: rgba(115, 76, 36, 0.14);
+        --nsc-flash-self-rim: rgba(255, 252, 245, 0.82);
+        --nsc-flash-self-halo: rgba(68, 104, 158, 0.28);
+        --nsc-flash-self-drop: rgba(68, 104, 158, 0.24);
+        --nsc-flash-row-wash: color-mix(in srgb, var(--nsc-accent) 7.5%, transparent);
+        --nsc-focus-ring: color-mix(in srgb, var(--nsc-accent) 60%, transparent);
+      }
   `);

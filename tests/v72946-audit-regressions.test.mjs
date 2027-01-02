@@ -324,7 +324,6 @@ test("v7.29.46: @me single-click jump handles overshoot 404 fallback, guided dow
   const state1 = {
     activeChannel: "at-me",
     selectedNotifKey: "at-me:10:888:0",
-    notifSortUnreadFirst: true,
     notifFilterReadOnly: false,
     unreadCounts: { atMe: 1, reply: 0, message: 0, sysNotice: 0 },
     notifData: {

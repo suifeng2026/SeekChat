@@ -3,11 +3,12 @@
         flex: 1; overflow-y: auto; padding: 14px 18px 18px;
         display: flex; flex-direction: column; gap: var(--nsc-chat-msg-gap, 12px); position: relative;
         overscroll-behavior: contain;
-        transition: opacity 0.12s ease;
+        transition: opacity 0.14s ease;
       }
       .nsc-chat-messages.is-switching {
-        opacity: 0.52;
+        opacity: 0.78;
         pointer-events: none;
+        transition-delay: 80ms;
       }
       .nsc-empty-state { margin: auto; text-align: center; color: var(--nsc-muted); padding: 26px; font-size: 13px; }
       .nsc-post-notice-card {

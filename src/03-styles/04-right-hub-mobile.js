@@ -421,9 +421,42 @@
       }
       .nsc-last-speak-title { color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
 
-      .nsc-hot-row { display: flex; align-items: flex-start; gap: 7px; padding: 7px 6px; border-radius: 9px; cursor: pointer; transition: background 0.12s ease; margin-bottom: 2px; }
-      .nsc-hot-row:hover { background: var(--nsc-hover); }
-      .nsc-hot-row.is-selected { background: var(--nsc-active-item); }
+      .nsc-hot-row {
+        position: relative;
+        display: flex; align-items: flex-start; gap: 7px; padding: 7px 7px 7px 9px; margin-bottom: 2px;
+        border-radius: 9px; border: 1px solid transparent; cursor: pointer;
+        user-select: none; -webkit-tap-highlight-color: transparent;
+        transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
+      }
+      .nsc-hot-row::before {
+        content: "";
+        position: absolute; left: 2px; top: 9px; bottom: 9px; width: 2.5px;
+        border-radius: 999px; background: var(--nsc-item-sel-bar);
+        opacity: 0; transform: scaleY(0.45); pointer-events: none;
+        transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .nsc-hot-row:hover:not(.is-selected) {
+        background: var(--nsc-item-hover-bg);
+        border-color: var(--nsc-item-hover-bd);
+      }
+      .nsc-hot-row:active {
+        transform: scale(0.992);
+      }
+      .nsc-hot-row:not(.is-selected):active {
+        background: var(--nsc-item-press-bg);
+      }
+      .nsc-hot-row.is-selected {
+        background: var(--nsc-item-sel-bg);
+        border-color: var(--nsc-item-sel-bd);
+        box-shadow: var(--nsc-item-sel-shadow);
+      }
+      .nsc-hot-row.is-selected:hover {
+        background: var(--nsc-item-sel-hover-bg);
+        border-color: var(--nsc-item-sel-bd);
+      }
+      .nsc-hot-row.is-selected::before {
+        opacity: 0.92; transform: scaleY(1);
+      }
       .nsc-hot-rank {
         min-width: 22px; width: auto; height: 18px; padding: 0 5px; box-sizing: border-box;
         border-radius: 5px; font-size: 10.5px; font-weight: 700;
@@ -2130,62 +2163,63 @@
       }
 
       @keyframes nscFlashBubble {
-        0% {
-          box-shadow: 0 0 0 1px var(--nsc-bg-chat), 0 0 0 2.5px var(--nsc-accent);
+        0%, 100% {
+          box-shadow: var(--nsc-bubble-base-shadow);
         }
-        12%, 58% {
-          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 4.5px var(--nsc-accent), 0 0 20px color-mix(in srgb, var(--nsc-accent) 36%, transparent);
-          background-color: color-mix(in srgb, var(--nsc-accent) 14%, var(--nsc-bubble-other));
-        }
-        100% {
-          box-shadow: 0 0 0 0 transparent;
+        14%, 54% {
+          box-shadow:
+            inset 0 0 18px var(--nsc-flash-wash),
+            0 0 0 1.5px var(--nsc-flash-ring),
+            0 0 0 4.5px var(--nsc-flash-halo),
+            0 4px 12px var(--nsc-flash-drop);
         }
       }
       @keyframes nscFlashSelfBubble {
-        0% {
-          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 3px #f59e0b;
+        0%, 100% {
+          box-shadow: var(--nsc-bubble-self-base-shadow);
         }
-        12%, 58% {
-          box-shadow: 0 0 0 2.5px var(--nsc-bg-chat), 0 0 0 5px #f59e0b, 0 0 22px rgba(245, 158, 11, 0.48);
-        }
-        100% {
-          box-shadow: 0 0 0 0 transparent;
+        14%, 54% {
+          box-shadow:
+            inset 0 0 0 1.5px var(--nsc-flash-self-rim),
+            0 0 0 3px var(--nsc-flash-self-halo),
+            0 4px 12px var(--nsc-flash-self-drop);
         }
       }
       @keyframes nscFlashRowWash {
-        0% {
-          background-color: color-mix(in srgb, var(--nsc-accent) 8%, transparent);
-        }
-        12%, 58% {
-          background-color: color-mix(in srgb, var(--nsc-accent) 15%, transparent);
-          box-shadow: inset 3px 0 0 var(--nsc-accent), 0 0 0 1px color-mix(in srgb, var(--nsc-accent) 34%, transparent);
-        }
-        100% {
+        0%, 100% {
           background-color: transparent;
-          box-shadow: inset 0 0 0 transparent;
+        }
+        14%, 54% {
+          background-color: var(--nsc-flash-row-wash);
         }
       }
       @keyframes nscFlashFloorBadge {
-        10%, 60% {
+        0%, 100% {
+          box-shadow: 0 0 0 0 transparent;
+        }
+        14%, 54% {
           background: var(--nsc-accent);
           color: #ffffff;
-          box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--nsc-accent) 30%, transparent);
+          box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 22%, transparent);
         }
       }
       .nsc-msg.nsc-flash:not(.is-self) > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
-      .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-content {
-        animation: nscFlashBubble 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      .nsc-thread-item.nsc-flash:not(.is-self-thread) > .nsc-thread-body > .nsc-thread-content {
+        animation: nscFlashBubble 1.45s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble {
-        animation: nscFlashSelfBubble 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+      .nsc-thread-item.nsc-flash.is-self-thread > .nsc-thread-body > .nsc-thread-content {
+        animation: nscFlashSelfBubble 1.45s cubic-bezier(0.22, 1, 0.36, 1);
       }
       .nsc-thread-item.nsc-flash {
-        border-radius: 9px;
-        animation: nscFlashRowWash 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+        border-radius: 10px;
+        padding-inline: 6px;
+        margin-inline: -6px;
+        animation: nscFlashRowWash 1.45s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .nsc-msg.nsc-flash > .nsc-msg-main .nsc-floor-tag,
-      .nsc-thread-item.nsc-flash > .nsc-thread-body .nsc-floor-tag {
-        animation: nscFlashFloorBadge 1.65s ease;
+      .nsc-msg.nsc-flash > .nsc-msg-main > .nsc-msg-meta > .nsc-floor-tag,
+      .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-meta > .nsc-floor-tag {
+        animation: nscFlashFloorBadge 1.45s ease;
       }
 
       /* 外链跳转提醒二级弹窗（macOS 对话框风格） */
@@ -2350,7 +2384,6 @@
         color: var(--nsc-accent); font-size: 11px; font-weight: 600; cursor: pointer;
       }
       .nsc-ruling-post-btn:hover { background: var(--nsc-accent-soft); }
-      .nsc-sn-card,
       .nsc-hub-row { contain: layout style; }
       .nsc-hot-rank,
       .nsc-hub-kpi-val,
@@ -2365,8 +2398,11 @@
         cursor: pointer; touch-action: manipulation; transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
       }
       .nsc-wf-refresh-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-border); background: var(--nsc-accent-soft); }
-      #nsc-app-shell :is(.nsc-nav-item, .nsc-mini-btn, .nsc-ns-switch-item, .nsc-right-tab, .nsc-hub-tab, .nsc-quick-btn, .nsc-mac-btn, .nsc-send-btn, .nsc-pager-btn, .nsc-hb-btn, .nsc-wf-refresh-btn):focus-visible {
-        outline: 2px solid var(--nsc-accent); outline-offset: 1px;
+      #nsc-app-shell :is(button, a, [tabindex]):focus:not(:focus-visible) {
+        outline: none;
+      }
+      #nsc-app-shell :is(.nsc-nav-item, .nsc-mini-btn, .nsc-ns-switch-item, .nsc-right-tab, .nsc-hub-tab, .nsc-quick-btn, .nsc-mac-btn, .nsc-send-btn, .nsc-pager-btn, .nsc-hb-btn, .nsc-wf-refresh-btn, .nsc-sn-post, .nsc-avatar-btn, .nsc-msg-author, .nsc-react-pill, .nsc-rail-item, .nsc-theme-btn, .nsc-pane-toggle, .nsc-topic-item, .nsc-sn-card, .nsc-hot-row):focus-visible {
+        outline: 2px solid var(--nsc-focus-ring); outline-offset: 1px;
       }
       @media (prefers-reduced-motion: reduce) {
         #nsc-app-shell *,
@@ -2381,15 +2417,15 @@
           transition: none !important;
         }
         .nsc-msg.nsc-flash:not(.is-self) > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
-        .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-content {
-          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 4.5px var(--nsc-accent) !important;
+        .nsc-thread-item.nsc-flash:not(.is-self-thread) > .nsc-thread-body > .nsc-thread-content {
+          box-shadow: inset 0 0 18px var(--nsc-flash-wash), 0 0 0 1.5px var(--nsc-flash-ring), 0 0 0 4px var(--nsc-flash-halo) !important;
         }
-        .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble {
-          box-shadow: 0 0 0 2.5px var(--nsc-bg-chat), 0 0 0 5px #f59e0b !important;
+        .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+        .nsc-thread-item.nsc-flash.is-self-thread > .nsc-thread-body > .nsc-thread-content {
+          box-shadow: inset 0 0 0 1.5px var(--nsc-flash-self-rim), 0 0 0 3px var(--nsc-flash-self-halo) !important;
         }
         .nsc-thread-item.nsc-flash {
-          background-color: color-mix(in srgb, var(--nsc-accent) 14%, transparent) !important;
-          box-shadow: inset 3px 0 0 var(--nsc-accent) !important;
+          background-color: var(--nsc-flash-row-wash) !important;
         }
       }
   `);

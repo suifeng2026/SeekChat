@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat Core
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.53
+// @version      7.29.54
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -93,7 +93,6 @@
     SEARCH_HISTORY: "nsc_v7_search_history",
     TEMP_NATIVE_PID: "nsc_temp_native_pid",
     NICK_PRIVACY: "nsc_v7_nick_privacy",
-    NOTIF_SORT: "nsc_v7_notif_sort",
   };
 
   function safeGetLs(key, fallback = "") {
@@ -593,8 +592,8 @@
       const raw = safeGetLs(LS.SYS_NOTICE_FILTER, "all") || "all";
       return raw === "upvote" || raw === "reward" ? "feed" : raw;
     })(),
-    notifSortUnreadFirst: safeGetLs(LS.NOTIF_SORT, "unread") !== "time",
     notifFilterReadOnly: false,
+    _sessionReadAnchorKeys: new Set(),
     rulePosts: loadJson(LS.RULE_POSTS, []),
     ruleBannerOpen: false,
     autoNativeOnDoubleCollapse: safeGetLs(LS.AUTO_NATIVE_ON_COLLAPSE) === "1",
@@ -721,7 +720,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.53",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.54",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -4566,6 +4565,42 @@
   }
 
   let _readMapIdbTimer = 0;
+  let _readMapLsIdleId = 0;
+  let _readMapLsTimerId = 0;
+
+  function cancelScheduledReadMapLsMirror() {
+    if (_readMapLsIdleId && typeof cancelIdleCallback === "function") {
+      try { cancelIdleCallback(_readMapLsIdleId); } catch (_) {}
+    }
+    _readMapLsIdleId = 0;
+    if (_readMapLsTimerId && typeof clearTimeout === "function") {
+      clearTimeout(_readMapLsTimerId);
+    }
+    _readMapLsTimerId = 0;
+    if (_saveJsonTimers.has(LS.READ_MAP)) {
+      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
+      _saveJsonTimers.delete(LS.READ_MAP);
+    }
+  }
+
+  function scheduleReadMapLsMirrorSave() {
+    cancelScheduledReadMapLsMirror();
+    const schedEpoch = _readMapEpoch;
+    const flush = () => {
+      _readMapLsIdleId = 0;
+      _readMapLsTimerId = 0;
+      if (schedEpoch !== _readMapEpoch) return;
+      saveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap));
+    };
+    if (typeof requestIdleCallback === "function") {
+      _readMapLsIdleId = requestIdleCallback(flush, { timeout: 2000 });
+    } else if (typeof setTimeout === "function") {
+      _readMapLsTimerId = setTimeout(flush, 1200);
+    } else {
+      flush();
+    }
+  }
+
   function scheduleSaveReadMapIdb(delayMs = 2500) {
     if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
     const schedEpoch = _readMapEpoch;
@@ -4590,10 +4625,7 @@
       clearTimeout(_readMapIdbTimer);
       _readMapIdbTimer = 0;
     }
-    if (_saveJsonTimers.has(LS.READ_MAP)) {
-      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
-      _saveJsonTimers.delete(LS.READ_MAP);
-    }
+    cancelScheduledReadMapLsMirror();
     state.readMap = {};
     saveJson(LS.READ_MAP, {});
     nscIdbDelete(READ_MAP_IDB_KEY);
@@ -4618,7 +4650,6 @@
     const nextRank = hasIncomingRank
       ? (typeof normalizePostRank === "function" ? normalizePostRank(meta.rank) : (Number(meta.rank) || 0))
       : prevVerifiedRank;
-    const prevTs = Number(prev.ts) || 0;
     const now = Date.now();
     state.readMap[postId] = {
       postId,
@@ -4633,12 +4664,35 @@
     };
     _readMapWritesSincePrune += 1;
     pruneReadMapInPlace(state.readMap, false);
-    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 500);
+    scheduleReadMapLsMirrorSave();
     scheduleSaveReadMapIdb();
-    // 同帖刚打开后的二次元数据补全且回复数未增加时，跳过重复全频道未读扫描
-    if (!hadPrev || replies !== prevReplies || now - prevTs > 4000) {
-      if (typeof renderLeftNav === "function") renderLeftNav();
+    // 仅当未读计数或角标状态实际发生变化时才触发左栏重绘，避免切帖同步全扫频道
+    let navBadgeChanged = false;
+    if (!hadPrev || replies !== prevReplies) {
+      const chData = state.channelData && typeof state.channelData === "object" ? state.channelData : null;
+      const chList = chData ? Object.values(chData) : null;
+      if (!chList || chList.length === 0) {
+        navBadgeChanged = true;
+      } else {
+        for (const ch of chList) {
+          const items = ch && Array.isArray(ch.items) ? ch.items : null;
+          if (!items) continue;
+          for (const it of items) {
+            if (!it || String(it.postId) !== postId) continue;
+            if (typeof isBlacklisted === "function" && isBlacklisted(it.author)) continue;
+            const itReplies = Number(it.replies) || 0;
+            const wasUnread = !hadPrev || itReplies > prevReplies;
+            const nowUnread = itReplies > replies;
+            if (wasUnread !== nowUnread) {
+              navBadgeChanged = true;
+              break;
+            }
+          }
+          if (navBadgeChanged) break;
+        }
+      }
     }
+    if (navBadgeChanged && typeof renderLeftNav === "function") renderLeftNav();
   }
 
   function reconcileReadMapRank(postId, rank) {
@@ -4657,7 +4711,7 @@
       delete rec.rank;
       delete rec.rankV;
     }
-    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 800);
+    scheduleReadMapLsMirrorSave();
     scheduleSaveReadMapIdb();
   }
 
@@ -8168,6 +8222,100 @@
       .nsc-empty-state.is-danger { color: var(--nsc-danger); }
       .nsc-inline-err { display: none; font-size: 11.5px; color: var(--nsc-danger); }
       .nsc-mini-btn.is-danger { color: var(--nsc-danger); }
+
+      /* macOS 列表选中态 & 楼层微光自适应令牌（壳层解析以继承 body 上所有内置/自定义主题的 --nsc-accent） */
+      :is(#nsc-app-shell, #nsc-hub-backdrop) {
+        --nsc-item-hover-bg: rgba(15, 23, 42, 0.038);
+        --nsc-item-hover-bd: rgba(15, 23, 42, 0.055);
+        --nsc-item-press-bg: rgba(15, 23, 42, 0.068);
+        --nsc-item-sel-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 7.5%, rgba(255, 255, 255, 0.96)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 10.5%, rgba(248, 250, 255, 0.92)) 100%
+        );
+        --nsc-item-sel-hover-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 9.5%, rgba(255, 255, 255, 0.98)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 12.5%, rgba(246, 249, 255, 0.94)) 100%
+        );
+        --nsc-item-sel-bd: color-mix(in srgb, var(--nsc-accent) 24%, rgba(15, 23, 42, 0.06));
+        --nsc-item-sel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 3px color-mix(in srgb, var(--nsc-accent) 10%, rgba(15, 23, 42, 0.055));
+        --nsc-item-sel-bar: var(--nsc-accent);
+
+        --nsc-bubble-base-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 3px 10px rgba(0, 0, 0, 0.025);
+        --nsc-bubble-self-base-shadow: 0 2px 8px color-mix(in srgb, var(--nsc-bubble-self) 22%, transparent);
+        --nsc-flash-ring: color-mix(in srgb, var(--nsc-accent) 52%, transparent);
+        --nsc-flash-halo: color-mix(in srgb, var(--nsc-accent) 14%, transparent);
+        --nsc-flash-wash: color-mix(in srgb, var(--nsc-accent) 9%, transparent);
+        --nsc-flash-drop: color-mix(in srgb, var(--nsc-accent) 14%, rgba(15, 23, 42, 0.06));
+        --nsc-flash-self-rim: rgba(255, 255, 255, 0.78);
+        --nsc-flash-self-halo: color-mix(in srgb, var(--nsc-bubble-self) 28%, transparent);
+        --nsc-flash-self-drop: color-mix(in srgb, var(--nsc-bubble-self) 24%, rgba(15, 23, 42, 0.08));
+        --nsc-flash-row-wash: color-mix(in srgb, var(--nsc-accent) 7%, transparent);
+        --nsc-focus-ring: color-mix(in srgb, var(--nsc-accent) 58%, transparent);
+      }
+
+      body:is(.dark-layout, [data-nsc-theme="dark"]) :is(#nsc-app-shell, #nsc-hub-backdrop) {
+        --nsc-item-hover-bg: rgba(255, 255, 255, 0.058);
+        --nsc-item-hover-bd: rgba(255, 255, 255, 0.075);
+        --nsc-item-press-bg: rgba(255, 255, 255, 0.095);
+        --nsc-item-sel-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 14%, rgba(255, 255, 255, 0.065)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 10.5%, rgba(255, 255, 255, 0.032)) 100%
+        );
+        --nsc-item-sel-hover-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 17%, rgba(255, 255, 255, 0.085)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 13%, rgba(255, 255, 255, 0.048)) 100%
+        );
+        --nsc-item-sel-bd: color-mix(in srgb, var(--nsc-accent) 34%, rgba(255, 255, 255, 0.11));
+        --nsc-item-sel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 8px rgba(0, 0, 0, 0.26);
+        --nsc-item-sel-bar: color-mix(in srgb, var(--nsc-accent) 84%, #ffffff);
+
+        --nsc-bubble-base-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.22);
+        --nsc-bubble-self-base-shadow: 0 2px 10px color-mix(in srgb, var(--nsc-bubble-self) 28%, rgba(0, 0, 0, 0.30));
+        --nsc-flash-ring: color-mix(in srgb, var(--nsc-accent) 62%, rgba(255, 255, 255, 0.18));
+        --nsc-flash-halo: color-mix(in srgb, var(--nsc-accent) 18%, transparent);
+        --nsc-flash-wash: color-mix(in srgb, var(--nsc-accent) 12%, transparent);
+        --nsc-flash-drop: rgba(0, 0, 0, 0.34);
+        --nsc-flash-self-rim: rgba(255, 255, 255, 0.68);
+        --nsc-flash-self-halo: color-mix(in srgb, var(--nsc-bubble-self) 36%, transparent);
+        --nsc-flash-self-drop: color-mix(in srgb, var(--nsc-bubble-self) 28%, rgba(0, 0, 0, 0.36));
+        --nsc-flash-row-wash: color-mix(in srgb, var(--nsc-accent) 9%, transparent);
+        --nsc-focus-ring: color-mix(in srgb, var(--nsc-accent) 72%, #ffffff);
+      }
+
+      body.nsc-app-active.nsc-theme-dusk :is(#nsc-app-shell, #nsc-hub-backdrop) {
+        --nsc-item-hover-bg: rgba(120, 88, 52, 0.062);
+        --nsc-item-hover-bd: rgba(115, 86, 52, 0.11);
+        --nsc-item-press-bg: rgba(120, 88, 52, 0.105);
+        --nsc-item-sel-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 7%, rgba(255, 252, 245, 0.96)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 10.5%, rgba(250, 243, 230, 0.92)) 100%
+        );
+        --nsc-item-sel-hover-bg: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--nsc-accent) 9%, rgba(255, 253, 248, 0.98)) 0%,
+          color-mix(in srgb, var(--nsc-accent) 12.5%, rgba(249, 241, 226, 0.95)) 100%
+        );
+        --nsc-item-sel-bd: color-mix(in srgb, var(--nsc-accent) 28%, rgba(115, 86, 52, 0.12));
+        --nsc-item-sel-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.88), 0 1px 4px rgba(92, 62, 28, 0.09);
+        --nsc-item-sel-bar: var(--nsc-accent);
+
+        --nsc-bubble-base-shadow: 0 1px 2px rgba(72, 48, 24, 0.05), 0 3px 10px rgba(72, 48, 24, 0.035);
+        --nsc-bubble-self-base-shadow: 0 2px 8px rgba(61, 96, 148, 0.22);
+        --nsc-flash-ring: color-mix(in srgb, var(--nsc-accent) 50%, transparent);
+        --nsc-flash-halo: color-mix(in srgb, var(--nsc-accent) 15%, transparent);
+        --nsc-flash-wash: color-mix(in srgb, var(--nsc-accent) 9%, transparent);
+        --nsc-flash-drop: rgba(115, 76, 36, 0.14);
+        --nsc-flash-self-rim: rgba(255, 252, 245, 0.82);
+        --nsc-flash-self-halo: rgba(68, 104, 158, 0.28);
+        --nsc-flash-self-drop: rgba(68, 104, 158, 0.24);
+        --nsc-flash-row-wash: color-mix(in srgb, var(--nsc-accent) 7.5%, transparent);
+        --nsc-focus-ring: color-mix(in srgb, var(--nsc-accent) 60%, transparent);
+      }
   `);
 
   // ==========================================================================
@@ -8345,16 +8493,18 @@
       body.dark-layout .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.12); color: var(--nsc-nav-admin-fg, #fbbf24); }
 
       .nsc-sn-card {
+        position: relative;
         display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 2px;
-        border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+        border-radius: 9px; border: 1px solid transparent; cursor: pointer;
+        user-select: none; -webkit-tap-highlight-color: transparent;
         contain: layout style; content-visibility: auto;
         contain-intrinsic-height: auto 58px; contain-intrinsic-block-size: auto 58px;
-        transition: background 0.12s ease, border-color 0.12s ease;
+        transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
       }
-      .nsc-sn-card:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
-      .nsc-sn-card.is-selected { background: var(--nsc-active-item); }
       .nsc-sn-card.is-read .nsc-sn-post,
       .nsc-sn-card.is-read .nsc-sn-text { font-weight: 500; opacity: 0.84; }
+      .nsc-sn-card.is-selected.is-read .nsc-sn-post,
+      .nsc-sn-card.is-selected.is-read .nsc-sn-text { opacity: 1; font-weight: 600; }
       .nsc-sn-avatar {
         width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
         flex: 0 0 34px; margin-top: 1px; background: var(--nsc-hover);
@@ -8379,6 +8529,9 @@
       }
       body.nsc-theme-dusk .nsc-sn-user { color: #2b5086; background: rgba(68, 104, 158, 0.14); }
       body.dark-layout .nsc-sn-user { color: #64b5ff; background: rgba(10, 132, 255, 0.20); }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-sn-card.is-selected .nsc-sn-user {
+        background: rgba(255, 255, 255, 0.11);
+      }
       .nsc-sn-kw-post {
         color: #15803d; font-weight: 600; background: rgba(52, 199, 89, 0.15);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
@@ -8617,20 +8770,55 @@
 
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; scrollbar-gutter: stable; }
       .nsc-topic-item {
-        display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; margin-bottom: 2px;
-        border-radius: 9px; cursor: pointer; contain: layout style;
-        content-visibility: auto;
+        position: relative;
+        display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px 8px 10px; margin-bottom: 2px;
+        border-radius: 9px; border: 1px solid transparent; cursor: pointer;
+        user-select: none; -webkit-tap-highlight-color: transparent;
+        contain: layout style; content-visibility: auto;
         contain-intrinsic-height: auto 66px; contain-intrinsic-block-size: auto 66px;
-        transition: background-color 0.12s ease;
+        transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
       }
       .nsc-vlist-host { position: relative; width: 100%; }
       .nsc-vlist-spacer { width: 100%; pointer-events: none; contain: strict; }
       .nsc-vlist-items { width: 100%; }
       .nsc-vlist-items > .nsc-topic-item { content-visibility: visible; }
-      .nsc-topic-item:hover { background: var(--nsc-hover); }
-      .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
+      /* 左侧克制 2.5px 胶囊指示条与 macOS 轻抬升选中表面 */
+      :is(.nsc-topic-item, .nsc-sn-card)::before {
+        content: "";
+        position: absolute; left: 2px; top: 9px; bottom: 9px; width: 2.5px;
+        border-radius: 999px; background: var(--nsc-item-sel-bar);
+        opacity: 0; transform: scaleY(0.45); pointer-events: none;
+        transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card):hover:not(.is-selected) {
+        background: var(--nsc-item-hover-bg);
+        border-color: var(--nsc-item-hover-bd);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card):active {
+        transform: scale(0.992);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card):not(.is-selected):active {
+        background: var(--nsc-item-press-bg);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card).is-selected {
+        background: var(--nsc-item-sel-bg);
+        border-color: var(--nsc-item-sel-bd);
+        box-shadow: var(--nsc-item-sel-shadow);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card).is-selected:hover {
+        background: var(--nsc-item-sel-hover-bg);
+        border-color: var(--nsc-item-sel-bd);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card).is-selected::before {
+        opacity: 0.92; transform: scaleY(1);
+      }
       .nsc-topic-item.is-read .nsc-topic-title { color: var(--nsc-muted); font-weight: 400; }
-      .nsc-topic-item.is-selected.is-read .nsc-topic-title { color: var(--nsc-text); font-weight: 500; }
+      .nsc-topic-item.is-selected .nsc-topic-title,
+      .nsc-topic-item.is-selected.is-read .nsc-topic-title { color: var(--nsc-text); font-weight: 600; }
+      .nsc-topic-item.is-selected .nsc-badge-read {
+        border-color: color-mix(in srgb, var(--nsc-accent) 22%, var(--nsc-border));
+        background: color-mix(in srgb, var(--nsc-bg-card) 72%, transparent);
+      }
 
       .nsc-topic-avatar { width: 32px; height: 32px; border-radius: 50%; flex: 0 0 32px; object-fit: cover; background: var(--nsc-hover); }
       .nsc-topic-avatar-fb {
@@ -8959,11 +9147,12 @@
         flex: 1; overflow-y: auto; padding: 14px 18px 18px;
         display: flex; flex-direction: column; gap: var(--nsc-chat-msg-gap, 12px); position: relative;
         overscroll-behavior: contain;
-        transition: opacity 0.12s ease;
+        transition: opacity 0.14s ease;
       }
       .nsc-chat-messages.is-switching {
-        opacity: 0.52;
+        opacity: 0.78;
         pointer-events: none;
+        transition-delay: 80ms;
       }
       .nsc-empty-state { margin: auto; text-align: center; color: var(--nsc-muted); padding: 26px; font-size: 13px; }
       .nsc-post-notice-card {
@@ -12020,9 +12209,42 @@
       }
       .nsc-last-speak-title { color: var(--nsc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
 
-      .nsc-hot-row { display: flex; align-items: flex-start; gap: 7px; padding: 7px 6px; border-radius: 9px; cursor: pointer; transition: background 0.12s ease; margin-bottom: 2px; }
-      .nsc-hot-row:hover { background: var(--nsc-hover); }
-      .nsc-hot-row.is-selected { background: var(--nsc-active-item); }
+      .nsc-hot-row {
+        position: relative;
+        display: flex; align-items: flex-start; gap: 7px; padding: 7px 7px 7px 9px; margin-bottom: 2px;
+        border-radius: 9px; border: 1px solid transparent; cursor: pointer;
+        user-select: none; -webkit-tap-highlight-color: transparent;
+        transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
+      }
+      .nsc-hot-row::before {
+        content: "";
+        position: absolute; left: 2px; top: 9px; bottom: 9px; width: 2.5px;
+        border-radius: 999px; background: var(--nsc-item-sel-bar);
+        opacity: 0; transform: scaleY(0.45); pointer-events: none;
+        transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .nsc-hot-row:hover:not(.is-selected) {
+        background: var(--nsc-item-hover-bg);
+        border-color: var(--nsc-item-hover-bd);
+      }
+      .nsc-hot-row:active {
+        transform: scale(0.992);
+      }
+      .nsc-hot-row:not(.is-selected):active {
+        background: var(--nsc-item-press-bg);
+      }
+      .nsc-hot-row.is-selected {
+        background: var(--nsc-item-sel-bg);
+        border-color: var(--nsc-item-sel-bd);
+        box-shadow: var(--nsc-item-sel-shadow);
+      }
+      .nsc-hot-row.is-selected:hover {
+        background: var(--nsc-item-sel-hover-bg);
+        border-color: var(--nsc-item-sel-bd);
+      }
+      .nsc-hot-row.is-selected::before {
+        opacity: 0.92; transform: scaleY(1);
+      }
       .nsc-hot-rank {
         min-width: 22px; width: auto; height: 18px; padding: 0 5px; box-sizing: border-box;
         border-radius: 5px; font-size: 10.5px; font-weight: 700;
@@ -13729,62 +13951,63 @@
       }
 
       @keyframes nscFlashBubble {
-        0% {
-          box-shadow: 0 0 0 1px var(--nsc-bg-chat), 0 0 0 2.5px var(--nsc-accent);
+        0%, 100% {
+          box-shadow: var(--nsc-bubble-base-shadow);
         }
-        12%, 58% {
-          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 4.5px var(--nsc-accent), 0 0 20px color-mix(in srgb, var(--nsc-accent) 36%, transparent);
-          background-color: color-mix(in srgb, var(--nsc-accent) 14%, var(--nsc-bubble-other));
-        }
-        100% {
-          box-shadow: 0 0 0 0 transparent;
+        14%, 54% {
+          box-shadow:
+            inset 0 0 18px var(--nsc-flash-wash),
+            0 0 0 1.5px var(--nsc-flash-ring),
+            0 0 0 4.5px var(--nsc-flash-halo),
+            0 4px 12px var(--nsc-flash-drop);
         }
       }
       @keyframes nscFlashSelfBubble {
-        0% {
-          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 3px #f59e0b;
+        0%, 100% {
+          box-shadow: var(--nsc-bubble-self-base-shadow);
         }
-        12%, 58% {
-          box-shadow: 0 0 0 2.5px var(--nsc-bg-chat), 0 0 0 5px #f59e0b, 0 0 22px rgba(245, 158, 11, 0.48);
-        }
-        100% {
-          box-shadow: 0 0 0 0 transparent;
+        14%, 54% {
+          box-shadow:
+            inset 0 0 0 1.5px var(--nsc-flash-self-rim),
+            0 0 0 3px var(--nsc-flash-self-halo),
+            0 4px 12px var(--nsc-flash-self-drop);
         }
       }
       @keyframes nscFlashRowWash {
-        0% {
-          background-color: color-mix(in srgb, var(--nsc-accent) 8%, transparent);
-        }
-        12%, 58% {
-          background-color: color-mix(in srgb, var(--nsc-accent) 15%, transparent);
-          box-shadow: inset 3px 0 0 var(--nsc-accent), 0 0 0 1px color-mix(in srgb, var(--nsc-accent) 34%, transparent);
-        }
-        100% {
+        0%, 100% {
           background-color: transparent;
-          box-shadow: inset 0 0 0 transparent;
+        }
+        14%, 54% {
+          background-color: var(--nsc-flash-row-wash);
         }
       }
       @keyframes nscFlashFloorBadge {
-        10%, 60% {
+        0%, 100% {
+          box-shadow: 0 0 0 0 transparent;
+        }
+        14%, 54% {
           background: var(--nsc-accent);
           color: #ffffff;
-          box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--nsc-accent) 30%, transparent);
+          box-shadow: 0 0 0 2px color-mix(in srgb, var(--nsc-accent) 22%, transparent);
         }
       }
       .nsc-msg.nsc-flash:not(.is-self) > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
-      .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-content {
-        animation: nscFlashBubble 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      .nsc-thread-item.nsc-flash:not(.is-self-thread) > .nsc-thread-body > .nsc-thread-content {
+        animation: nscFlashBubble 1.45s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble {
-        animation: nscFlashSelfBubble 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+      .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+      .nsc-thread-item.nsc-flash.is-self-thread > .nsc-thread-body > .nsc-thread-content {
+        animation: nscFlashSelfBubble 1.45s cubic-bezier(0.22, 1, 0.36, 1);
       }
       .nsc-thread-item.nsc-flash {
-        border-radius: 9px;
-        animation: nscFlashRowWash 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+        border-radius: 10px;
+        padding-inline: 6px;
+        margin-inline: -6px;
+        animation: nscFlashRowWash 1.45s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .nsc-msg.nsc-flash > .nsc-msg-main .nsc-floor-tag,
-      .nsc-thread-item.nsc-flash > .nsc-thread-body .nsc-floor-tag {
-        animation: nscFlashFloorBadge 1.65s ease;
+      .nsc-msg.nsc-flash > .nsc-msg-main > .nsc-msg-meta > .nsc-floor-tag,
+      .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-meta > .nsc-floor-tag {
+        animation: nscFlashFloorBadge 1.45s ease;
       }
 
       /* 外链跳转提醒二级弹窗（macOS 对话框风格） */
@@ -13949,7 +14172,6 @@
         color: var(--nsc-accent); font-size: 11px; font-weight: 600; cursor: pointer;
       }
       .nsc-ruling-post-btn:hover { background: var(--nsc-accent-soft); }
-      .nsc-sn-card,
       .nsc-hub-row { contain: layout style; }
       .nsc-hot-rank,
       .nsc-hub-kpi-val,
@@ -13964,8 +14186,11 @@
         cursor: pointer; touch-action: manipulation; transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
       }
       .nsc-wf-refresh-btn:hover { color: var(--nsc-accent); border-color: var(--nsc-border); background: var(--nsc-accent-soft); }
-      #nsc-app-shell :is(.nsc-nav-item, .nsc-mini-btn, .nsc-ns-switch-item, .nsc-right-tab, .nsc-hub-tab, .nsc-quick-btn, .nsc-mac-btn, .nsc-send-btn, .nsc-pager-btn, .nsc-hb-btn, .nsc-wf-refresh-btn):focus-visible {
-        outline: 2px solid var(--nsc-accent); outline-offset: 1px;
+      #nsc-app-shell :is(button, a, [tabindex]):focus:not(:focus-visible) {
+        outline: none;
+      }
+      #nsc-app-shell :is(.nsc-nav-item, .nsc-mini-btn, .nsc-ns-switch-item, .nsc-right-tab, .nsc-hub-tab, .nsc-quick-btn, .nsc-mac-btn, .nsc-send-btn, .nsc-pager-btn, .nsc-hb-btn, .nsc-wf-refresh-btn, .nsc-sn-post, .nsc-avatar-btn, .nsc-msg-author, .nsc-react-pill, .nsc-rail-item, .nsc-theme-btn, .nsc-pane-toggle, .nsc-topic-item, .nsc-sn-card, .nsc-hot-row):focus-visible {
+        outline: 2px solid var(--nsc-focus-ring); outline-offset: 1px;
       }
       @media (prefers-reduced-motion: reduce) {
         #nsc-app-shell *,
@@ -13980,15 +14205,15 @@
           transition: none !important;
         }
         .nsc-msg.nsc-flash:not(.is-self) > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
-        .nsc-thread-item.nsc-flash > .nsc-thread-body > .nsc-thread-content {
-          box-shadow: 0 0 0 2px var(--nsc-bg-chat), 0 0 0 4.5px var(--nsc-accent) !important;
+        .nsc-thread-item.nsc-flash:not(.is-self-thread) > .nsc-thread-body > .nsc-thread-content {
+          box-shadow: inset 0 0 18px var(--nsc-flash-wash), 0 0 0 1.5px var(--nsc-flash-ring), 0 0 0 4px var(--nsc-flash-halo) !important;
         }
-        .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble {
-          box-shadow: 0 0 0 2.5px var(--nsc-bg-chat), 0 0 0 5px #f59e0b !important;
+        .nsc-msg.nsc-flash.is-self > .nsc-msg-main > .nsc-bubble-row > .nsc-bubble,
+        .nsc-thread-item.nsc-flash.is-self-thread > .nsc-thread-body > .nsc-thread-content {
+          box-shadow: inset 0 0 0 1.5px var(--nsc-flash-self-rim), 0 0 0 3px var(--nsc-flash-self-halo) !important;
         }
         .nsc-thread-item.nsc-flash {
-          background-color: color-mix(in srgb, var(--nsc-accent) 14%, transparent) !important;
-          box-shadow: inset 3px 0 0 var(--nsc-accent) !important;
+          background-color: var(--nsc-flash-row-wash) !important;
         }
       }
   `);
@@ -16771,17 +16996,28 @@
 
     const dockEl = shell.querySelector("#nsc-composer-dock");
     if (dockEl) {
+      let composerCollapseRaf = 0;
+      const cancelComposerCollapse = () => {
+        if (composerCollapseRaf && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(composerCollapseRaf);
+        }
+        composerCollapseRaf = 0;
+      };
       applyComposerPrefsToDom();
       dockEl.addEventListener("pointerdown", () => {
+        cancelComposerCollapse();
         _composerEngaged = true;
         syncComposerCompactState(true);
       }, true);
       dockEl.addEventListener("focusin", () => {
+        cancelComposerCollapse();
         _composerEngaged = true;
         syncComposerCompactState(true);
       });
       document.addEventListener("pointerdown", (e) => {
         if (!dockEl.isConnected || dockEl.style.display === "none") return;
+        if (dockEl.classList.contains("is-compact") && !_composerEngaged) return;
+        if (state.composerPrefs && state.composerPrefs.pinned) return;
         const t = e.target;
         if (t && t.closest && (
           t.closest("#nsc-composer-dock") ||
@@ -16794,7 +17030,16 @@
           return;
         }
         _composerEngaged = false;
-        syncComposerCompactState(false);
+        if (typeof requestAnimationFrame === "function") {
+          if (composerCollapseRaf) return;
+          composerCollapseRaf = requestAnimationFrame(() => {
+            composerCollapseRaf = 0;
+            if (!dockEl.isConnected || dockEl.style.display === "none" || _composerEngaged) return;
+            syncComposerCompactState(false);
+          });
+        } else {
+          syncComposerCompactState(false);
+        }
       });
     }
 
@@ -17367,6 +17612,7 @@
           const curCtx = getActiveComposerContextKey();
           if (curCtx) _composerDrafts.set(curCtx, getNativeEditorValue(nat));
           _activeComposerCtxKey = "newpost";
+          _activeComposerMode = "newpost";
           nat.classList.remove("fullscreen", "is-wide");
           delete nat.dataset.nscScreen;
           positionDockWideEditor(nat, false);
@@ -17909,6 +18155,7 @@
   // Module: 05-shell-composer/03-composer-unified.js
   // ==========================================================================
   let _activeComposerCtxKey = "";
+  let _activeComposerMode = "";
   const _composerDrafts = new Map();
 
   function getActiveComposerContextKey() {
@@ -18184,6 +18431,8 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("composer-submit", () => {
       ++_composerAuthSeq;
+      _activeComposerCtxKey = "";
+      _activeComposerMode = "";
       _composerDrafts.clear();
     });
   }
@@ -19466,35 +19715,73 @@
         const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
         const curUni = document.getElementById("nsc-unified-composer");
         if (isComposerVisible(curNat)) {
-          _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(curNat));
+          const v = getNativeEditorValue(curNat);
+          if (v) _composerDrafts.set(_activeComposerCtxKey, v);
+          else _composerDrafts.delete(_activeComposerCtxKey);
         } else if (isComposerVisible(curUni)) {
           const uTa = curUni.querySelector("#nsc-unified-ta");
-          if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+          if (uTa) {
+            if (uTa.value) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+            else _composerDrafts.delete(_activeComposerCtxKey);
+          }
         }
       }
       _activeComposerCtxKey = "";
+      _activeComposerMode = "none";
       if (dock) dock.style.display = "none";
       return;
     }
+    const wasDockHidden = Boolean(dock && dock.style && dock.style.display === "none");
     if (dock) dock.style.display = "";
 
+    const modeStr = modeOrNative === "pm" || state.activePmPeer ? "pm" : "post";
     const preferUnified = isMobileComposerViewport();
     const nativeEditor = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)") || document.querySelector("#nsk-frame .md-editor");
     let unified = document.getElementById("nsc-unified-composer");
 
+    const prevCtxKey = _activeComposerCtxKey;
     const nextCtxKey = getActiveComposerContextKey();
-    if (_activeComposerCtxKey && nextCtxKey !== _activeComposerCtxKey) {
+    if (prevCtxKey && nextCtxKey !== prevCtxKey) {
       if (isComposerVisible(nativeEditor)) {
-        _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(nativeEditor));
+        const prevVal = getNativeEditorValue(nativeEditor);
+        if (prevVal) _composerDrafts.set(prevCtxKey, prevVal);
+        else _composerDrafts.delete(prevCtxKey);
       } else if (isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
-        if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+        if (uTa) {
+          if (uTa.value) _composerDrafts.set(prevCtxKey, uTa.value);
+          else _composerDrafts.delete(prevCtxKey);
+        }
       }
     }
-    const ctxChanged = nextCtxKey !== _activeComposerCtxKey;
+    const ctxChanged = nextCtxKey !== prevCtxKey;
     _activeComposerCtxKey = nextCtxKey;
 
     if (nativeEditor && !preferUnified) {
+      const nativeAlreadyReady = Boolean(
+        !wasDockHidden &&
+        modeStr === "post" &&
+        _activeComposerMode === "post" &&
+        prevCtxKey !== "newpost" &&
+        composerBody.contains(nativeEditor) &&
+        isComposerVisible(nativeEditor) &&
+        (!unified || !isComposerVisible(unified)) &&
+        nativeEditor.dataset?.nscEnhanced === "1"
+      );
+      if (nativeAlreadyReady) {
+        if (ctxChanged) {
+          const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+          const curVal = getNativeEditorValue(nativeEditor);
+          if (curVal !== nextDraft) {
+            setNativeEditorValue(nativeEditor, nextDraft, { resetHistory: true });
+          } else if (dock && !dock.classList.contains("is-compact") && !curVal.trim() && !(state.composerPrefs && state.composerPrefs.pinned)) {
+            _composerEngaged = false;
+            syncComposerCompactState(false);
+          }
+        }
+        return;
+      }
+
       let carryUnifiedDraft = "";
       if (!ctxChanged && isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
@@ -19513,14 +19800,48 @@
       if (unified) setComposerVisibility(unified, false);
       syncNativeEditorContextUi(nativeEditor);
       if (ctxChanged) {
-        setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
+        const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+        if (getNativeEditorValue(nativeEditor) !== nextDraft) {
+          setNativeEditorValue(nativeEditor, nextDraft, { resetHistory: true });
+        }
       } else if (carryUnifiedDraft && !getNativeEditorValue(nativeEditor).trim()) {
         setNativeEditorValue(nativeEditor, carryUnifiedDraft, { resetHistory: false });
       }
       if (typeof refreshNativeCodeMirrorLayout === "function") {
         refreshNativeCodeMirrorLayout(nativeEditor, { settle: true });
       }
+      _activeComposerMode = modeStr;
       syncComposerCompactState(false);
+      return;
+    }
+
+    const unifiedAlreadyReady = Boolean(
+      !wasDockHidden &&
+      modeStr === "post" &&
+      _activeComposerMode === "post" &&
+      prevCtxKey !== "newpost" &&
+      unified &&
+      composerBody.contains(unified) &&
+      isComposerVisible(unified) &&
+      (!nativeEditor || !isComposerVisible(nativeEditor))
+    );
+    if (unifiedAlreadyReady) {
+      if (ctxChanged) {
+        const uTa = unified.querySelector("#nsc-unified-ta");
+        const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+        const curUVal = uTa ? uTa.value : "";
+        if (curUVal !== nextDraft) {
+          if (typeof unified._setValue === "function") {
+            unified._setValue(nextDraft, true);
+          } else if (uTa) {
+            uTa.value = nextDraft;
+            uTa.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        } else if (dock && !dock.classList.contains("is-compact") && !curUVal.trim() && !(state.composerPrefs && state.composerPrefs.pinned)) {
+          _composerEngaged = false;
+          syncComposerCompactState(false);
+        }
+      }
       return;
     }
 
@@ -19552,11 +19873,14 @@
     }
     if (ctxChanged && unified) {
       const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
-      if (typeof unified._setValue === "function") {
-        unified._setValue(nextDraft, true);
-      } else if (uTa) {
-        uTa.value = nextDraft;
-        uTa.dispatchEvent(new Event("input", { bubbles: true }));
+      const curUVal = uTa ? uTa.value : "";
+      if (curUVal !== nextDraft) {
+        if (typeof unified._setValue === "function") {
+          unified._setValue(nextDraft, true);
+        } else if (uTa) {
+          uTa.value = nextDraft;
+          uTa.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
     } else if (carryNativeDraft && uTa && !uTa.value.trim()) {
       if (typeof unified._setValue === "function") {
@@ -19566,6 +19890,7 @@
         uTa.dispatchEvent(new Event("input", { bubbles: true }));
       }
     }
+    _activeComposerMode = modeStr;
     syncComposerCompactState(false);
   }
 
@@ -19929,6 +20254,9 @@
 
   function cleanupNativeEditor(ed) {
     if (!ed) return;
+    if (ed.closest && ed.closest("#nsc-composer-body")) {
+      _activeComposerMode = "";
+    }
     if (typeof cancelNativeCodeMirrorLayoutTimers === "function") {
       cancelNativeCodeMirrorLayoutTimers(ed);
     }
@@ -23313,7 +23641,17 @@
     if (channelId !== "history") {
       state.lastBrowseChannel = channelId;
     }
-    if (state.activeChannel !== channelId) {
+    const channelChanged = state.activeChannel !== channelId;
+    if (!opts.preserveSessionAnchors && (channelChanged || forceRefresh)) {
+      if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors();
+      else if (state._sessionReadAnchorKeys && typeof state._sessionReadAnchorKeys.clear === "function") {
+        state._sessionReadAnchorKeys.clear();
+      }
+    }
+    if (typeof clearTopicPointerGuard === "function") {
+      clearTopicPointerGuard({ flush: false });
+    }
+    if (channelChanged) {
       state.readFilterMode = "all";
       state.notifFilterReadOnly = false;
       state.boardUnreadTopChannel = "";
@@ -23354,33 +23692,33 @@
 
     if (channelId === "at-me" || channelId === "reply-me") {
       const st = state.notifData[channelId];
-      if (st.items.length > 0) renderTopicList();
+      if (st.items.length > 0) renderTopicList({ force: true });
       if (forceRefresh || !st.loaded) {
-        fetchNotifications(channelId);
-      } else if (!st.marking) {
+        fetchNotifications(channelId, false, null, opts.skipUnreadFetch ? { skipCounts: true } : {});
+      } else if (!st.marking && !opts.skipUnreadFetch) {
         fetchUnreadCounts(channelId);
       }
       return;
     }
 
     if (channelId === "pm") {
-      if (state.pmList.items.length > 0 || (!forceRefresh && state.pmList.loaded)) renderTopicList();
+      if (state.pmList.items.length > 0 || (!forceRefresh && state.pmList.loaded)) renderTopicList({ force: true });
       if (forceRefresh || !state.pmList.loaded) {
         fetchPmList();
-        fetchUnreadCounts("pm");
-      } else {
+        if (!opts.skipUnreadFetch) fetchUnreadCounts("pm");
+      } else if (!opts.skipUnreadFetch) {
         fetchUnreadCounts("pm");
       }
       return;
     }
 
     if (channelId === "sys-notice") {
-      if (state.sysNoticeList.items.length > 0 || (!forceRefresh && state.sysNoticeList.loaded)) renderTopicList();
+      if (state.sysNoticeList.items.length > 0 || (!forceRefresh && state.sysNoticeList.loaded)) renderTopicList({ force: true });
       if (forceRefresh || !state.sysNoticeList.loaded) {
         fetchSysNotices(false);
-        fetchUnreadCounts("sys-notice");
+        if (!opts.skipUnreadFetch) fetchUnreadCounts("sys-notice");
       } else {
-        fetchUnreadCounts("sys-notice");
+        if (!opts.skipUnreadFetch) fetchUnreadCounts("sys-notice");
         setTimeout(() => enrichSysNoticeTitles(), 120);
       }
       return;
@@ -23438,8 +23776,38 @@
   let _unreadPollerStarted = false;
   let _lastUnreadTriggerAt = 0;
   const _autoClearedOlderNotifKey = Object.create(null);
+  const _autoClearingOlderNotifKey = Object.create(null);
   let _coldMessageRetryTimer = 0;
   let _coldMessageRetryUsed = false;
+
+  function waitWithSignal(ms, signal) {
+    if (signal?.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = 0;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          try { clearTimeout(timer); } catch (_) {}
+          timer = 0;
+        }
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolve(ok);
+      };
+      const onAbort = () => finish(false);
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      if (typeof setTimeout === "function") {
+        timer = setTimeout(() => finish(true), ms);
+      } else {
+        finish(true);
+      }
+    });
+  }
 
   function clearColdMessageRetryTimer() {
     if (_coldMessageRetryTimer) {
@@ -23450,6 +23818,7 @@
 
   function resetNotificationAutoClearState() {
     for (const k of Object.keys(_autoClearedOlderNotifKey)) delete _autoClearedOlderNotifKey[k];
+    for (const k of Object.keys(_autoClearingOlderNotifKey)) delete _autoClearingOlderNotifKey[k];
     clearColdMessageRetryTimer();
     _coldMessageRetryUsed = false;
   }
@@ -23521,9 +23890,12 @@
       if (!counts || !_unreadCountGuard.isCurrent(tok.seq) || uid !== notificationAccountId()) return;
       const refreshes = [];
       const msgRefreshes = [];
+      const autoClearCandidates = [];
       const visible = document.visibilityState === "visible";
       for (const [kind, { countKey }] of Object.entries(_notificationChannels)) {
         const store = state.notifData[kind];
+        if (!store) continue;
+        if (!allowDuringMark && store.marking) continue;
         const count = parseUnreadCount(counts, countKey);
         if (count === null) continue;
         const previous = notificationRemoteCount(kind, store);
@@ -23537,7 +23909,11 @@
           store.canDeductLocal = false;
         }
         state.unreadCounts[countKey] = count;
-        if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
+        if (calibrate) {
+          refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
+        } else if (skipKind === kind && count > 0 && store.loaded && !store.loading && store._foregroundVisited) {
+          autoClearCandidates.push([kind, store, count]);
+        }
       }
       const prevTotal = state.totalMessageUnread;
       const total = parseUnreadCount(counts, "message");
@@ -23642,6 +24018,9 @@
       } else {
         updateNotificationViews();
       }
+      for (const [kind, store, count] of autoClearCandidates) {
+        maybeAutoClearOffWindowNotif(kind, uid, store, count);
+      }
       if (!skipKind) await Promise.all(refreshes);
     } catch (_) {}
   }
@@ -23655,19 +24034,6 @@
     return store.remoteUnreadCount ?? parseUnreadCount(state.unreadCounts, _notificationChannels[kind].countKey) ?? 0;
   }
 
-  function notificationBadgeCount(store, remoteCount) {
-    if (!store.canDeductLocal) return remoteCount;
-    let localOnly = 0;
-    let knownUnread = 0;
-    for (const row of store.items) {
-      if (row.serverViewed !== false) continue;
-      if (row.localViewed) localOnly++;
-      else knownUnread++;
-    }
-    // If the snapshots disagree, we cannot safely attribute the count to these rows.
-    return localOnly + knownUnread <= remoteCount ? remoteCount - localOnly : remoteCount;
-  }
-
   function updateNotificationReadState(store, uid, cleanHistory) {
     if (!state.readNotifs || typeof state.readNotifs !== "object" || Array.isArray(state.readNotifs)) state.readNotifs = {};
     let removed = false;
@@ -23678,10 +24044,44 @@
         delete state.readNotifs[key];
         removed = true;
       }
-      row.localViewed = false;
       row.viewed = row.serverViewed === true;
     }
     if (removed) saveJson(LS.READ_NOTIFS, state.readNotifs);
+  }
+
+  function getNotificationAnchorKey(item, kind = "") {
+    if (!item) return "";
+    if (item.rowKey) return String(item.rowKey);
+    if (kind === "pm") return item.uid ? `pm:${item.uid}` : "";
+    if (kind === "sys-notice") {
+      const ids = Array.isArray(item.ids) && item.ids.length > 0 ? item.ids : (item.id ? [item.id] : []);
+      return ids.length ? `sys:${ids.join(",")}` : "";
+    }
+    if ((kind === "at-me" || kind === "reply-me") && item.id) {
+      return `${kind}:${item.id}:${item.postId || ""}:${item.floorId || 0}`;
+    }
+    return "";
+  }
+
+  function addSessionReadAnchor(key) {
+    const clean = String(key || "").trim();
+    if (!clean) return;
+    if (!(state._sessionReadAnchorKeys instanceof Set)) {
+      state._sessionReadAnchorKeys = new Set();
+    }
+    state._sessionReadAnchorKeys.add(clean);
+  }
+
+  function clearSessionReadAnchors(kind = "") {
+    if (!(state._sessionReadAnchorKeys instanceof Set) || state._sessionReadAnchorKeys.size === 0) return;
+    if (!kind) {
+      state._sessionReadAnchorKeys.clear();
+      return;
+    }
+    const prefix = kind === "sys-notice" ? "sys:" : `${kind}:`;
+    for (const k of Array.from(state._sessionReadAnchorKeys)) {
+      if (k.startsWith(prefix)) state._sessionReadAnchorKeys.delete(k);
+    }
   }
 
   function isNotificationItemUnread(item, kind = "") {
@@ -23693,15 +24093,25 @@
     return false;
   }
 
-  function sortNotificationRows(items, kind = "") {
+  function sortNotificationRows(items, kind = "", opts = null) {
     const list = Array.isArray(items) ? items.slice() : [];
-    const unreadFirst = state.notifSortUnreadFirst !== false;
+    const anchorSet = opts && opts.anchorKeys instanceof Set
+      ? opts.anchorKeys
+      : (opts && opts.ignoreAnchors
+        ? null
+        : (state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.size > 0
+          ? state._sessionReadAnchorKeys
+          : null));
+    const isUnreadWeighted = (item) => {
+      if (isNotificationItemUnread(item, kind)) return true;
+      if (!anchorSet || anchorSet.size === 0) return false;
+      const ak = getNotificationAnchorKey(item, kind);
+      return Boolean(ak && anchorSet.has(ak));
+    };
     return list.sort((a, b) => {
-      if (unreadFirst) {
-        const ua = isNotificationItemUnread(a, kind) ? 0 : 1;
-        const ub = isNotificationItemUnread(b, kind) ? 0 : 1;
-        if (ua !== ub) return ua - ub;
-      }
+      const ua = isUnreadWeighted(a) ? 0 : 1;
+      const ub = isUnreadWeighted(b) ? 0 : 1;
+      if (ua !== ub) return ua - ub;
       const tsDiff = (Number(b?.ts) || 0) - (Number(a?.ts) || 0);
       if (tsDiff !== 0) return tsDiff;
       const oa = typeof a?.serverOrder === "number" ? a.serverOrder : null;
@@ -23951,6 +24361,7 @@
     let cappedByServer = false;
     let hitPageCap = false;
     let pageError = null;
+    let page1Count = 0;
     for (let page = 1; page <= 8; page++) {
       let json;
       try {
@@ -23963,15 +24374,18 @@
         });
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
+        if (page === 2 && page1Count >= 50) cappedByServer = true;
         pageError = err?.message || "后续分页加载失败";
         break;
       }
       const raw = Array.isArray(json?.data) ? json.data : json?.notifications;
       if (json?.success === false || !Array.isArray(raw)) {
         if (page === 1) throw new Error("通知列表响应无效");
+        if (page === 2 && page1Count >= 50) cappedByServer = true;
         pageError = "后续分页响应无效";
         break;
       }
+      if (page === 1) page1Count = raw.length;
       let added = 0;
       for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
@@ -24027,16 +24441,37 @@
     return "";
   }
 
-  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false } = {}) {
+  function maybeAutoClearOffWindowNotif(kind, uid, store, remoteCount) {
+    if (kind !== "at-me" && kind !== "reply-me") return null;
+    if (!uid || !store || uid !== notificationAccountId() || store !== state.notifData[kind]) return null;
+    if (!store.loaded || store.loading || store.marking) return null;
+    if (store.error && !store._pageErrorOnly) return null;
+    const count = Number(remoteCount);
+    if (!Number.isSafeInteger(count) || count <= 0) return null;
+    if (!Array.isArray(store.items) || !store.items.every((row) => row && row.serverViewed === true)) return null;
+    const clearKey = `${uid}:${count}`;
+    if (_autoClearedOlderNotifKey[kind] === clearKey || _autoClearingOlderNotifKey[kind] === clearKey) return null;
+    _autoClearingOlderNotifKey[kind] = clearKey;
+    return markCategoryNotificationsRead(kind, "all", {
+      silentError: true,
+      autoClearKey: clearKey,
+    }).catch(() => {}).finally(() => {
+      if (_autoClearingOlderNotifKey[kind] === clearKey) delete _autoClearingOlderNotifKey[kind];
+    });
+  }
+
+  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false, allowDuringMark = false } = {}) {
     const store = state.notifData[kind];
     const config = _notificationChannels[kind];
     const uid = notificationAccountId();
-    if (!store || !config || !uid) return;
+    if (!store || !config || !uid || (store.marking && !allowDuringMark)) return;
     const guard = _notifGuards[kind];
     const tok = guard.next();
     const current = () => uid === notificationAccountId() && store === state.notifData[kind] && guard.isCurrent(tok.seq);
     store.loading = true;
     store.error = null;
+    store._pageErrorOnly = false;
+    if (!silent) store._foregroundVisited = true;
     if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     let generation;
     try {
@@ -24052,43 +24487,31 @@
       store.cappedByServer = Boolean(items._cappedByServer);
       store.hitPageCap = Boolean(items._hitPageCap);
       store.error = items._pageError || null;
+      store._pageErrorOnly = Boolean(items._pageError);
       store.canDeductLocal = count !== null && count === notificationRemoteCount(kind, store);
       updateNotificationReadState(store, uid, !cold);
     } catch (err) {
       if (current() && generation === store.countGeneration && err?.name !== "AbortError") {
         store.error = err.message;
+        store._pageErrorOnly = false;
         store.canDeductLocal = false;
       }
     } finally {
       if (current()) {
-        let shouldAutoClearOffWindow = false;
-        let autoClearCount = 0;
+        let autoClearRemote = 0;
         if (generation === store.countGeneration) {
           const remoteCount = notificationRemoteCount(kind, store);
           store.remoteUnreadCount = remoteCount;
-          state.unreadCounts[config.countKey] = notificationBadgeCount(store, remoteCount);
-          if (
-            !silent &&
-            store.loaded &&
-            !store.error &&
-            !store.marking &&
-            store.items.length > 0 &&
-            remoteCount > 0 &&
-            store.items.every((row) => row.serverViewed === true)
-          ) {
-            const clearKey = `${uid}:${remoteCount}`;
-            if (_autoClearedOlderNotifKey[kind] !== clearKey) {
-              _autoClearedOlderNotifKey[kind] = clearKey;
-              shouldAutoClearOffWindow = true;
-              autoClearCount = remoteCount;
-            }
+          state.unreadCounts[config.countKey] = remoteCount;
+          if (!silent && remoteCount > 0) {
+            autoClearRemote = remoteCount;
           }
         }
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
         updateNotificationViews(kind);
-        if (shouldAutoClearOffWindow && autoClearCount > 0) {
-          markCategoryNotificationsRead(kind, "all", { silentError: true }).catch(() => {});
+        if (autoClearRemote > 0) {
+          maybeAutoClearOffWindowNotif(kind, uid, store, autoClearRemote);
         }
       }
     }
@@ -24143,7 +24566,7 @@
     return store.marking;
   }
 
-  async function markCategoryNotificationsRead(kind, idsOrAll, { silentError = false } = {}) {
+  async function markCategoryNotificationsRead(kind, idsOrAll, { silentError = false, autoClearKey = "" } = {}) {
     const uid = notificationAccountId();
     if (!uid) return;
     if (kind === "at-me" || kind === "reply-me") {
@@ -24152,13 +24575,18 @@
       if (!config || !store) return;
       if (store.marking) {
         if (!store._pendingMarkQueue) store._pendingMarkQueue = [];
-        store._pendingMarkQueue.push(idsOrAll);
+        store._pendingMarkQueue.push({ idsOrAll, silentError });
         await store.marking;
+        if (uid !== notificationAccountId() || state.notifData[kind] !== store) return;
         if (!store._pendingMarkQueue || store._pendingMarkQueue.length === 0) return;
         const queued = store._pendingMarkQueue.splice(0, store._pendingMarkQueue.length);
-        const nextAll = queued.some((x) => x === "all");
-        const nextIds = nextAll ? "all" : queued.flatMap((x) => (Array.isArray(x) ? x : [x]));
-        return markCategoryNotificationsRead(kind, nextIds);
+        const nextAll = queued.some((x) => x.idsOrAll === "all");
+        if (store._lastMarkClearedAll && !nextAll && notificationRemoteCount(kind, store) === 0) {
+          return;
+        }
+        const nextIds = nextAll ? "all" : queued.flatMap((x) => (Array.isArray(x.idsOrAll) ? x.idsOrAll : [x.idsOrAll]));
+        const nextSilent = queued.every((x) => Boolean(x.silentError));
+        return markCategoryNotificationsRead(kind, nextIds, { silentError: nextSilent });
       }
       const isAll = idsOrAll === "all";
       const ids = isAll
@@ -24169,25 +24597,65 @@
       if (_notifGuards[kind]) _notifGuards[kind].abort();
       const endpoint = `/api/notification/${config.path}/markViewed${isAll ? "?all=true" : ""}`;
       const payload = isAll ? null : (kind === "at-me" ? { atMe: ids } : { replys: ids });
-      return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
+      const prevRemote = notificationRemoteCount(kind, store);
+      let postAutoClearRemote = 0;
+      const markPromise = runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
+        store._lastMarkClearedAll = false;
         await postNotificationViewed(endpoint, payload, signal);
         if (!current()) return;
-        const counts = await loadUnreadCounts(signal).catch(() => null);
-        if (!current()) return;
-        const remoteCount = parseUnreadCount(counts, config.countKey);
+
+        const readBackOnce = async () => {
+          const expectedForScan = isAll ? 0 : Math.max(0, prevRemote - ids.length);
+          const itemsMap = await loadNotificationItems(kind, expectedForScan, signal);
+          if (!current()) return null;
+          const counts = await loadUnreadCounts(signal).catch(() => null);
+          if (!current()) return null;
+          const remoteCount = parseUnreadCount(counts, config.countKey);
+          return { itemsMap, counts, remoteCount };
+        };
+
+        const inspectSingle = (rb) => {
+          const rows = [...rb.itemsMap.values()];
+          const byId = new Map();
+          let unreadInRows = 0;
+          for (const r of rows) {
+            if (r.id > 0) byId.set(r.id, r);
+            if (r.serverViewed === false) unreadInRows++;
+          }
+          const unconfirmedIds = [];
+          for (const id of ids) {
+            const row = byId.get(id);
+            if (row && row.serverViewed !== true) unconfirmedIds.push(id);
+          }
+          const countLag = rb.remoteCount !== null && prevRemote > 0 && rb.remoteCount >= prevRemote && unreadInRows < rb.remoteCount;
+          return { unconfirmedIds, countLag };
+        };
+
+        let rb = await readBackOnce();
+        if (!rb || !current()) return;
+
+        let singleCheck = !isAll ? inspectSingle(rb) : null;
+        if (singleCheck && (singleCheck.unconfirmedIds.length > 0 || singleCheck.countLag)) {
+          const waited = await waitWithSignal(350, signal);
+          if (!waited || !current()) return;
+          const retryRb = await readBackOnce();
+          if (!retryRb || !current()) return;
+          rb = retryRb;
+          singleCheck = inspectSingle(rb);
+        }
+
+        const { itemsMap, counts, remoteCount } = rb;
         if (remoteCount !== null) {
           store.remoteUnreadCount = remoteCount;
           store.countGeneration = Symbol();
         }
-        const nextCount = remoteCount ?? notificationRemoteCount(kind, store);
-        const itemsMap = await loadNotificationItems(kind, nextCount, signal);
-        if (!current()) return;
         store.items = [...itemsMap.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
         store.loaded = true;
         store.accountId = uid;
         store.cappedByServer = Boolean(itemsMap._cappedByServer);
         store.hitPageCap = Boolean(itemsMap._hitPageCap);
         store.error = itemsMap._pageError || null;
+        store._pageErrorOnly = Boolean(itemsMap._pageError);
         store.canDeductLocal = remoteCount !== null;
         updateNotificationReadState(store, uid, true);
         if (isAll && remoteCount === 0 && state.readNotifs && typeof state.readNotifs === "object") {
@@ -24201,24 +24669,42 @@
           }
           if (pruned) saveJson(LS.READ_NOTIFS, state.readNotifs);
         }
+        if (isAll) {
+          store._lastMarkClearedAll = remoteCount === 0;
+          if (autoClearKey && remoteCount !== null) {
+            if (remoteCount === 0) delete _autoClearedOlderNotifKey[kind];
+            else _autoClearedOlderNotifKey[kind] = `${uid}:${remoteCount}`;
+          }
+        }
         const finalRemote = notificationRemoteCount(kind, store);
-        state.unreadCounts[config.countKey] = notificationBadgeCount(store, finalRemote);
+        state.unreadCounts[config.countKey] = finalRemote;
         if (counts) {
           for (const [k, cfg] of Object.entries(_notificationChannels)) {
             if (k === kind) continue;
             const c = parseUnreadCount(counts, cfg.countKey);
-            if (c !== null && state.notifData[k]) {
+            if (c !== null && state.notifData[k] && !state.notifData[k].marking) {
               state.notifData[k].remoteUnreadCount = c;
-              state.unreadCounts[cfg.countKey] = notificationBadgeCount(state.notifData[k], c);
+              state.unreadCounts[cfg.countKey] = c;
             }
           }
           const totalMsg = parseUnreadCount(counts, "message");
           reconcileMessageTotalFromRead(totalMsg, uid);
         }
+        if (singleCheck && singleCheck.unconfirmedIds.length > 0) {
+          throw new Error("官方接口未确认该通知已读，请重试或前往官方通知页核查");
+        }
         if (isAll && remoteCount !== null && remoteCount > 0 && !silentError) {
           throw new Error(`官方接口返回成功，但仍有 ${remoteCount} 条未读未消除（可能为较早或已删帖通知），请前往官方通知页核查`);
         }
+        if (!isAll && finalRemote > 0 && store.items.every((row) => row.serverViewed === true) && (!store.error || store._pageErrorOnly)) {
+          postAutoClearRemote = finalRemote;
+        }
       }, { silentError });
+      await markPromise;
+      if (ownsStore() && postAutoClearRemote > 0 && (!store._pendingMarkQueue || store._pendingMarkQueue.length === 0)) {
+        await maybeAutoClearOffWindowNotif(kind, uid, store, postAutoClearRemote);
+      }
+      return markPromise;
     }
     if (kind === "pm" || kind === "sys-notice") {
       const isPm = kind === "pm";
@@ -24235,16 +24721,25 @@
         return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
           await postNotificationViewed("/api/notification/message/markViewed?all=true", null, signal);
           if (!current()) return;
-          const prevGen = state.messageCountGeneration;
-          await fetchUnreadCounts(null, { allowDuringMark: true, forceMessageRefresh: true });
+          const syncAllMessages = async () => {
+            const prevGen = state.messageCountGeneration;
+            await fetchUnreadCounts(null, { allowDuringMark: true, forceMessageRefresh: true });
+            if (!current()) return;
+            if (state.messageCountGeneration === prevGen) {
+              await Promise.all([
+                fetchPmList(true, { allowDuringMark: true }),
+                fetchSysNotices(true, { allowDuringMark: true }),
+              ]);
+            }
+          };
+          await syncAllMessages();
           if (!current()) return;
-          if (state.messageCountGeneration === prevGen) {
-            await Promise.all([
-              fetchPmList(true, { allowDuringMark: true }),
-              fetchSysNotices(true, { allowDuringMark: true }),
-            ]);
+          if (state.totalMessageUnread > 0) {
+            const waited = await waitWithSignal(350, signal);
+            if (!waited || !current()) return;
+            await syncAllMessages();
+            if (!current()) return;
           }
-          if (!current()) return;
           if (state.pmList.error || state.sysNoticeList.error) {
             throw new Error("已标为已读，未能完整刷新未读消息");
           }
@@ -24258,8 +24753,17 @@
   }
 
   function markNotificationViewed(kind, item) {
-    if (!item || !item.id || item.viewed) return Promise.resolve();
-    return markCategoryNotificationsRead(kind, [item.id]);
+    if (!item || item.viewed) return Promise.resolve();
+    const id = Number(item.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      const store = state.notifData?.[kind];
+      if (store) {
+        store.markError = "该通知缺少有效通知 ID，无法单条标读，请点击「全部已读」或前往官方通知页核查";
+        updateNotificationViews(kind);
+      }
+      return Promise.resolve();
+    }
+    return markCategoryNotificationsRead(kind, [id]);
   }
 
   // Keep both toolbars disabled for the same invocation, including redraws.
@@ -24305,30 +24809,40 @@
 
   function appendNotificationStatus(container, kind, list = []) {
     const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
+    if (!store) return;
     const countKey = _notificationChannels[kind]?.countKey;
     const messages = [];
     if (store.markError || ((countKey || store.items.length) && store.error)) messages.push(store.markError || store.error);
     const unknown = !countKey && unassignedMessageNotice();
     if (unknown) messages.push(unknown);
-    const localOnly = countKey && store.items.some((row) => row.localViewed);
-    if (localOnly) messages.push("仅本机标读，未更改官方读态");
-    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
-      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
+    if (countKey && store.loaded && !store.loading) {
+      const badgeCount = Number(state.unreadCounts[countKey]) || 0;
+      const visibleUnread = Array.isArray(list) ? list.filter((row) => !row.viewed).length : 0;
+      if (badgeCount > visibleUnread) {
+        const rawUnread = Array.isArray(store.items) ? store.items.filter((row) => !row.viewed).length : 0;
+        const blockedUnread = Array.isArray(store.items)
+          ? store.items.filter((row) => !row.viewed && typeof isMemberHidden === "function" && isMemberHidden(row.author)).length
+          : 0;
+        const isReadOnlyFilter = state.activeChannel === kind && Boolean(state.notifFilterReadOnly);
+        if (isReadOnlyFilter && rawUnread > 0) {
+          messages.push(`已开启仅看已读（另有 ${badgeCount} 条未读）`);
+        } else if (blockedUnread > 0) {
+          const extraOffWindow = Math.max(0, badgeCount - rawUnread);
+          messages.push(
+            extraOffWindow > 0
+              ? `含 ${blockedUnread} 条已屏蔽用户未读及 ${extraOffWindow} 条窗口外未读`
+              : `含 ${blockedUnread} 条已屏蔽用户未读，未在列表显示`
+          );
+        } else {
+          messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
+        }
+      }
     }
     if (!messages.length) return;
     const status = document.createElement("div");
     status.className = "nsc-notification-status";
     status.setAttribute("role", "status");
     status.textContent = messages.join("；");
-    if (localOnly) {
-      status.textContent += " · ";
-      const link = document.createElement("a");
-      link.href = "/notification";
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "官方通知";
-      status.appendChild(link);
-    }
     container.appendChild(status);
   }
 
@@ -24345,6 +24859,7 @@
     const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
     let streamUnreadFound = 0;
+    let consecutiveZeroUnreadPages = 0;
     let cappedByServer = false;
     let scanComplete = false;
     for (let page = 1; page <= 20; page++) {
@@ -24360,6 +24875,7 @@
         const pageRows = json?.msgArray;
         if (json?.success === false || !Array.isArray(pageRows)) throw new Error("消息列表响应无效");
         let added = 0;
+        let pageUnreadFound = 0;
         for (const row of pageRows) {
           if (!row) continue;
           const id = parseUnreadCount(row, "id");
@@ -24373,9 +24889,14 @@
           if (isIncomingUnread) streamUnreadFound++;
           if (owner && (peer !== null || owner !== 5230)) {
             rows.push({ row, owner });
-            if (isIncomingUnread) unreadFound++;
+            if (isIncomingUnread) {
+              unreadFound++;
+              pageUnreadFound++;
+            }
           }
         }
+        if (pageUnreadFound === 0) consecutiveZeroUnreadPages++;
+        else consecutiveZeroUnreadPages = 0;
         if (page > 1 && pageRows.length >= 20 && !added) {
           if (peer === 5230) cappedByServer = true;
           else scanComplete = true;
@@ -24396,8 +24917,15 @@
           break;
         }
         // Avoid 20-page PM refresh storm (and 429 rate-limits) when 5230 already hit its 100-row cap
-        // and the latest 5 PM pages (100+ messages) contain zero unread PMs.
-        if (peer === null && page >= 5 && unreadFound === 0 && reqSatisfied && state.sysNoticeList?.loaded && state.sysNoticeList?.cappedByServer) {
+        // and the latest pages (page >= 5 with >= 3 consecutive zero-unread PM pages) show no further unread PMs.
+        if (
+          peer === null &&
+          page >= 5 &&
+          consecutiveZeroUnreadPages >= 3 &&
+          reqSatisfied &&
+          state.sysNoticeList?.loaded &&
+          state.sysNoticeList?.cappedByServer
+        ) {
           scanComplete = true;
           break;
         }
@@ -24533,7 +25061,7 @@
       name: peer.name || peer.author || `用户 ${peerUid}`,
       avatar: (typeof safeUrl === "function" ? safeUrl(peer.avatar, true) : "") || `/avatar/${peerUid}.png`,
     };
-    if (!silent) renderTopicList();
+    if (!silent && typeof updateTopicListSelection === "function") updateTopicListSelection(peerUid);
     syncComposerMode("pm");
 
     const titleEl = document.getElementById("nsc-chat-title");
@@ -24599,7 +25127,7 @@
       const unreadIds = [...new Set(rows.filter((row) => owner !== 5230 && messagePeerId(row, uid) === owner && messageViewed(row) === false)
         .map((row) => incomingMessageId(row, uid)).filter(Boolean))];
       if (unreadIds.length) {
-        markMessageRowsRead("pm", state.pmList, _pmListGuard, null, unreadIds, applyPmRows, rows).catch(() => {});
+        markMessageRowsRead("pm", state.pmList, _pmListGuard, null, unreadIds, applyPmRows, rows, { verifyPeerUid: owner }).catch(() => {});
       }
     } catch (err) {
       if (!current()) return;
@@ -25123,11 +25651,25 @@
     return sortNotificationRows(filtered, "sys-notice");
   }
 
-  async function markMessageRowsRead(kind, store, guard, peer, ids, applyRows, openedRows = null) {
+  async function markMessageRowsRead(kind, store, guard, peer, ids, applyRows, openedRows = null, opts = {}) {
     const uid = notificationAccountId();
     const getStore = () => peer === null ? state.pmList : state.sysNoticeList;
     const ownsStore = () => uid === notificationAccountId() && getStore() === store;
+    const verifyPeerUid = opts && Number(opts.verifyPeerUid) > 0 ? Number(opts.verifyPeerUid) : 0;
     while (ownsStore() && (state.pmList.marking || state.sysNoticeList.marking)) {
+      if (store.marking && !verifyPeerUid && !openedRows) {
+        if (!(store._pendingMsgIds instanceof Set)) store._pendingMsgIds = new Set();
+        for (const rawId of (ids || [])) {
+          const n = Number(rawId);
+          if (Number.isSafeInteger(n) && n > 0) store._pendingMsgIds.add(n);
+        }
+        await store.marking;
+        if (!uid || !ownsStore()) return;
+        if (!(store._pendingMsgIds instanceof Set) || store._pendingMsgIds.size === 0) return;
+        const batch = [...store._pendingMsgIds];
+        store._pendingMsgIds.clear();
+        return markMessageRowsRead(kind, store, guard, peer, batch, applyRows);
+      }
       await (state.pmList.marking || state.sysNoticeList.marking);
     }
     if (!uid || !ownsStore() || (!openedRows && store.accountId !== uid)) return;
@@ -25138,6 +25680,8 @@
     const targetIds = new Set((ids || []).map(Number).filter((id) => known.has(id) && !conflicts.has(id)));
     if (!targetIds.size) return;
     guard?.abort?.();
+    const prevTotal = typeof state.totalMessageUnread === "number" ? state.totalMessageUnread : null;
+    const prevGen = state.messageCountGeneration;
     return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
       await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
       if (!current()) return;
@@ -25145,15 +25689,96 @@
       const channelTarget = typeof state.totalMessageUnread === "number"
         ? Math.max(0, state.totalMessageUnread - otherKnownUnread - targetIds.size)
         : state.totalMessageUnread;
-      const result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
-      if (!current()) return;
-      const confirmed = new Set(result.rows.filter(({ row }) => messageViewed(row) === true)
-        .map(({ row }) => incomingMessageId(row, uid)));
-      // A missing row in a bounded readback is not confirmation.
-      if ([...targetIds].some((id) => !confirmed.has(id))) throw new Error("部分消息未确认已读，请刷新后重试");
-      const counts = await loadUnreadCounts(signal).catch(() => null);
-      if (!current()) return;
-      const total = parseUnreadCount(counts, "message");
+      let result = null;
+      let counts = null;
+      let total = null;
+
+      if (verifyPeerUid > 0) {
+        const verifyPeerOnce = async () => {
+          const peerJson = await fetchJsonWithTimeout(`/api/notification/message/with/${encodeURIComponent(String(verifyPeerUid))}`, {
+            headers: { Accept: "application/json, text/plain, */*" },
+            credentials: "include",
+            cache: "no-store",
+            timeoutMs: 12000,
+            signal,
+          });
+          if (!current()) return null;
+          const peerRows = Array.isArray(peerJson?.msgArray) ? peerJson.msgArray : null;
+          if (peerJson?.success === false || !peerRows) throw new Error("私信对话校验响应无效");
+          const confirmed = new Set(
+            peerRows
+              .filter((row) => row && messageViewed(row) === true)
+              .map((row) => incomingMessageId(row, uid))
+              .filter(Boolean)
+          );
+          return [...targetIds].filter((id) => !confirmed.has(id));
+        };
+        let unconfirmed = await verifyPeerOnce();
+        if (!current()) return;
+        if (unconfirmed && unconfirmed.length > 0) {
+          const waited = await waitWithSignal(350, signal);
+          if (!waited || !current()) return;
+          unconfirmed = await verifyPeerOnce();
+          if (!current()) return;
+        }
+        if (unconfirmed && unconfirmed.length > 0) {
+          throw new Error("部分消息未确认已读，请刷新后重试");
+        }
+        result = await loadMessageRows(null, uid, signal, channelTarget, null);
+        if (!current()) return;
+        counts = await loadUnreadCounts(signal).catch(() => null);
+        if (!current()) return;
+        total = parseUnreadCount(counts, "message");
+      } else {
+        const collectUnconfirmed = (res) => {
+          const confirmed = new Set(
+            res.rows
+              .filter(({ row }) => messageViewed(row) === true)
+              .map(({ row }) => incomingMessageId(row, uid))
+          );
+          const stillUnread = new Set(
+            res.rows
+              .filter(({ row }) => messageViewed(row) === false)
+              .map(({ row }) => incomingMessageId(row, uid))
+          );
+          return {
+            unconfirmed: [...targetIds].filter((id) => !confirmed.has(id)),
+            stillUnread,
+          };
+        };
+        result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
+        if (!current()) return;
+        let check = collectUnconfirmed(result);
+        if (check.unconfirmed.length > 0) {
+          const waited = await waitWithSignal(350, signal);
+          if (!waited || !current()) return;
+          result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
+          if (!current()) return;
+          check = collectUnconfirmed(result);
+        }
+        if (check.unconfirmed.length > 0) {
+          const canCheckCapEviction = Boolean(
+            peer === 5230 &&
+            result.cappedByServer &&
+            prevTotal !== null &&
+            check.unconfirmed.every((id) => !check.stillUnread.has(id))
+          );
+          if (!canCheckCapEviction) {
+            throw new Error("部分消息未确认已读，请刷新后重试");
+          }
+          counts = await loadUnreadCounts(signal).catch(() => null);
+          if (!current()) return;
+          total = parseUnreadCount(counts, "message");
+          if (total === null || total > prevTotal - check.unconfirmed.length) {
+            throw new Error("部分消息未确认已读，请刷新后重试");
+          }
+        } else {
+          counts = await loadUnreadCounts(signal).catch(() => null);
+          if (!current()) return;
+          total = parseUnreadCount(counts, "message");
+        }
+      }
+
       if (total !== null) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = Symbol();
@@ -25167,7 +25792,25 @@
       store.error = result.error;
       store.countGeneration = state.messageCountGeneration;
       let otherRefresh = null;
-      if (total > 0) {
+      const canReuseSyncedPm = Boolean(
+        peer === 5230 &&
+        total !== null &&
+        prevTotal !== null &&
+        prevGen != null &&
+        prevTotal - total === targetIds.size &&
+        other.loaded &&
+        !other.error &&
+        !other.loading &&
+        other.scanComplete &&
+        other.accountId === uid &&
+        other.countGeneration === prevGen
+      );
+      if (canReuseSyncedPm) {
+        other.countGeneration = state.messageCountGeneration;
+        if (state._messageSettlingGeneration === state.messageCountGeneration) {
+          state._messageSettlingGeneration = null;
+        }
+      } else if (total > 0) {
         state._messageSettlingGeneration = state.messageCountGeneration;
         otherRefresh = peer === null ? fetchSysNotices(true) : fetchPmList(true);
       } else if (total === 0 && state._messageSettlingGeneration === state.messageCountGeneration) {
@@ -25227,6 +25870,14 @@
       }
     };
     if (typeof scrollEl.querySelectorAll === "function") {
+      if (state.activeChannel === "pm") {
+        const activeUid = String(state.activePmPeer?.uid || pid || "");
+        for (const row of scrollEl.querySelectorAll(".nsc-topic-item")) {
+          const rUid = row.dataset?.pmUid || "";
+          row.classList?.toggle?.("is-selected", Boolean(activeUid && rUid === activeUid));
+        }
+        return;
+      }
       if (state.activeChannel === "at-me" || state.activeChannel === "reply-me" || state.activeChannel === "sys-notice") {
         const selKey = String(state.selectedNotifKey || "");
         const notifRows = scrollEl.querySelectorAll(".nsc-topic-item, .nsc-sn-card");
@@ -25402,36 +26053,23 @@
       const isLatestRefreshing = Boolean(
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
-      btnLatest.className = "nsc-mini-btn" + (isLatestRefreshing ? " is-active" : "");
+      btnLatest.className = "nsc-mini-btn" + (isLatestRefreshing ? " is-active is-spinning" : "");
       btnLatest.title = "刷新通知";
       btnLatest.innerHTML = `<span class="nsc-btn-ico">${ICONS.refresh}</span><span>最新</span>`;
       btnLatest.dataset.toolbarAction = "latest";
       btnLatest.addEventListener("click", () => {
+        const wasReadOnly = Boolean(state.notifFilterReadOnly);
         state.notifFilterReadOnly = false;
+        if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors(kind);
         state._latestBtnRefreshing = kind;
         renderListToolbar();
+        if (wasReadOnly || (state.notifData[kind]?.items?.length > 0)) {
+          renderTopicList({ force: true });
+        }
         Promise.resolve(fetchNotifications(kind)).finally(() => {
           if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
           if (state.activeChannel === kind) renderListToolbar();
         });
-      });
-
-      const btnSort = document.createElement("button");
-      btnSort.type = "button";
-      const isUnreadFirst = state.notifSortUnreadFirst !== false;
-      btnSort.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
-      btnSort.setAttribute("aria-pressed", String(isUnreadFirst));
-      btnSort.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
-      btnSort.textContent = isUnreadFirst ? "未读优先" : "按时间";
-      btnSort.dataset.toolbarAction = "sort-mode";
-      btnSort.addEventListener("click", () => {
-        state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
-        if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
-          safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
-        }
-        renderListToolbar();
-        renderTopicList();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       });
 
       const btnRead = document.createElement("button");
@@ -25443,12 +26081,12 @@
       btnRead.dataset.toolbarAction = "read-filter";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
+        if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors(kind);
         renderListToolbar();
-        renderTopicList();
+        renderTopicList({ force: true });
       });
 
       actionBtns.appendChild(btnLatest);
-      actionBtns.appendChild(btnSort);
       actionBtns.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(actionBtns);
@@ -26066,14 +26704,250 @@
     return idx;
   }
 
+  const _TOPIC_PREFIX_IDS = new Set(["nsc-topic-rules-panel"]);
+  let _topicPointerGuardUntil = 0;
+  let _topicPointerGuardTimer = 0;
+  let _topicPendingRenderOpts = null;
+  let _topicWinPointerBound = false;
+
+  function clearTopicPointerGuard({ flush = false } = {}) {
+    _topicPointerGuardUntil = 0;
+    if (_topicPointerGuardTimer) {
+      try { clearTimeout(_topicPointerGuardTimer); } catch (_) {}
+      _topicPointerGuardTimer = 0;
+    }
+    const pending = _topicPendingRenderOpts;
+    _topicPendingRenderOpts = null;
+    if (flush && pending) {
+      renderTopicList({ ...pending, force: true });
+    }
+  }
+
+  function bindTopicScrollPointerGuard(scrollEl) {
+    if (!scrollEl || scrollEl._nscPointerGuardBound || typeof scrollEl.addEventListener !== "function") return;
+    scrollEl._nscPointerGuardBound = true;
+    const scheduleRelease = () => {
+      if (!_topicPointerGuardUntil && !_topicPendingRenderOpts) return;
+      if (_topicPointerGuardTimer) {
+        try { clearTimeout(_topicPointerGuardTimer); } catch (_) {}
+        _topicPointerGuardTimer = 0;
+      }
+      if (typeof setTimeout === "function") {
+        _topicPointerGuardTimer = setTimeout(() => {
+          _topicPointerGuardTimer = 0;
+          clearTopicPointerGuard({ flush: true });
+        }, 0);
+      } else {
+        clearTopicPointerGuard({ flush: true });
+      }
+    };
+    scrollEl.addEventListener("pointerdown", () => {
+      _topicPointerGuardUntil = Date.now() + 350;
+      if (_topicPointerGuardTimer) {
+        try { clearTimeout(_topicPointerGuardTimer); } catch (_) {}
+      }
+      if (typeof setTimeout === "function") {
+        _topicPointerGuardTimer = setTimeout(() => {
+          _topicPointerGuardTimer = 0;
+          clearTopicPointerGuard({ flush: true });
+        }, 350);
+      }
+    }, { passive: true });
+    scrollEl.addEventListener("pointerup", scheduleRelease, { passive: true });
+    scrollEl.addEventListener("pointercancel", scheduleRelease, { passive: true });
+    if (!_topicWinPointerBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      _topicWinPointerBound = true;
+      window.addEventListener("pointerup", scheduleRelease, { passive: true });
+      window.addEventListener("pointercancel", scheduleRelease, { passive: true });
+    }
+  }
+
+  function reconcileKeyedRows(container, items, getKey, createRow, patchRow, opts = {}) {
+    if (!container || !Array.isArray(items)) return [];
+    const scope = String(opts.scope || "");
+    const keepPrefixIds = opts.keepPrefixIds instanceof Set ? opts.keepPrefixIds : null;
+    const isRowNode = (node) => Boolean(node && node._nscReconcileKey !== undefined);
+    const hasChildrenList = Array.isArray(container.children) || (container.children && typeof container.children.length === "number");
+    const canInsertBefore = typeof container.insertBefore === "function";
+
+    if (!hasChildrenList) {
+      container.innerHTML = "";
+      const built = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const key = String(getKey(it, i));
+        const node = createRow(it, i, key);
+        if (node) {
+          node._nscReconcileKey = key;
+          node._nscReconcileScope = scope;
+          if (node.dataset && !node.dataset.rowKey) node.dataset.rowKey = key;
+          container.appendChild(node);
+          built.push(node);
+        }
+      }
+      return built;
+    }
+
+    const existingChildren = Array.from(container.children);
+    const existingRows = existingChildren.filter((el) => isRowNode(el) && el._nscReconcileScope === scope);
+    const canReuse = existingRows.length > 0 && container._nscReconcileScope === scope;
+
+    if (canReuse && existingRows.length === items.length) {
+      let exactMatch = true;
+      for (let i = 0; i < items.length; i++) {
+        if (existingRows[i]._nscReconcileKey !== String(getKey(items[i], i))) {
+          exactMatch = false;
+          break;
+        }
+      }
+      if (exactMatch) {
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          const key = existingRows[i]._nscReconcileKey;
+          if (typeof patchRow === "function") patchRow(existingRows[i], it, i, key);
+        }
+        for (const el of Array.from(container.children)) {
+          if (isRowNode(el)) continue;
+          if (keepPrefixIds && el && el.id && keepPrefixIds.has(el.id)) continue;
+          if (typeof el.remove === "function") el.remove();
+          else if (typeof container.removeChild === "function") container.removeChild(el);
+        }
+        return existingRows;
+      }
+    }
+
+    if (!canReuse || !canInsertBefore) {
+      const preservedPrefixes = [];
+      if (keepPrefixIds) {
+        for (const el of existingChildren) {
+          if (el && el.id && keepPrefixIds.has(el.id)) preservedPrefixes.push(el);
+        }
+      }
+      container.innerHTML = "";
+      for (const pre of preservedPrefixes) container.appendChild(pre);
+      container._nscReconcileScope = scope;
+      const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const host = frag || container;
+      const built = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const key = String(getKey(it, i));
+        const node = createRow(it, i, key);
+        if (node) {
+          node._nscReconcileKey = key;
+          node._nscReconcileScope = scope;
+          if (node.dataset && !node.dataset.rowKey) node.dataset.rowKey = key;
+          host.appendChild(node);
+          built.push(node);
+        }
+      }
+      if (frag) container.appendChild(frag);
+      return built;
+    }
+
+    const oldByKey = new Map();
+    for (const el of existingChildren) {
+      if (isRowNode(el) && el._nscReconcileScope === scope) {
+        const k = el._nscReconcileKey;
+        if (!oldByKey.has(k)) {
+          oldByKey.set(k, el);
+        } else if (typeof el.remove === "function") {
+          el.remove();
+        } else if (typeof container.removeChild === "function") {
+          container.removeChild(el);
+        }
+      } else if (keepPrefixIds && el && el.id && keepPrefixIds.has(el.id)) {
+        // Keep preserved prefix nodes in place
+      } else if (typeof el.remove === "function") {
+        el.remove();
+      } else if (typeof container.removeChild === "function") {
+        container.removeChild(el);
+      }
+    }
+
+    const nextNodes = [];
+    const usedKeys = new Set();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const key = String(getKey(it, i));
+      let node = oldByKey.get(key);
+      if (node && !usedKeys.has(key)) {
+        usedKeys.add(key);
+        oldByKey.delete(key);
+        if (typeof patchRow === "function") patchRow(node, it, i, key);
+      } else {
+        usedKeys.add(key);
+        node = createRow(it, i, key);
+        if (node) {
+          node._nscReconcileKey = key;
+          node._nscReconcileScope = scope;
+          if (node.dataset && !node.dataset.rowKey) node.dataset.rowKey = key;
+        }
+      }
+      if (node) nextNodes.push(node);
+    }
+
+    for (const stale of oldByKey.values()) {
+      if (typeof stale.remove === "function") stale.remove();
+      else if (typeof container.removeChild === "function") container.removeChild(stale);
+    }
+
+    const isNativeDom = typeof Node !== "undefined" && container instanceof Node;
+    let prefixCount = 0;
+    while (
+      prefixCount < container.children.length &&
+      keepPrefixIds &&
+      container.children[prefixCount]?.id &&
+      keepPrefixIds.has(container.children[prefixCount].id)
+    ) {
+      prefixCount++;
+    }
+    for (let i = 0; i < nextNodes.length; i++) {
+      const desired = nextNodes[i];
+      const curAtSlot = container.children[prefixCount + i] || null;
+      if (curAtSlot !== desired) {
+        if (!isNativeDom && desired.parentNode === container && typeof desired.remove === "function") {
+          desired.remove();
+        }
+        const ref = container.children[prefixCount + i] || null;
+        if (ref) container.insertBefore(desired, ref);
+        else container.appendChild(desired);
+      }
+    }
+    container._nscReconcileScope = scope;
+    return nextNodes;
+  }
+
+  function buildTopicBadgeSpec(it, rs, isHistoryChannel, isBoardReadView) {
+    if (isHistoryChannel || isBoardReadView) {
+      const rel = formatRelativeFromMs(it.ts);
+      const deltaHtml = rs.delta > 0
+        ? `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`
+        : "";
+      return {
+        sig: `h:${rs.delta}:${rel}`,
+        html: `<span class="nsc-topic-badges">${deltaHtml}<span class="nsc-badge-read">${escHtml(rel)}</span></span>`,
+      };
+    }
+    if (rs.status === "unread") {
+      return { sig: "u", html: `<span class="nsc-badge-dot" title="未读"></span>` };
+    }
+    if (rs.status === "updated") {
+      return { sig: `d:${rs.delta}`, html: `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>` };
+    }
+    return { sig: "r", html: `<span class="nsc-badge-read">已读</span>` };
+  }
+
   function createTopicRowElement(it, ctx) {
     const { isHistoryChannel, isBoardReadView, kw, terms, bindClick = true, vidx = -1 } = ctx;
     const rs = getReadStatus(it.postId, it.replies);
     const row = document.createElement("div");
     if (row.dataset) {
       row.dataset.postId = it.postId;
+      row.dataset.rowKey = `topic:${it.postId}`;
       if (vidx >= 0) row.dataset.vidx = String(vidx);
     }
+    row._nscTopicItem = it;
     row.className =
       "nsc-topic-item" +
       (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
@@ -26084,20 +26958,7 @@
       ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
       : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
 
-    let badgeHtml = "";
-    if (isHistoryChannel || isBoardReadView) {
-      const deltaHtml = rs.delta > 0
-        ? `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`
-        : "";
-      badgeHtml = `<span class="nsc-topic-badges">${deltaHtml}<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span></span>`;
-    } else if (rs.status === "unread") {
-      badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
-    } else if (rs.status === "updated") {
-      badgeHtml = `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`;
-    } else {
-      badgeHtml = `<span class="nsc-badge-read">已读</span>`;
-    }
-
+    const badgeSpec = buildTopicBadgeSpec(it, rs, isHistoryChannel, isBoardReadView);
     const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
     const rankBadgeHtml = typeof renderPostRankBadgeHtml === "function"
       ? renderPostRankBadgeHtml(it.rank, { compact: true })
@@ -26108,7 +26969,7 @@
       <div class="nsc-topic-body">
         <div class="nsc-topic-top">
           <div class="nsc-topic-title"></div>
-          ${badgeHtml}
+          ${badgeSpec.html}
         </div>
         <div class="nsc-topic-meta">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -26126,8 +26987,78 @@
       else titleNode.textContent = it.title;
       metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
     }
-    if (bindClick) row.addEventListener("click", () => openPostInChat(it));
+    row._nscTitleSig = `${it.title || ""}|${it.rank || 0}|${kw || ""}`;
+    row._nscAuthorSig = `${it.author || "Seeker"}|${it.category || ""}|${kw || ""}`;
+    row._nscBadgeSig = badgeSpec.sig;
+    row._nscAvatarSig = safeAv;
+    if (bindClick) row.addEventListener("click", () => openPostInChat(row._nscTopicItem || it));
     return row;
+  }
+
+  function patchTopicRowElement(row, it, ctx) {
+    const { isHistoryChannel, isBoardReadView, kw, terms, vidx = -1 } = ctx;
+    const rs = getReadStatus(it.postId, it.replies);
+    row._nscTopicItem = it;
+    if (row.dataset) {
+      row.dataset.postId = it.postId;
+      if (vidx >= 0) row.dataset.vidx = String(vidx);
+    }
+    row.classList?.toggle?.("is-read", rs.status === "read" && !isHistoryChannel && !isBoardReadView);
+    row.classList?.toggle?.("is-selected", state.currentPostId === it.postId);
+
+    const titleSig = `${it.title || ""}|${it.rank || 0}|${kw || ""}`;
+    if (row._nscTitleSig !== titleSig) {
+      row._nscTitleSig = titleSig;
+      const titleNode = row.querySelector?.(".nsc-topic-title");
+      if (titleNode) {
+        const rankBadgeHtml = typeof renderPostRankBadgeHtml === "function"
+          ? renderPostRankBadgeHtml(it.rank, { compact: true })
+          : "";
+        if (kw && typeof highlightSearchMatch === "function") {
+          titleNode.innerHTML = `${highlightSearchMatch(it.title, terms)}${rankBadgeHtml}`;
+        } else if (rankBadgeHtml) {
+          titleNode.innerHTML = `${escHtml(it.title)}${rankBadgeHtml}`;
+        } else {
+          titleNode.textContent = it.title;
+        }
+      }
+    }
+
+    const authorSig = `${it.author || "Seeker"}|${it.category || ""}|${kw || ""}`;
+    if (row._nscAuthorSig !== authorSig) {
+      row._nscAuthorSig = authorSig;
+      const metaAuthorNode = row.querySelector?.(".nsc-topic-meta span:first-child");
+      if (metaAuthorNode) {
+        if (kw && typeof highlightSearchMatch === "function") {
+          metaAuthorNode.innerHTML = `${highlightSearchMatch(it.author || "Seeker", terms)}${it.category ? " · " + escHtml(it.category) : ""}`;
+        } else {
+          metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
+        }
+      }
+    }
+
+    const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+    const rightMetaEl = row.querySelector?.(".nsc-topic-meta span:last-child");
+    if (rightMetaEl && rightMetaEl.textContent !== rightMetaText) {
+      rightMetaEl.textContent = rightMetaText;
+    }
+
+    const badgeSpec = buildTopicBadgeSpec(it, rs, isHistoryChannel, isBoardReadView);
+    if (row._nscBadgeSig !== badgeSpec.sig) {
+      row._nscBadgeSig = badgeSpec.sig;
+      const topEl = row.querySelector?.(".nsc-topic-top");
+      const oldBadge = topEl?.querySelector?.(".nsc-topic-badges, .nsc-badge-dot, .nsc-badge-delta, .nsc-badge-read");
+      if (oldBadge && typeof oldBadge.outerHTML === "string") {
+        oldBadge.outerHTML = badgeSpec.html;
+      }
+    }
+
+    const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
+    if (safeAv && row._nscAvatarSig !== safeAv) {
+      row._nscAvatarSig = safeAv;
+      const imgEl = row.querySelector?.("img.nsc-topic-avatar");
+      if (imgEl) imgEl.src = safeAv;
+    }
   }
 
   function createPostSearchRowElement(it, ctx) {
@@ -26396,10 +27327,18 @@
     return true;
   }
 
-  function renderTopicList({ resetScroll = false } = {}) {
+  function renderTopicList({ resetScroll = false, force = false } = {}) {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
     if (!scrollEl) return;
+
+    bindTopicScrollPointerGuard(scrollEl);
+    if (!force && !resetScroll && _topicPointerGuardUntil > Date.now()) {
+      _topicPendingRenderOpts = {
+        resetScroll: Boolean(_topicPendingRenderOpts?.resetScroll || resetScroll),
+      };
+      return;
+    }
 
     if (resetScroll) scrollEl.scrollTop = 0;
     const prevScrollTop = scrollEl.scrollTop;
@@ -26454,10 +27393,12 @@
       const kind = state.activeChannel;
       const st = state.notifData[kind];
       if (st.loading && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在同步消息通知...</div>`;
         return;
       }
       if (st.error && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, kind);
         return;
@@ -26469,52 +27410,21 @@
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
         }),
-        kind
+        kind,
+        { ignoreAnchors: Boolean(state.notifFilterReadOnly) }
       );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
-      const existingRows = typeof scrollEl.querySelectorAll === "function"
-        ? Array.from(scrollEl.querySelectorAll(".nsc-topic-item[data-row-key]"))
-        : [];
-      const canPatchInPlace = existingRows.length === list.length &&
-        existingRows.length > 0 &&
-        existingRows.every((el, idx) => el.dataset && el.dataset.rowKey === list[idx].rowKey && el._nscNotifKind === kind);
-      if (canPatchInPlace) {
-        list.forEach((it, idx) => {
-          const row = existingRows[idx];
-          row._nscNotifItem = it;
-          row._nscNotifKind = kind;
-          row.classList.toggle("is-read", Boolean(it.viewed));
-          row.classList.toggle("is-selected", state.selectedNotifKey === it.rowKey);
-          const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
-          if (topEl && typeof topEl.querySelector === "function") {
-            const oldBadge = topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta");
-            if (oldBadge && typeof oldBadge.outerHTML === "string") {
-              oldBadge.outerHTML = notificationReadBadgeHtml(it);
-            }
-          }
-          const timeMetaEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-meta span:last-child") : null;
-          if (timeMetaEl) {
-            const nextMeta = `#${String(it.floorId || 0)}${it.timeText ? " · " + it.timeText : ""}`;
-            if (timeMetaEl.textContent !== nextMeta) timeMetaEl.textContent = nextMeta;
-          }
-        });
-        if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
-        }
-        appendNotificationStatus(scrollEl, kind, list);
-        restoreScroll();
-        return;
-      }
-      scrollEl.innerHTML = "";
-      const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const notifHost = notifFrag || scrollEl;
-      list.forEach((it) => {
-        const rowKey = it.rowKey;
+      const isNotifVisuallyRead = (it) => Boolean(
+        it.viewed ||
+        (state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.has(it.rowKey) && st.marking)
+      );
+      const createNotifRow = (it, _idx, rowKey) => {
         const row = document.createElement("div");
         if (row.dataset) {
           row.dataset.rowKey = rowKey;
@@ -26522,14 +27432,15 @@
         }
         row._nscNotifItem = it;
         row._nscNotifKind = kind;
-        row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
+        const visualRead = isNotifVisuallyRead(it);
+        row.className = "nsc-topic-item" + (visualRead ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
           ${safeAv ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />` : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`}
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title"></div>
-              ${notificationReadBadgeHtml(it)}
+              ${notificationReadBadgeHtml({ viewed: visualRead })}
             </div>
             <div class="nsc-topic-meta">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -26539,16 +27450,28 @@
         `;
         row.querySelector(".nsc-topic-title").textContent = it.title;
         row.querySelector(".nsc-topic-meta span:first-child").textContent = `${it.author} ${kind === "at-me" ? "@了你" : "回复了你"}`;
+        row._nscNotifVisualRead = visualRead;
         row.addEventListener("click", () => {
           const curIt = row._nscNotifItem || it;
           const curKind = row._nscNotifKind || kind;
-          state.selectedNotifKey = curIt.rowKey;
+          const curRk = curIt.rowKey;
+          state.selectedNotifKey = curRk;
           if (typeof scrollEl.querySelectorAll === "function") {
             scrollEl.querySelectorAll(".nsc-topic-item.is-selected").forEach((el) => el.classList.remove("is-selected"));
           }
-          row.classList.add("is-selected");
-          if (!curIt.viewed) {
-            markNotificationViewed(curKind, curIt);
+          row.classList?.add?.("is-selected");
+          const wasUnread = !curIt.viewed;
+          if (wasUnread) {
+            if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(curRk);
+            row.classList?.add?.("is-read");
+            row._nscNotifVisualRead = true;
+            const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
+            const oldBadge = topEl && typeof topEl.querySelector === "function"
+              ? topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta")
+              : null;
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml({ viewed: true });
+            }
           }
           const tf = typeof resolveNotificationTargetFloor === "function"
             ? resolveNotificationTargetFloor(curIt)
@@ -26561,10 +27484,44 @@
             avatar: curIt.avatar,
             targetFloor: tf,
           });
+          if (wasUnread) {
+            markNotificationViewed(curKind, curIt);
+          }
         });
-        notifHost.appendChild(row);
+        return row;
+      };
+      const patchNotifRow = (row, it, _idx, rowKey) => {
+        row._nscNotifItem = it;
+        row._nscNotifKind = kind;
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          if (it.postId) row.dataset.postId = String(it.postId);
+        }
+        const visualRead = isNotifVisuallyRead(it);
+        row.classList?.toggle?.("is-read", visualRead);
+        row.classList?.toggle?.("is-selected", state.selectedNotifKey === rowKey);
+        if (row._nscNotifVisualRead !== visualRead) {
+          row._nscNotifVisualRead = visualRead;
+          const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
+          if (topEl && typeof topEl.querySelector === "function") {
+            const oldBadge = topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta");
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml({ viewed: visualRead });
+            }
+          }
+        }
+        const titleEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-title") : null;
+        if (titleEl && titleEl.textContent !== it.title) titleEl.textContent = it.title;
+        const timeMetaEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-meta span:last-child") : null;
+        if (timeMetaEl) {
+          const nextMeta = `#${String(it.floorId || 0)}${it.timeText ? " · " + it.timeText : ""}`;
+          if (timeMetaEl.textContent !== nextMeta) timeMetaEl.textContent = nextMeta;
+        }
+      };
+      reconcileKeyedRows(scrollEl, list, (it) => it.rowKey, createNotifRow, patchNotifRow, {
+        scope: `notif:${kind}`,
+        keepPrefixIds: _TOPIC_PREFIX_IDS,
       });
-      if (notifFrag) scrollEl.appendChild(notifFrag);
       appendNotificationStatus(scrollEl, kind, list);
       restoreScroll();
       return;
@@ -26574,10 +27531,12 @@
       destroyTopicVirtualList(scrollEl);
       const st = state.pmList;
       if (st.loading && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在读取私信会话...</div>`;
         return;
       }
       if (st.error && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "pm");
         return;
@@ -26592,16 +27551,23 @@
       );
       if (subEl) subEl.textContent = `${list.length} 位`;
       if (list.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无站内私信会话</div>`;
         appendNotificationStatus(scrollEl, "pm");
         return;
       }
-      scrollEl.innerHTML = "";
-      const pmFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const pmHost = pmFrag || scrollEl;
-      list.forEach((it) => {
+      const isPmVisuallyUnread = (it, rk) => Boolean(
+        it.unread && !(state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.has(rk) && st.marking)
+      );
+      const createPmRow = (it, _idx, rowKey) => {
         const row = document.createElement("div");
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          row.dataset.pmUid = String(it.uid);
+        }
+        row._nscPmItem = it;
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
+        const visualUnread = isPmVisuallyUnread(it, rowKey);
         row.className = "nsc-topic-item" + (isSel ? " is-selected" : "");
         const safeAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : it.avatar) || "/static/image/favicon/android-chrome-192x192.png";
         row.innerHTML = `
@@ -26609,17 +27575,60 @@
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title" style="-webkit-line-clamp:1;"></div>
-              ${it.unread ? `<span class="nsc-badge-dot" title="未读私信"></span>` : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`}
+              ${visualUnread ? `<span class="nsc-badge-dot" title="未读私信"></span>` : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`}
             </div>
             <div class="nsc-pm-preview"></div>
           </div>
         `;
         row.querySelector(".nsc-topic-title").textContent = it.name;
         row.querySelector(".nsc-pm-preview").textContent = it.content || "(无正文)";
-        row.addEventListener("click", () => openPmConversation(it));
-        pmHost.appendChild(row);
+        row._nscPmBadgeSig = visualUnread ? "u" : `r:${it.timeText || ""}`;
+        row.addEventListener("click", () => {
+          const curIt = row._nscPmItem || it;
+          const curRk = `pm:${curIt.uid}`;
+          if (curIt.unread && typeof addSessionReadAnchor === "function") {
+            addSessionReadAnchor(curRk);
+            const topEl = row.querySelector?.(".nsc-topic-top");
+            const dot = topEl?.querySelector?.(".nsc-badge-dot");
+            if (dot && typeof dot.outerHTML === "string") {
+              dot.outerHTML = `<span class="nsc-badge-read">${escHtml(curIt.timeText || "")}</span>`;
+              row._nscPmBadgeSig = `r:${curIt.timeText || ""}`;
+            }
+          }
+          openPmConversation(curIt);
+        });
+        return row;
+      };
+      const patchPmRow = (row, it, _idx, rowKey) => {
+        row._nscPmItem = it;
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          row.dataset.pmUid = String(it.uid);
+        }
+        const isSel = Boolean(state.activePmPeer && state.activePmPeer.uid === it.uid);
+        row.classList?.toggle?.("is-selected", isSel);
+        const titleEl = row.querySelector?.(".nsc-topic-title");
+        if (titleEl && titleEl.textContent !== it.name) titleEl.textContent = it.name;
+        const previewEl = row.querySelector?.(".nsc-pm-preview");
+        const nextPreview = it.content || "(无正文)";
+        if (previewEl && previewEl.textContent !== nextPreview) previewEl.textContent = nextPreview;
+        const visualUnread = isPmVisuallyUnread(it, rowKey);
+        const nextBadgeSig = visualUnread ? "u" : `r:${it.timeText || ""}`;
+        if (row._nscPmBadgeSig !== nextBadgeSig) {
+          row._nscPmBadgeSig = nextBadgeSig;
+          const topEl = row.querySelector?.(".nsc-topic-top");
+          const oldBadge = topEl?.querySelector?.(".nsc-badge-dot, .nsc-badge-read");
+          if (oldBadge && typeof oldBadge.outerHTML === "string") {
+            oldBadge.outerHTML = visualUnread
+              ? `<span class="nsc-badge-dot" title="未读私信"></span>`
+              : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`;
+          }
+        }
+      };
+      reconcileKeyedRows(scrollEl, list, (it) => `pm:${it.uid}`, createPmRow, patchPmRow, {
+        scope: "pm",
+        keepPrefixIds: _TOPIC_PREFIX_IDS,
       });
-      if (pmFrag) scrollEl.appendChild(pmFrag);
       appendNotificationStatus(scrollEl, "pm");
       restoreScroll();
       return;
@@ -26629,75 +27638,47 @@
       destroyTopicVirtualList(scrollEl);
       const st = state.sysNoticeList;
       if (st.loading && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在读取系统通知...</div>`;
         return;
       }
       if (st.error && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
       const grouped = groupAndFilterSysNotices(st.items, state.sysNoticeFilter);
-      const list = sortNotificationRows(
-        grouped.filter((it) => {
-          if (!kw) return true;
-          return (
+      const list = kw
+        ? grouped.filter((it) => (
             (it.content || "").toLowerCase().includes(kw) ||
             (it.actorName || "").toLowerCase().includes(kw) ||
             (it.postTitle || "").toLowerCase().includes(kw)
-          );
-        }),
-        "sys-notice"
-      );
+          ))
+        : grouped;
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">${st.items.length > 0 ? "暂无匹配的系统通知" : "暂无系统通知"}</div>`;
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
-      const existingSnCards = typeof scrollEl.querySelectorAll === "function"
-        ? Array.from(scrollEl.querySelectorAll(".nsc-sn-card[data-row-key]"))
-        : [];
-      const listSnKeys = list.map((it) => {
+      const getSysRowKey = (it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         return `sys:${ids.join(",") || it.id}`;
-      });
-      const canPatchSnInPlace = existingSnCards.length === list.length &&
-        existingSnCards.length > 0 &&
-        existingSnCards.every((el, idx) => el.dataset && el.dataset.rowKey === listSnKeys[idx]);
-      if (canPatchSnInPlace) {
-        list.forEach((it, idx) => {
-          const card = existingSnCards[idx];
-          const rk = listSnKeys[idx];
-          card._nscSysItem = it;
-          card.classList.toggle("is-read", !it.unread);
-          card.classList.toggle("is-selected", state.selectedNotifKey === rk);
-          const timeEl = typeof card.querySelector === "function" ? card.querySelector(".nsc-sn-time") : null;
-          if (timeEl) {
-            const dot = typeof timeEl.querySelector === "function" ? timeEl.querySelector(".nsc-badge-dot") : null;
-            if (!it.unread && dot && typeof dot.remove === "function") dot.remove();
-            else if (it.unread && !dot) {
-              const sp = document.createElement("span");
-              sp.className = "nsc-badge-dot";
-              sp.style.marginTop = "0";
-              sp.title = "未读";
-              timeEl.appendChild(sp);
-            }
-          }
-        });
-        if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
-        }
-        appendNotificationStatus(scrollEl, "sys-notice");
-        restoreScroll();
-        return;
-      }
-      scrollEl.innerHTML = "";
-      const snFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const snHost = snFrag || scrollEl;
-      list.forEach((it, idx) => {
-        const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
-        const rowKey = listSnKeys[idx];
+      };
+      const isSysVisuallyRead = (it, rk) => Boolean(
+        !it.unread ||
+        (state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.has(rk) && st.marking)
+      );
+      const markSysCardVisuallyRead = (card, rk) => {
+        if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(rk);
+        card.classList?.add?.("is-read");
+        const timeEl = card.querySelector?.(".nsc-sn-time");
+        const dot = timeEl?.querySelector?.(".nsc-badge-dot");
+        if (dot && typeof dot.remove === "function") dot.remove();
+      };
+      const createSysCard = (it, _idx, rowKey) => {
         const rawActorAvatar = it.actorAvatar || "/avatar/5230.png";
         const actorAvatar = (typeof safeUrl === "function" ? safeUrl(rawActorAvatar, true) : rawActorAvatar) || "/avatar/5230.png";
         const actorName = it.actorName || "系统通知";
@@ -26717,11 +27698,12 @@
         const card = document.createElement("div");
         if (card.dataset) card.dataset.rowKey = rowKey;
         card._nscSysItem = it;
+        const visualRead = isSysVisuallyRead(it, rowKey);
         card.className =
           "nsc-sn-card" +
-          (!it.unread ? " is-read" : "") +
+          (visualRead ? " is-read" : "") +
           (state.selectedNotifKey === rowKey ? " is-selected" : "");
-        card.style.cssText = "flex-direction:row;align-items:flex-start;gap:8px;padding:7px 8px;";
+        card.style.cssText = "flex-direction:row;align-items:flex-start;gap:8px;padding:7px 9px 7px 10px;";
         card.innerHTML = `
           <img class="nsc-sn-avatar" src="${escHtml(actorAvatar)}" loading="lazy" decoding="async" alt="" style="width:32px;height:32px;border-radius:50%;flex:0 0 32px;object-fit:cover;background:var(--nsc-hover);" />
           <div class="nsc-sn-body" style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
@@ -26732,7 +27714,7 @@
               </div>
               <span class="nsc-sn-time">
                 ${escHtml(it.timeText || "")}
-                ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : ""}
+                ${!visualRead ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : ""}
               </span>
             </div>
             <div class="nsc-sn-bottom" style="font-size:12px;line-height:1.38;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
@@ -26745,7 +27727,8 @@
           avatarEl.style.cursor = "pointer";
           avatarEl.addEventListener("click", (e) => {
             e.stopPropagation();
-            openUserProfileModal({ uid: it.actorUid, name: actorName });
+            const curSn = card._nscSysItem || it;
+            openUserProfileModal({ uid: curSn.actorUid || it.actorUid, name: curSn.actorName || actorName });
           });
         }
         card.querySelectorAll(".nsc-sn-user[data-uid]").forEach((uEl) => {
@@ -26761,43 +27744,54 @@
             e.stopPropagation();
             const curSn = card._nscSysItem || it;
             const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
-            state.selectedNotifKey = rowKey;
+            const curRk = card.dataset?.rowKey || rowKey;
+            state.selectedNotifKey = curRk;
             if (typeof scrollEl.querySelectorAll === "function") {
               scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
             }
-            card.classList.add("is-selected");
-            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
+            card.classList?.add?.("is-selected");
+            if (curSn.unread) markSysCardVisuallyRead(card, curRk);
             openPostInChat({
               postId: pEl.dataset.pid,
               url: pEl.getAttribute("href"),
               title: pEl.textContent.trim(),
               targetFloor: curSn.floorId ? String(curSn.floorId) : "",
             });
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
           });
         });
         card.addEventListener("click", () => {
           const curSn = card._nscSysItem || it;
           const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
-          state.selectedNotifKey = rowKey;
+          const curRk = card.dataset?.rowKey || rowKey;
+          state.selectedNotifKey = curRk;
           if (typeof scrollEl.querySelectorAll === "function") {
             scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
           }
-          card.classList.add("is-selected");
-          if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
+          card.classList?.add?.("is-selected");
+          if (curSn.unread) markSysCardVisuallyRead(card, curRk);
           if (curSn.firstPost) {
             openPostInChat(curSn.firstPost);
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
           } else {
             ++state.chatViewSeq;
             state.activePmPeer = null;
             clearPostRoomState();
             syncComposerMode("none");
-            renderTopicList();
+            updateTopicListSelection("");
+            const curAvatar = (typeof safeUrl === "function" ? safeUrl(curSn.actorAvatar || "/avatar/5230.png", true) : (curSn.actorAvatar || "/avatar/5230.png")) || "/avatar/5230.png";
+            const curName = curSn.actorName || "系统通知";
+            const curSafeHtml = curSn.html ? (typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(curSn.html) : escHtml(curSn.html)) : "";
+            const curMerged = Array.isArray(curSn.mergedKinds) && curSn.mergedKinds.includes("upvote") && curSn.mergedKinds.includes("reward");
+            const curBadgesHtml = curMerged
+              ? `<span class="nsc-sn-kw-comment" title="点赞"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.like ? ICONS.like : "⭐"}</span></span><span class="nsc-sn-kw-reward" title="投喂鸡腿"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.leg ? ICONS.leg : "🍗"}</span></span>`
+              : `<span class="${escHtml(curSn.tag.cls)}"${curSn.tag.title ? ` title="${escHtml(curSn.tag.title)}"` : ""}>${curSn.tag.html || escHtml(curSn.tag.label)}</span>`;
             const titleEl = document.getElementById("nsc-chat-title");
             const subChat = document.getElementById("nsc-chat-subtitle");
             const actionsEl = document.getElementById("nsc-chat-actions");
             const msgsEl = document.getElementById("nsc-chat-messages");
             if (titleEl) {
-              titleEl.textContent = `系统通知 · ${it.tag.label}`;
+              titleEl.textContent = `系统通知 · ${curSn.tag.label}`;
               titleEl.classList.remove("is-copyable");
               titleEl.removeAttribute("title");
             }
@@ -26808,24 +27802,53 @@
               rankBadgeEl.innerHTML = "";
               rankBadgeEl.style.display = "none";
             }
-            if (subChat) subChat.textContent = it.timeText || "UID 5230";
+            if (subChat) subChat.textContent = curSn.timeText || "UID 5230";
             if (actionsEl) actionsEl.innerHTML = "";
             if (msgsEl) {
               msgsEl.innerHTML = `
                 <div class="nsc-msg">
-                  <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="${escHtml(actorAvatar)}" alt="${escHtml(actorName)}" /></button></div>
+                  <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="${escHtml(curAvatar)}" alt="${escHtml(curName)}" /></button></div>
                   <div class="nsc-msg-main">
-                    <div class="nsc-msg-meta"><span class="nsc-msg-author">${escHtml(actorName)}</span>${badgesHtml}<span>${escHtml(it.timeText || "")}</span></div>
-                    <div class="nsc-bubble-row"><div class="nsc-bubble">${safeItHtml}</div></div>
+                    <div class="nsc-msg-meta"><span class="nsc-msg-author">${escHtml(curName)}</span>${curBadgesHtml}<span>${escHtml(curSn.timeText || "")}</span></div>
+                    <div class="nsc-bubble-row"><div class="nsc-bubble">${curSafeHtml}</div></div>
                   </div>
                 </div>
               `;
             }
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
           }
         });
-        snHost.appendChild(card);
+        return card;
+      };
+      const patchSysCard = (card, it, _idx, rk) => {
+        card._nscSysItem = it;
+        if (card.dataset) card.dataset.rowKey = rk;
+        const visualRead = isSysVisuallyRead(it, rk);
+        card.classList?.toggle?.("is-read", visualRead);
+        card.classList?.toggle?.("is-selected", state.selectedNotifKey === rk);
+        const timeEl = typeof card.querySelector === "function" ? card.querySelector(".nsc-sn-time") : null;
+        if (timeEl) {
+          const dot = typeof timeEl.querySelector === "function" ? timeEl.querySelector(".nsc-badge-dot") : null;
+          if (visualRead && dot && typeof dot.remove === "function") dot.remove();
+          else if (!visualRead && !dot) {
+            const sp = document.createElement("span");
+            sp.className = "nsc-badge-dot";
+            sp.style.marginTop = "0";
+            sp.title = "未读";
+            timeEl.appendChild(sp);
+          }
+        }
+        if (it.firstPost && it.firstPost.title) {
+          const postEl = card.querySelector?.(".nsc-sn-post");
+          if (postEl && postEl.textContent !== it.firstPost.title) {
+            postEl.textContent = it.firstPost.title;
+          }
+        }
+      };
+      reconcileKeyedRows(scrollEl, list, getSysRowKey, createSysCard, patchSysCard, {
+        scope: "sys-notice",
+        keepPrefixIds: _TOPIC_PREFIX_IDS,
       });
-      if (snFrag) scrollEl.appendChild(snFrag);
       appendNotificationStatus(scrollEl, "sys-notice");
       restoreScroll();
       return;
@@ -26859,6 +27882,7 @@
       for (const u of localUsers) pushU(u, u._source || "local");
       const userList = Array.from(userMap.values()).filter((u) => !isMemberHidden(u.name));
 
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = "";
       if (kw) {
         const barBtnWrap = document.createElement("div");
@@ -26946,16 +27970,19 @@
       const list = Array.from(mergedMap.values());
       if (sess.loading && list.length === 0) {
         destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在搜索官方站点...</div>`;
         return;
       }
       if (sess.error && list.length === 0) {
         destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">搜索失败: ${escHtml(sess.error)}</div>`;
         return;
       }
       if (list.length === 0) {
         destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">未找到「${escHtml(sess.query)}」相关帖子</div>`;
         return;
       }
@@ -26967,6 +27994,7 @@
         return;
       }
 
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = "";
       if (canUseTopicVirtualList(scrollEl, list.length)) {
         mountTopicVirtualList(scrollEl, { sessionKey: searchSessionKey, items: list, renderRow: renderSearchRow });
@@ -27044,6 +28072,8 @@
     } else {
       const data = state.channelData[state.activeChannel];
       if (!data) {
+        destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">加载中...</div>`;
         return;
       }
@@ -27075,11 +28105,13 @@
 
     if (isLoading && items.length === 0) {
       destroyTopicVirtualList(scrollEl);
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = `<div class="nsc-empty-state">正在加载列表...</div>`;
       return;
     }
     if (error && items.length === 0) {
       destroyTopicVirtualList(scrollEl);
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(error)}</div>`;
       return;
     }
@@ -27105,6 +28137,7 @@
 
     if (items.length === 0) {
       destroyTopicVirtualList(scrollEl);
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = "";
       const emptyEl = document.createElement("div");
       emptyEl.className = "nsc-empty-state";
@@ -27156,27 +28189,31 @@
       return;
     }
 
-    scrollEl.innerHTML = "";
     if (useVirtual) {
+      delete scrollEl._nscReconcileScope;
+      scrollEl.innerHTML = "";
       mountTopicVirtualList(scrollEl, {
         sessionKey: topicSessionKey,
         items: visibleItems,
         renderRow: renderVirtualTopicRow,
       });
     } else {
-      destroyTopicVirtualList(scrollEl);
-      const topicFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const topicHost = topicFrag || scrollEl;
-      visibleItems.forEach((it) => {
-        topicHost.appendChild(createTopicRowElement(it, {
-          isHistoryChannel,
-          isBoardReadView,
-          kw,
-          terms,
-          bindClick: true,
-        }));
-      });
-      if (topicFrag) scrollEl.appendChild(topicFrag);
+      if (scrollEl._nscVList) {
+        destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
+      }
+      const flatCtx = { isHistoryChannel, isBoardReadView, kw, terms, bindClick: true };
+      reconcileKeyedRows(
+        scrollEl,
+        visibleItems,
+        (it) => `topic:${it.postId}`,
+        (it) => createTopicRowElement(it, flatCtx),
+        (row, it) => patchTopicRowElement(row, it, flatCtx),
+        {
+          scope: `flat-topic:${state.activeChannel}:${isHistoryChannel ? 1 : 0}:${isBoardReadView ? 1 : 0}`,
+          keepPrefixIds: _TOPIC_PREFIX_IDS,
+        }
+      );
     }
 
     if (isReadPaginated) {
@@ -27228,6 +28265,9 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("channels-messages", () => {
       destroyTopicVirtualList();
+      clearTopicPointerGuard({ flush: false });
+      if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors();
+      state._sessionReadAnchorKeys = new Set();
       if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
       if (_hotPostsGuard) _hotPostsGuard.abort();
       if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();
@@ -28870,20 +29910,34 @@
     });
     roomHost.appendChild(wfTip);
     if (roomFrag) msgsEl.appendChild(roomFrag);
+    applyMessageFilters();
     if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
     syncChatPagerUi(room);
     syncPageRailUi(room);
 
-    applyMessageFilters();
     if (!preserveScroll) {
       msgsEl.scrollTop = 0;
     } else if (scrollAnchor) {
       restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
     }
-    enrichVisibleMemberBadges();
+    if (_badgeRoom && _badgeRoom !== room) disconnectBadgeObserver();
+    if (typeof requestAnimationFrame === "function") {
+      if (_badgeEnrichRaf && typeof cancelAnimationFrame === "function") {
+        try { cancelAnimationFrame(_badgeEnrichRaf); } catch (_) {}
+      }
+      const targetRoom = room;
+      _badgeEnrichRaf = requestAnimationFrame(() => {
+        _badgeEnrichRaf = 0;
+        if (state.activePmPeer || state.currentRoom !== targetRoom) return;
+        enrichVisibleMemberBadges();
+      });
+    } else {
+      enrichVisibleMemberBadges();
+    }
   }
 
   let _badgeIo = null;
+  let _badgeEnrichRaf = 0;
   let _badgeSessionId = 0;
   let _badgeRoom = null;
   let _badgeQueue = [];
@@ -28986,6 +30040,10 @@
   function disconnectBadgeObserver() {
     _badgeSessionId++;
     _badgeRoom = null;
+    if (_badgeEnrichRaf && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_badgeEnrichRaf); } catch (_) {}
+      _badgeEnrichRaf = 0;
+    }
     if (_badgePumpTimer) {
       clearTimeout(_badgePumpTimer);
       _badgePumpTimer = 0;
@@ -29416,35 +30474,45 @@
     if (_bqPendingSet.size === 0) return;
     const items = Array.from(_bqPendingSet);
     _bqPendingSet.clear();
-    // Phase 1: batch all layout reads (clientHeight / scrollHeight)
-    const decisions = [];
+    // Phase 1: strictly read-only pass (batch all layout metrics before any DOM mutation)
+    const writes = [];
     for (const bq of items) {
       if (!bq || bq.isConnected === false) continue;
+      const hadCollapsible = bq.classList.contains("is-collapsible");
+      const hadExpanded = bq.classList.contains("is-expanded");
+      const hasBtn = Boolean(bq._nscBqToggleBtn);
       if (
         bq.classList.contains("markdown-alert") ||
         (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
         (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
       ) {
-        decisions.push({ bq, clear: true });
+        if (hadCollapsible || hadExpanded || hasBtn) {
+          writes.push({ bq, clear: true });
+        }
         continue;
       }
-      if (bq.classList.contains("is-expanded")) {
-        decisions.push({ bq, overflows: true });
+      if (hadExpanded) {
+        if (!hadCollapsible || !hasBtn) {
+          writes.push({ bq, overflows: true });
+        }
         continue;
       }
       const ch = Number(bq.clientHeight) || 0;
       const sh = Number(bq.scrollHeight) || 0;
       if (ch <= 0 && sh <= 0) continue;
-      decisions.push({ bq, overflows: sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6 });
+      const overflows = sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6;
+      if (overflows !== hadCollapsible || (overflows && !hasBtn) || (!overflows && hasBtn)) {
+        writes.push({ bq, overflows });
+      }
     }
-    // Phase 2: batch all DOM mutations (classList + toggle button insertion)
-    for (const d of decisions) {
-      if (d.clear) {
-        d.bq.classList.remove("is-collapsible", "is-expanded");
-        syncBlockquoteToggleButton(d.bq);
+    // Phase 2: strictly write-only pass (apply classes and mount/unmount toggle buttons)
+    for (const w of writes) {
+      if (w.clear) {
+        w.bq.classList.remove("is-collapsible", "is-expanded");
+        syncBlockquoteToggleButton(w.bq);
       } else {
-        d.bq.classList.toggle("is-collapsible", Boolean(d.overflows));
-        syncBlockquoteToggleButton(d.bq);
+        w.bq.classList.toggle("is-collapsible", Boolean(w.overflows));
+        syncBlockquoteToggleButton(w.bq);
       }
     }
   }
@@ -29808,7 +30876,13 @@
   let _prefetchPageTimer = 0;
   let _floorFlashTimer = 0;
   let _floorFlashPulseTimer = 0;
+  let _floorFlashRaf = 0;
   let _floorFlashEl = null;
+  let _activeJumpProbeKey = "";
+  let _activeJumpProbePromise = null;
+  let _activeJumpProbeSeq = 0;
+  let _jumpAttemptSeq = 0;
+  let _fastJumpSeq = 0;
 
   function getPostPageCacheKey(url) {
     const raw = String(url || "").trim();
@@ -29822,8 +30896,10 @@
   function cancelFloorFlashTimer() {
     if (_floorFlashPulseTimer && typeof clearTimeout === "function") clearTimeout(_floorFlashPulseTimer);
     if (_floorFlashTimer && typeof clearTimeout === "function") clearTimeout(_floorFlashTimer);
+    if (_floorFlashRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(_floorFlashRaf);
     _floorFlashPulseTimer = 0;
     _floorFlashTimer = 0;
+    _floorFlashRaf = 0;
     if (_floorFlashEl && _floorFlashEl.classList) {
       _floorFlashEl.classList.remove("nsc-flash");
     }
@@ -29834,20 +30910,25 @@
     if (!target || !target.classList) return;
     const msgsEl = document.getElementById("nsc-chat-messages");
     if (msgsEl && msgsEl.classList) msgsEl.classList.remove("is-switching");
+    const wasSameFlashing = _floorFlashEl === target && target.classList.contains("nsc-flash");
     cancelFloorFlashTimer();
-    const pulse = () => {
-      if (!target || !target.classList || target.isConnected === false) return;
-      target.classList.remove("nsc-flash");
-      void target.offsetWidth;
+    const applyFlash = () => {
+      if (!target || !target.classList || target.isConnected === false || _floorFlashEl !== target) return;
       target.classList.add("nsc-flash");
     };
     _floorFlashEl = target;
-    pulse();
     if (replayAfterSmooth && typeof setTimeout === "function") {
       _floorFlashPulseTimer = setTimeout(() => {
         _floorFlashPulseTimer = 0;
-        if (_floorFlashEl === target) pulse();
-      }, 320);
+        applyFlash();
+      }, 220);
+    } else if (wasSameFlashing && typeof requestAnimationFrame === "function") {
+      _floorFlashRaf = requestAnimationFrame(() => {
+        _floorFlashRaf = 0;
+        applyFlash();
+      });
+    } else {
+      applyFlash();
     }
     if (typeof setTimeout === "function") {
       _floorFlashTimer = setTimeout(() => {
@@ -29856,7 +30937,7 @@
           target.classList.remove("nsc-flash");
           _floorFlashEl = null;
         }
-      }, replayAfterSmooth ? 2020 : 1700);
+      }, replayAfterSmooth ? 1720 : 1550);
     }
   }
 
@@ -30285,7 +31366,7 @@
             }
           }
         }
-        if (current() && !await jumpToFloor(ref, { instant: true, current, expandThread: true })) {
+        if (current() && (await jumpToFloor(ref, { instant: true, current, expandThread: true })) === false) {
           refreshError ||= new Error("引用楼层未找到");
         }
       }
@@ -31073,9 +32154,10 @@
         const mRect = msgsEl.getBoundingClientRect();
         const aRect = anchor.getBoundingClientRect();
         const nextTop = Math.max(0, msgsEl.scrollTop + (aRect.top - mRect.top) - 10);
+        const scrollDist = Math.abs(nextTop - msgsEl.scrollTop);
         msgsEl.scrollTo({ top: nextTop, behavior: "smooth" });
         if (firstMsg) {
-          flashFloorElement(firstMsg, { replayAfterSmooth: true });
+          flashFloorElement(firstMsg, { replayAfterSmooth: scrollDist > 60 });
         }
       }
       scheduleAdjacentPagePrefetch(room, "both");
@@ -31390,19 +32472,64 @@
     const reqPage = parsePageNumFromUrl(url);
     const targetFloorStr = String(itemMeta?.targetFloor ?? "").replace(/[^\d]/g, "");
 
-    // Fast path: already viewing this exact post with a target floor -> jump directly in-place without tearing down the room
+    // Fast path 1: already viewing this exact post without a target floor -> scroll smoothly to top/page without full rebuild
+    if (!itemMeta?.forceRefresh && !state.activePmPeer && state.currentPostId === pid && state.currentRoom && !targetFloorStr) {
+      const hasReqPage = state.loadedPages.has(reqPage) || (reqPage === 1 && state.currentRoom.currentPageNum === 1);
+      if (hasReqPage) {
+        if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
+        const curMsgsEl = document.getElementById("nsc-chat-messages");
+        if (reqPage === 1) {
+          if (typeof ensurePageChunkHydrated === "function" && curMsgsEl) {
+            ensurePageChunkHydrated(state.currentRoom, 1, curMsgsEl, { preserveScrollAnchor: false });
+          }
+          state.currentRoom.currentPageNum = 1;
+          state.currentPostUrl = `/post-${pid}-1`;
+          if (typeof syncChatPagerUi === "function") syncChatPagerUi(state.currentRoom);
+          if (typeof syncPageRailUi === "function") syncPageRailUi(state.currentRoom);
+          if (curMsgsEl) {
+            if (typeof curMsgsEl.scrollTo === "function") curMsgsEl.scrollTo({ top: 0, behavior: "smooth" });
+            else curMsgsEl.scrollTop = 0;
+          }
+          if (!itemMeta?.skipUrlSync && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
+            syncBrowserUrl(`/post-${pid}-1`, { replace: true });
+          }
+          saveCurrentRoomToCache();
+          return;
+        }
+        await navigateToRoomPage(state.currentRoom, reqPage);
+        return;
+      }
+    }
+
+    // Fast path 2: already viewing this exact post with a target floor -> jump directly in-place without tearing down the room
     if (!itemMeta?.forceRefresh && !state.activePmPeer && state.currentPostId === pid && state.currentRoom && targetFloorStr) {
       if (typeof updateTopicListSelection === "function") updateTopicListSelection(pid);
-      state._suppressWaterfallUntil = Date.now() + 1400;
       const fastSeq = state.chatViewSeq;
+      const probeKey = `${pid}:${targetFloorStr}`;
+      if (
+        _activeJumpProbeKey === probeKey &&
+        _activeJumpProbePromise &&
+        _activeJumpProbeSeq === fastSeq &&
+        _activeJumpTarget &&
+        _activeJumpTarget.pid === pid &&
+        _activeJumpTarget.floorId === targetFloorStr
+      ) {
+        await _activeJumpProbePromise;
+        return;
+      }
+      const fastToken = ++_fastJumpSeq;
+      state._suppressWaterfallUntil = Date.now() + 1400;
       if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
         const parentAdded = await ensureThreadParentLoadedForFloor(state.currentRoom, targetFloorStr, fastSeq);
-        if (fastSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
+        if (fastSeq !== state.chatViewSeq || fastToken !== _fastJumpSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
         if (parentAdded) renderChatRoom(state.currentRoom, true);
+      } else {
+        const fastSubEl = document.getElementById("nsc-chat-subtitle");
+        if (fastSubEl) fastSubEl.innerHTML = `<span>定位 #${escHtml(targetFloorStr)} 楼中...</span>`;
       }
       const jumped = await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
-      if (fastSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
-      if (jumped) {
+      if (fastSeq !== state.chatViewSeq || fastToken !== _fastJumpSeq || state.activePmPeer || state.currentPostId !== pid || !state.currentRoom) return;
+      if (jumped === true) {
         const curP = state.currentRoom.currentPageNum || reqPage;
         state.currentPostUrl = `/post-${pid}-${curP}`;
         if (!itemMeta?.skipUrlSync && typeof syncBrowserUrl === "function" && typeof isBrowsePath === "function" && isBrowsePath(location.pathname)) {
@@ -31411,12 +32538,17 @@
         saveCurrentRoomToCache();
         return;
       }
-      // Target floor not found in existing room (e.g. brand-new reply arrived): fall through to fresh fetch
+      // Aborted by a newer click or manual scroll: never fall through to tear down the room or kill the newer request
+      if (jumped !== false) return;
+      // Target floor definitively not found in existing room (e.g. brand-new reply arrived): fall through to fresh fetch
     }
 
     saveCurrentRoomToCache();
     cancelPostPagePrefetches();
     if (itemMeta?.forceRefresh) clearPostPagePrefetchCache(pid);
+    _activeJumpProbeKey = "";
+    _activeJumpProbePromise = null;
+    _activeJumpProbeSeq = 0;
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     const prevPid = state.currentPostId;
     const reqSeq = ++state.chatViewSeq;
@@ -31468,20 +32600,33 @@
       state.currentRoom = cached.room;
       state.loadedPages = new Set(cached.loadedPages);
       state.opAuthor = cached.opAuthor || "";
-      if (msgsEl) msgsEl.classList.remove("is-switching");
-      renderChatRoom(cached.room, true);
       if (cached.room.title && typeof document !== "undefined") {
         try { document.title = `${cached.room.title} - NodeSeek`; } catch (_) {}
       }
       if (targetFloorStr) {
+        const cachedTitleEl = document.getElementById("nsc-chat-title");
+        if (cachedTitleEl && (cached.room.title || itemMeta?.title)) {
+          cachedTitleEl.textContent = cached.room.title || itemMeta.title;
+        }
+        if (subEl) subEl.innerHTML = `<span>定位 #${escHtml(targetFloorStr)} 楼中...</span>`;
         state._suppressWaterfallUntil = Date.now() + 1400;
-        const parentAdded = await ensureThreadParentLoadedForFloor(cached.room, targetFloorStr, reqSeq);
-        if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
-        if (parentAdded) renderChatRoom(cached.room, true);
+        await ensureThreadParentLoadedForFloor(cached.room, targetFloorStr, reqSeq);
+        if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid || state.currentRoom !== cached.room) return;
+        const targetObj = targetFloorStr === "0"
+          ? cached.room.opObj
+          : getRoomThreadComments(cached.room).find((c) => String(c.floorId) === targetFloorStr || String(c.commentId || "") === targetFloorStr);
+        if (targetObj && Number(targetObj.pageNum) > 0) {
+          cached.room.currentPageNum = Number(targetObj.pageNum);
+        }
+        if (msgsEl) msgsEl.classList.remove("is-switching");
+        renderChatRoom(cached.room, false);
         await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+        if (reqSeq !== state.chatViewSeq || (openCtrl && openCtrl.signal.aborted) || state.activePmPeer || state.currentPostId !== pid) return;
         saveCurrentRoomToCache();
         return;
       }
+      if (msgsEl) msgsEl.classList.remove("is-switching");
+      renderChatRoom(cached.room, true);
       if (msgsEl) msgsEl.scrollTop = cached.scrollTop || 0;
       scheduleAdjacentPagePrefetch(cached.room, "both");
       if (Date.now() - cached.ts > 20000) {
@@ -31497,12 +32642,18 @@
     }
 
     document.getElementById("nsc-chat-actions")?.replaceChildren();
+    const loadingTitleEl = document.getElementById("nsc-chat-title");
+    if (loadingTitleEl && itemMeta?.title) {
+      loadingTitleEl.textContent = itemMeta.title;
+      loadingTitleEl.classList.add("is-copyable");
+      loadingTitleEl.title = `复制帖子链接 (${location.origin}/post-${pid}-1)`;
+    }
     const loadingRankHost = document.getElementById("nsc-chat-rank-badge");
     if (loadingRankHost) {
       loadingRankHost.innerHTML = "";
       loadingRankHost.style.display = "none";
     }
-    if (subEl) subEl.innerHTML = `<span>${targetFloorStr ? `正在载入帖子并定位 #${escHtml(targetFloorStr)}...` : "正在载入帖子..."}</span>`;
+    if (subEl) subEl.innerHTML = `<span>${targetFloorStr ? `加载中 · 定位 #${escHtml(targetFloorStr)}...` : "加载中..."}</span>`;
     hideChatPager();
     hidePageRail();
     if (msgsEl) {
@@ -31556,21 +32707,38 @@
       const rendered = renderPostDocument(doc, effectiveUrl, pid === state.nativePostId, itemMeta, {
         bumpSeq: false,
         skipPrefetch: Boolean(targetFloorStr),
+        deferRender: Boolean(targetFloorStr),
       });
       if (rendered === false) {
         if (msgsEl) msgsEl.classList.remove("is-switching");
         return;
       }
-      if (msgsEl) msgsEl.classList.remove("is-switching");
       if (targetFloorStr && state.currentRoom) {
+        const room = state.currentRoom;
+        const onOpenView = () => reqSeq === state.chatViewSeq && !(openCtrl && openCtrl.signal.aborted) && !state.activePmPeer && state.currentPostId === pid && state.currentRoom === room;
         state._suppressWaterfallUntil = Date.now() + 1800;
-        if (roomContainsTargetFloor(state.currentRoom, targetFloorStr)) {
-          const parentAdded = await ensureThreadParentLoadedForFloor(state.currentRoom, targetFloorStr, reqSeq);
-          if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
-          if (parentAdded) renderChatRoom(state.currentRoom, true);
+        if (!roomContainsTargetFloor(room, targetFloorStr)) {
+          if (subEl) subEl.innerHTML = `<span>定位 #${escHtml(targetFloorStr)} 楼中...</span>`;
+          const probeRes = await probeRoomForTargetFloor(room, targetFloorStr, { onJumpView: onOpenView });
+          if (!onOpenView() || probeRes.aborted) return;
+          if (probeRes.found && probeRes.foundPageNum > 0) {
+            room.currentPageNum = probeRes.foundPageNum;
+            room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
+          }
         }
-        await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
-        if (reqSeq !== state.chatViewSeq || state.activePmPeer || state.currentPostId !== pid) return;
+        if (roomContainsTargetFloor(room, targetFloorStr)) {
+          await ensureThreadParentLoadedForFloor(room, targetFloorStr, reqSeq, onOpenView);
+          if (!onOpenView()) return;
+        }
+        if (msgsEl) msgsEl.classList.remove("is-switching");
+        renderChatRoom(room, false);
+        if (roomContainsTargetFloor(room, targetFloorStr)) {
+          await jumpToFloor(targetFloorStr, { instant: true, expandThread: true });
+          if (!onOpenView()) return;
+        }
+        scheduleAdjacentPagePrefetch(room, "both");
+      } else if (msgsEl) {
+        msgsEl.classList.remove("is-switching");
       }
       saveCurrentRoomToCache();
     } catch (err) {
@@ -31581,6 +32749,7 @@
         renderPostAccessNotice(msgsEl, subEl, accessInfo, { itemMeta });
         return;
       }
+      if (subEl) subEl.innerHTML = "<span>加载失败</span>";
       if (msgsEl) {
         msgsEl.classList.remove("is-switching");
         msgsEl.innerHTML = `<div class="nsc-empty-state">加载失败：${escHtml(err.message)}</div>`;
@@ -31709,8 +32878,17 @@
     }
 
     state.currentRoom = { pid, url: safeUrlNorm || url, title, catName, pages, opObj, opAuthor, opUid, flatComments, isNativePage, currentPageNum: pageNum, rank, replyCount: liveReplies };
-    renderChatRoom(state.currentRoom);
-    if (!opts.skipPrefetch) {
+    if (opts.deferRender) {
+      const deferTitleEl = document.getElementById("nsc-chat-title");
+      if (deferTitleEl && title) {
+        deferTitleEl.textContent = title;
+        deferTitleEl.classList.add("is-copyable");
+        deferTitleEl.title = `复制帖子链接 (${location.origin}/post-${pid}-1)`;
+      }
+    } else {
+      renderChatRoom(state.currentRoom);
+    }
+    if (!opts.skipPrefetch && !opts.deferRender) {
       scheduleAdjacentPagePrefetch(state.currentRoom, "both");
     }
     if ((!state.currentUser || !state.currentUserId) && typeof ensureCurrentUserId === "function") {
@@ -31816,14 +32994,198 @@
     }
   }
 
+  async function probeRoomForTargetFloor(room, targetId, { onJumpView = () => true } = {}) {
+    if (!room || !targetId) return { found: false, foundPageNum: 0, aborted: false };
+    const escTargetId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(targetId) : targetId;
+    if (state._crossPageAbortCtrl) {
+      try { state._crossPageAbortCtrl.abort(); } catch (_) {}
+    }
+    const jumpCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    state._crossPageAbortCtrl = jumpCtrl;
+    const targetNum = Number(targetId);
+    const isCommentIdTarget = Number.isFinite(targetNum) && targetNum >= 100000;
+    const expectedPage = targetId === "0"
+      ? 1
+      : (!isCommentIdTarget && targetNum > 0 ? Math.max(1, Math.ceil(targetNum / 10)) : 0);
+    let foundDuringLoad = false;
+    let foundPageNum = 0;
+
+    const isTargetPresent = () =>
+      (targetId === "0" && Boolean(room.opObj)) ||
+      getRoomThreadComments(room).some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
+    const hasReference = (doc) => {
+      if (!doc) return false;
+      if (targetId === "0") return Boolean(doc.querySelector(".nsk-post .content-item"));
+      if (doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`)) return true;
+      if (doc.querySelector(`ul.comments li.content-item[data-comment-id="${escTargetId}"]`)) return true;
+      if (isCommentIdTarget && typeof extractPostMetaFromTempScript === "function") {
+        const metaMap = extractPostMetaFromTempScript(doc);
+        if (metaMap && typeof metaMap.values === "function") {
+          for (const m of metaMap.values()) {
+            if (String(m?.commentId || m?.comment_id || m?.id || "") === targetId) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const getDocFloorBounds = (doc) => {
+      let minF = Infinity;
+      let maxF = 0;
+      if (doc && typeof doc.querySelectorAll === "function") {
+        for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
+          const n = parseInt(el.id || "", 10);
+          if (Number.isFinite(n) && n > 0) {
+            if (n < minF) minF = n;
+            if (n > maxF) maxF = n;
+          }
+        }
+      }
+      return { min: minF < Infinity ? minF : 0, max: maxF };
+    };
+    const harvestPages = (doc) => {
+      if (!doc || typeof parsePagesFromDoc !== "function") return;
+      for (const np of parsePagesFromDoc(doc, room.pid)) {
+        if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
+      }
+      room.pages.sort((a, b) => a.num - b.num);
+    };
+    const commitTargetDoc = (doc, pNum) => {
+      const prevLoaded = new Set(state.loadedPages);
+      const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : pNum;
+      const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : pNum;
+      const isContig = prevLoaded.size === 0 || prevLoaded.has(pNum) || pNum === minL - 1 || pNum === maxL + 1;
+      if (!isContig) {
+        room.flatComments = [];
+        if (pNum !== 1) room.opObj = null;
+        state.loadedPages = new Set([pNum]);
+        room.currentPageNum = pNum;
+      }
+      mergePostPageComments(room, doc, pNum);
+    };
+
+    const triedPages = new Set(state.loadedPages);
+    const getMaxKnownPage = () => room.pages.reduce((m, p) => Math.max(m, Number(p.num) || 1), Math.max(1, ...Array.from(state.loadedPages)));
+    let lowPage = 1;
+    let highPage = getMaxKnownPage();
+
+    // Narrow [lowPage, highPage] using floor ranges already loaded in room
+    if (!isCommentIdTarget && targetNum > 0 && Array.isArray(room.flatComments) && room.flatComments.length > 0) {
+      const pageBounds = new Map();
+      for (const c of room.flatComments) {
+        const pn = Number(c.pageNum) || 0;
+        const fn = Number(c.floorId) || 0;
+        if (pn > 0 && fn > 0 && state.loadedPages.has(pn)) {
+          const cur = pageBounds.get(pn) || { min: Infinity, max: 0 };
+          if (fn < cur.min) cur.min = fn;
+          if (fn > cur.max) cur.max = fn;
+          pageBounds.set(pn, cur);
+        }
+      }
+      for (const [pn, b] of pageBounds.entries()) {
+        if (b.min < Infinity && targetNum < b.min) highPage = Math.min(highPage, pn - 1);
+        if (b.max > 0 && targetNum > b.max) lowPage = Math.max(lowPage, pn + 1);
+      }
+    }
+
+    const pickNextProbePage = () => {
+      highPage = Math.min(highPage, getMaxKnownPage());
+      if (targetId === "0" && !triedPages.has(1)) return 1;
+      const candidates = [];
+      const maxKnown = getMaxKnownPage();
+      for (let pn = 1; pn <= maxKnown; pn++) {
+        if (!triedPages.has(pn)) candidates.push(pn);
+      }
+      if (candidates.length === 0) return 0;
+
+      if (isCommentIdTarget) {
+        // Notification commentIds are usually recent -> scan from newest page backward
+        return candidates[candidates.length - 1];
+      }
+      const inRange = candidates.filter((pn) => pn >= lowPage && pn <= highPage);
+      if (inRange.length === 0) return 0;
+      const clampedExp = expectedPage > 0 ? Math.min(highPage, Math.max(lowPage, expectedPage)) : inRange[inRange.length - 1];
+      if (inRange.includes(clampedExp)) return clampedExp;
+      if (inRange.length > 3) {
+        const midIdx = Math.floor((inRange.length - 1) / 2);
+        const nearExp = inRange.reduce((best, pn) => (
+          Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
+          (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
+            ? pn
+            : best
+        ), inRange[0]);
+        return Math.abs(nearExp - clampedExp) <= 2 ? nearExp : inRange[midIdx];
+      }
+      return inRange.reduce((best, pn) => (
+        Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
+        (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
+          ? pn
+          : best
+      ), inRange[inRange.length - 1]);
+    };
+
+    try {
+      const MAX_JUMP_SCAN_PAGES = 15;
+      let scanned = 0;
+      while (scanned < MAX_JUMP_SCAN_PAGES) {
+        if (!onJumpView() || (jumpCtrl && jumpCtrl.signal.aborted)) {
+          return { found: false, foundPageNum: 0, aborted: true };
+        }
+        const probePage = pickNextProbePage();
+        if (!probePage) break;
+        triedPages.add(probePage);
+        scanned++;
+        state._suppressWaterfallUntil = Date.now() + 1400;
+        const pageObj = room.pages.find((p) => p.num === probePage);
+        const probeHref = (pageObj && pageObj.href) || `/post-${room.pid}-${probePage}`;
+        try {
+          const doc = await fetchPostPageDoc(probeHref, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
+          if (!onJumpView() || (jumpCtrl && jumpCtrl.signal.aborted)) {
+            return { found: false, foundPageNum: 0, aborted: true };
+          }
+          harvestPages(doc);
+          if (hasReference(doc)) {
+            commitTargetDoc(doc, probePage);
+            foundDuringLoad = isTargetPresent();
+            if (foundDuringLoad) {
+              foundPageNum = probePage;
+              break;
+            }
+          } else if (!isCommentIdTarget && targetNum > 0) {
+            const bounds = getDocFloorBounds(doc);
+            if (bounds.min > 0 && targetNum < bounds.min) {
+              highPage = Math.min(highPage, probePage - 1);
+            } else if (bounds.max > 0 && targetNum > bounds.max) {
+              lowPage = Math.max(lowPage, probePage + 1);
+            }
+          }
+          if (scanned < MAX_JUMP_SCAN_PAGES) {
+            await new Promise((r) => setTimeout(r, 80));
+          }
+        } catch (err) {
+          if ((err && err.name === "AbortError") || (jumpCtrl && jumpCtrl.signal.aborted) || !onJumpView()) {
+            return { found: false, foundPageNum: 0, aborted: true };
+          }
+          if (!isCommentIdTarget && probePage >= highPage) highPage = Math.min(highPage, probePage - 1);
+        }
+      }
+    } finally {
+      if (state._crossPageAbortCtrl === jumpCtrl) state._crossPageAbortCtrl = null;
+    }
+
+    if (!onJumpView()) return { found: false, foundPageNum: 0, aborted: true };
+    return { found: foundDuringLoad || isTargetPresent(), foundPageNum, aborted: false };
+  }
+
   async function jumpToFloor(floorNumStr, { instant = false, current, expandThread = false } = {}) {
     const targetId = String(floorNumStr || "").replace(/[^\d]/g, "");
-    if (!targetId || state.activePmPeer || (current && !current())) return;
-
-    state._suppressWaterfallUntil = Date.now() + 900;
-    const jump = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now(), current, expandThread };
-    _activeJumpTarget = jump;
-    const isCurrent = () => _activeJumpTarget === jump && (!current || current());
+    if (!targetId || state.activePmPeer) {
+      state._lastJumpOutcome = "not-found";
+      return false;
+    }
+    if (current && !current()) {
+      state._lastJumpOutcome = "aborted";
+      return null;
+    }
 
     const msgsEl = document.getElementById("nsc-chat-messages");
     const escTargetId = CSS.escape(targetId);
@@ -31846,239 +33208,141 @@
       }
     }
 
+    // Reuse an already in-flight cross-page probe for the exact same pid + targetFloor instead of aborting ourselves
+    if (!target && state.currentRoom) {
+      const probeKey = `${state.currentRoom.pid}:${targetId}`;
+      if (
+        _activeJumpProbeKey === probeKey &&
+        _activeJumpProbePromise &&
+        _activeJumpProbeSeq === state.chatViewSeq &&
+        _activeJumpTarget &&
+        _activeJumpTarget.pid === String(state.currentRoom.pid) &&
+        _activeJumpTarget.floorId === targetId
+      ) {
+        return _activeJumpProbePromise;
+      }
+    }
+
+    state._suppressWaterfallUntil = Date.now() + 900;
+    const myJumpSeq = ++_jumpAttemptSeq;
+    const jump = { pid: String(state.currentPostId || ""), floorId: targetId, ts: Date.now(), current, expandThread };
+    _activeJumpTarget = jump;
+    const isCurrent = () => _activeJumpTarget === jump && (!current || current());
+    const setOutcome = (outcome) => {
+      if (myJumpSeq === _jumpAttemptSeq) state._lastJumpOutcome = outcome;
+    };
+
+    const finishJumpToTarget = (el) => {
+      if (!isCurrent()) {
+        setOutcome("aborted");
+        return null;
+      }
+      if (!el) {
+        setOutcome("not-found");
+        return false;
+      }
+      const hiddenThread = el.closest(".nsc-thread-wrap.is-collapsed") ||
+        (expandThread ? el.querySelector(".nsc-thread-wrap.is-collapsed") : null);
+      if (hiddenThread) {
+        hiddenThread.classList.remove("is-collapsed");
+        if (typeof refreshCollapsibleBlockquotes === "function") {
+          refreshCollapsibleBlockquotes(hiddenThread);
+        }
+        const parentMsg = hiddenThread.closest(".nsc-msg");
+        if (parentMsg) {
+          if (parentMsg.dataset.floor) _expandedThreadFloors.add(String(parentMsg.dataset.floor));
+          const pill = parentMsg.querySelector('.nsc-react-pill.is-reply[data-thread-toggle="1"]');
+          const sp = pill && pill.querySelector("span");
+          if (sp) sp.textContent = `${pill.dataset.count} 条回复 ▾`;
+        }
+      }
+      const hiddenMsg = el.closest(".nsc-msg.is-hidden-filter");
+      if (hiddenMsg || el.classList.contains("is-hidden-filter")) {
+        state.onlyOp = false;
+        state.onlyMember = "";
+        applyMessageFilters();
+      }
+      let needDelayFlash = false;
+      const scrollToTarget = (behaviorMode) => {
+        if (!isCurrent() || !msgsEl || !el.isConnected) return false;
+        const cRect = msgsEl.getBoundingClientRect();
+        const tRect = el.getBoundingClientRect();
+        const viewH = msgsEl.clientHeight || cRect.height || 0;
+        const idealOffset = Math.max(24, (viewH - tRect.height) / 2);
+        const targetTop = msgsEl.scrollTop + (tRect.top - cRect.top) - idealOffset;
+        const dist = Math.abs(tRect.top - cRect.top - idealOffset);
+        const inViewport = viewH > 0 && tRect.top >= cRect.top + 8 && tRect.bottom <= cRect.top + viewH - 8;
+        needDelayFlash = behaviorMode === "smooth" && !inViewport && dist > 60;
+        msgsEl.scrollTo({ top: Math.max(0, targetTop), behavior: behaviorMode });
+        return dist > 6;
+      };
+      const isTallThread = Boolean(msgsEl && msgsEl.classList && msgsEl.classList.contains("is-tall-thread"));
+      state._suppressWaterfallUntil = Date.now() + 900;
+      const useInstant = instant || isTallThread;
+      scrollToTarget(useInstant ? "auto" : "smooth");
+      if (useInstant && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (scrollToTarget("auto") && isTallThread) {
+            requestAnimationFrame(() => scrollToTarget("auto"));
+          }
+        });
+      }
+      flashFloorElement(el, { replayAfterSmooth: !useInstant && needDelayFlash });
+      setOutcome("found");
+      return true;
+    };
+
     if (!target && state.currentRoom) {
       const room = state.currentRoom;
       const jumpSeq = state.chatViewSeq;
+      const probeKey = `${room.pid}:${targetId}`;
       const onJumpView = () => isCurrent() && jumpSeq === state.chatViewSeq && !state.activePmPeer && state.currentRoom === room && state.currentPostId === room.pid;
-      if (state._crossPageAbortCtrl) {
-        try { state._crossPageAbortCtrl.abort(); } catch (_) {}
-      }
-      const jumpCtrl = typeof AbortController === "function" ? new AbortController() : null;
-      state._crossPageAbortCtrl = jumpCtrl;
-      const targetNum = Number(targetId);
-      const isCommentIdTarget = Number.isFinite(targetNum) && targetNum >= 100000;
-      const expectedPage = targetId === "0"
-        ? 1
-        : (!isCommentIdTarget && targetNum > 0 ? Math.max(1, Math.ceil(targetNum / 10)) : 0);
-      let foundDuringLoad = false;
-      let foundPageNum = 0;
+      const subEl = document.getElementById("nsc-chat-subtitle");
+      if (subEl) subEl.innerHTML = `<span>定位 #${escHtml(targetId)} 楼中...</span>`;
 
-      const isTargetPresent = () =>
-        (targetId === "0" && Boolean(room.opObj)) ||
-        getRoomThreadComments(room).some((c) => String(c.floorId) === targetId || String(c.commentId || "") === targetId);
-      const hasReference = (doc) => {
-        if (!doc) return false;
-        if (targetId === "0") return Boolean(doc.querySelector(".nsk-post .content-item"));
-        if (doc.querySelector(`ul.comments li.content-item[id="${escTargetId}"]`)) return true;
-        if (doc.querySelector(`ul.comments li.content-item[data-comment-id="${escTargetId}"]`)) return true;
-        if (isCommentIdTarget && typeof extractPostMetaFromTempScript === "function") {
-          const metaMap = extractPostMetaFromTempScript(doc);
-          if (metaMap && typeof metaMap.values === "function") {
-            for (const m of metaMap.values()) {
-              if (String(m?.commentId || m?.comment_id || m?.id || "") === targetId) return true;
+      let renderedRoom = false;
+      const probePromise = (async () => {
+        try {
+          const probeRes = await probeRoomForTargetFloor(room, targetId, { onJumpView });
+          if (probeRes.aborted || !onJumpView()) {
+            setOutcome("aborted");
+            return null;
+          }
+          if (!probeRes.found) {
+            setOutcome("not-found");
+            return false;
+          }
+          if (probeRes.foundPageNum > 0) room.currentPageNum = probeRes.foundPageNum;
+          room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
+          await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq, onJumpView);
+          if (!onJumpView()) {
+            setOutcome("aborted");
+            return null;
+          }
+          renderChatRoom(room, true);
+          renderedRoom = true;
+          const resolvedEl =
+            (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
+            document.getElementById(`nsc-floor-${targetId}`);
+          return finishJumpToTarget(resolvedEl);
+        } finally {
+          if (_activeJumpProbePromise === probePromise) {
+            _activeJumpProbeKey = "";
+            _activeJumpProbePromise = null;
+            _activeJumpProbeSeq = 0;
+            if (!renderedRoom && !state.activePmPeer && state.currentRoom === room && state.currentPostId === room.pid && typeof syncChatSubtitleStats === "function") {
+              syncChatSubtitleStats(room);
             }
           }
         }
-        return false;
-      };
-      const getDocFloorBounds = (doc) => {
-        let minF = Infinity;
-        let maxF = 0;
-        if (doc && typeof doc.querySelectorAll === "function") {
-          for (const el of doc.querySelectorAll("ul.comments li.content-item")) {
-            const n = parseInt(el.id || "", 10);
-            if (Number.isFinite(n) && n > 0) {
-              if (n < minF) minF = n;
-              if (n > maxF) maxF = n;
-            }
-          }
-        }
-        return { min: minF < Infinity ? minF : 0, max: maxF };
-      };
-      const harvestPages = (doc) => {
-        if (!doc || typeof parsePagesFromDoc !== "function") return;
-        for (const np of parsePagesFromDoc(doc, room.pid)) {
-          if (!room.pages.some((p) => p.num === np.num)) room.pages.push(np);
-        }
-        room.pages.sort((a, b) => a.num - b.num);
-      };
-      const commitTargetDoc = (doc, pNum) => {
-        const prevLoaded = new Set(state.loadedPages);
-        const minL = prevLoaded.size > 0 ? Math.min(...Array.from(prevLoaded)) : pNum;
-        const maxL = prevLoaded.size > 0 ? Math.max(...Array.from(prevLoaded)) : pNum;
-        const isContig = prevLoaded.size === 0 || prevLoaded.has(pNum) || pNum === minL - 1 || pNum === maxL + 1;
-        if (!isContig) {
-          room.flatComments = [];
-          if (pNum !== 1) room.opObj = null;
-          state.loadedPages = new Set([pNum]);
-          room.currentPageNum = pNum;
-        }
-        mergePostPageComments(room, doc, pNum);
-      };
-
-      const triedPages = new Set(state.loadedPages);
-      const getMaxKnownPage = () => room.pages.reduce((m, p) => Math.max(m, Number(p.num) || 1), Math.max(1, ...Array.from(state.loadedPages)));
-      let lowPage = 1;
-      let highPage = getMaxKnownPage();
-
-      // Narrow [lowPage, highPage] using floor ranges already loaded in room
-      if (!isCommentIdTarget && targetNum > 0 && Array.isArray(room.flatComments) && room.flatComments.length > 0) {
-        const pageBounds = new Map();
-        for (const c of room.flatComments) {
-          const pn = Number(c.pageNum) || 0;
-          const fn = Number(c.floorId) || 0;
-          if (pn > 0 && fn > 0 && state.loadedPages.has(pn)) {
-            const cur = pageBounds.get(pn) || { min: Infinity, max: 0 };
-            if (fn < cur.min) cur.min = fn;
-            if (fn > cur.max) cur.max = fn;
-            pageBounds.set(pn, cur);
-          }
-        }
-        for (const [pn, b] of pageBounds.entries()) {
-          if (b.min < Infinity && targetNum < b.min) highPage = Math.min(highPage, pn - 1);
-          if (b.max > 0 && targetNum > b.max) lowPage = Math.max(lowPage, pn + 1);
-        }
-      }
-
-      const pickNextProbePage = () => {
-        highPage = Math.min(highPage, getMaxKnownPage());
-        if (targetId === "0" && !triedPages.has(1)) return 1;
-        const candidates = [];
-        const maxKnown = getMaxKnownPage();
-        for (let pn = 1; pn <= maxKnown; pn++) {
-          if (!triedPages.has(pn)) candidates.push(pn);
-        }
-        if (candidates.length === 0) return 0;
-
-        if (isCommentIdTarget) {
-          // Notification commentIds are usually recent -> scan from newest page backward
-          return candidates[candidates.length - 1];
-        }
-        const inRange = candidates.filter((pn) => pn >= lowPage && pn <= highPage);
-        if (inRange.length === 0) return 0;
-        const clampedExp = expectedPage > 0 ? Math.min(highPage, Math.max(lowPage, expectedPage)) : inRange[inRange.length - 1];
-        if (inRange.includes(clampedExp)) return clampedExp;
-        // Prefer stepping directly downward from highPage (deletion shift) or nearest to mid/expected
-        if (inRange.length > 3) {
-          // Guided midpoint biased slightly toward expectedPage
-          const midIdx = Math.floor((inRange.length - 1) / 2);
-          const nearExp = inRange.reduce((best, pn) => (
-            Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
-            (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
-              ? pn
-              : best
-          ), inRange[0]);
-          return Math.abs(nearExp - clampedExp) <= 2 ? nearExp : inRange[midIdx];
-        }
-        // Small window (<=3 pages): prefer highest remaining page (directly below loaded overshoot) then downward
-        return inRange.reduce((best, pn) => (
-          Math.abs(pn - clampedExp) < Math.abs(best - clampedExp) ||
-          (Math.abs(pn - clampedExp) === Math.abs(best - clampedExp) && pn < best)
-            ? pn
-            : best
-        ), inRange[inRange.length - 1]);
-      };
-
-      try {
-        const MAX_JUMP_SCAN_PAGES = 15;
-        let scanned = 0;
-        while (scanned < MAX_JUMP_SCAN_PAGES) {
-          if (!onJumpView()) return;
-          const probePage = pickNextProbePage();
-          if (!probePage) break;
-          triedPages.add(probePage);
-          scanned++;
-          state._suppressWaterfallUntil = Date.now() + 1400;
-          const pageObj = room.pages.find((p) => p.num === probePage);
-          const probeHref = (pageObj && pageObj.href) || `/post-${room.pid}-${probePage}`;
-          try {
-            const doc = await fetchPostPageDoc(probeHref, { signal: jumpCtrl ? jumpCtrl.signal : undefined });
-            if (!onJumpView()) return;
-            harvestPages(doc);
-            if (hasReference(doc)) {
-              commitTargetDoc(doc, probePage);
-              foundDuringLoad = isTargetPresent();
-              if (foundDuringLoad) {
-                foundPageNum = probePage;
-                break;
-              }
-            } else if (!isCommentIdTarget && targetNum > 0) {
-              const bounds = getDocFloorBounds(doc);
-              if (bounds.min > 0 && targetNum < bounds.min) {
-                highPage = Math.min(highPage, probePage - 1);
-              } else if (bounds.max > 0 && targetNum > bounds.max) {
-                lowPage = Math.max(lowPage, probePage + 1);
-              }
-            }
-            if (scanned < MAX_JUMP_SCAN_PAGES) {
-              await new Promise((r) => setTimeout(r, 80));
-            }
-          } catch (err) {
-            if (err && err.name === "AbortError") return;
-            if (!isCommentIdTarget && probePage >= highPage) highPage = Math.min(highPage, probePage - 1);
-          }
-        }
-      } finally {
-        if (state._crossPageAbortCtrl === jumpCtrl) state._crossPageAbortCtrl = null;
-      }
-
-      if (!onJumpView()) return;
-      if (!foundDuringLoad && !isTargetPresent()) return false;
-      if (foundPageNum > 0) room.currentPageNum = foundPageNum;
-      room.flatComments.sort((a, b) => (a.pageNum - b.pageNum) || (Number(a.floorId) - Number(b.floorId)));
-      await ensureThreadParentLoadedForFloor(room, targetId, jumpSeq, onJumpView);
-      if (!onJumpView()) return;
-      renderChatRoom(room, true);
-      target =
-        (msgsEl && (msgsEl.querySelector(`[data-floor="${escTargetId}"]`) || msgsEl.querySelector(`[data-comment-id="${escTargetId}"]`))) ||
-        document.getElementById(`nsc-floor-${targetId}`);
+      })();
+      _activeJumpProbeKey = probeKey;
+      _activeJumpProbePromise = probePromise;
+      _activeJumpProbeSeq = jumpSeq;
+      return probePromise;
     }
 
-    if (!target || !isCurrent()) return false;
-    const hiddenThread = target.closest(".nsc-thread-wrap.is-collapsed") ||
-      (expandThread ? target.querySelector(".nsc-thread-wrap.is-collapsed") : null);
-    if (hiddenThread) {
-      hiddenThread.classList.remove("is-collapsed");
-      if (typeof refreshCollapsibleBlockquotes === "function") {
-        refreshCollapsibleBlockquotes(hiddenThread);
-      }
-      const parentMsg = hiddenThread.closest(".nsc-msg");
-      if (parentMsg) {
-        if (parentMsg.dataset.floor) _expandedThreadFloors.add(String(parentMsg.dataset.floor));
-        const pill = parentMsg.querySelector('.nsc-react-pill.is-reply[data-thread-toggle="1"]');
-        const sp = pill && pill.querySelector("span");
-        if (sp) sp.textContent = `${pill.dataset.count} 条回复 ▾`;
-      }
-    }
-    const hiddenMsg = target.closest(".nsc-msg.is-hidden-filter");
-    if (hiddenMsg || target.classList.contains("is-hidden-filter")) {
-      state.onlyOp = false;
-      state.onlyMember = "";
-      applyMessageFilters();
-    }
-    const scrollToTarget = (behaviorMode) => {
-      if (!isCurrent() || !msgsEl || !target.isConnected) return false;
-      const cRect = msgsEl.getBoundingClientRect();
-      const tRect = target.getBoundingClientRect();
-      const idealOffset = Math.max(24, (msgsEl.clientHeight - tRect.height) / 2);
-      const targetTop = msgsEl.scrollTop + (tRect.top - cRect.top) - idealOffset;
-      const dist = Math.abs(tRect.top - cRect.top - idealOffset);
-      msgsEl.scrollTo({ top: Math.max(0, targetTop), behavior: behaviorMode });
-      return dist > 6;
-    };
-    const isTallThread = Boolean(msgsEl && msgsEl.classList && msgsEl.classList.contains("is-tall-thread"));
-    state._suppressWaterfallUntil = Date.now() + 900;
-    const useInstant = instant || isTallThread;
-    scrollToTarget(useInstant ? "auto" : "smooth");
-    if (useInstant && typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => {
-        if (scrollToTarget("auto") && isTallThread) {
-          requestAnimationFrame(() => scrollToTarget("auto"));
-        }
-      });
-    }
-    flashFloorElement(target, { replayAfterSmooth: !useInstant });
-    return true;
+    return finishJumpToTarget(target);
   }
 
   // ==========================================================================
@@ -37009,9 +38273,71 @@
   // ==========================================================================
   // Module: 08-profile-right/04-hub-analytics-bridge.js
   // ==========================================================================
+  let _hubPointerGuardUntil = 0;
+  let _hubPointerGuardTimer = 0;
+  let _hubPendingRender = false;
+  let _hubWinPointerBound = false;
+
+  function clearHubPointerGuard({ flush = false } = {}) {
+    _hubPointerGuardUntil = 0;
+    if (_hubPointerGuardTimer) {
+      try { clearTimeout(_hubPointerGuardTimer); } catch (_) {}
+      _hubPointerGuardTimer = 0;
+    }
+    const pending = _hubPendingRender;
+    _hubPendingRender = false;
+    if (flush && pending) {
+      renderUserHubIfOpen();
+    }
+  }
+
+  function bindHubBodyPointerGuard(body) {
+    if (!body || body._nscHubPointerGuardBound || typeof body.addEventListener !== "function") return;
+    body._nscHubPointerGuardBound = true;
+    const scheduleRelease = () => {
+      if (!_hubPointerGuardUntil && !_hubPendingRender) return;
+      if (_hubPointerGuardTimer) {
+        try { clearTimeout(_hubPointerGuardTimer); } catch (_) {}
+        _hubPointerGuardTimer = 0;
+      }
+      if (typeof setTimeout === "function") {
+        _hubPointerGuardTimer = setTimeout(() => {
+          _hubPointerGuardTimer = 0;
+          clearHubPointerGuard({ flush: true });
+        }, 0);
+      } else {
+        clearHubPointerGuard({ flush: true });
+      }
+    };
+    body.addEventListener("pointerdown", () => {
+      _hubPointerGuardUntil = Date.now() + 350;
+      if (_hubPointerGuardTimer) {
+        try { clearTimeout(_hubPointerGuardTimer); } catch (_) {}
+      }
+      if (typeof setTimeout === "function") {
+        _hubPointerGuardTimer = setTimeout(() => {
+          _hubPointerGuardTimer = 0;
+          clearHubPointerGuard({ flush: true });
+        }, 350);
+      }
+    }, { passive: true });
+    body.addEventListener("pointerup", scheduleRelease, { passive: true });
+    body.addEventListener("pointercancel", scheduleRelease, { passive: true });
+    if (!_hubWinPointerBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      _hubWinPointerBound = true;
+      window.addEventListener("pointerup", scheduleRelease, { passive: true });
+      window.addEventListener("pointercancel", scheduleRelease, { passive: true });
+    }
+  }
+
   function renderUserHubIfOpen() {
     const bd = document.getElementById("nsc-hub-backdrop");
-    if (bd && bd.classList.contains("is-open")) renderUserHub();
+    if (!bd || !bd.classList.contains("is-open")) return;
+    if (_hubPointerGuardUntil > Date.now()) {
+      _hubPendingRender = true;
+      return;
+    }
+    renderUserHub();
   }
 
   async function loadPaginatedHubStore(st, buildUrl, extractRows, onRows, reset = false, needUid = false, idbKind = "") {
@@ -38414,12 +39740,15 @@
 
     const subbar = modal.querySelector("#nsc-hub-subbar");
     const body = modal.querySelector("#nsc-hub-body");
+    bindHubBodyPointerGuard(body);
     if (state.hubTab !== "stardust" || state.hubStardustView !== "analytics") {
       const sdDrawer = typeof modal.querySelector === "function" ? modal.querySelector("#nsc-sd-drawer") : null;
       if (sdDrawer && sdDrawer.classList) sdDrawer.classList.remove("is-open");
     }
     const isHubListTab = state.hubTab === "posts" || state.hubTab === "comments" || state.hubTab === "collections";
-    const preserveHubNotifBody = sameTab && state.hubTab === "notif" && (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") && body.dataset?.nscHubNotifSub === state.hubNotifSub;
+    const preserveHubNotifBody = sameTab && state.hubTab === "notif" &&
+      ["at-me", "reply-me", "pm", "sys-notice"].includes(state.hubNotifSub) &&
+      body.dataset?.nscHubNotifSub === state.hubNotifSub;
     subbar.style.display = (state.hubTab === "attendance" || state.hubTab === "progress") ? "none" : "";
     const focused = document.activeElement;
     const focusAction = sameTab && focused && subbar.contains(focused) ? focused.dataset.toolbarAction : null;
@@ -38430,6 +39759,7 @@
       cleanupHubIframes(body);
       if (!preserveHubNotifBody) {
         if (body.dataset) delete body.dataset.nscHubNotifSub;
+        delete body._nscReconcileScope;
         body.innerHTML = "";
       }
     }
@@ -38465,6 +39795,8 @@
         b.dataset.toolbarAction = `tab-${st.id}`;
         b.addEventListener("click", () => {
           state.hubNotifSub = st.id;
+          if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors(st.id);
+          clearHubPointerGuard({ flush: false });
           if (st.id === "at-me" || st.id === "reply-me") {
             if (typeof fetchNotifications === "function") fetchNotifications(st.id, false, null, { skipCounts: true });
           } else if (st.id === "pm") {
@@ -38511,28 +39843,6 @@
         ops.appendChild(filterSeg);
       }
       const kind = state.hubNotifSub;
-      if (kind === "at-me" || kind === "reply-me") {
-        const sortBtn = document.createElement("button");
-        sortBtn.type = "button";
-        const isUnreadFirst = state.notifSortUnreadFirst !== false;
-        sortBtn.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
-        sortBtn.setAttribute("aria-pressed", String(isUnreadFirst));
-        sortBtn.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
-        sortBtn.textContent = isUnreadFirst ? "未读优先" : "按时间";
-        sortBtn.dataset.toolbarAction = `notif-sort-${kind}`;
-        sortBtn.addEventListener("click", () => {
-          state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
-          if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
-            safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
-          }
-          renderUserHub();
-          if (state.activeChannel === "at-me" || state.activeChannel === "reply-me") {
-            if (typeof renderListToolbar === "function") renderListToolbar();
-            if (typeof renderTopicList === "function") renderTopicList();
-          }
-        });
-        ops.appendChild(sortBtn);
-      }
       const store = kind === "pm" ? state.pmList : kind === "sys-notice" ? state.sysNoticeList : state.notifData[kind];
       const actGrp = document.createElement("div");
       actGrp.className = "nsc-mac-toolbar-group";
@@ -38541,6 +39851,8 @@
         : createNotificationBulkReadButton(kind);
       readAllBtn.dataset.toolbarAction = `mark-all-${kind}`;
       const refBtn = createToolbarIconButton(ICONS.refresh, kind === "pm" ? "刷新会话" : kind === "sys-notice" ? "刷新系统通知" : "刷新通知", () => {
+        if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors(kind);
+        clearHubPointerGuard({ flush: false });
         if (kind === "pm") {
           fetchPmList();
           fetchUnreadCounts("pm");
@@ -38558,15 +39870,29 @@
       subbar.append(seg, ops);
       restoreToolbarFocus(subbar, focusAction);
 
+      const reconcileHubList = (list, getKey, createRow, patchRow, scope) => {
+        if (typeof reconcileKeyedRows === "function") {
+          reconcileKeyedRows(body, list, getKey, createRow, patchRow, { scope });
+          return;
+        }
+        body.innerHTML = "";
+        list.forEach((it, idx) => {
+          const node = createRow(it, idx, String(getKey(it, idx)));
+          if (node) body.appendChild(node);
+        });
+      };
+
       if (state.hubNotifSub === "at-me" || state.hubNotifSub === "reply-me") {
         const notifKind = state.hubNotifSub;
         const st = state.notifData[notifKind];
         if (st.loading && st.items.length === 0) {
+          delete body._nscReconcileScope;
           body.innerHTML = `<div class="nsc-empty-state">正在加载通知...</div>`;
           return;
         }
         if (st.items.length === 0) {
           if (preserveHubNotifBody) body.innerHTML = "";
+          delete body._nscReconcileScope;
           if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
           appendNotificationStatus(body, notifKind);
           if (unassignedHubNotice) {
@@ -38585,71 +39911,73 @@
         const sortedNotifs = typeof sortNotificationRows === "function"
           ? sortNotificationRows(st.items, notifKind)
           : [...st.items];
-        const existingHubRows = preserveHubNotifBody && typeof body.querySelectorAll === "function"
-          ? Array.from(body.querySelectorAll(".nsc-hub-row[data-row-key]"))
-          : [];
-        const canPatchHubNotifs = existingHubRows.length === sortedNotifs.length &&
-          existingHubRows.length > 0 &&
-          existingHubRows.every((el, idx) => el.dataset && el.dataset.rowKey === sortedNotifs[idx].rowKey);
-        if (canPatchHubNotifs) {
-          sortedNotifs.forEach((it, idx) => {
-            const row = existingHubRows[idx];
-            row._nscNotifItem = it;
-            row.classList.toggle("is-read", Boolean(it.viewed));
+        if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
+        const createHubNotifRow = (it, _idx, rowKey) => {
+          const row = document.createElement("div");
+          if (row.dataset) row.dataset.rowKey = rowKey;
+          row._nscNotifItem = it;
+          row._nscNotifKind = notifKind;
+          row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
+          const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
+          row.innerHTML = `
+            <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
+            <div class="nsc-hub-row-main">
+              <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
+              <div class="nsc-hub-row-sub">
+                <span>${escHtml(it.author)} ${notifKind === "at-me" ? "@了你" : "回复了你"}</span>
+                <span>#${escHtml(String(it.floorId || 0))}</span>
+                ${it.timeText ? `<span class="nsc-hub-notif-time">${escHtml(it.timeText)}</span>` : ""}
+              </div>
+            </div>
+            ${notificationReadBadgeHtml(it)}
+          `;
+          row._nscHubReadState = Boolean(it.viewed);
+          row.addEventListener("click", () => {
+            const curIt = row._nscNotifItem || it;
+            const curKind = row._nscNotifKind || notifKind;
+            const wasUnread = !curIt.viewed;
+            state.selectedNotifKey = curIt.rowKey;
+            closeHub();
+            const tf = typeof resolveNotificationTargetFloor === "function"
+              ? resolveNotificationTargetFloor(curIt)
+              : (curIt.floorId ? String(curIt.floorId) : (curIt.commentId ? String(curIt.commentId) : ""));
+            openPostInChat({
+              postId: curIt.postId,
+              url: curIt.url,
+              title: curIt.title,
+              author: curIt.author,
+              avatar: curIt.avatar,
+              targetFloor: tf,
+            });
+            if (wasUnread) {
+              if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(curIt.rowKey);
+              markNotificationViewed(curKind, curIt);
+            }
+            switchChannel(curKind, false, { skipUnreadFetch: true, preserveSessionAnchors: true });
+          });
+          return row;
+        };
+        const patchHubNotifRow = (row, it, _idx, rowKey) => {
+          row._nscNotifItem = it;
+          row._nscNotifKind = notifKind;
+          if (row.dataset) row.dataset.rowKey = rowKey;
+          const isRead = Boolean(it.viewed);
+          row.classList?.toggle?.("is-read", isRead);
+          if (row._nscHubReadState !== isRead) {
+            row._nscHubReadState = isRead;
             const oldBadge = typeof row.querySelector === "function" ? row.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta") : null;
             if (oldBadge && typeof oldBadge.outerHTML === "string") {
               oldBadge.outerHTML = notificationReadBadgeHtml(it);
             }
-            const timeEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-hub-row-sub .nsc-hub-notif-time") : null;
-            if (timeEl && it.timeText && timeEl.textContent !== it.timeText) {
-              timeEl.textContent = it.timeText;
-            }
-          });
-          if (typeof body.querySelectorAll === "function") {
-            body.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
           }
-        } else {
-          if (preserveHubNotifBody) body.innerHTML = "";
-          if (body.dataset) body.dataset.nscHubNotifSub = notifKind;
-          sortedNotifs.forEach((it) => {
-            const row = document.createElement("div");
-            if (row.dataset) row.dataset.rowKey = it.rowKey;
-            row._nscNotifItem = it;
-            row.className = "nsc-hub-row" + (it.viewed ? " is-read" : "");
-            const safeNotifAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
-            row.innerHTML = `
-              <img src="${escHtml(safeNotifAv)}" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 32px;" />
-              <div class="nsc-hub-row-main">
-                <div class="nsc-hub-row-title">${escHtml(it.title)}</div>
-                <div class="nsc-hub-row-sub">
-                  <span>${escHtml(it.author)} ${state.hubNotifSub === "at-me" ? "@了你" : "回复了你"}</span>
-                  <span>#${escHtml(String(it.floorId || 0))}</span>
-                  ${it.timeText ? `<span class="nsc-hub-notif-time">${escHtml(it.timeText)}</span>` : ""}
-                </div>
-              </div>
-              ${notificationReadBadgeHtml(it)}
-            `;
-            row.addEventListener("click", () => {
-              const curIt = row._nscNotifItem || it;
-              state.selectedNotifKey = curIt.rowKey;
-              closeHub();
-              if (!curIt.viewed) markNotificationViewed(notifKind, curIt);
-              switchChannel(state.hubNotifSub, false);
-              const tf = typeof resolveNotificationTargetFloor === "function"
-                ? resolveNotificationTargetFloor(curIt)
-                : (curIt.floorId ? String(curIt.floorId) : (curIt.commentId ? String(curIt.commentId) : ""));
-              openPostInChat({
-                postId: curIt.postId,
-                url: curIt.url,
-                title: curIt.title,
-                author: curIt.author,
-                avatar: curIt.avatar,
-                targetFloor: tf,
-              });
-            });
-            body.appendChild(row);
-          });
-        }
+          const titleEl = row.querySelector?.(".nsc-hub-row-title");
+          if (titleEl && titleEl.textContent !== it.title) titleEl.textContent = it.title;
+          const timeEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-hub-row-sub .nsc-hub-notif-time") : null;
+          if (timeEl && it.timeText && timeEl.textContent !== it.timeText) {
+            timeEl.textContent = it.timeText;
+          }
+        };
+        reconcileHubList(sortedNotifs, (it) => it.rowKey, createHubNotifRow, patchHubNotifRow, `hub-notif:${notifKind}`);
         appendNotificationStatus(body, notifKind, sortedNotifs);
         if (unassignedHubNotice) {
           const noteEl = document.createElement("div");
@@ -38661,10 +39989,14 @@
       } else if (state.hubNotifSub === "pm") {
         const st = state.pmList;
         if (st.loading && st.items.length === 0) {
+          delete body._nscReconcileScope;
           body.innerHTML = `<div class="nsc-empty-state">正在读取私信会话...</div>`;
           return;
         }
         if (st.items.length === 0) {
+          if (preserveHubNotifBody) body.innerHTML = "";
+          delete body._nscReconcileScope;
+          if (body.dataset) body.dataset.nscHubNotifSub = "pm";
           const empty = document.createElement("div");
           empty.className = "nsc-empty-state";
           empty.textContent = "暂无私信记录";
@@ -38675,8 +40007,11 @@
         const sortedPms = typeof sortNotificationRows === "function"
           ? sortNotificationRows(st.items, "pm")
           : [...st.items].sort((a, b) => (a.unread ? 0 : 1) - (b.unread ? 0 : 1) || (b.ts || 0) - (a.ts || 0));
-        sortedPms.forEach((it) => {
+        if (body.dataset) body.dataset.nscHubNotifSub = "pm";
+        const createHubPmRow = (it, _idx, rowKey) => {
           const row = document.createElement("div");
+          if (row.dataset) row.dataset.rowKey = rowKey;
+          row._nscPmItem = it;
           row.className = "nsc-hub-row" + (!it.unread ? " is-read" : "");
           const safePmAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : "") || "/static/image/favicon/android-chrome-192x192.png";
           row.innerHTML = `
@@ -38687,21 +40022,53 @@
             </div>
             ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;"></span>` : `<span class="nsc-badge-read">已读</span>`}
           `;
+          row._nscHubPmUnread = Boolean(it.unread);
           row.addEventListener("click", () => {
+            const curIt = row._nscPmItem || it;
             closeHub();
-            switchChannel("pm", false);
-            openPmConversation(it);
+            if (curIt.unread && typeof addSessionReadAnchor === "function") addSessionReadAnchor(`pm:${curIt.uid}`);
+            switchChannel("pm", false, { skipUnreadFetch: true, preserveSessionAnchors: true });
+            openPmConversation(curIt);
           });
-          body.appendChild(row);
-        });
+          return row;
+        };
+        const patchHubPmRow = (row, it, _idx, rowKey) => {
+          row._nscPmItem = it;
+          if (row.dataset) row.dataset.rowKey = rowKey;
+          const isUnread = Boolean(it.unread);
+          row.classList?.toggle?.("is-read", !isUnread);
+          const titleEl = row.querySelector?.(".nsc-hub-row-title");
+          if (titleEl && titleEl.textContent !== it.name) titleEl.textContent = it.name;
+          const subSpans = row.querySelectorAll?.(".nsc-hub-row-sub span");
+          if (subSpans && subSpans.length >= 2) {
+            const nextText = it.content || "(无正文)";
+            if (subSpans[0].textContent !== nextText) subSpans[0].textContent = nextText;
+            const nextTime = it.timeText || "";
+            if (subSpans[1].textContent !== nextTime) subSpans[1].textContent = nextTime;
+          }
+          if (row._nscHubPmUnread !== isUnread) {
+            row._nscHubPmUnread = isUnread;
+            const oldBadge = row.querySelector?.(".nsc-badge-dot, .nsc-badge-read");
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = isUnread
+                ? `<span class="nsc-badge-dot" style="margin-top:0;"></span>`
+                : `<span class="nsc-badge-read">已读</span>`;
+            }
+          }
+        };
+        reconcileHubList(sortedPms, (it) => `pm:${it.uid}`, createHubPmRow, patchHubPmRow, "hub-notif:pm");
         appendNotificationStatus(body, "pm");
       } else {
         const st = state.sysNoticeList;
         if (st.loading && st.items.length === 0) {
+          delete body._nscReconcileScope;
           body.innerHTML = `<div class="nsc-empty-state">正在读取系统通知...</div>`;
           return;
         }
         if (st.items.length === 0) {
+          if (preserveHubNotifBody) body.innerHTML = "";
+          delete body._nscReconcileScope;
+          if (body.dataset) body.dataset.nscHubNotifSub = "sys-notice";
           const empty = document.createElement("div");
           empty.className = "nsc-empty-state";
           empty.textContent = "暂无系统通知";
@@ -38709,17 +40076,22 @@
           appendNotificationStatus(body, "sys-notice");
           return;
         }
-        const rawGrouped = typeof groupAndFilterSysNotices === "function"
+        const grouped = typeof groupAndFilterSysNotices === "function"
           ? groupAndFilterSysNotices(st.items, state.sysNoticeFilter)
-          : [...st.items];
-        const grouped = typeof sortNotificationRows === "function"
-          ? sortNotificationRows(rawGrouped, "sys-notice")
-          : rawGrouped;
+          : (typeof sortNotificationRows === "function" ? sortNotificationRows(st.items, "sys-notice") : [...st.items]);
+        if (body.dataset) body.dataset.nscHubNotifSub = "sys-notice";
         if (grouped.length === 0) {
+          delete body._nscReconcileScope;
           body.innerHTML = `<div class="nsc-empty-state">当前筛选没有通知</div>`;
+          appendNotificationStatus(body, "sys-notice");
+          restoreHubScroll();
+          return;
         }
-        grouped.forEach((it) => {
+        const getHubSysKey = (it) => {
           const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
+          return `sys:${ids.join(",") || it.id}`;
+        };
+        const createHubSysCard = (it, _idx, sysRowKey) => {
           const actorAvatar = (it.actorAvatar && typeof safeUrl === "function" ? safeUrl(it.actorAvatar, true) : "") || "/avatar/5230.png";
           const actorName = it.actorName || "系统通知";
           const isMergedLikeLeg = Array.isArray(it.mergedKinds) && it.mergedKinds.includes("upvote") && it.mergedKinds.includes("reward");
@@ -38738,6 +40110,9 @@
             : `<span class="nsc-sn-text">${escHtml(it.summaryText || "") || safeItHtml}</span>`;
 
           const card = document.createElement("div");
+          if (card.dataset) card.dataset.rowKey = sysRowKey;
+          card._nscSysItem = it;
+          card._nscHubSysUnread = Boolean(it.unread);
           card.className = "nsc-sn-card" + (!it.unread ? " is-read" : "");
           card.style.cssText = "flex-direction:row;align-items:flex-start;gap:10px;padding:9px 11px;margin-bottom:6px;";
           card.innerHTML = `
@@ -38763,7 +40138,8 @@
             avatarEl.style.cursor = "pointer";
             avatarEl.addEventListener("click", (e) => {
               e.stopPropagation();
-              openUserProfileModal({ uid: it.actorUid, name: actorName });
+              const curSn = card._nscSysItem || it;
+              openUserProfileModal({ uid: curSn.actorUid || it.actorUid, name: curSn.actorName || actorName });
             });
           }
           card.querySelectorAll(".nsc-sn-user[data-uid]").forEach((uEl) => {
@@ -38773,41 +40149,81 @@
               openUserProfileModal({ uid: uEl.dataset.uid, name: uEl.textContent.trim() });
             });
           });
-          const sysRowKey = `sys:${ids.join(",") || it.id}`;
           card.querySelectorAll(".nsc-sn-post[data-pid]").forEach((pEl) => {
             pEl.addEventListener("click", (e) => {
               e.preventDefault();
               e.stopPropagation();
-              state.selectedNotifKey = sysRowKey;
+              const curSn = card._nscSysItem || it;
+              const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
+              const curRk = card.dataset?.rowKey || sysRowKey;
+              state.selectedNotifKey = curRk;
               closeHub();
-              if (it.unread && ids.length) markSysNoticesRead(ids);
-              switchChannel("sys-notice", false);
               openPostInChat({
                 postId: pEl.dataset.pid,
                 url: pEl.getAttribute("href"),
                 title: pEl.textContent.trim(),
-                targetFloor: it.floorId ? String(it.floorId) : "",
+                targetFloor: curSn.floorId ? String(curSn.floorId) : "",
               });
+              if (curSn.unread && curIds.length) {
+                if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(curRk);
+                markSysNoticesRead(curIds);
+              }
+              switchChannel("sys-notice", false, { skipUnreadFetch: true, preserveSessionAnchors: true });
             });
           });
           card.addEventListener("click", () => {
-            state.selectedNotifKey = sysRowKey;
-            if (it.firstPost) {
+            const curSn = card._nscSysItem || it;
+            const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
+            const curRk = card.dataset?.rowKey || sysRowKey;
+            state.selectedNotifKey = curRk;
+            if (curSn.firstPost) {
+              const curSafeUrl = (typeof safeUrl === "function" ? safeUrl(curSn.firstPost.url, true) : curSn.firstPost.url) || "/";
               closeHub();
-              if (it.unread && ids.length) markSysNoticesRead(ids);
-              switchChannel("sys-notice", false);
               openPostInChat({
-                postId: it.firstPost.postId,
-                url: safeFirstUrl,
-                title: it.firstPost.title,
-                targetFloor: it.floorId ? String(it.floorId) : "",
+                postId: curSn.firstPost.postId,
+                url: curSafeUrl,
+                title: curSn.firstPost.title,
+                targetFloor: curSn.floorId ? String(curSn.floorId) : "",
               });
-            } else if (it.unread && ids.length) {
-              markSysNoticesRead(ids);
+              if (curSn.unread && curIds.length) {
+                if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(curRk);
+                markSysNoticesRead(curIds);
+              }
+              switchChannel("sys-notice", false, { skipUnreadFetch: true, preserveSessionAnchors: true });
+            } else if (curSn.unread && curIds.length) {
+              if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(curRk);
+              card.classList?.add?.("is-read");
+              card._nscHubSysUnread = false;
+              const dot = card.querySelector?.(".nsc-badge-dot");
+              if (dot && typeof dot.outerHTML === "string") dot.outerHTML = `<span class="nsc-badge-read">已读</span>`;
+              markSysNoticesRead(curIds);
             }
           });
-          body.appendChild(card);
-        });
+          return card;
+        };
+        const patchHubSysCard = (card, it, _idx, sysRowKey) => {
+          card._nscSysItem = it;
+          if (card.dataset) card.dataset.rowKey = sysRowKey;
+          const isUnread = Boolean(it.unread);
+          card.classList?.toggle?.("is-read", !isUnread);
+          if (card._nscHubSysUnread !== isUnread) {
+            card._nscHubSysUnread = isUnread;
+            const timeEl = card.querySelector?.(".nsc-sn-time");
+            const oldBadge = timeEl?.querySelector?.(".nsc-badge-dot, .nsc-badge-read");
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = isUnread
+                ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>`
+                : `<span class="nsc-badge-read">已读</span>`;
+            }
+          }
+          if (it.firstPost && it.firstPost.title) {
+            const postEl = card.querySelector?.(".nsc-sn-post");
+            if (postEl && postEl.textContent !== it.firstPost.title) {
+              postEl.textContent = it.firstPost.title;
+            }
+          }
+        };
+        reconcileHubList(grouped, getHubSysKey, createHubSysCard, patchHubSysCard, "hub-notif:sys-notice");
         appendNotificationStatus(body, "sys-notice");
       }
       restoreHubScroll();
@@ -39874,6 +41290,7 @@
   }
 
   function closeUserHubModal() {
+    clearHubPointerGuard({ flush: false });
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
     const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
@@ -39906,6 +41323,8 @@
     bd.classList.add("is-open");
 
     if (tab === "notif") {
+      clearHubPointerGuard({ flush: false });
+      if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors();
       if ((Number(state.unreadCounts.reply) || 0) > 0) state.hubNotifSub = "reply-me";
       else if ((Number(state.unreadCounts.atMe) || 0) > 0) state.hubNotifSub = "at-me";
       else if ((Number(state.unreadCounts.message) || 0) > 0) state.hubNotifSub = "pm";

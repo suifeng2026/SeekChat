@@ -97,7 +97,6 @@ test("v7.29.47: Hub skipCounts fetchNotifications survives concurrent fetchUnrea
     currentUserId: 9,
     unreadLoaded: true,
     totalMessageUnread: null,
-    notifSortUnreadFirst: true,
     unreadCounts: { atMe: 2, reply: 0, message: 0, sysNotice: 0 },
     notifData: {
       "at-me": { items: [], loaded: false, loading: false },
@@ -140,7 +139,7 @@ test("v7.29.47: Hub skipCounts fetchNotifications survives concurrent fetchUnrea
       { id: "pm", name: "私信", group: "msg" },
       { id: "sys-notice", name: "通知", group: "msg" },
     ],
-    LS: { READ_NOTIFS: "nsc_v7_read_notifs", NOTIF_SORT: "nsc_v7_notif_sort" },
+    LS: { READ_NOTIFS: "nsc_v7_read_notifs" },
     ICONS: { check: "<svg/>", refresh: "<svg/>", bell: "<svg/>", pm: "<svg/>", at: "<svg/>", reply: "<svg/>" },
     URL,
     AbortController,
@@ -208,21 +207,12 @@ test("v7.29.47: Hub skipCounts fetchNotifications survives concurrent fetchUnrea
   assert.equal(state.notifData["at-me"].loaded, true, "Hub skipCounts fetch must NOT be dropped by concurrent fetchUnreadCounts");
   assert.equal(state.notifData["at-me"].items.length, 3);
 
-  // 3) Unread-first vs chronological sorting + deterministic serverOrder tie-breaker
-  state.notifSortUnreadFirst = true;
+  // 3) Permanent unread-first sorting + deterministic serverOrder tie-breaker (and ignoreAnchors read-only chronological view)
   const unreadFirst = ctx.sortNotificationRows(state.notifData["at-me"].items);
   assert.deepEqual(
     Array.from(unreadFirst, (x) => x.id),
     [12, 11, 10],
-    "unread-first puts unread rows ahead of newer read rows and preserves serverOrder on equal timestamps"
-  );
-
-  state.notifSortUnreadFirst = false;
-  const chrono = ctx.sortNotificationRows(state.notifData["at-me"].items);
-  assert.deepEqual(
-    Array.from(chrono, (x) => x.id),
-    [10, 12, 11],
-    "chronological mode keeps strictly newest-first order without pinning old unread items on top"
+    "unread-first permanently puts unread rows ahead of newer read rows and preserves serverOrder on equal timestamps"
   );
 
   // 4) Official with/5230 100-row cap detection:
@@ -237,11 +227,11 @@ test("v7.29.47: Hub skipCounts fetchNotifications survives concurrent fetchUnrea
   assert.equal(state.unassignedMessageUnread, 712);
   assert.match(ctx.unassignedMessageNotice(), /另有 712 条较早未读消息超出官方接口单次返回窗口（100 条）/);
 
-  // 5) LS.NOTIF_SORT declared in 01-config-icons & toggle wired in both topic toolbar and Hub
-  assert.match(configSrc, /NOTIF_SORT:\s*"nsc_v7_notif_sort"/);
-  assert.match(channelsSrc, /btnSort\.dataset\.toolbarAction\s*=\s*"sort-mode"/);
+  // 5) Redundant LS.NOTIF_SORT & sort-mode toggles removed; in-place timestamp patch & full Hub sys-notice preserved
+  assert.doesNotMatch(configSrc, /NOTIF_SORT:\s*"nsc_v7_notif_sort"/);
+  assert.doesNotMatch(channelsSrc, /toolbarAction\s*=\s*"sort-mode"/);
   assert.match(channelsSrc, /if \(timeMetaEl\.textContent !== nextMeta\) timeMetaEl\.textContent = nextMeta;/);
-  assert.match(profileSrc, /notif-sort-\$\{kind\}/);
+  assert.doesNotMatch(profileSrc, /notif-sort-\$\{kind\}/);
   assert.doesNotMatch(profileSrc, /grouped\.slice\(0,\s*100\)/, "Hub sys-notice list must not hard-slice at 100");
 });
 
@@ -284,18 +274,21 @@ test("v7.29.47: flashFloorElement clears .is-switching, swaps previous highlight
 
   ctx.flashFloorElement(floorA, { replayAfterSmooth: true });
   assert.equal(msgsEl.classList.contains("is-switching"), false, "flashFloorElement must clear .is-switching so spotlight isn't dimmed");
-  assert.equal(floorA.classList.contains("nsc-flash"), true, "target floor must immediately receive .nsc-flash");
-  assert.ok(timers.some((t) => !t.cleared && t.delay === 320), "smooth jump must schedule 320ms replay pulse");
-  assert.ok(timers.some((t) => !t.cleared && t.delay === 2020), "smooth jump must schedule 2020ms cleanup");
+  assert.equal(floorA.classList.contains("nsc-flash"), false, "smooth jump waits 220ms before single-play glow (no double twitch)");
+  const delayedStart = timers.find((t) => !t.cleared && t.delay === 220);
+  assert.ok(delayedStart, "smooth jump must schedule 220ms delayed single-play start");
+  assert.ok(timers.some((t) => !t.cleared && t.delay === 1720), "smooth jump must schedule 1720ms cleanup");
+  delayedStart.fn();
+  assert.equal(floorA.classList.contains("nsc-flash"), true, "target floor must receive .nsc-flash once smooth scroll settles");
 
   // Flashing floor B immediately removes floor A's highlight and cancels floor A's timers
   ctx.flashFloorElement(floorB, { replayAfterSmooth: false });
   assert.equal(floorA.classList.contains("nsc-flash"), false, "previous floor highlight must be cleared on new flash");
   assert.equal(floorB.classList.contains("nsc-flash"), true);
 
-  // Firing floor B's 1700ms cleanup timer removes .nsc-flash cleanly
-  const cleanupTimer = timers.find((t) => !t.cleared && t.delay === 1700);
-  assert.ok(cleanupTimer, "instant jump must schedule 1700ms cleanup timer");
+  // Firing floor B's 1550ms cleanup timer removes .nsc-flash cleanly
+  const cleanupTimer = timers.find((t) => !t.cleared && t.delay === 1550);
+  assert.ok(cleanupTimer, "instant jump must schedule 1550ms cleanup timer");
   cleanupTimer.fn();
   assert.equal(floorB.classList.contains("nsc-flash"), false, ".nsc-flash must auto-remove after spotlight completes");
 });
@@ -507,9 +500,11 @@ test("v7.29.47: Hub minimal/glass/neon redesign and .nsc-flash spotlight CSS inv
   // 4) Feed rows elevate z-index on hover so contain: layout style never clips glow
   assert.match(stylesSrc, /\.nsc-hub-feed-list \.nsc-hub-row:hover\s*\{\s*z-index:\s*2;\s*\}/);
 
-  // 5) .nsc-flash spotlight has hold plateau, self-bubble contrast halo, thread row wash, floor badge pop, and reduced-motion fallback
-  assert.match(stylesSrc, /@keyframes nscFlashBubble[\s\S]*?12%,\s*58%/);
-  assert.match(stylesSrc, /@keyframes nscFlashSelfBubble[\s\S]*?#f59e0b/);
+  // 5) .nsc-flash spotlight has refined macOS hold plateau, self-bubble & self-thread adaptive rim/halo (zero #f59e0b), thread row wash, scoped floor badge pop, and reduced-motion fallback
+  assert.match(stylesSrc, /@keyframes nscFlashBubble[\s\S]*?14%,\s*54%/);
+  assert.match(stylesSrc, /@keyframes nscFlashSelfBubble[\s\S]*?--nsc-flash-self-rim[\s\S]*?--nsc-flash-self-halo/);
+  assert.doesNotMatch(stylesSrc, /@keyframes nscFlashSelfBubble[\s\S]*?#f59e0b/);
+  assert.match(stylesSrc, /\.nsc-thread-item\.nsc-flash\.is-self-thread > \.nsc-thread-body > \.nsc-thread-content/);
   assert.match(stylesSrc, /@keyframes nscFlashRowWash/);
   assert.match(stylesSrc, /@keyframes nscFlashFloorBadge/);
   assert.match(stylesSrc, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.nsc-msg\.nsc-flash:not\(\.is-self\)/);

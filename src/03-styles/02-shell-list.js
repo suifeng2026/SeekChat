@@ -170,16 +170,18 @@
       body.dark-layout .nsc-nav-item.group-admin:hover { background: rgba(245, 158, 11, 0.12); color: var(--nsc-nav-admin-fg, #fbbf24); }
 
       .nsc-sn-card {
+        position: relative;
         display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 2px;
-        border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+        border-radius: 9px; border: 1px solid transparent; cursor: pointer;
+        user-select: none; -webkit-tap-highlight-color: transparent;
         contain: layout style; content-visibility: auto;
         contain-intrinsic-height: auto 58px; contain-intrinsic-block-size: auto 58px;
-        transition: background 0.12s ease, border-color 0.12s ease;
+        transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
       }
-      .nsc-sn-card:hover { background: var(--nsc-hover); border-color: var(--nsc-border); }
-      .nsc-sn-card.is-selected { background: var(--nsc-active-item); }
       .nsc-sn-card.is-read .nsc-sn-post,
       .nsc-sn-card.is-read .nsc-sn-text { font-weight: 500; opacity: 0.84; }
+      .nsc-sn-card.is-selected.is-read .nsc-sn-post,
+      .nsc-sn-card.is-selected.is-read .nsc-sn-text { opacity: 1; font-weight: 600; }
       .nsc-sn-avatar {
         width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
         flex: 0 0 34px; margin-top: 1px; background: var(--nsc-hover);
@@ -204,6 +206,9 @@
       }
       body.nsc-theme-dusk .nsc-sn-user { color: #2b5086; background: rgba(68, 104, 158, 0.14); }
       body.dark-layout .nsc-sn-user { color: #64b5ff; background: rgba(10, 132, 255, 0.20); }
+      body:is(.dark-layout, [data-nsc-theme="dark"]) .nsc-sn-card.is-selected .nsc-sn-user {
+        background: rgba(255, 255, 255, 0.11);
+      }
       .nsc-sn-kw-post {
         color: #15803d; font-weight: 600; background: rgba(52, 199, 89, 0.15);
         padding: 0 4px; border-radius: 4px; display: inline; font-size: 11px;
@@ -442,20 +447,55 @@
 
       .nsc-topic-scroll { flex: 1; overflow-y: auto; padding: 6px; overscroll-behavior: contain; scrollbar-gutter: stable; }
       .nsc-topic-item {
-        display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; margin-bottom: 2px;
-        border-radius: 9px; cursor: pointer; contain: layout style;
-        content-visibility: auto;
+        position: relative;
+        display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px 8px 10px; margin-bottom: 2px;
+        border-radius: 9px; border: 1px solid transparent; cursor: pointer;
+        user-select: none; -webkit-tap-highlight-color: transparent;
+        contain: layout style; content-visibility: auto;
         contain-intrinsic-height: auto 66px; contain-intrinsic-block-size: auto 66px;
-        transition: background-color 0.12s ease;
+        transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
       }
       .nsc-vlist-host { position: relative; width: 100%; }
       .nsc-vlist-spacer { width: 100%; pointer-events: none; contain: strict; }
       .nsc-vlist-items { width: 100%; }
       .nsc-vlist-items > .nsc-topic-item { content-visibility: visible; }
-      .nsc-topic-item:hover { background: var(--nsc-hover); }
-      .nsc-topic-item.is-selected { background: var(--nsc-active-item); }
+      /* 左侧克制 2.5px 胶囊指示条与 macOS 轻抬升选中表面 */
+      :is(.nsc-topic-item, .nsc-sn-card)::before {
+        content: "";
+        position: absolute; left: 2px; top: 9px; bottom: 9px; width: 2.5px;
+        border-radius: 999px; background: var(--nsc-item-sel-bar);
+        opacity: 0; transform: scaleY(0.45); pointer-events: none;
+        transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card):hover:not(.is-selected) {
+        background: var(--nsc-item-hover-bg);
+        border-color: var(--nsc-item-hover-bd);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card):active {
+        transform: scale(0.992);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card):not(.is-selected):active {
+        background: var(--nsc-item-press-bg);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card).is-selected {
+        background: var(--nsc-item-sel-bg);
+        border-color: var(--nsc-item-sel-bd);
+        box-shadow: var(--nsc-item-sel-shadow);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card).is-selected:hover {
+        background: var(--nsc-item-sel-hover-bg);
+        border-color: var(--nsc-item-sel-bd);
+      }
+      :is(.nsc-topic-item, .nsc-sn-card).is-selected::before {
+        opacity: 0.92; transform: scaleY(1);
+      }
       .nsc-topic-item.is-read .nsc-topic-title { color: var(--nsc-muted); font-weight: 400; }
-      .nsc-topic-item.is-selected.is-read .nsc-topic-title { color: var(--nsc-text); font-weight: 500; }
+      .nsc-topic-item.is-selected .nsc-topic-title,
+      .nsc-topic-item.is-selected.is-read .nsc-topic-title { color: var(--nsc-text); font-weight: 600; }
+      .nsc-topic-item.is-selected .nsc-badge-read {
+        border-color: color-mix(in srgb, var(--nsc-accent) 22%, var(--nsc-border));
+        background: color-mix(in srgb, var(--nsc-bg-card) 72%, transparent);
+      }
 
       .nsc-topic-avatar { width: 32px; height: 32px; border-radius: 50%; flex: 0 0 32px; object-fit: cover; background: var(--nsc-hover); }
       .nsc-topic-avatar-fb {

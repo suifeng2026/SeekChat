@@ -2,8 +2,38 @@
   let _unreadPollerStarted = false;
   let _lastUnreadTriggerAt = 0;
   const _autoClearedOlderNotifKey = Object.create(null);
+  const _autoClearingOlderNotifKey = Object.create(null);
   let _coldMessageRetryTimer = 0;
   let _coldMessageRetryUsed = false;
+
+  function waitWithSignal(ms, signal) {
+    if (signal?.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = 0;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          try { clearTimeout(timer); } catch (_) {}
+          timer = 0;
+        }
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolve(ok);
+      };
+      const onAbort = () => finish(false);
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      if (typeof setTimeout === "function") {
+        timer = setTimeout(() => finish(true), ms);
+      } else {
+        finish(true);
+      }
+    });
+  }
 
   function clearColdMessageRetryTimer() {
     if (_coldMessageRetryTimer) {
@@ -14,6 +44,7 @@
 
   function resetNotificationAutoClearState() {
     for (const k of Object.keys(_autoClearedOlderNotifKey)) delete _autoClearedOlderNotifKey[k];
+    for (const k of Object.keys(_autoClearingOlderNotifKey)) delete _autoClearingOlderNotifKey[k];
     clearColdMessageRetryTimer();
     _coldMessageRetryUsed = false;
   }
@@ -85,9 +116,12 @@
       if (!counts || !_unreadCountGuard.isCurrent(tok.seq) || uid !== notificationAccountId()) return;
       const refreshes = [];
       const msgRefreshes = [];
+      const autoClearCandidates = [];
       const visible = document.visibilityState === "visible";
       for (const [kind, { countKey }] of Object.entries(_notificationChannels)) {
         const store = state.notifData[kind];
+        if (!store) continue;
+        if (!allowDuringMark && store.marking) continue;
         const count = parseUnreadCount(counts, countKey);
         if (count === null) continue;
         const previous = notificationRemoteCount(kind, store);
@@ -101,7 +135,11 @@
           store.canDeductLocal = false;
         }
         state.unreadCounts[countKey] = count;
-        if (calibrate) refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
+        if (calibrate) {
+          refreshes.push(fetchNotifications(kind, true, count, { cold: !store.loaded }));
+        } else if (skipKind === kind && count > 0 && store.loaded && !store.loading && store._foregroundVisited) {
+          autoClearCandidates.push([kind, store, count]);
+        }
       }
       const prevTotal = state.totalMessageUnread;
       const total = parseUnreadCount(counts, "message");
@@ -206,6 +244,9 @@
       } else {
         updateNotificationViews();
       }
+      for (const [kind, store, count] of autoClearCandidates) {
+        maybeAutoClearOffWindowNotif(kind, uid, store, count);
+      }
       if (!skipKind) await Promise.all(refreshes);
     } catch (_) {}
   }
@@ -219,19 +260,6 @@
     return store.remoteUnreadCount ?? parseUnreadCount(state.unreadCounts, _notificationChannels[kind].countKey) ?? 0;
   }
 
-  function notificationBadgeCount(store, remoteCount) {
-    if (!store.canDeductLocal) return remoteCount;
-    let localOnly = 0;
-    let knownUnread = 0;
-    for (const row of store.items) {
-      if (row.serverViewed !== false) continue;
-      if (row.localViewed) localOnly++;
-      else knownUnread++;
-    }
-    // If the snapshots disagree, we cannot safely attribute the count to these rows.
-    return localOnly + knownUnread <= remoteCount ? remoteCount - localOnly : remoteCount;
-  }
-
   function updateNotificationReadState(store, uid, cleanHistory) {
     if (!state.readNotifs || typeof state.readNotifs !== "object" || Array.isArray(state.readNotifs)) state.readNotifs = {};
     let removed = false;
@@ -242,10 +270,44 @@
         delete state.readNotifs[key];
         removed = true;
       }
-      row.localViewed = false;
       row.viewed = row.serverViewed === true;
     }
     if (removed) saveJson(LS.READ_NOTIFS, state.readNotifs);
+  }
+
+  function getNotificationAnchorKey(item, kind = "") {
+    if (!item) return "";
+    if (item.rowKey) return String(item.rowKey);
+    if (kind === "pm") return item.uid ? `pm:${item.uid}` : "";
+    if (kind === "sys-notice") {
+      const ids = Array.isArray(item.ids) && item.ids.length > 0 ? item.ids : (item.id ? [item.id] : []);
+      return ids.length ? `sys:${ids.join(",")}` : "";
+    }
+    if ((kind === "at-me" || kind === "reply-me") && item.id) {
+      return `${kind}:${item.id}:${item.postId || ""}:${item.floorId || 0}`;
+    }
+    return "";
+  }
+
+  function addSessionReadAnchor(key) {
+    const clean = String(key || "").trim();
+    if (!clean) return;
+    if (!(state._sessionReadAnchorKeys instanceof Set)) {
+      state._sessionReadAnchorKeys = new Set();
+    }
+    state._sessionReadAnchorKeys.add(clean);
+  }
+
+  function clearSessionReadAnchors(kind = "") {
+    if (!(state._sessionReadAnchorKeys instanceof Set) || state._sessionReadAnchorKeys.size === 0) return;
+    if (!kind) {
+      state._sessionReadAnchorKeys.clear();
+      return;
+    }
+    const prefix = kind === "sys-notice" ? "sys:" : `${kind}:`;
+    for (const k of Array.from(state._sessionReadAnchorKeys)) {
+      if (k.startsWith(prefix)) state._sessionReadAnchorKeys.delete(k);
+    }
   }
 
   function isNotificationItemUnread(item, kind = "") {
@@ -257,15 +319,25 @@
     return false;
   }
 
-  function sortNotificationRows(items, kind = "") {
+  function sortNotificationRows(items, kind = "", opts = null) {
     const list = Array.isArray(items) ? items.slice() : [];
-    const unreadFirst = state.notifSortUnreadFirst !== false;
+    const anchorSet = opts && opts.anchorKeys instanceof Set
+      ? opts.anchorKeys
+      : (opts && opts.ignoreAnchors
+        ? null
+        : (state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.size > 0
+          ? state._sessionReadAnchorKeys
+          : null));
+    const isUnreadWeighted = (item) => {
+      if (isNotificationItemUnread(item, kind)) return true;
+      if (!anchorSet || anchorSet.size === 0) return false;
+      const ak = getNotificationAnchorKey(item, kind);
+      return Boolean(ak && anchorSet.has(ak));
+    };
     return list.sort((a, b) => {
-      if (unreadFirst) {
-        const ua = isNotificationItemUnread(a, kind) ? 0 : 1;
-        const ub = isNotificationItemUnread(b, kind) ? 0 : 1;
-        if (ua !== ub) return ua - ub;
-      }
+      const ua = isUnreadWeighted(a) ? 0 : 1;
+      const ub = isUnreadWeighted(b) ? 0 : 1;
+      if (ua !== ub) return ua - ub;
       const tsDiff = (Number(b?.ts) || 0) - (Number(a?.ts) || 0);
       if (tsDiff !== 0) return tsDiff;
       const oa = typeof a?.serverOrder === "number" ? a.serverOrder : null;
@@ -515,6 +587,7 @@
     let cappedByServer = false;
     let hitPageCap = false;
     let pageError = null;
+    let page1Count = 0;
     for (let page = 1; page <= 8; page++) {
       let json;
       try {
@@ -527,15 +600,18 @@
         });
       } catch (err) {
         if (page === 1 || err?.name === "AbortError") throw err;
+        if (page === 2 && page1Count >= 50) cappedByServer = true;
         pageError = err?.message || "后续分页加载失败";
         break;
       }
       const raw = Array.isArray(json?.data) ? json.data : json?.notifications;
       if (json?.success === false || !Array.isArray(raw)) {
         if (page === 1) throw new Error("通知列表响应无效");
+        if (page === 2 && page1Count >= 50) cappedByServer = true;
         pageError = "后续分页响应无效";
         break;
       }
+      if (page === 1) page1Count = raw.length;
       let added = 0;
       for (const it of raw) {
         const uid = String(it.commenter_id || it.member_id || it.uid || "");
@@ -591,16 +667,37 @@
     return "";
   }
 
-  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false } = {}) {
+  function maybeAutoClearOffWindowNotif(kind, uid, store, remoteCount) {
+    if (kind !== "at-me" && kind !== "reply-me") return null;
+    if (!uid || !store || uid !== notificationAccountId() || store !== state.notifData[kind]) return null;
+    if (!store.loaded || store.loading || store.marking) return null;
+    if (store.error && !store._pageErrorOnly) return null;
+    const count = Number(remoteCount);
+    if (!Number.isSafeInteger(count) || count <= 0) return null;
+    if (!Array.isArray(store.items) || !store.items.every((row) => row && row.serverViewed === true)) return null;
+    const clearKey = `${uid}:${count}`;
+    if (_autoClearedOlderNotifKey[kind] === clearKey || _autoClearingOlderNotifKey[kind] === clearKey) return null;
+    _autoClearingOlderNotifKey[kind] = clearKey;
+    return markCategoryNotificationsRead(kind, "all", {
+      silentError: true,
+      autoClearKey: clearKey,
+    }).catch(() => {}).finally(() => {
+      if (_autoClearingOlderNotifKey[kind] === clearKey) delete _autoClearingOlderNotifKey[kind];
+    });
+  }
+
+  async function fetchNotifications(kind, silent = false, polledCount = null, { cold = false, skipCounts = false, allowDuringMark = false } = {}) {
     const store = state.notifData[kind];
     const config = _notificationChannels[kind];
     const uid = notificationAccountId();
-    if (!store || !config || !uid) return;
+    if (!store || !config || !uid || (store.marking && !allowDuringMark)) return;
     const guard = _notifGuards[kind];
     const tok = guard.next();
     const current = () => uid === notificationAccountId() && store === state.notifData[kind] && guard.isCurrent(tok.seq);
     store.loading = true;
     store.error = null;
+    store._pageErrorOnly = false;
+    if (!silent) store._foregroundVisited = true;
     if (!silent && state.activeChannel === kind && store.items.length === 0) renderTopicList();
     let generation;
     try {
@@ -616,43 +713,31 @@
       store.cappedByServer = Boolean(items._cappedByServer);
       store.hitPageCap = Boolean(items._hitPageCap);
       store.error = items._pageError || null;
+      store._pageErrorOnly = Boolean(items._pageError);
       store.canDeductLocal = count !== null && count === notificationRemoteCount(kind, store);
       updateNotificationReadState(store, uid, !cold);
     } catch (err) {
       if (current() && generation === store.countGeneration && err?.name !== "AbortError") {
         store.error = err.message;
+        store._pageErrorOnly = false;
         store.canDeductLocal = false;
       }
     } finally {
       if (current()) {
-        let shouldAutoClearOffWindow = false;
-        let autoClearCount = 0;
+        let autoClearRemote = 0;
         if (generation === store.countGeneration) {
           const remoteCount = notificationRemoteCount(kind, store);
           store.remoteUnreadCount = remoteCount;
-          state.unreadCounts[config.countKey] = notificationBadgeCount(store, remoteCount);
-          if (
-            !silent &&
-            store.loaded &&
-            !store.error &&
-            !store.marking &&
-            store.items.length > 0 &&
-            remoteCount > 0 &&
-            store.items.every((row) => row.serverViewed === true)
-          ) {
-            const clearKey = `${uid}:${remoteCount}`;
-            if (_autoClearedOlderNotifKey[kind] !== clearKey) {
-              _autoClearedOlderNotifKey[kind] = clearKey;
-              shouldAutoClearOffWindow = true;
-              autoClearCount = remoteCount;
-            }
+          state.unreadCounts[config.countKey] = remoteCount;
+          if (!silent && remoteCount > 0) {
+            autoClearRemote = remoteCount;
           }
         }
         store.loading = false;
         if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
         updateNotificationViews(kind);
-        if (shouldAutoClearOffWindow && autoClearCount > 0) {
-          markCategoryNotificationsRead(kind, "all", { silentError: true }).catch(() => {});
+        if (autoClearRemote > 0) {
+          maybeAutoClearOffWindowNotif(kind, uid, store, autoClearRemote);
         }
       }
     }
@@ -707,7 +792,7 @@
     return store.marking;
   }
 
-  async function markCategoryNotificationsRead(kind, idsOrAll, { silentError = false } = {}) {
+  async function markCategoryNotificationsRead(kind, idsOrAll, { silentError = false, autoClearKey = "" } = {}) {
     const uid = notificationAccountId();
     if (!uid) return;
     if (kind === "at-me" || kind === "reply-me") {
@@ -716,13 +801,18 @@
       if (!config || !store) return;
       if (store.marking) {
         if (!store._pendingMarkQueue) store._pendingMarkQueue = [];
-        store._pendingMarkQueue.push(idsOrAll);
+        store._pendingMarkQueue.push({ idsOrAll, silentError });
         await store.marking;
+        if (uid !== notificationAccountId() || state.notifData[kind] !== store) return;
         if (!store._pendingMarkQueue || store._pendingMarkQueue.length === 0) return;
         const queued = store._pendingMarkQueue.splice(0, store._pendingMarkQueue.length);
-        const nextAll = queued.some((x) => x === "all");
-        const nextIds = nextAll ? "all" : queued.flatMap((x) => (Array.isArray(x) ? x : [x]));
-        return markCategoryNotificationsRead(kind, nextIds);
+        const nextAll = queued.some((x) => x.idsOrAll === "all");
+        if (store._lastMarkClearedAll && !nextAll && notificationRemoteCount(kind, store) === 0) {
+          return;
+        }
+        const nextIds = nextAll ? "all" : queued.flatMap((x) => (Array.isArray(x.idsOrAll) ? x.idsOrAll : [x.idsOrAll]));
+        const nextSilent = queued.every((x) => Boolean(x.silentError));
+        return markCategoryNotificationsRead(kind, nextIds, { silentError: nextSilent });
       }
       const isAll = idsOrAll === "all";
       const ids = isAll
@@ -733,25 +823,65 @@
       if (_notifGuards[kind]) _notifGuards[kind].abort();
       const endpoint = `/api/notification/${config.path}/markViewed${isAll ? "?all=true" : ""}`;
       const payload = isAll ? null : (kind === "at-me" ? { atMe: ids } : { replys: ids });
-      return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
+      const prevRemote = notificationRemoteCount(kind, store);
+      let postAutoClearRemote = 0;
+      const markPromise = runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
+        store._lastMarkClearedAll = false;
         await postNotificationViewed(endpoint, payload, signal);
         if (!current()) return;
-        const counts = await loadUnreadCounts(signal).catch(() => null);
-        if (!current()) return;
-        const remoteCount = parseUnreadCount(counts, config.countKey);
+
+        const readBackOnce = async () => {
+          const expectedForScan = isAll ? 0 : Math.max(0, prevRemote - ids.length);
+          const itemsMap = await loadNotificationItems(kind, expectedForScan, signal);
+          if (!current()) return null;
+          const counts = await loadUnreadCounts(signal).catch(() => null);
+          if (!current()) return null;
+          const remoteCount = parseUnreadCount(counts, config.countKey);
+          return { itemsMap, counts, remoteCount };
+        };
+
+        const inspectSingle = (rb) => {
+          const rows = [...rb.itemsMap.values()];
+          const byId = new Map();
+          let unreadInRows = 0;
+          for (const r of rows) {
+            if (r.id > 0) byId.set(r.id, r);
+            if (r.serverViewed === false) unreadInRows++;
+          }
+          const unconfirmedIds = [];
+          for (const id of ids) {
+            const row = byId.get(id);
+            if (row && row.serverViewed !== true) unconfirmedIds.push(id);
+          }
+          const countLag = rb.remoteCount !== null && prevRemote > 0 && rb.remoteCount >= prevRemote && unreadInRows < rb.remoteCount;
+          return { unconfirmedIds, countLag };
+        };
+
+        let rb = await readBackOnce();
+        if (!rb || !current()) return;
+
+        let singleCheck = !isAll ? inspectSingle(rb) : null;
+        if (singleCheck && (singleCheck.unconfirmedIds.length > 0 || singleCheck.countLag)) {
+          const waited = await waitWithSignal(350, signal);
+          if (!waited || !current()) return;
+          const retryRb = await readBackOnce();
+          if (!retryRb || !current()) return;
+          rb = retryRb;
+          singleCheck = inspectSingle(rb);
+        }
+
+        const { itemsMap, counts, remoteCount } = rb;
         if (remoteCount !== null) {
           store.remoteUnreadCount = remoteCount;
           store.countGeneration = Symbol();
         }
-        const nextCount = remoteCount ?? notificationRemoteCount(kind, store);
-        const itemsMap = await loadNotificationItems(kind, nextCount, signal);
-        if (!current()) return;
         store.items = [...itemsMap.values()].sort((a, b) => b.ts - a.ts || b.id - a.id);
         store.loaded = true;
         store.accountId = uid;
         store.cappedByServer = Boolean(itemsMap._cappedByServer);
         store.hitPageCap = Boolean(itemsMap._hitPageCap);
         store.error = itemsMap._pageError || null;
+        store._pageErrorOnly = Boolean(itemsMap._pageError);
         store.canDeductLocal = remoteCount !== null;
         updateNotificationReadState(store, uid, true);
         if (isAll && remoteCount === 0 && state.readNotifs && typeof state.readNotifs === "object") {
@@ -765,24 +895,42 @@
           }
           if (pruned) saveJson(LS.READ_NOTIFS, state.readNotifs);
         }
+        if (isAll) {
+          store._lastMarkClearedAll = remoteCount === 0;
+          if (autoClearKey && remoteCount !== null) {
+            if (remoteCount === 0) delete _autoClearedOlderNotifKey[kind];
+            else _autoClearedOlderNotifKey[kind] = `${uid}:${remoteCount}`;
+          }
+        }
         const finalRemote = notificationRemoteCount(kind, store);
-        state.unreadCounts[config.countKey] = notificationBadgeCount(store, finalRemote);
+        state.unreadCounts[config.countKey] = finalRemote;
         if (counts) {
           for (const [k, cfg] of Object.entries(_notificationChannels)) {
             if (k === kind) continue;
             const c = parseUnreadCount(counts, cfg.countKey);
-            if (c !== null && state.notifData[k]) {
+            if (c !== null && state.notifData[k] && !state.notifData[k].marking) {
               state.notifData[k].remoteUnreadCount = c;
-              state.unreadCounts[cfg.countKey] = notificationBadgeCount(state.notifData[k], c);
+              state.unreadCounts[cfg.countKey] = c;
             }
           }
           const totalMsg = parseUnreadCount(counts, "message");
           reconcileMessageTotalFromRead(totalMsg, uid);
         }
+        if (singleCheck && singleCheck.unconfirmedIds.length > 0) {
+          throw new Error("官方接口未确认该通知已读，请重试或前往官方通知页核查");
+        }
         if (isAll && remoteCount !== null && remoteCount > 0 && !silentError) {
           throw new Error(`官方接口返回成功，但仍有 ${remoteCount} 条未读未消除（可能为较早或已删帖通知），请前往官方通知页核查`);
         }
+        if (!isAll && finalRemote > 0 && store.items.every((row) => row.serverViewed === true) && (!store.error || store._pageErrorOnly)) {
+          postAutoClearRemote = finalRemote;
+        }
       }, { silentError });
+      await markPromise;
+      if (ownsStore() && postAutoClearRemote > 0 && (!store._pendingMarkQueue || store._pendingMarkQueue.length === 0)) {
+        await maybeAutoClearOffWindowNotif(kind, uid, store, postAutoClearRemote);
+      }
+      return markPromise;
     }
     if (kind === "pm" || kind === "sys-notice") {
       const isPm = kind === "pm";
@@ -799,16 +947,25 @@
         return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
           await postNotificationViewed("/api/notification/message/markViewed?all=true", null, signal);
           if (!current()) return;
-          const prevGen = state.messageCountGeneration;
-          await fetchUnreadCounts(null, { allowDuringMark: true, forceMessageRefresh: true });
+          const syncAllMessages = async () => {
+            const prevGen = state.messageCountGeneration;
+            await fetchUnreadCounts(null, { allowDuringMark: true, forceMessageRefresh: true });
+            if (!current()) return;
+            if (state.messageCountGeneration === prevGen) {
+              await Promise.all([
+                fetchPmList(true, { allowDuringMark: true }),
+                fetchSysNotices(true, { allowDuringMark: true }),
+              ]);
+            }
+          };
+          await syncAllMessages();
           if (!current()) return;
-          if (state.messageCountGeneration === prevGen) {
-            await Promise.all([
-              fetchPmList(true, { allowDuringMark: true }),
-              fetchSysNotices(true, { allowDuringMark: true }),
-            ]);
+          if (state.totalMessageUnread > 0) {
+            const waited = await waitWithSignal(350, signal);
+            if (!waited || !current()) return;
+            await syncAllMessages();
+            if (!current()) return;
           }
-          if (!current()) return;
           if (state.pmList.error || state.sysNoticeList.error) {
             throw new Error("已标为已读，未能完整刷新未读消息");
           }
@@ -822,8 +979,17 @@
   }
 
   function markNotificationViewed(kind, item) {
-    if (!item || !item.id || item.viewed) return Promise.resolve();
-    return markCategoryNotificationsRead(kind, [item.id]);
+    if (!item || item.viewed) return Promise.resolve();
+    const id = Number(item.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      const store = state.notifData?.[kind];
+      if (store) {
+        store.markError = "该通知缺少有效通知 ID，无法单条标读，请点击「全部已读」或前往官方通知页核查";
+        updateNotificationViews(kind);
+      }
+      return Promise.resolve();
+    }
+    return markCategoryNotificationsRead(kind, [id]);
   }
 
   // Keep both toolbars disabled for the same invocation, including redraws.
@@ -869,29 +1035,39 @@
 
   function appendNotificationStatus(container, kind, list = []) {
     const store = kind === "sys-notice" ? state.sysNoticeList : kind === "pm" ? state.pmList : state.notifData[kind];
+    if (!store) return;
     const countKey = _notificationChannels[kind]?.countKey;
     const messages = [];
     if (store.markError || ((countKey || store.items.length) && store.error)) messages.push(store.markError || store.error);
     const unknown = !countKey && unassignedMessageNotice();
     if (unknown) messages.push(unknown);
-    const localOnly = countKey && store.items.some((row) => row.localViewed);
-    if (localOnly) messages.push("仅本机标读，未更改官方读态");
-    if (countKey && store.loaded && !store.loading && state.unreadCounts[countKey] > list.filter((row) => !row.viewed).length) {
-      messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
+    if (countKey && store.loaded && !store.loading) {
+      const badgeCount = Number(state.unreadCounts[countKey]) || 0;
+      const visibleUnread = Array.isArray(list) ? list.filter((row) => !row.viewed).length : 0;
+      if (badgeCount > visibleUnread) {
+        const rawUnread = Array.isArray(store.items) ? store.items.filter((row) => !row.viewed).length : 0;
+        const blockedUnread = Array.isArray(store.items)
+          ? store.items.filter((row) => !row.viewed && typeof isMemberHidden === "function" && isMemberHidden(row.author)).length
+          : 0;
+        const isReadOnlyFilter = state.activeChannel === kind && Boolean(state.notifFilterReadOnly);
+        if (isReadOnlyFilter && rawUnread > 0) {
+          messages.push(`已开启仅看已读（另有 ${badgeCount} 条未读）`);
+        } else if (blockedUnread > 0) {
+          const extraOffWindow = Math.max(0, badgeCount - rawUnread);
+          messages.push(
+            extraOffWindow > 0
+              ? `含 ${blockedUnread} 条已屏蔽用户未读及 ${extraOffWindow} 条窗口外未读`
+              : `含 ${blockedUnread} 条已屏蔽用户未读，未在列表显示`
+          );
+        } else {
+          messages.push(store.canDeductLocal ? "角标含当前列表未显示的未读通知" : "角标暂按官方未读计数显示");
+        }
+      }
     }
     if (!messages.length) return;
     const status = document.createElement("div");
     status.className = "nsc-notification-status";
     status.setAttribute("role", "status");
     status.textContent = messages.join("；");
-    if (localOnly) {
-      status.textContent += " · ";
-      const link = document.createElement("a");
-      link.href = "/notification";
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "官方通知";
-      status.appendChild(link);
-    }
     container.appendChild(status);
   }

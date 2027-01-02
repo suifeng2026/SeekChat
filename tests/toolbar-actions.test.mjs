@@ -200,6 +200,7 @@ test("channel toolbars separate transient refresh and read toggles from segmente
   const latestBtn = control(list, "latest");
   const readFilterBtn = control(list, "read-filter");
   assert.ok(latestBtn && readFilterBtn);
+  assert.equal(control(list, "sort-mode"), undefined, "reply-me/at-me toolbar must NOT render redundant sort-mode button");
   assert.equal(latestBtn.className, "nsc-mini-btn");
   assert.ok(latestBtn.innerHTML.includes(icons.refresh) && latestBtn.innerHTML.includes("最新"));
   assert.equal(readFilterBtn.className, "nsc-mini-btn");
@@ -209,6 +210,7 @@ test("channel toolbars separate transient refresh and read toggles from segmente
   assert.equal(control(list, "read-filter").getAttribute("aria-pressed"), "true");
   assert.match(control(list, "read-filter").className, /\bis-active\b/);
   assert.equal(list.children.some((ch) => ch.className === "nsc-ns-switch"), false);
+  assert.doesNotMatch(profile, /notif-sort-\$\{kind\}/, "Hub notification subbar must NOT render redundant sort toggle");
 
   state.activeChannel = "home";
   state.sortMode = "reply";

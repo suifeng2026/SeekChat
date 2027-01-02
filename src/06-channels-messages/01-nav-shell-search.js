@@ -1590,7 +1590,17 @@
     if (channelId !== "history") {
       state.lastBrowseChannel = channelId;
     }
-    if (state.activeChannel !== channelId) {
+    const channelChanged = state.activeChannel !== channelId;
+    if (!opts.preserveSessionAnchors && (channelChanged || forceRefresh)) {
+      if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors();
+      else if (state._sessionReadAnchorKeys && typeof state._sessionReadAnchorKeys.clear === "function") {
+        state._sessionReadAnchorKeys.clear();
+      }
+    }
+    if (typeof clearTopicPointerGuard === "function") {
+      clearTopicPointerGuard({ flush: false });
+    }
+    if (channelChanged) {
       state.readFilterMode = "all";
       state.notifFilterReadOnly = false;
       state.boardUnreadTopChannel = "";
@@ -1631,33 +1641,33 @@
 
     if (channelId === "at-me" || channelId === "reply-me") {
       const st = state.notifData[channelId];
-      if (st.items.length > 0) renderTopicList();
+      if (st.items.length > 0) renderTopicList({ force: true });
       if (forceRefresh || !st.loaded) {
-        fetchNotifications(channelId);
-      } else if (!st.marking) {
+        fetchNotifications(channelId, false, null, opts.skipUnreadFetch ? { skipCounts: true } : {});
+      } else if (!st.marking && !opts.skipUnreadFetch) {
         fetchUnreadCounts(channelId);
       }
       return;
     }
 
     if (channelId === "pm") {
-      if (state.pmList.items.length > 0 || (!forceRefresh && state.pmList.loaded)) renderTopicList();
+      if (state.pmList.items.length > 0 || (!forceRefresh && state.pmList.loaded)) renderTopicList({ force: true });
       if (forceRefresh || !state.pmList.loaded) {
         fetchPmList();
-        fetchUnreadCounts("pm");
-      } else {
+        if (!opts.skipUnreadFetch) fetchUnreadCounts("pm");
+      } else if (!opts.skipUnreadFetch) {
         fetchUnreadCounts("pm");
       }
       return;
     }
 
     if (channelId === "sys-notice") {
-      if (state.sysNoticeList.items.length > 0 || (!forceRefresh && state.sysNoticeList.loaded)) renderTopicList();
+      if (state.sysNoticeList.items.length > 0 || (!forceRefresh && state.sysNoticeList.loaded)) renderTopicList({ force: true });
       if (forceRefresh || !state.sysNoticeList.loaded) {
         fetchSysNotices(false);
-        fetchUnreadCounts("sys-notice");
+        if (!opts.skipUnreadFetch) fetchUnreadCounts("sys-notice");
       } else {
-        fetchUnreadCounts("sys-notice");
+        if (!opts.skipUnreadFetch) fetchUnreadCounts("sys-notice");
         setTimeout(() => enrichSysNoticeTitles(), 120);
       }
       return;

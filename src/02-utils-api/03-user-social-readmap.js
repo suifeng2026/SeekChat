@@ -762,6 +762,42 @@
   }
 
   let _readMapIdbTimer = 0;
+  let _readMapLsIdleId = 0;
+  let _readMapLsTimerId = 0;
+
+  function cancelScheduledReadMapLsMirror() {
+    if (_readMapLsIdleId && typeof cancelIdleCallback === "function") {
+      try { cancelIdleCallback(_readMapLsIdleId); } catch (_) {}
+    }
+    _readMapLsIdleId = 0;
+    if (_readMapLsTimerId && typeof clearTimeout === "function") {
+      clearTimeout(_readMapLsTimerId);
+    }
+    _readMapLsTimerId = 0;
+    if (_saveJsonTimers.has(LS.READ_MAP)) {
+      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
+      _saveJsonTimers.delete(LS.READ_MAP);
+    }
+  }
+
+  function scheduleReadMapLsMirrorSave() {
+    cancelScheduledReadMapLsMirror();
+    const schedEpoch = _readMapEpoch;
+    const flush = () => {
+      _readMapLsIdleId = 0;
+      _readMapLsTimerId = 0;
+      if (schedEpoch !== _readMapEpoch) return;
+      saveJson(LS.READ_MAP, buildReadMapLsMirror(state.readMap));
+    };
+    if (typeof requestIdleCallback === "function") {
+      _readMapLsIdleId = requestIdleCallback(flush, { timeout: 2000 });
+    } else if (typeof setTimeout === "function") {
+      _readMapLsTimerId = setTimeout(flush, 1200);
+    } else {
+      flush();
+    }
+  }
+
   function scheduleSaveReadMapIdb(delayMs = 2500) {
     if (_readMapIdbTimer) clearTimeout(_readMapIdbTimer);
     const schedEpoch = _readMapEpoch;
@@ -786,10 +822,7 @@
       clearTimeout(_readMapIdbTimer);
       _readMapIdbTimer = 0;
     }
-    if (_saveJsonTimers.has(LS.READ_MAP)) {
-      clearTimeout(_saveJsonTimers.get(LS.READ_MAP));
-      _saveJsonTimers.delete(LS.READ_MAP);
-    }
+    cancelScheduledReadMapLsMirror();
     state.readMap = {};
     saveJson(LS.READ_MAP, {});
     nscIdbDelete(READ_MAP_IDB_KEY);
@@ -814,7 +847,6 @@
     const nextRank = hasIncomingRank
       ? (typeof normalizePostRank === "function" ? normalizePostRank(meta.rank) : (Number(meta.rank) || 0))
       : prevVerifiedRank;
-    const prevTs = Number(prev.ts) || 0;
     const now = Date.now();
     state.readMap[postId] = {
       postId,
@@ -829,12 +861,35 @@
     };
     _readMapWritesSincePrune += 1;
     pruneReadMapInPlace(state.readMap, false);
-    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 500);
+    scheduleReadMapLsMirrorSave();
     scheduleSaveReadMapIdb();
-    // 同帖刚打开后的二次元数据补全且回复数未增加时，跳过重复全频道未读扫描
-    if (!hadPrev || replies !== prevReplies || now - prevTs > 4000) {
-      if (typeof renderLeftNav === "function") renderLeftNav();
+    // 仅当未读计数或角标状态实际发生变化时才触发左栏重绘，避免切帖同步全扫频道
+    let navBadgeChanged = false;
+    if (!hadPrev || replies !== prevReplies) {
+      const chData = state.channelData && typeof state.channelData === "object" ? state.channelData : null;
+      const chList = chData ? Object.values(chData) : null;
+      if (!chList || chList.length === 0) {
+        navBadgeChanged = true;
+      } else {
+        for (const ch of chList) {
+          const items = ch && Array.isArray(ch.items) ? ch.items : null;
+          if (!items) continue;
+          for (const it of items) {
+            if (!it || String(it.postId) !== postId) continue;
+            if (typeof isBlacklisted === "function" && isBlacklisted(it.author)) continue;
+            const itReplies = Number(it.replies) || 0;
+            const wasUnread = !hadPrev || itReplies > prevReplies;
+            const nowUnread = itReplies > replies;
+            if (wasUnread !== nowUnread) {
+              navBadgeChanged = true;
+              break;
+            }
+          }
+          if (navBadgeChanged) break;
+        }
+      }
     }
+    if (navBadgeChanged && typeof renderLeftNav === "function") renderLeftNav();
   }
 
   function reconcileReadMapRank(postId, rank) {
@@ -853,7 +908,7 @@
       delete rec.rank;
       delete rec.rankV;
     }
-    scheduleSaveJson(LS.READ_MAP, () => buildReadMapLsMirror(state.readMap), 800);
+    scheduleReadMapLsMirrorSave();
     scheduleSaveReadMapIdb();
   }
 

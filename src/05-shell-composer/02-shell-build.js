@@ -218,17 +218,28 @@
 
     const dockEl = shell.querySelector("#nsc-composer-dock");
     if (dockEl) {
+      let composerCollapseRaf = 0;
+      const cancelComposerCollapse = () => {
+        if (composerCollapseRaf && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(composerCollapseRaf);
+        }
+        composerCollapseRaf = 0;
+      };
       applyComposerPrefsToDom();
       dockEl.addEventListener("pointerdown", () => {
+        cancelComposerCollapse();
         _composerEngaged = true;
         syncComposerCompactState(true);
       }, true);
       dockEl.addEventListener("focusin", () => {
+        cancelComposerCollapse();
         _composerEngaged = true;
         syncComposerCompactState(true);
       });
       document.addEventListener("pointerdown", (e) => {
         if (!dockEl.isConnected || dockEl.style.display === "none") return;
+        if (dockEl.classList.contains("is-compact") && !_composerEngaged) return;
+        if (state.composerPrefs && state.composerPrefs.pinned) return;
         const t = e.target;
         if (t && t.closest && (
           t.closest("#nsc-composer-dock") ||
@@ -241,7 +252,16 @@
           return;
         }
         _composerEngaged = false;
-        syncComposerCompactState(false);
+        if (typeof requestAnimationFrame === "function") {
+          if (composerCollapseRaf) return;
+          composerCollapseRaf = requestAnimationFrame(() => {
+            composerCollapseRaf = 0;
+            if (!dockEl.isConnected || dockEl.style.display === "none" || _composerEngaged) return;
+            syncComposerCompactState(false);
+          });
+        } else {
+          syncComposerCompactState(false);
+        }
       });
     }
 
@@ -814,6 +834,7 @@
           const curCtx = getActiveComposerContextKey();
           if (curCtx) _composerDrafts.set(curCtx, getNativeEditorValue(nat));
           _activeComposerCtxKey = "newpost";
+          _activeComposerMode = "newpost";
           nat.classList.remove("fullscreen", "is-wide");
           delete nat.dataset.nscScreen;
           positionDockWideEditor(nat, false);

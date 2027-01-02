@@ -39,7 +39,6 @@ function harness(savedReads = {}, cold = false) {
     currentUserId: 7,
     unreadLoaded: !cold,
     totalMessageUnread: null,
-    notifSortUnreadFirst: true,
     unreadCounts: { atMe: 0, reply: cold ? 0 : 2, message: 0, sysNotice: 0 },
     notifData: { "at-me": empty(), "reply-me": empty() },
     pmList: empty(),
@@ -249,7 +248,6 @@ function hubHarness(savedReads = {}) {
     activeChannel: "reply-me",
     hubTab: "notif",
     hubNotifSub: "reply-me",
-    notifSortUnreadFirst: true,
     totalMessageUnread: null,
     unreadCounts: { atMe: 0, reply: 0, message: 0, sysNotice: 0 },
     notifData: { "reply-me": store(), "at-me": store() },
@@ -493,7 +491,7 @@ test("category bulk-read uses ?all=true, triggers dual readback on message?all=t
   assert.equal(state.sysNoticeList.items[0].unread, false);
 });
 
-test("sortNotificationRows sorts unread first across all notification categories when enabled and renders sorted in list & Hub", () => {
+test("sortNotificationRows permanently sorts unread first across all notification categories (with ignoreAnchors chronological read view) and renders sorted in list & Hub", () => {
   const { ctx, state, renderList } = harness();
   assert.equal(typeof ctx.sortNotificationRows, "function");
 
@@ -502,7 +500,6 @@ test("sortNotificationRows sorts unread first across all notification categories
     { id: 8, ts: 100, viewed: false, title: "unread-oldest", author: "B" },
     { id: 9, ts: 200, viewed: false, title: "unread-newer", author: "C" },
   ];
-  state.notifSortUnreadFirst = true;
   assert.deepEqual(ids(ctx.sortNotificationRows(notifRows, "reply-me")), [9, 8, 10]);
   assert.deepEqual(ids(ctx.sortNotificationRows(notifRows, "at-me")), [9, 8, 10]);
 
@@ -518,11 +515,13 @@ test("sortNotificationRows sorts unread first across all notification categories
   ];
   assert.deepEqual(ids(ctx.sortNotificationRows(sysRows, "sys-notice")), [31, 30]);
 
-  state.notifSortUnreadFirst = false;
-  assert.deepEqual(ids(ctx.sortNotificationRows(notifRows, "reply-me")), [10, 9, 8]);
-  assert.deepEqual(ids(ctx.sortNotificationRows(sysRows, "sys-notice")), [30, 31]);
+  // Read-only rows (all viewed) sort strictly newest-first even with ignoreAnchors
+  const readOnlyRows = [
+    { id: 10, ts: 300, viewed: true, title: "read-newest", author: "A" },
+    { id: 11, ts: 500, viewed: true, title: "read-latest", author: "B" },
+  ];
+  assert.deepEqual(ids(ctx.sortNotificationRows(readOnlyRows, "reply-me", { ignoreAnchors: true })), [11, 10]);
 
-  state.notifSortUnreadFirst = true;
   state.activeChannel = "reply-me";
   state.notifData["reply-me"].items = notifRows;
   const renderedTitles = renderList().map((el) => el.querySelector(".nsc-topic-title").textContent);

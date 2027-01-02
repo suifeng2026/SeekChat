@@ -814,20 +814,34 @@
     });
     roomHost.appendChild(wfTip);
     if (roomFrag) msgsEl.appendChild(roomFrag);
+    applyMessageFilters();
     if (typeof flushPendingBlockquoteMeasures === "function") flushPendingBlockquoteMeasures();
     syncChatPagerUi(room);
     syncPageRailUi(room);
 
-    applyMessageFilters();
     if (!preserveScroll) {
       msgsEl.scrollTop = 0;
     } else if (scrollAnchor) {
       restoreChatScrollAnchor(msgsEl, scrollAnchor, { allowFloorLookup: true, useHeightDeltaFallback: false });
     }
-    enrichVisibleMemberBadges();
+    if (_badgeRoom && _badgeRoom !== room) disconnectBadgeObserver();
+    if (typeof requestAnimationFrame === "function") {
+      if (_badgeEnrichRaf && typeof cancelAnimationFrame === "function") {
+        try { cancelAnimationFrame(_badgeEnrichRaf); } catch (_) {}
+      }
+      const targetRoom = room;
+      _badgeEnrichRaf = requestAnimationFrame(() => {
+        _badgeEnrichRaf = 0;
+        if (state.activePmPeer || state.currentRoom !== targetRoom) return;
+        enrichVisibleMemberBadges();
+      });
+    } else {
+      enrichVisibleMemberBadges();
+    }
   }
 
   let _badgeIo = null;
+  let _badgeEnrichRaf = 0;
   let _badgeSessionId = 0;
   let _badgeRoom = null;
   let _badgeQueue = [];
@@ -930,6 +944,10 @@
   function disconnectBadgeObserver() {
     _badgeSessionId++;
     _badgeRoom = null;
+    if (_badgeEnrichRaf && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(_badgeEnrichRaf); } catch (_) {}
+      _badgeEnrichRaf = 0;
+    }
     if (_badgePumpTimer) {
       clearTimeout(_badgePumpTimer);
       _badgePumpTimer = 0;
@@ -1360,35 +1378,45 @@
     if (_bqPendingSet.size === 0) return;
     const items = Array.from(_bqPendingSet);
     _bqPendingSet.clear();
-    // Phase 1: batch all layout reads (clientHeight / scrollHeight)
-    const decisions = [];
+    // Phase 1: strictly read-only pass (batch all layout metrics before any DOM mutation)
+    const writes = [];
     for (const bq of items) {
       if (!bq || bq.isConnected === false) continue;
+      const hadCollapsible = bq.classList.contains("is-collapsible");
+      const hadExpanded = bq.classList.contains("is-expanded");
+      const hasBtn = Boolean(bq._nscBqToggleBtn);
       if (
         bq.classList.contains("markdown-alert") ||
         (typeof bq.querySelector === "function" && (bq.querySelector(".markdown-alert") || bq.querySelector(".nsc-sd-card, .nsc-vote-card"))) ||
         (typeof bq.closest === "function" && bq.closest(".nsc-msg.is-op-card"))
       ) {
-        decisions.push({ bq, clear: true });
+        if (hadCollapsible || hadExpanded || hasBtn) {
+          writes.push({ bq, clear: true });
+        }
         continue;
       }
-      if (bq.classList.contains("is-expanded")) {
-        decisions.push({ bq, overflows: true });
+      if (hadExpanded) {
+        if (!hadCollapsible || !hasBtn) {
+          writes.push({ bq, overflows: true });
+        }
         continue;
       }
       const ch = Number(bq.clientHeight) || 0;
       const sh = Number(bq.scrollHeight) || 0;
       if (ch <= 0 && sh <= 0) continue;
-      decisions.push({ bq, overflows: sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6 });
+      const overflows = sh > Math.max(ch, NSC_BQ_COLLAPSED_LIMIT) + 6;
+      if (overflows !== hadCollapsible || (overflows && !hasBtn) || (!overflows && hasBtn)) {
+        writes.push({ bq, overflows });
+      }
     }
-    // Phase 2: batch all DOM mutations (classList + toggle button insertion)
-    for (const d of decisions) {
-      if (d.clear) {
-        d.bq.classList.remove("is-collapsible", "is-expanded");
-        syncBlockquoteToggleButton(d.bq);
+    // Phase 2: strictly write-only pass (apply classes and mount/unmount toggle buttons)
+    for (const w of writes) {
+      if (w.clear) {
+        w.bq.classList.remove("is-collapsible", "is-expanded");
+        syncBlockquoteToggleButton(w.bq);
       } else {
-        d.bq.classList.toggle("is-collapsible", Boolean(d.overflows));
-        syncBlockquoteToggleButton(d.bq);
+        w.bq.classList.toggle("is-collapsible", Boolean(w.overflows));
+        syncBlockquoteToggleButton(w.bq);
       }
     }
   }

@@ -8,6 +8,7 @@
     const reqSet = requiredIds && requiredIds.size > 0 ? requiredIds : null;
     let unreadFound = 0;
     let streamUnreadFound = 0;
+    let consecutiveZeroUnreadPages = 0;
     let cappedByServer = false;
     let scanComplete = false;
     for (let page = 1; page <= 20; page++) {
@@ -23,6 +24,7 @@
         const pageRows = json?.msgArray;
         if (json?.success === false || !Array.isArray(pageRows)) throw new Error("消息列表响应无效");
         let added = 0;
+        let pageUnreadFound = 0;
         for (const row of pageRows) {
           if (!row) continue;
           const id = parseUnreadCount(row, "id");
@@ -36,9 +38,14 @@
           if (isIncomingUnread) streamUnreadFound++;
           if (owner && (peer !== null || owner !== 5230)) {
             rows.push({ row, owner });
-            if (isIncomingUnread) unreadFound++;
+            if (isIncomingUnread) {
+              unreadFound++;
+              pageUnreadFound++;
+            }
           }
         }
+        if (pageUnreadFound === 0) consecutiveZeroUnreadPages++;
+        else consecutiveZeroUnreadPages = 0;
         if (page > 1 && pageRows.length >= 20 && !added) {
           if (peer === 5230) cappedByServer = true;
           else scanComplete = true;
@@ -59,8 +66,15 @@
           break;
         }
         // Avoid 20-page PM refresh storm (and 429 rate-limits) when 5230 already hit its 100-row cap
-        // and the latest 5 PM pages (100+ messages) contain zero unread PMs.
-        if (peer === null && page >= 5 && unreadFound === 0 && reqSatisfied && state.sysNoticeList?.loaded && state.sysNoticeList?.cappedByServer) {
+        // and the latest pages (page >= 5 with >= 3 consecutive zero-unread PM pages) show no further unread PMs.
+        if (
+          peer === null &&
+          page >= 5 &&
+          consecutiveZeroUnreadPages >= 3 &&
+          reqSatisfied &&
+          state.sysNoticeList?.loaded &&
+          state.sysNoticeList?.cappedByServer
+        ) {
           scanComplete = true;
           break;
         }
@@ -196,7 +210,7 @@
       name: peer.name || peer.author || `用户 ${peerUid}`,
       avatar: (typeof safeUrl === "function" ? safeUrl(peer.avatar, true) : "") || `/avatar/${peerUid}.png`,
     };
-    if (!silent) renderTopicList();
+    if (!silent && typeof updateTopicListSelection === "function") updateTopicListSelection(peerUid);
     syncComposerMode("pm");
 
     const titleEl = document.getElementById("nsc-chat-title");
@@ -262,7 +276,7 @@
       const unreadIds = [...new Set(rows.filter((row) => owner !== 5230 && messagePeerId(row, uid) === owner && messageViewed(row) === false)
         .map((row) => incomingMessageId(row, uid)).filter(Boolean))];
       if (unreadIds.length) {
-        markMessageRowsRead("pm", state.pmList, _pmListGuard, null, unreadIds, applyPmRows, rows).catch(() => {});
+        markMessageRowsRead("pm", state.pmList, _pmListGuard, null, unreadIds, applyPmRows, rows, { verifyPeerUid: owner }).catch(() => {});
       }
     } catch (err) {
       if (!current()) return;
@@ -786,11 +800,25 @@
     return sortNotificationRows(filtered, "sys-notice");
   }
 
-  async function markMessageRowsRead(kind, store, guard, peer, ids, applyRows, openedRows = null) {
+  async function markMessageRowsRead(kind, store, guard, peer, ids, applyRows, openedRows = null, opts = {}) {
     const uid = notificationAccountId();
     const getStore = () => peer === null ? state.pmList : state.sysNoticeList;
     const ownsStore = () => uid === notificationAccountId() && getStore() === store;
+    const verifyPeerUid = opts && Number(opts.verifyPeerUid) > 0 ? Number(opts.verifyPeerUid) : 0;
     while (ownsStore() && (state.pmList.marking || state.sysNoticeList.marking)) {
+      if (store.marking && !verifyPeerUid && !openedRows) {
+        if (!(store._pendingMsgIds instanceof Set)) store._pendingMsgIds = new Set();
+        for (const rawId of (ids || [])) {
+          const n = Number(rawId);
+          if (Number.isSafeInteger(n) && n > 0) store._pendingMsgIds.add(n);
+        }
+        await store.marking;
+        if (!uid || !ownsStore()) return;
+        if (!(store._pendingMsgIds instanceof Set) || store._pendingMsgIds.size === 0) return;
+        const batch = [...store._pendingMsgIds];
+        store._pendingMsgIds.clear();
+        return markMessageRowsRead(kind, store, guard, peer, batch, applyRows);
+      }
       await (state.pmList.marking || state.sysNoticeList.marking);
     }
     if (!uid || !ownsStore() || (!openedRows && store.accountId !== uid)) return;
@@ -801,6 +829,8 @@
     const targetIds = new Set((ids || []).map(Number).filter((id) => known.has(id) && !conflicts.has(id)));
     if (!targetIds.size) return;
     guard?.abort?.();
+    const prevTotal = typeof state.totalMessageUnread === "number" ? state.totalMessageUnread : null;
+    const prevGen = state.messageCountGeneration;
     return runNotificationMark(kind, store, _markGuards[kind], ownsStore, async (signal, current) => {
       await postNotificationViewed("/api/notification/message/markViewed", { messages: [...targetIds] }, signal);
       if (!current()) return;
@@ -808,15 +838,96 @@
       const channelTarget = typeof state.totalMessageUnread === "number"
         ? Math.max(0, state.totalMessageUnread - otherKnownUnread - targetIds.size)
         : state.totalMessageUnread;
-      const result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
-      if (!current()) return;
-      const confirmed = new Set(result.rows.filter(({ row }) => messageViewed(row) === true)
-        .map(({ row }) => incomingMessageId(row, uid)));
-      // A missing row in a bounded readback is not confirmation.
-      if ([...targetIds].some((id) => !confirmed.has(id))) throw new Error("部分消息未确认已读，请刷新后重试");
-      const counts = await loadUnreadCounts(signal).catch(() => null);
-      if (!current()) return;
-      const total = parseUnreadCount(counts, "message");
+      let result = null;
+      let counts = null;
+      let total = null;
+
+      if (verifyPeerUid > 0) {
+        const verifyPeerOnce = async () => {
+          const peerJson = await fetchJsonWithTimeout(`/api/notification/message/with/${encodeURIComponent(String(verifyPeerUid))}`, {
+            headers: { Accept: "application/json, text/plain, */*" },
+            credentials: "include",
+            cache: "no-store",
+            timeoutMs: 12000,
+            signal,
+          });
+          if (!current()) return null;
+          const peerRows = Array.isArray(peerJson?.msgArray) ? peerJson.msgArray : null;
+          if (peerJson?.success === false || !peerRows) throw new Error("私信对话校验响应无效");
+          const confirmed = new Set(
+            peerRows
+              .filter((row) => row && messageViewed(row) === true)
+              .map((row) => incomingMessageId(row, uid))
+              .filter(Boolean)
+          );
+          return [...targetIds].filter((id) => !confirmed.has(id));
+        };
+        let unconfirmed = await verifyPeerOnce();
+        if (!current()) return;
+        if (unconfirmed && unconfirmed.length > 0) {
+          const waited = await waitWithSignal(350, signal);
+          if (!waited || !current()) return;
+          unconfirmed = await verifyPeerOnce();
+          if (!current()) return;
+        }
+        if (unconfirmed && unconfirmed.length > 0) {
+          throw new Error("部分消息未确认已读，请刷新后重试");
+        }
+        result = await loadMessageRows(null, uid, signal, channelTarget, null);
+        if (!current()) return;
+        counts = await loadUnreadCounts(signal).catch(() => null);
+        if (!current()) return;
+        total = parseUnreadCount(counts, "message");
+      } else {
+        const collectUnconfirmed = (res) => {
+          const confirmed = new Set(
+            res.rows
+              .filter(({ row }) => messageViewed(row) === true)
+              .map(({ row }) => incomingMessageId(row, uid))
+          );
+          const stillUnread = new Set(
+            res.rows
+              .filter(({ row }) => messageViewed(row) === false)
+              .map(({ row }) => incomingMessageId(row, uid))
+          );
+          return {
+            unconfirmed: [...targetIds].filter((id) => !confirmed.has(id)),
+            stillUnread,
+          };
+        };
+        result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
+        if (!current()) return;
+        let check = collectUnconfirmed(result);
+        if (check.unconfirmed.length > 0) {
+          const waited = await waitWithSignal(350, signal);
+          if (!waited || !current()) return;
+          result = await loadMessageRows(peer, uid, signal, channelTarget, targetIds);
+          if (!current()) return;
+          check = collectUnconfirmed(result);
+        }
+        if (check.unconfirmed.length > 0) {
+          const canCheckCapEviction = Boolean(
+            peer === 5230 &&
+            result.cappedByServer &&
+            prevTotal !== null &&
+            check.unconfirmed.every((id) => !check.stillUnread.has(id))
+          );
+          if (!canCheckCapEviction) {
+            throw new Error("部分消息未确认已读，请刷新后重试");
+          }
+          counts = await loadUnreadCounts(signal).catch(() => null);
+          if (!current()) return;
+          total = parseUnreadCount(counts, "message");
+          if (total === null || total > prevTotal - check.unconfirmed.length) {
+            throw new Error("部分消息未确认已读，请刷新后重试");
+          }
+        } else {
+          counts = await loadUnreadCounts(signal).catch(() => null);
+          if (!current()) return;
+          total = parseUnreadCount(counts, "message");
+        }
+      }
+
       if (total !== null) {
         state.totalMessageUnread = total;
         state.messageCountGeneration = Symbol();
@@ -830,7 +941,25 @@
       store.error = result.error;
       store.countGeneration = state.messageCountGeneration;
       let otherRefresh = null;
-      if (total > 0) {
+      const canReuseSyncedPm = Boolean(
+        peer === 5230 &&
+        total !== null &&
+        prevTotal !== null &&
+        prevGen != null &&
+        prevTotal - total === targetIds.size &&
+        other.loaded &&
+        !other.error &&
+        !other.loading &&
+        other.scanComplete &&
+        other.accountId === uid &&
+        other.countGeneration === prevGen
+      );
+      if (canReuseSyncedPm) {
+        other.countGeneration = state.messageCountGeneration;
+        if (state._messageSettlingGeneration === state.messageCountGeneration) {
+          state._messageSettlingGeneration = null;
+        }
+      } else if (total > 0) {
         state._messageSettlingGeneration = state.messageCountGeneration;
         otherRefresh = peer === null ? fetchSysNotices(true) : fetchPmList(true);
       } else if (total === 0 && state._messageSettlingGeneration === state.messageCountGeneration) {

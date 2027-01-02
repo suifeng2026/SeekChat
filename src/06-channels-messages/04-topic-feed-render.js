@@ -14,6 +14,14 @@
       }
     };
     if (typeof scrollEl.querySelectorAll === "function") {
+      if (state.activeChannel === "pm") {
+        const activeUid = String(state.activePmPeer?.uid || pid || "");
+        for (const row of scrollEl.querySelectorAll(".nsc-topic-item")) {
+          const rUid = row.dataset?.pmUid || "";
+          row.classList?.toggle?.("is-selected", Boolean(activeUid && rUid === activeUid));
+        }
+        return;
+      }
       if (state.activeChannel === "at-me" || state.activeChannel === "reply-me" || state.activeChannel === "sys-notice") {
         const selKey = String(state.selectedNotifKey || "");
         const notifRows = scrollEl.querySelectorAll(".nsc-topic-item, .nsc-sn-card");
@@ -189,36 +197,23 @@
       const isLatestRefreshing = Boolean(
         state._latestBtnRefreshing === kind && state.notifData[kind] && state.notifData[kind].loading
       );
-      btnLatest.className = "nsc-mini-btn" + (isLatestRefreshing ? " is-active" : "");
+      btnLatest.className = "nsc-mini-btn" + (isLatestRefreshing ? " is-active is-spinning" : "");
       btnLatest.title = "刷新通知";
       btnLatest.innerHTML = `<span class="nsc-btn-ico">${ICONS.refresh}</span><span>最新</span>`;
       btnLatest.dataset.toolbarAction = "latest";
       btnLatest.addEventListener("click", () => {
+        const wasReadOnly = Boolean(state.notifFilterReadOnly);
         state.notifFilterReadOnly = false;
+        if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors(kind);
         state._latestBtnRefreshing = kind;
         renderListToolbar();
+        if (wasReadOnly || (state.notifData[kind]?.items?.length > 0)) {
+          renderTopicList({ force: true });
+        }
         Promise.resolve(fetchNotifications(kind)).finally(() => {
           if (state._latestBtnRefreshing === kind) state._latestBtnRefreshing = "";
           if (state.activeChannel === kind) renderListToolbar();
         });
-      });
-
-      const btnSort = document.createElement("button");
-      btnSort.type = "button";
-      const isUnreadFirst = state.notifSortUnreadFirst !== false;
-      btnSort.className = "nsc-mini-btn" + (isUnreadFirst ? " is-active" : "");
-      btnSort.setAttribute("aria-pressed", String(isUnreadFirst));
-      btnSort.title = isUnreadFirst ? "当前：未读置顶（点击切换按时间倒序）" : "当前：按时间倒序（点击切换未读置顶）";
-      btnSort.textContent = isUnreadFirst ? "未读优先" : "按时间";
-      btnSort.dataset.toolbarAction = "sort-mode";
-      btnSort.addEventListener("click", () => {
-        state.notifSortUnreadFirst = !(state.notifSortUnreadFirst !== false);
-        if (typeof safeSetLs === "function" && LS.NOTIF_SORT) {
-          safeSetLs(LS.NOTIF_SORT, state.notifSortUnreadFirst ? "unread" : "time");
-        }
-        renderListToolbar();
-        renderTopicList();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       });
 
       const btnRead = document.createElement("button");
@@ -230,12 +225,12 @@
       btnRead.dataset.toolbarAction = "read-filter";
       btnRead.addEventListener("click", () => {
         state.notifFilterReadOnly = !state.notifFilterReadOnly;
+        if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors(kind);
         renderListToolbar();
-        renderTopicList();
+        renderTopicList({ force: true });
       });
 
       actionBtns.appendChild(btnLatest);
-      actionBtns.appendChild(btnSort);
       actionBtns.appendChild(btnRead);
       bar.appendChild(btnAll);
       bar.appendChild(actionBtns);
@@ -853,14 +848,250 @@
     return idx;
   }
 
+  const _TOPIC_PREFIX_IDS = new Set(["nsc-topic-rules-panel"]);
+  let _topicPointerGuardUntil = 0;
+  let _topicPointerGuardTimer = 0;
+  let _topicPendingRenderOpts = null;
+  let _topicWinPointerBound = false;
+
+  function clearTopicPointerGuard({ flush = false } = {}) {
+    _topicPointerGuardUntil = 0;
+    if (_topicPointerGuardTimer) {
+      try { clearTimeout(_topicPointerGuardTimer); } catch (_) {}
+      _topicPointerGuardTimer = 0;
+    }
+    const pending = _topicPendingRenderOpts;
+    _topicPendingRenderOpts = null;
+    if (flush && pending) {
+      renderTopicList({ ...pending, force: true });
+    }
+  }
+
+  function bindTopicScrollPointerGuard(scrollEl) {
+    if (!scrollEl || scrollEl._nscPointerGuardBound || typeof scrollEl.addEventListener !== "function") return;
+    scrollEl._nscPointerGuardBound = true;
+    const scheduleRelease = () => {
+      if (!_topicPointerGuardUntil && !_topicPendingRenderOpts) return;
+      if (_topicPointerGuardTimer) {
+        try { clearTimeout(_topicPointerGuardTimer); } catch (_) {}
+        _topicPointerGuardTimer = 0;
+      }
+      if (typeof setTimeout === "function") {
+        _topicPointerGuardTimer = setTimeout(() => {
+          _topicPointerGuardTimer = 0;
+          clearTopicPointerGuard({ flush: true });
+        }, 0);
+      } else {
+        clearTopicPointerGuard({ flush: true });
+      }
+    };
+    scrollEl.addEventListener("pointerdown", () => {
+      _topicPointerGuardUntil = Date.now() + 350;
+      if (_topicPointerGuardTimer) {
+        try { clearTimeout(_topicPointerGuardTimer); } catch (_) {}
+      }
+      if (typeof setTimeout === "function") {
+        _topicPointerGuardTimer = setTimeout(() => {
+          _topicPointerGuardTimer = 0;
+          clearTopicPointerGuard({ flush: true });
+        }, 350);
+      }
+    }, { passive: true });
+    scrollEl.addEventListener("pointerup", scheduleRelease, { passive: true });
+    scrollEl.addEventListener("pointercancel", scheduleRelease, { passive: true });
+    if (!_topicWinPointerBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      _topicWinPointerBound = true;
+      window.addEventListener("pointerup", scheduleRelease, { passive: true });
+      window.addEventListener("pointercancel", scheduleRelease, { passive: true });
+    }
+  }
+
+  function reconcileKeyedRows(container, items, getKey, createRow, patchRow, opts = {}) {
+    if (!container || !Array.isArray(items)) return [];
+    const scope = String(opts.scope || "");
+    const keepPrefixIds = opts.keepPrefixIds instanceof Set ? opts.keepPrefixIds : null;
+    const isRowNode = (node) => Boolean(node && node._nscReconcileKey !== undefined);
+    const hasChildrenList = Array.isArray(container.children) || (container.children && typeof container.children.length === "number");
+    const canInsertBefore = typeof container.insertBefore === "function";
+
+    if (!hasChildrenList) {
+      container.innerHTML = "";
+      const built = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const key = String(getKey(it, i));
+        const node = createRow(it, i, key);
+        if (node) {
+          node._nscReconcileKey = key;
+          node._nscReconcileScope = scope;
+          if (node.dataset && !node.dataset.rowKey) node.dataset.rowKey = key;
+          container.appendChild(node);
+          built.push(node);
+        }
+      }
+      return built;
+    }
+
+    const existingChildren = Array.from(container.children);
+    const existingRows = existingChildren.filter((el) => isRowNode(el) && el._nscReconcileScope === scope);
+    const canReuse = existingRows.length > 0 && container._nscReconcileScope === scope;
+
+    if (canReuse && existingRows.length === items.length) {
+      let exactMatch = true;
+      for (let i = 0; i < items.length; i++) {
+        if (existingRows[i]._nscReconcileKey !== String(getKey(items[i], i))) {
+          exactMatch = false;
+          break;
+        }
+      }
+      if (exactMatch) {
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          const key = existingRows[i]._nscReconcileKey;
+          if (typeof patchRow === "function") patchRow(existingRows[i], it, i, key);
+        }
+        for (const el of Array.from(container.children)) {
+          if (isRowNode(el)) continue;
+          if (keepPrefixIds && el && el.id && keepPrefixIds.has(el.id)) continue;
+          if (typeof el.remove === "function") el.remove();
+          else if (typeof container.removeChild === "function") container.removeChild(el);
+        }
+        return existingRows;
+      }
+    }
+
+    if (!canReuse || !canInsertBefore) {
+      const preservedPrefixes = [];
+      if (keepPrefixIds) {
+        for (const el of existingChildren) {
+          if (el && el.id && keepPrefixIds.has(el.id)) preservedPrefixes.push(el);
+        }
+      }
+      container.innerHTML = "";
+      for (const pre of preservedPrefixes) container.appendChild(pre);
+      container._nscReconcileScope = scope;
+      const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+      const host = frag || container;
+      const built = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const key = String(getKey(it, i));
+        const node = createRow(it, i, key);
+        if (node) {
+          node._nscReconcileKey = key;
+          node._nscReconcileScope = scope;
+          if (node.dataset && !node.dataset.rowKey) node.dataset.rowKey = key;
+          host.appendChild(node);
+          built.push(node);
+        }
+      }
+      if (frag) container.appendChild(frag);
+      return built;
+    }
+
+    const oldByKey = new Map();
+    for (const el of existingChildren) {
+      if (isRowNode(el) && el._nscReconcileScope === scope) {
+        const k = el._nscReconcileKey;
+        if (!oldByKey.has(k)) {
+          oldByKey.set(k, el);
+        } else if (typeof el.remove === "function") {
+          el.remove();
+        } else if (typeof container.removeChild === "function") {
+          container.removeChild(el);
+        }
+      } else if (keepPrefixIds && el && el.id && keepPrefixIds.has(el.id)) {
+        // Keep preserved prefix nodes in place
+      } else if (typeof el.remove === "function") {
+        el.remove();
+      } else if (typeof container.removeChild === "function") {
+        container.removeChild(el);
+      }
+    }
+
+    const nextNodes = [];
+    const usedKeys = new Set();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const key = String(getKey(it, i));
+      let node = oldByKey.get(key);
+      if (node && !usedKeys.has(key)) {
+        usedKeys.add(key);
+        oldByKey.delete(key);
+        if (typeof patchRow === "function") patchRow(node, it, i, key);
+      } else {
+        usedKeys.add(key);
+        node = createRow(it, i, key);
+        if (node) {
+          node._nscReconcileKey = key;
+          node._nscReconcileScope = scope;
+          if (node.dataset && !node.dataset.rowKey) node.dataset.rowKey = key;
+        }
+      }
+      if (node) nextNodes.push(node);
+    }
+
+    for (const stale of oldByKey.values()) {
+      if (typeof stale.remove === "function") stale.remove();
+      else if (typeof container.removeChild === "function") container.removeChild(stale);
+    }
+
+    const isNativeDom = typeof Node !== "undefined" && container instanceof Node;
+    let prefixCount = 0;
+    while (
+      prefixCount < container.children.length &&
+      keepPrefixIds &&
+      container.children[prefixCount]?.id &&
+      keepPrefixIds.has(container.children[prefixCount].id)
+    ) {
+      prefixCount++;
+    }
+    for (let i = 0; i < nextNodes.length; i++) {
+      const desired = nextNodes[i];
+      const curAtSlot = container.children[prefixCount + i] || null;
+      if (curAtSlot !== desired) {
+        if (!isNativeDom && desired.parentNode === container && typeof desired.remove === "function") {
+          desired.remove();
+        }
+        const ref = container.children[prefixCount + i] || null;
+        if (ref) container.insertBefore(desired, ref);
+        else container.appendChild(desired);
+      }
+    }
+    container._nscReconcileScope = scope;
+    return nextNodes;
+  }
+
+  function buildTopicBadgeSpec(it, rs, isHistoryChannel, isBoardReadView) {
+    if (isHistoryChannel || isBoardReadView) {
+      const rel = formatRelativeFromMs(it.ts);
+      const deltaHtml = rs.delta > 0
+        ? `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`
+        : "";
+      return {
+        sig: `h:${rs.delta}:${rel}`,
+        html: `<span class="nsc-topic-badges">${deltaHtml}<span class="nsc-badge-read">${escHtml(rel)}</span></span>`,
+      };
+    }
+    if (rs.status === "unread") {
+      return { sig: "u", html: `<span class="nsc-badge-dot" title="未读"></span>` };
+    }
+    if (rs.status === "updated") {
+      return { sig: `d:${rs.delta}`, html: `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>` };
+    }
+    return { sig: "r", html: `<span class="nsc-badge-read">已读</span>` };
+  }
+
   function createTopicRowElement(it, ctx) {
     const { isHistoryChannel, isBoardReadView, kw, terms, bindClick = true, vidx = -1 } = ctx;
     const rs = getReadStatus(it.postId, it.replies);
     const row = document.createElement("div");
     if (row.dataset) {
       row.dataset.postId = it.postId;
+      row.dataset.rowKey = `topic:${it.postId}`;
       if (vidx >= 0) row.dataset.vidx = String(vidx);
     }
+    row._nscTopicItem = it;
     row.className =
       "nsc-topic-item" +
       (rs.status === "read" && !isHistoryChannel && !isBoardReadView ? " is-read" : "") +
@@ -871,20 +1102,7 @@
       ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />`
       : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`;
 
-    let badgeHtml = "";
-    if (isHistoryChannel || isBoardReadView) {
-      const deltaHtml = rs.delta > 0
-        ? `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`
-        : "";
-      badgeHtml = `<span class="nsc-topic-badges">${deltaHtml}<span class="nsc-badge-read">${escHtml(formatRelativeFromMs(it.ts))}</span></span>`;
-    } else if (rs.status === "unread") {
-      badgeHtml = `<span class="nsc-badge-dot" title="未读"></span>`;
-    } else if (rs.status === "updated") {
-      badgeHtml = `<span class="nsc-badge-delta" title="有 ${escHtml(String(rs.delta))} 条新回复">+${escHtml(String(rs.delta))}</span>`;
-    } else {
-      badgeHtml = `<span class="nsc-badge-read">已读</span>`;
-    }
-
+    const badgeSpec = buildTopicBadgeSpec(it, rs, isHistoryChannel, isBoardReadView);
     const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
     const rankBadgeHtml = typeof renderPostRankBadgeHtml === "function"
       ? renderPostRankBadgeHtml(it.rank, { compact: true })
@@ -895,7 +1113,7 @@
       <div class="nsc-topic-body">
         <div class="nsc-topic-top">
           <div class="nsc-topic-title"></div>
-          ${badgeHtml}
+          ${badgeSpec.html}
         </div>
         <div class="nsc-topic-meta">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -913,8 +1131,78 @@
       else titleNode.textContent = it.title;
       metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
     }
-    if (bindClick) row.addEventListener("click", () => openPostInChat(it));
+    row._nscTitleSig = `${it.title || ""}|${it.rank || 0}|${kw || ""}`;
+    row._nscAuthorSig = `${it.author || "Seeker"}|${it.category || ""}|${kw || ""}`;
+    row._nscBadgeSig = badgeSpec.sig;
+    row._nscAvatarSig = safeAv;
+    if (bindClick) row.addEventListener("click", () => openPostInChat(row._nscTopicItem || it));
     return row;
+  }
+
+  function patchTopicRowElement(row, it, ctx) {
+    const { isHistoryChannel, isBoardReadView, kw, terms, vidx = -1 } = ctx;
+    const rs = getReadStatus(it.postId, it.replies);
+    row._nscTopicItem = it;
+    if (row.dataset) {
+      row.dataset.postId = it.postId;
+      if (vidx >= 0) row.dataset.vidx = String(vidx);
+    }
+    row.classList?.toggle?.("is-read", rs.status === "read" && !isHistoryChannel && !isBoardReadView);
+    row.classList?.toggle?.("is-selected", state.currentPostId === it.postId);
+
+    const titleSig = `${it.title || ""}|${it.rank || 0}|${kw || ""}`;
+    if (row._nscTitleSig !== titleSig) {
+      row._nscTitleSig = titleSig;
+      const titleNode = row.querySelector?.(".nsc-topic-title");
+      if (titleNode) {
+        const rankBadgeHtml = typeof renderPostRankBadgeHtml === "function"
+          ? renderPostRankBadgeHtml(it.rank, { compact: true })
+          : "";
+        if (kw && typeof highlightSearchMatch === "function") {
+          titleNode.innerHTML = `${highlightSearchMatch(it.title, terms)}${rankBadgeHtml}`;
+        } else if (rankBadgeHtml) {
+          titleNode.innerHTML = `${escHtml(it.title)}${rankBadgeHtml}`;
+        } else {
+          titleNode.textContent = it.title;
+        }
+      }
+    }
+
+    const authorSig = `${it.author || "Seeker"}|${it.category || ""}|${kw || ""}`;
+    if (row._nscAuthorSig !== authorSig) {
+      row._nscAuthorSig = authorSig;
+      const metaAuthorNode = row.querySelector?.(".nsc-topic-meta span:first-child");
+      if (metaAuthorNode) {
+        if (kw && typeof highlightSearchMatch === "function") {
+          metaAuthorNode.innerHTML = `${highlightSearchMatch(it.author || "Seeker", terms)}${it.category ? " · " + escHtml(it.category) : ""}`;
+        } else {
+          metaAuthorNode.textContent = `${it.author || "Seeker"}${it.category ? " · " + it.category : ""}`;
+        }
+      }
+    }
+
+    const rightMetaText = `回复 ${it.replies || 0}${it.timeText ? " · " + it.timeText : ""}`;
+    const rightMetaEl = row.querySelector?.(".nsc-topic-meta span:last-child");
+    if (rightMetaEl && rightMetaEl.textContent !== rightMetaText) {
+      rightMetaEl.textContent = rightMetaText;
+    }
+
+    const badgeSpec = buildTopicBadgeSpec(it, rs, isHistoryChannel, isBoardReadView);
+    if (row._nscBadgeSig !== badgeSpec.sig) {
+      row._nscBadgeSig = badgeSpec.sig;
+      const topEl = row.querySelector?.(".nsc-topic-top");
+      const oldBadge = topEl?.querySelector?.(".nsc-topic-badges, .nsc-badge-dot, .nsc-badge-delta, .nsc-badge-read");
+      if (oldBadge && typeof oldBadge.outerHTML === "string") {
+        oldBadge.outerHTML = badgeSpec.html;
+      }
+    }
+
+    const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
+    if (safeAv && row._nscAvatarSig !== safeAv) {
+      row._nscAvatarSig = safeAv;
+      const imgEl = row.querySelector?.("img.nsc-topic-avatar");
+      if (imgEl) imgEl.src = safeAv;
+    }
   }
 
   function createPostSearchRowElement(it, ctx) {
@@ -1183,10 +1471,18 @@
     return true;
   }
 
-  function renderTopicList({ resetScroll = false } = {}) {
+  function renderTopicList({ resetScroll = false, force = false } = {}) {
     const scrollEl = document.getElementById("nsc-topic-scroll");
     const subEl = document.getElementById("nsc-channel-sub");
     if (!scrollEl) return;
+
+    bindTopicScrollPointerGuard(scrollEl);
+    if (!force && !resetScroll && _topicPointerGuardUntil > Date.now()) {
+      _topicPendingRenderOpts = {
+        resetScroll: Boolean(_topicPendingRenderOpts?.resetScroll || resetScroll),
+      };
+      return;
+    }
 
     if (resetScroll) scrollEl.scrollTop = 0;
     const prevScrollTop = scrollEl.scrollTop;
@@ -1241,10 +1537,12 @@
       const kind = state.activeChannel;
       const st = state.notifData[kind];
       if (st.loading && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在同步消息通知...</div>`;
         return;
       }
       if (st.error && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, kind);
         return;
@@ -1256,52 +1554,21 @@
           if (!kw) return true;
           return (it.title || "").toLowerCase().includes(kw) || (it.author || "").toLowerCase().includes(kw);
         }),
-        kind
+        kind,
+        { ignoreAnchors: Boolean(state.notifFilterReadOnly) }
       );
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无${state.notifFilterReadOnly ? "已读的" : ""}${kind === "at-me" ? "@我的通知" : "回复我的消息"}</div>`;
         appendNotificationStatus(scrollEl, kind, list);
         return;
       }
-      const existingRows = typeof scrollEl.querySelectorAll === "function"
-        ? Array.from(scrollEl.querySelectorAll(".nsc-topic-item[data-row-key]"))
-        : [];
-      const canPatchInPlace = existingRows.length === list.length &&
-        existingRows.length > 0 &&
-        existingRows.every((el, idx) => el.dataset && el.dataset.rowKey === list[idx].rowKey && el._nscNotifKind === kind);
-      if (canPatchInPlace) {
-        list.forEach((it, idx) => {
-          const row = existingRows[idx];
-          row._nscNotifItem = it;
-          row._nscNotifKind = kind;
-          row.classList.toggle("is-read", Boolean(it.viewed));
-          row.classList.toggle("is-selected", state.selectedNotifKey === it.rowKey);
-          const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
-          if (topEl && typeof topEl.querySelector === "function") {
-            const oldBadge = topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta");
-            if (oldBadge && typeof oldBadge.outerHTML === "string") {
-              oldBadge.outerHTML = notificationReadBadgeHtml(it);
-            }
-          }
-          const timeMetaEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-meta span:last-child") : null;
-          if (timeMetaEl) {
-            const nextMeta = `#${String(it.floorId || 0)}${it.timeText ? " · " + it.timeText : ""}`;
-            if (timeMetaEl.textContent !== nextMeta) timeMetaEl.textContent = nextMeta;
-          }
-        });
-        if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
-        }
-        appendNotificationStatus(scrollEl, kind, list);
-        restoreScroll();
-        return;
-      }
-      scrollEl.innerHTML = "";
-      const notifFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const notifHost = notifFrag || scrollEl;
-      list.forEach((it) => {
-        const rowKey = it.rowKey;
+      const isNotifVisuallyRead = (it) => Boolean(
+        it.viewed ||
+        (state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.has(it.rowKey) && st.marking)
+      );
+      const createNotifRow = (it, _idx, rowKey) => {
         const row = document.createElement("div");
         if (row.dataset) {
           row.dataset.rowKey = rowKey;
@@ -1309,14 +1576,15 @@
         }
         row._nscNotifItem = it;
         row._nscNotifKind = kind;
-        row.className = "nsc-topic-item" + (it.viewed ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
+        const visualRead = isNotifVisuallyRead(it);
+        row.className = "nsc-topic-item" + (visualRead ? " is-read" : "") + (state.selectedNotifKey === rowKey ? " is-selected" : "");
         const safeAv = it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : (it.avatar || "");
         row.innerHTML = `
           ${safeAv ? `<img class="nsc-topic-avatar" src="${escHtml(safeAv)}" loading="lazy" decoding="async" alt="" />` : `<div class="nsc-topic-avatar-fb">${escHtml((it.author || "S").slice(0, 1).toUpperCase())}</div>`}
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title"></div>
-              ${notificationReadBadgeHtml(it)}
+              ${notificationReadBadgeHtml({ viewed: visualRead })}
             </div>
             <div class="nsc-topic-meta">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;"></span>
@@ -1326,16 +1594,28 @@
         `;
         row.querySelector(".nsc-topic-title").textContent = it.title;
         row.querySelector(".nsc-topic-meta span:first-child").textContent = `${it.author} ${kind === "at-me" ? "@了你" : "回复了你"}`;
+        row._nscNotifVisualRead = visualRead;
         row.addEventListener("click", () => {
           const curIt = row._nscNotifItem || it;
           const curKind = row._nscNotifKind || kind;
-          state.selectedNotifKey = curIt.rowKey;
+          const curRk = curIt.rowKey;
+          state.selectedNotifKey = curRk;
           if (typeof scrollEl.querySelectorAll === "function") {
             scrollEl.querySelectorAll(".nsc-topic-item.is-selected").forEach((el) => el.classList.remove("is-selected"));
           }
-          row.classList.add("is-selected");
-          if (!curIt.viewed) {
-            markNotificationViewed(curKind, curIt);
+          row.classList?.add?.("is-selected");
+          const wasUnread = !curIt.viewed;
+          if (wasUnread) {
+            if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(curRk);
+            row.classList?.add?.("is-read");
+            row._nscNotifVisualRead = true;
+            const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
+            const oldBadge = topEl && typeof topEl.querySelector === "function"
+              ? topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta")
+              : null;
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml({ viewed: true });
+            }
           }
           const tf = typeof resolveNotificationTargetFloor === "function"
             ? resolveNotificationTargetFloor(curIt)
@@ -1348,10 +1628,44 @@
             avatar: curIt.avatar,
             targetFloor: tf,
           });
+          if (wasUnread) {
+            markNotificationViewed(curKind, curIt);
+          }
         });
-        notifHost.appendChild(row);
+        return row;
+      };
+      const patchNotifRow = (row, it, _idx, rowKey) => {
+        row._nscNotifItem = it;
+        row._nscNotifKind = kind;
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          if (it.postId) row.dataset.postId = String(it.postId);
+        }
+        const visualRead = isNotifVisuallyRead(it);
+        row.classList?.toggle?.("is-read", visualRead);
+        row.classList?.toggle?.("is-selected", state.selectedNotifKey === rowKey);
+        if (row._nscNotifVisualRead !== visualRead) {
+          row._nscNotifVisualRead = visualRead;
+          const topEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-top") : null;
+          if (topEl && typeof topEl.querySelector === "function") {
+            const oldBadge = topEl.querySelector(".nsc-badge-dot, .nsc-badge-read, .nsc-badge-delta");
+            if (oldBadge && typeof oldBadge.outerHTML === "string") {
+              oldBadge.outerHTML = notificationReadBadgeHtml({ viewed: visualRead });
+            }
+          }
+        }
+        const titleEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-title") : null;
+        if (titleEl && titleEl.textContent !== it.title) titleEl.textContent = it.title;
+        const timeMetaEl = typeof row.querySelector === "function" ? row.querySelector(".nsc-topic-meta span:last-child") : null;
+        if (timeMetaEl) {
+          const nextMeta = `#${String(it.floorId || 0)}${it.timeText ? " · " + it.timeText : ""}`;
+          if (timeMetaEl.textContent !== nextMeta) timeMetaEl.textContent = nextMeta;
+        }
+      };
+      reconcileKeyedRows(scrollEl, list, (it) => it.rowKey, createNotifRow, patchNotifRow, {
+        scope: `notif:${kind}`,
+        keepPrefixIds: _TOPIC_PREFIX_IDS,
       });
-      if (notifFrag) scrollEl.appendChild(notifFrag);
       appendNotificationStatus(scrollEl, kind, list);
       restoreScroll();
       return;
@@ -1361,10 +1675,12 @@
       destroyTopicVirtualList(scrollEl);
       const st = state.pmList;
       if (st.loading && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在读取私信会话...</div>`;
         return;
       }
       if (st.error && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "pm");
         return;
@@ -1379,16 +1695,23 @@
       );
       if (subEl) subEl.textContent = `${list.length} 位`;
       if (list.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">暂无站内私信会话</div>`;
         appendNotificationStatus(scrollEl, "pm");
         return;
       }
-      scrollEl.innerHTML = "";
-      const pmFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const pmHost = pmFrag || scrollEl;
-      list.forEach((it) => {
+      const isPmVisuallyUnread = (it, rk) => Boolean(
+        it.unread && !(state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.has(rk) && st.marking)
+      );
+      const createPmRow = (it, _idx, rowKey) => {
         const row = document.createElement("div");
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          row.dataset.pmUid = String(it.uid);
+        }
+        row._nscPmItem = it;
         const isSel = state.activePmPeer && state.activePmPeer.uid === it.uid;
+        const visualUnread = isPmVisuallyUnread(it, rowKey);
         row.className = "nsc-topic-item" + (isSel ? " is-selected" : "");
         const safeAv = (it.avatar && typeof safeUrl === "function" ? safeUrl(it.avatar, true) : it.avatar) || "/static/image/favicon/android-chrome-192x192.png";
         row.innerHTML = `
@@ -1396,17 +1719,60 @@
           <div class="nsc-topic-body">
             <div class="nsc-topic-top">
               <div class="nsc-topic-title" style="-webkit-line-clamp:1;"></div>
-              ${it.unread ? `<span class="nsc-badge-dot" title="未读私信"></span>` : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`}
+              ${visualUnread ? `<span class="nsc-badge-dot" title="未读私信"></span>` : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`}
             </div>
             <div class="nsc-pm-preview"></div>
           </div>
         `;
         row.querySelector(".nsc-topic-title").textContent = it.name;
         row.querySelector(".nsc-pm-preview").textContent = it.content || "(无正文)";
-        row.addEventListener("click", () => openPmConversation(it));
-        pmHost.appendChild(row);
+        row._nscPmBadgeSig = visualUnread ? "u" : `r:${it.timeText || ""}`;
+        row.addEventListener("click", () => {
+          const curIt = row._nscPmItem || it;
+          const curRk = `pm:${curIt.uid}`;
+          if (curIt.unread && typeof addSessionReadAnchor === "function") {
+            addSessionReadAnchor(curRk);
+            const topEl = row.querySelector?.(".nsc-topic-top");
+            const dot = topEl?.querySelector?.(".nsc-badge-dot");
+            if (dot && typeof dot.outerHTML === "string") {
+              dot.outerHTML = `<span class="nsc-badge-read">${escHtml(curIt.timeText || "")}</span>`;
+              row._nscPmBadgeSig = `r:${curIt.timeText || ""}`;
+            }
+          }
+          openPmConversation(curIt);
+        });
+        return row;
+      };
+      const patchPmRow = (row, it, _idx, rowKey) => {
+        row._nscPmItem = it;
+        if (row.dataset) {
+          row.dataset.rowKey = rowKey;
+          row.dataset.pmUid = String(it.uid);
+        }
+        const isSel = Boolean(state.activePmPeer && state.activePmPeer.uid === it.uid);
+        row.classList?.toggle?.("is-selected", isSel);
+        const titleEl = row.querySelector?.(".nsc-topic-title");
+        if (titleEl && titleEl.textContent !== it.name) titleEl.textContent = it.name;
+        const previewEl = row.querySelector?.(".nsc-pm-preview");
+        const nextPreview = it.content || "(无正文)";
+        if (previewEl && previewEl.textContent !== nextPreview) previewEl.textContent = nextPreview;
+        const visualUnread = isPmVisuallyUnread(it, rowKey);
+        const nextBadgeSig = visualUnread ? "u" : `r:${it.timeText || ""}`;
+        if (row._nscPmBadgeSig !== nextBadgeSig) {
+          row._nscPmBadgeSig = nextBadgeSig;
+          const topEl = row.querySelector?.(".nsc-topic-top");
+          const oldBadge = topEl?.querySelector?.(".nsc-badge-dot, .nsc-badge-read");
+          if (oldBadge && typeof oldBadge.outerHTML === "string") {
+            oldBadge.outerHTML = visualUnread
+              ? `<span class="nsc-badge-dot" title="未读私信"></span>`
+              : `<span class="nsc-badge-read">${escHtml(it.timeText || "")}</span>`;
+          }
+        }
+      };
+      reconcileKeyedRows(scrollEl, list, (it) => `pm:${it.uid}`, createPmRow, patchPmRow, {
+        scope: "pm",
+        keepPrefixIds: _TOPIC_PREFIX_IDS,
       });
-      if (pmFrag) scrollEl.appendChild(pmFrag);
       appendNotificationStatus(scrollEl, "pm");
       restoreScroll();
       return;
@@ -1416,75 +1782,47 @@
       destroyTopicVirtualList(scrollEl);
       const st = state.sysNoticeList;
       if (st.loading && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在读取系统通知...</div>`;
         return;
       }
       if (st.error && st.items.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(st.error)}</div>`;
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
       const grouped = groupAndFilterSysNotices(st.items, state.sysNoticeFilter);
-      const list = sortNotificationRows(
-        grouped.filter((it) => {
-          if (!kw) return true;
-          return (
+      const list = kw
+        ? grouped.filter((it) => (
             (it.content || "").toLowerCase().includes(kw) ||
             (it.actorName || "").toLowerCase().includes(kw) ||
             (it.postTitle || "").toLowerCase().includes(kw)
-          );
-        }),
-        "sys-notice"
-      );
+          ))
+        : grouped;
       if (subEl) subEl.textContent = `${list.length} 条`;
       if (list.length === 0) {
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">${st.items.length > 0 ? "暂无匹配的系统通知" : "暂无系统通知"}</div>`;
         appendNotificationStatus(scrollEl, "sys-notice");
         return;
       }
-      const existingSnCards = typeof scrollEl.querySelectorAll === "function"
-        ? Array.from(scrollEl.querySelectorAll(".nsc-sn-card[data-row-key]"))
-        : [];
-      const listSnKeys = list.map((it) => {
+      const getSysRowKey = (it) => {
         const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
         return `sys:${ids.join(",") || it.id}`;
-      });
-      const canPatchSnInPlace = existingSnCards.length === list.length &&
-        existingSnCards.length > 0 &&
-        existingSnCards.every((el, idx) => el.dataset && el.dataset.rowKey === listSnKeys[idx]);
-      if (canPatchSnInPlace) {
-        list.forEach((it, idx) => {
-          const card = existingSnCards[idx];
-          const rk = listSnKeys[idx];
-          card._nscSysItem = it;
-          card.classList.toggle("is-read", !it.unread);
-          card.classList.toggle("is-selected", state.selectedNotifKey === rk);
-          const timeEl = typeof card.querySelector === "function" ? card.querySelector(".nsc-sn-time") : null;
-          if (timeEl) {
-            const dot = typeof timeEl.querySelector === "function" ? timeEl.querySelector(".nsc-badge-dot") : null;
-            if (!it.unread && dot && typeof dot.remove === "function") dot.remove();
-            else if (it.unread && !dot) {
-              const sp = document.createElement("span");
-              sp.className = "nsc-badge-dot";
-              sp.style.marginTop = "0";
-              sp.title = "未读";
-              timeEl.appendChild(sp);
-            }
-          }
-        });
-        if (typeof scrollEl.querySelectorAll === "function") {
-          scrollEl.querySelectorAll(".nsc-notification-status").forEach((el) => el.remove && el.remove());
-        }
-        appendNotificationStatus(scrollEl, "sys-notice");
-        restoreScroll();
-        return;
-      }
-      scrollEl.innerHTML = "";
-      const snFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const snHost = snFrag || scrollEl;
-      list.forEach((it, idx) => {
-        const ids = Array.isArray(it.ids) && it.ids.length > 0 ? it.ids : (it.id ? [it.id] : []);
-        const rowKey = listSnKeys[idx];
+      };
+      const isSysVisuallyRead = (it, rk) => Boolean(
+        !it.unread ||
+        (state._sessionReadAnchorKeys instanceof Set && state._sessionReadAnchorKeys.has(rk) && st.marking)
+      );
+      const markSysCardVisuallyRead = (card, rk) => {
+        if (typeof addSessionReadAnchor === "function") addSessionReadAnchor(rk);
+        card.classList?.add?.("is-read");
+        const timeEl = card.querySelector?.(".nsc-sn-time");
+        const dot = timeEl?.querySelector?.(".nsc-badge-dot");
+        if (dot && typeof dot.remove === "function") dot.remove();
+      };
+      const createSysCard = (it, _idx, rowKey) => {
         const rawActorAvatar = it.actorAvatar || "/avatar/5230.png";
         const actorAvatar = (typeof safeUrl === "function" ? safeUrl(rawActorAvatar, true) : rawActorAvatar) || "/avatar/5230.png";
         const actorName = it.actorName || "系统通知";
@@ -1504,11 +1842,12 @@
         const card = document.createElement("div");
         if (card.dataset) card.dataset.rowKey = rowKey;
         card._nscSysItem = it;
+        const visualRead = isSysVisuallyRead(it, rowKey);
         card.className =
           "nsc-sn-card" +
-          (!it.unread ? " is-read" : "") +
+          (visualRead ? " is-read" : "") +
           (state.selectedNotifKey === rowKey ? " is-selected" : "");
-        card.style.cssText = "flex-direction:row;align-items:flex-start;gap:8px;padding:7px 8px;";
+        card.style.cssText = "flex-direction:row;align-items:flex-start;gap:8px;padding:7px 9px 7px 10px;";
         card.innerHTML = `
           <img class="nsc-sn-avatar" src="${escHtml(actorAvatar)}" loading="lazy" decoding="async" alt="" style="width:32px;height:32px;border-radius:50%;flex:0 0 32px;object-fit:cover;background:var(--nsc-hover);" />
           <div class="nsc-sn-body" style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
@@ -1519,7 +1858,7 @@
               </div>
               <span class="nsc-sn-time">
                 ${escHtml(it.timeText || "")}
-                ${it.unread ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : ""}
+                ${!visualRead ? `<span class="nsc-badge-dot" style="margin-top:0;" title="未读"></span>` : ""}
               </span>
             </div>
             <div class="nsc-sn-bottom" style="font-size:12px;line-height:1.38;color:var(--nsc-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
@@ -1532,7 +1871,8 @@
           avatarEl.style.cursor = "pointer";
           avatarEl.addEventListener("click", (e) => {
             e.stopPropagation();
-            openUserProfileModal({ uid: it.actorUid, name: actorName });
+            const curSn = card._nscSysItem || it;
+            openUserProfileModal({ uid: curSn.actorUid || it.actorUid, name: curSn.actorName || actorName });
           });
         }
         card.querySelectorAll(".nsc-sn-user[data-uid]").forEach((uEl) => {
@@ -1548,43 +1888,54 @@
             e.stopPropagation();
             const curSn = card._nscSysItem || it;
             const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
-            state.selectedNotifKey = rowKey;
+            const curRk = card.dataset?.rowKey || rowKey;
+            state.selectedNotifKey = curRk;
             if (typeof scrollEl.querySelectorAll === "function") {
               scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
             }
-            card.classList.add("is-selected");
-            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
+            card.classList?.add?.("is-selected");
+            if (curSn.unread) markSysCardVisuallyRead(card, curRk);
             openPostInChat({
               postId: pEl.dataset.pid,
               url: pEl.getAttribute("href"),
               title: pEl.textContent.trim(),
               targetFloor: curSn.floorId ? String(curSn.floorId) : "",
             });
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
           });
         });
         card.addEventListener("click", () => {
           const curSn = card._nscSysItem || it;
           const curIds = Array.isArray(curSn.ids) && curSn.ids.length > 0 ? curSn.ids : (curSn.id ? [curSn.id] : []);
-          state.selectedNotifKey = rowKey;
+          const curRk = card.dataset?.rowKey || rowKey;
+          state.selectedNotifKey = curRk;
           if (typeof scrollEl.querySelectorAll === "function") {
             scrollEl.querySelectorAll(".nsc-sn-card.is-selected").forEach((el) => el.classList.remove("is-selected"));
           }
-          card.classList.add("is-selected");
-          if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
+          card.classList?.add?.("is-selected");
+          if (curSn.unread) markSysCardVisuallyRead(card, curRk);
           if (curSn.firstPost) {
             openPostInChat(curSn.firstPost);
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
           } else {
             ++state.chatViewSeq;
             state.activePmPeer = null;
             clearPostRoomState();
             syncComposerMode("none");
-            renderTopicList();
+            updateTopicListSelection("");
+            const curAvatar = (typeof safeUrl === "function" ? safeUrl(curSn.actorAvatar || "/avatar/5230.png", true) : (curSn.actorAvatar || "/avatar/5230.png")) || "/avatar/5230.png";
+            const curName = curSn.actorName || "系统通知";
+            const curSafeHtml = curSn.html ? (typeof sanitizeSignatureHtml === "function" ? sanitizeSignatureHtml(curSn.html) : escHtml(curSn.html)) : "";
+            const curMerged = Array.isArray(curSn.mergedKinds) && curSn.mergedKinds.includes("upvote") && curSn.mergedKinds.includes("reward");
+            const curBadgesHtml = curMerged
+              ? `<span class="nsc-sn-kw-comment" title="点赞"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.like ? ICONS.like : "⭐"}</span></span><span class="nsc-sn-kw-reward" title="投喂鸡腿"><span class="nsc-sn-kw-icon">${typeof ICONS !== "undefined" && ICONS.leg ? ICONS.leg : "🍗"}</span></span>`
+              : `<span class="${escHtml(curSn.tag.cls)}"${curSn.tag.title ? ` title="${escHtml(curSn.tag.title)}"` : ""}>${curSn.tag.html || escHtml(curSn.tag.label)}</span>`;
             const titleEl = document.getElementById("nsc-chat-title");
             const subChat = document.getElementById("nsc-chat-subtitle");
             const actionsEl = document.getElementById("nsc-chat-actions");
             const msgsEl = document.getElementById("nsc-chat-messages");
             if (titleEl) {
-              titleEl.textContent = `系统通知 · ${it.tag.label}`;
+              titleEl.textContent = `系统通知 · ${curSn.tag.label}`;
               titleEl.classList.remove("is-copyable");
               titleEl.removeAttribute("title");
             }
@@ -1595,24 +1946,53 @@
               rankBadgeEl.innerHTML = "";
               rankBadgeEl.style.display = "none";
             }
-            if (subChat) subChat.textContent = it.timeText || "UID 5230";
+            if (subChat) subChat.textContent = curSn.timeText || "UID 5230";
             if (actionsEl) actionsEl.innerHTML = "";
             if (msgsEl) {
               msgsEl.innerHTML = `
                 <div class="nsc-msg">
-                  <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="${escHtml(actorAvatar)}" alt="${escHtml(actorName)}" /></button></div>
+                  <div class="nsc-avatar-col"><button type="button" class="nsc-avatar-btn"><img src="${escHtml(curAvatar)}" alt="${escHtml(curName)}" /></button></div>
                   <div class="nsc-msg-main">
-                    <div class="nsc-msg-meta"><span class="nsc-msg-author">${escHtml(actorName)}</span>${badgesHtml}<span>${escHtml(it.timeText || "")}</span></div>
-                    <div class="nsc-bubble-row"><div class="nsc-bubble">${safeItHtml}</div></div>
+                    <div class="nsc-msg-meta"><span class="nsc-msg-author">${escHtml(curName)}</span>${curBadgesHtml}<span>${escHtml(curSn.timeText || "")}</span></div>
+                    <div class="nsc-bubble-row"><div class="nsc-bubble">${curSafeHtml}</div></div>
                   </div>
                 </div>
               `;
             }
+            if (curSn.unread && curIds.length) markSysNoticesRead(curIds);
           }
         });
-        snHost.appendChild(card);
+        return card;
+      };
+      const patchSysCard = (card, it, _idx, rk) => {
+        card._nscSysItem = it;
+        if (card.dataset) card.dataset.rowKey = rk;
+        const visualRead = isSysVisuallyRead(it, rk);
+        card.classList?.toggle?.("is-read", visualRead);
+        card.classList?.toggle?.("is-selected", state.selectedNotifKey === rk);
+        const timeEl = typeof card.querySelector === "function" ? card.querySelector(".nsc-sn-time") : null;
+        if (timeEl) {
+          const dot = typeof timeEl.querySelector === "function" ? timeEl.querySelector(".nsc-badge-dot") : null;
+          if (visualRead && dot && typeof dot.remove === "function") dot.remove();
+          else if (!visualRead && !dot) {
+            const sp = document.createElement("span");
+            sp.className = "nsc-badge-dot";
+            sp.style.marginTop = "0";
+            sp.title = "未读";
+            timeEl.appendChild(sp);
+          }
+        }
+        if (it.firstPost && it.firstPost.title) {
+          const postEl = card.querySelector?.(".nsc-sn-post");
+          if (postEl && postEl.textContent !== it.firstPost.title) {
+            postEl.textContent = it.firstPost.title;
+          }
+        }
+      };
+      reconcileKeyedRows(scrollEl, list, getSysRowKey, createSysCard, patchSysCard, {
+        scope: "sys-notice",
+        keepPrefixIds: _TOPIC_PREFIX_IDS,
       });
-      if (snFrag) scrollEl.appendChild(snFrag);
       appendNotificationStatus(scrollEl, "sys-notice");
       restoreScroll();
       return;
@@ -1646,6 +2026,7 @@
       for (const u of localUsers) pushU(u, u._source || "local");
       const userList = Array.from(userMap.values()).filter((u) => !isMemberHidden(u.name));
 
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = "";
       if (kw) {
         const barBtnWrap = document.createElement("div");
@@ -1733,16 +2114,19 @@
       const list = Array.from(mergedMap.values());
       if (sess.loading && list.length === 0) {
         destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">正在搜索官方站点...</div>`;
         return;
       }
       if (sess.error && list.length === 0) {
         destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">搜索失败: ${escHtml(sess.error)}</div>`;
         return;
       }
       if (list.length === 0) {
         destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">未找到「${escHtml(sess.query)}」相关帖子</div>`;
         return;
       }
@@ -1754,6 +2138,7 @@
         return;
       }
 
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = "";
       if (canUseTopicVirtualList(scrollEl, list.length)) {
         mountTopicVirtualList(scrollEl, { sessionKey: searchSessionKey, items: list, renderRow: renderSearchRow });
@@ -1831,6 +2216,8 @@
     } else {
       const data = state.channelData[state.activeChannel];
       if (!data) {
+        destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
         scrollEl.innerHTML = `<div class="nsc-empty-state">加载中...</div>`;
         return;
       }
@@ -1862,11 +2249,13 @@
 
     if (isLoading && items.length === 0) {
       destroyTopicVirtualList(scrollEl);
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = `<div class="nsc-empty-state">正在加载列表...</div>`;
       return;
     }
     if (error && items.length === 0) {
       destroyTopicVirtualList(scrollEl);
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = `<div class="nsc-empty-state is-danger">加载失败: ${escHtml(error)}</div>`;
       return;
     }
@@ -1892,6 +2281,7 @@
 
     if (items.length === 0) {
       destroyTopicVirtualList(scrollEl);
+      delete scrollEl._nscReconcileScope;
       scrollEl.innerHTML = "";
       const emptyEl = document.createElement("div");
       emptyEl.className = "nsc-empty-state";
@@ -1943,27 +2333,31 @@
       return;
     }
 
-    scrollEl.innerHTML = "";
     if (useVirtual) {
+      delete scrollEl._nscReconcileScope;
+      scrollEl.innerHTML = "";
       mountTopicVirtualList(scrollEl, {
         sessionKey: topicSessionKey,
         items: visibleItems,
         renderRow: renderVirtualTopicRow,
       });
     } else {
-      destroyTopicVirtualList(scrollEl);
-      const topicFrag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
-      const topicHost = topicFrag || scrollEl;
-      visibleItems.forEach((it) => {
-        topicHost.appendChild(createTopicRowElement(it, {
-          isHistoryChannel,
-          isBoardReadView,
-          kw,
-          terms,
-          bindClick: true,
-        }));
-      });
-      if (topicFrag) scrollEl.appendChild(topicFrag);
+      if (scrollEl._nscVList) {
+        destroyTopicVirtualList(scrollEl);
+        delete scrollEl._nscReconcileScope;
+      }
+      const flatCtx = { isHistoryChannel, isBoardReadView, kw, terms, bindClick: true };
+      reconcileKeyedRows(
+        scrollEl,
+        visibleItems,
+        (it) => `topic:${it.postId}`,
+        (it) => createTopicRowElement(it, flatCtx),
+        (row, it) => patchTopicRowElement(row, it, flatCtx),
+        {
+          scope: `flat-topic:${state.activeChannel}:${isHistoryChannel ? 1 : 0}:${isBoardReadView ? 1 : 0}`,
+          keepPrefixIds: _TOPIC_PREFIX_IDS,
+        }
+      );
     }
 
     if (isReadPaginated) {
@@ -2015,6 +2409,9 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("channels-messages", () => {
       destroyTopicVirtualList();
+      clearTopicPointerGuard({ flush: false });
+      if (typeof clearSessionReadAnchors === "function") clearSessionReadAnchors();
+      state._sessionReadAnchorKeys = new Set();
       if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
       if (_hotPostsGuard) _hotPostsGuard.abort();
       if (_notifGuards["at-me"]) _notifGuards["at-me"].abort();

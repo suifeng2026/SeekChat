@@ -1,4 +1,5 @@
   let _activeComposerCtxKey = "";
+  let _activeComposerMode = "";
   const _composerDrafts = new Map();
 
   function getActiveComposerContextKey() {
@@ -274,6 +275,8 @@
   if (typeof registerAuthResetHook === "function") {
     registerAuthResetHook("composer-submit", () => {
       ++_composerAuthSeq;
+      _activeComposerCtxKey = "";
+      _activeComposerMode = "";
       _composerDrafts.clear();
     });
   }
@@ -1556,35 +1559,73 @@
         const curNat = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)");
         const curUni = document.getElementById("nsc-unified-composer");
         if (isComposerVisible(curNat)) {
-          _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(curNat));
+          const v = getNativeEditorValue(curNat);
+          if (v) _composerDrafts.set(_activeComposerCtxKey, v);
+          else _composerDrafts.delete(_activeComposerCtxKey);
         } else if (isComposerVisible(curUni)) {
           const uTa = curUni.querySelector("#nsc-unified-ta");
-          if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+          if (uTa) {
+            if (uTa.value) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+            else _composerDrafts.delete(_activeComposerCtxKey);
+          }
         }
       }
       _activeComposerCtxKey = "";
+      _activeComposerMode = "none";
       if (dock) dock.style.display = "none";
       return;
     }
+    const wasDockHidden = Boolean(dock && dock.style && dock.style.display === "none");
     if (dock) dock.style.display = "";
 
+    const modeStr = modeOrNative === "pm" || state.activePmPeer ? "pm" : "post";
     const preferUnified = isMobileComposerViewport();
     const nativeEditor = composerBody.querySelector(".md-editor:not(.nsc-unified-editor)") || document.querySelector("#nsk-frame .md-editor");
     let unified = document.getElementById("nsc-unified-composer");
 
+    const prevCtxKey = _activeComposerCtxKey;
     const nextCtxKey = getActiveComposerContextKey();
-    if (_activeComposerCtxKey && nextCtxKey !== _activeComposerCtxKey) {
+    if (prevCtxKey && nextCtxKey !== prevCtxKey) {
       if (isComposerVisible(nativeEditor)) {
-        _composerDrafts.set(_activeComposerCtxKey, getNativeEditorValue(nativeEditor));
+        const prevVal = getNativeEditorValue(nativeEditor);
+        if (prevVal) _composerDrafts.set(prevCtxKey, prevVal);
+        else _composerDrafts.delete(prevCtxKey);
       } else if (isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
-        if (uTa) _composerDrafts.set(_activeComposerCtxKey, uTa.value);
+        if (uTa) {
+          if (uTa.value) _composerDrafts.set(prevCtxKey, uTa.value);
+          else _composerDrafts.delete(prevCtxKey);
+        }
       }
     }
-    const ctxChanged = nextCtxKey !== _activeComposerCtxKey;
+    const ctxChanged = nextCtxKey !== prevCtxKey;
     _activeComposerCtxKey = nextCtxKey;
 
     if (nativeEditor && !preferUnified) {
+      const nativeAlreadyReady = Boolean(
+        !wasDockHidden &&
+        modeStr === "post" &&
+        _activeComposerMode === "post" &&
+        prevCtxKey !== "newpost" &&
+        composerBody.contains(nativeEditor) &&
+        isComposerVisible(nativeEditor) &&
+        (!unified || !isComposerVisible(unified)) &&
+        nativeEditor.dataset?.nscEnhanced === "1"
+      );
+      if (nativeAlreadyReady) {
+        if (ctxChanged) {
+          const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+          const curVal = getNativeEditorValue(nativeEditor);
+          if (curVal !== nextDraft) {
+            setNativeEditorValue(nativeEditor, nextDraft, { resetHistory: true });
+          } else if (dock && !dock.classList.contains("is-compact") && !curVal.trim() && !(state.composerPrefs && state.composerPrefs.pinned)) {
+            _composerEngaged = false;
+            syncComposerCompactState(false);
+          }
+        }
+        return;
+      }
+
       let carryUnifiedDraft = "";
       if (!ctxChanged && isComposerVisible(unified)) {
         const uTa = unified.querySelector("#nsc-unified-ta");
@@ -1603,14 +1644,48 @@
       if (unified) setComposerVisibility(unified, false);
       syncNativeEditorContextUi(nativeEditor);
       if (ctxChanged) {
-        setNativeEditorValue(nativeEditor, (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "", { resetHistory: true });
+        const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+        if (getNativeEditorValue(nativeEditor) !== nextDraft) {
+          setNativeEditorValue(nativeEditor, nextDraft, { resetHistory: true });
+        }
       } else if (carryUnifiedDraft && !getNativeEditorValue(nativeEditor).trim()) {
         setNativeEditorValue(nativeEditor, carryUnifiedDraft, { resetHistory: false });
       }
       if (typeof refreshNativeCodeMirrorLayout === "function") {
         refreshNativeCodeMirrorLayout(nativeEditor, { settle: true });
       }
+      _activeComposerMode = modeStr;
       syncComposerCompactState(false);
+      return;
+    }
+
+    const unifiedAlreadyReady = Boolean(
+      !wasDockHidden &&
+      modeStr === "post" &&
+      _activeComposerMode === "post" &&
+      prevCtxKey !== "newpost" &&
+      unified &&
+      composerBody.contains(unified) &&
+      isComposerVisible(unified) &&
+      (!nativeEditor || !isComposerVisible(nativeEditor))
+    );
+    if (unifiedAlreadyReady) {
+      if (ctxChanged) {
+        const uTa = unified.querySelector("#nsc-unified-ta");
+        const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
+        const curUVal = uTa ? uTa.value : "";
+        if (curUVal !== nextDraft) {
+          if (typeof unified._setValue === "function") {
+            unified._setValue(nextDraft, true);
+          } else if (uTa) {
+            uTa.value = nextDraft;
+            uTa.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        } else if (dock && !dock.classList.contains("is-compact") && !curUVal.trim() && !(state.composerPrefs && state.composerPrefs.pinned)) {
+          _composerEngaged = false;
+          syncComposerCompactState(false);
+        }
+      }
       return;
     }
 
@@ -1642,11 +1717,14 @@
     }
     if (ctxChanged && unified) {
       const nextDraft = (nextCtxKey && _composerDrafts.get(nextCtxKey)) || "";
-      if (typeof unified._setValue === "function") {
-        unified._setValue(nextDraft, true);
-      } else if (uTa) {
-        uTa.value = nextDraft;
-        uTa.dispatchEvent(new Event("input", { bubbles: true }));
+      const curUVal = uTa ? uTa.value : "";
+      if (curUVal !== nextDraft) {
+        if (typeof unified._setValue === "function") {
+          unified._setValue(nextDraft, true);
+        } else if (uTa) {
+          uTa.value = nextDraft;
+          uTa.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
     } else if (carryNativeDraft && uTa && !uTa.value.trim()) {
       if (typeof unified._setValue === "function") {
@@ -1656,6 +1734,7 @@
         uTa.dispatchEvent(new Event("input", { bubbles: true }));
       }
     }
+    _activeComposerMode = modeStr;
     syncComposerCompactState(false);
   }
 
@@ -2019,6 +2098,9 @@
 
   function cleanupNativeEditor(ed) {
     if (!ed) return;
+    if (ed.closest && ed.closest("#nsc-composer-body")) {
+      _activeComposerMode = "";
+    }
     if (typeof cancelNativeCodeMirrorLayoutTimers === "function") {
       cancelNativeCodeMirrorLayoutTimers(ed);
     }
