@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.58`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.59`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -520,6 +520,10 @@ body.nsc-app-active [.nsc-head-collapsed]
 - `v7.29.58` 右侧信息区隐私打码升级为两档循环切换，并全面降低涂层饱和度为轻透磨砂玻璃质感：
   1. **小眼睛按钮两档隐私切换（`关闭 → 全量隐藏 → 仅隐藏用户名 → 关闭`）**：扩展 `01-config-icons.js` 与 `06-channels-messages/01-nav-shell-search.js` 中 `LS.NICK_PRIVACY` 持久化状态（兼容旧值 `"1"` 为第 1 档全量隐藏，新增 `"2"` 为第 2 档仅隐藏用户名，`"0"` 为关闭），新增 `getRightNickPrivacyMode()`；切至第 2 档（`name`）时通过 `unwrapUserCardStatValues(card, { keepUsername: true })` 即时解包下方 8 项账号数据并卸载对应 Canvas（仅在 `.Username` 保留 1 个遮罩画布，下方统计恢复明文直跳），并为按钮新增 `.is-active.is-name-only` 虚线边框与右上角主题色微点以区分两档，`restoreNativeWidgets()` 同步清理全部新增类与 `dataset.privacyMode`；
   2. **轻透磨砂玻璃视觉降重**：在 `03-styles/04-right-hub-mobile.js` 将浅色 / 黄昏 / 暗黑三套主题的 `.nsc-spoiler-target.is-spoiler-masked` 由不透明实色渐变重构为低饱和半透明 `rgba(...)` 磨砂玻璃（`backdrop-filter: blur(8px) saturate(112%)` + 细腻轻斜纹 + 低透明边框与投影），同步降低中心星芒 SVG、扫光反光与 `06.01` Canvas 萤火虫光晕不透明度（已通过 `chrome-inspector` 18047 临时预览验证计算样式生效并清理预览，离线全量单元测试与 Lint 门禁全部通过；两档实际点击手感待覆盖更新后实机复核）。
+- `v7.29.59` 借鉴社区「NodeSeek 用户“画像”生成器 v3.0」并发查询架构，全面重构空间 / 右栏「粉丝 / 关注」最后发言查询引擎，并新增社区鸣谢：
+  1. **两阶段并发最后发言查询引擎（告别逐个串行慢查）**：在 `02-utils-api/01-storage-net.js` 为 `fetchJsonWithTimeout` 错误对象补充解析 `Retry-After`（`err.retryAfterMs`）；在 `08-profile-right/01-profile-fans-spacetime.js` 为 `fetchUserLastSpeak` 扩展 `skipPageTime`、`throwOnRateLimit` 与 `signal` 选项并新增 `applySpaceTimeToLastSpeak` / `getSpaceTimeCooldownUntil`；在 `08-profile-right/03-right-panel-bookmarks.js` 将 `runBatchLastSpeakQuery` 重构为两阶段并发管线——第 1 阶段按速率档位启动最多 3 并发 API Worker 池（默认档升级为 `极速 3并发·100ms`，同时兼容并自动迁移旧版 `180/350/650` 本地设置至 `100/250/500`）高速并行拉取 `/api/content/list-comments?uid=&page=1`，触发 HTTP `429/403` 自动按 `max(5200ms, Retry-After)` 全局冷却并重入队列重试（最多 2 次），已含 `created_at`、已命中房间/页面缓存或「暂无发言」用户零额外页面请求直接落盘；第 2 阶段将缺失精确时间的用户按帖子页 URL 去重合并（多粉丝同帖同页仅抓取 1 次 HTML），2 并发补齐时间并支持 429 冷却单次重试；查询过程中通过 `[data-nsc-speak-uid]` 与 `[data-nsc-batch-btn]` 原位局部更新卡片与双阶段进度（`API x/y` → `时间 x/y` → `冷却 x/y`），消除每 4 条整屏销毁重绘闪烁；
+  2. **打开个人空间「粉丝 / 关注」自动并发查询与生命周期收口**：在 `08-profile-right/04-hub-analytics-bridge.js` 新增 `maybeAutoQueryHubFans()`，打开个人中心「粉丝 / 关注」标签页、切换子页或刷新列表后自动对未缓存条目（自动上限 60 条，30 分钟本地缓存命中 0 请求，手动点击「查询」扫描全量）发起两阶段并发查询；点击进度按钮立即中止并在本次会话暂停自动续查，切换至其他 Hub 标签页、关闭个人中心、`restoreNativeWidgets()` 或账号切换均通过 `abortBatchLastSpeakQuery()` 立即释放 `AbortController` 与在途定时；
+  3. **社区鸣谢新增 Tune（只增不删）**：在 `src/plugins/core-workbench-base.js` 与 `README.md` 新增 **Tune**（UID `16533`，原帖 `post-543992-1` 与作者空间直链），保留全部既有贡献者鸣谢。（离线全量单元测试与 6 项 Lint 门禁全部通过；浏览器覆盖安装后的真实并发速率、429 冷却提示与卡片流畅刷新手感待实机复核。）
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

@@ -47,3 +47,4 @@ Canonical terminology for SeekChat modules and UI surfaces.
 - **十二栏工作台 (`12-Section Workbench`)**: Lazy-mounted configuration modal (`core-workbench-base.js`) organized into 12 four-character sections (`外观主题`..`社区鸣谢`).
 - **原位隐私涂层 (`is-nick-privacy`)**: 右侧名片小眼睛按钮控制的两档隐私遮罩状态（`关闭 → 第1档全量隐藏 → 第2档仅隐藏用户名 (.is-nick-privacy-name-only) → 关闭`，持久化于 `LS.NICK_PRIVACY`），不移动统计排布；直接在原位以 `<data class="nsc-spoiler-val">` 与三主题轻透磨砂玻璃 + 柔和萤火虫微光遮盖目标（第 1 档覆盖用户名与 8 项账号数据，第 2 档仅覆盖用户名并即时解包统计项），点击单条可散逸刮开而不触发跳转，切回原版完整解包零残留。
 - **按账号隔离密钥 (`UID-Scoped Secrets`)**: 通过 `02-utils-api/` 的 `secureGetScopedSecret` / `secureSetScopedSecret` / `secureDeleteScopedSecret` 将第三方生态密钥（NodeImage / Seek.li）与当前登录 UID 绑定并支持老数据单账号平滑迁移，防止整页刷新登出或切换账号后跨账号读取敏感接口密钥。
+- **两阶段并发最后发言查询 (`runBatchLastSpeakQuery`)**: 空间「粉丝 / 关注」与右栏「好友 / 粉丝」共用的并发查询管线——第 1 阶段以可调并发池（默认 3 并发·100ms）批量拉取 `list-comments` 并原位局部刷新卡片，遇 429/403 自动冷却（>= 5.2s）重试；第 2 阶段按帖子页 URL 去重合并，低并发补全精确发言时间；打开空间「粉丝 / 关注」自动触发（上限 60 条）并在关窗/切页时中止。

@@ -550,24 +550,52 @@
       /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? String(value) : "";
   }
 
-  async function fetchUserLastSpeak(uid, { forProfile = false, wanted = () => true } = {}) {
+  function getSpaceTimeCooldownUntil() {
+    return _spaceTimeCooldownUntil;
+  }
+
+  function applySpaceTimeToLastSpeak(uid, entry, value) {
+    uid = validContentId(uid);
+    if (!uid || !entry) return entry;
+    const clean = { ...entry };
+    delete clean._spaceTarget;
+    if (value && (value.timestampMs > 0 || value.text)) {
+      clean.timestampMs = value.timestampMs || 0;
+      clean.timeStr = value.timestampMs ? formatRelativeFromMs(value.timestampMs) : value.text;
+    }
+    clean.needsPageTime = false;
+    clean.ts = Date.now();
+    if (isSafeDictKey(uid)) {
+      state.lastSpeakCache[uid] = clean;
+      pruneTimedCache(state.lastSpeakCache, 500, 350);
+      scheduleSaveJson(LS.LAST_SPEAK_CACHE, state.lastSpeakCache);
+    }
+    return clean;
+  }
+
+  async function fetchUserLastSpeak(uid, { forProfile = false, wanted = () => true, skipPageTime = false, throwOnRateLimit = false, signal = null } = {}) {
     uid = validContentId(uid);
     if (!uid) return null;
     const generation = _spaceTimeGeneration;
     const cached = state.lastSpeakCache[uid];
     const maxAge = forProfile ? 60000 : 30 * 60000;
+    const cacheNeedsTime = Boolean(cached && cached.needsPageTime && !cached.timestampMs);
     if (cached && (!forProfile || cached.replyVerified || cached.replyVerified === false && !cached.postId) &&
+        (skipPageTime || !cacheNeedsTime) &&
         Date.now() - cached.ts < maxAge) {
+      if (skipPageTime && cacheNeedsTime && cached.postUrl) {
+        return { ...cached, _spaceTarget: { url: cached.postUrl, floor: Number(cached.floorId) || 0 } };
+      }
       return cached;
     }
 
     try {
-      const rows = await readContentPage(uid, "comments", 1);
-      if (generation !== _spaceTimeGeneration || !wanted()) return null;
+      const rows = await readContentPage(uid, "comments", 1, false, signal || undefined);
+      if (generation !== _spaceTimeGeneration || !wanted() || signal?.aborted) return null;
       const first = forProfile ? rows.find(row => row && row.floor_id !== 0 && row.floor_id !== "0") : rows[0];
       const target = first && spaceTimeTarget(first, "comments");
       if (!first) {
-        const emptyObj = { timeStr: "暂无发言", timestampMs: 0, title: "", link: "", postId: "", replyVerified: false, ts: Date.now() };
+        const emptyObj = { timeStr: "暂无发言", timestampMs: 0, title: "", link: "", postId: "", replyVerified: false, needsPageTime: false, ts: Date.now() };
         state.lastSpeakCache[uid] = emptyObj;
         pruneTimedCache(state.lastSpeakCache, 500, 350);
         scheduleSaveJson(LS.LAST_SPEAK_CACHE, state.lastSpeakCache);
@@ -584,19 +612,25 @@
       if (!timeStr) timeStr = "近期发言";
 
       let pageTimeRequested = false;
+      let needsPageTime = false;
       if (!timestampMs) {
         let value = loadedSpaceTime(target);
-        if (!value && target && (!forProfile || Date.now() >= _spaceTimeCooldownUntil)) {
-          pageTimeRequested = true;
-          value = (await fetchSpacePageTimes(target.url, wanted))?.get(target.floor);
+        if (!value && target) {
+          if (skipPageTime) {
+            needsPageTime = true;
+          } else if (!forProfile || Date.now() >= _spaceTimeCooldownUntil) {
+            pageTimeRequested = true;
+            value = (await fetchSpacePageTimes(target.url, wanted))?.get(target.floor);
+          }
         }
         if (value) {
           timestampMs = value.timestampMs;
           timeStr = timestampMs ? formatRelativeFromMs(timestampMs) : value.text;
+          needsPageTime = false;
         }
       }
 
-      if (generation !== _spaceTimeGeneration || !wanted()) return null;
+      if (generation !== _spaceTimeGeneration || !wanted() || signal?.aborted) return null;
       const result = {
         timeStr,
         timestampMs,
@@ -608,6 +642,7 @@
         replyVerified: Boolean(target),
         replyText: target ? compactReplyText(first.text) : "",
         pageTimeRequested,
+        needsPageTime,
         ts: Date.now(),
       };
       // Other consumers keep the original first-row semantics (including topic metadata).
@@ -616,8 +651,13 @@
         pruneTimedCache(state.lastSpeakCache, 500, 350);
         scheduleSaveJson(LS.LAST_SPEAK_CACHE, state.lastSpeakCache);
       }
+      if (skipPageTime && needsPageTime && target) {
+        return { ...result, _spaceTarget: target };
+      }
       return result;
-    } catch (_) {
-      return { timeStr: "查询失败", timestampMs: 0, title: "", link: "", postId: "", ts: 0 };
+    } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return null;
+      if (throwOnRateLimit && (err?.status === 429 || err?.status === 403)) throw err;
+      return { timeStr: "查询失败", timestampMs: 0, title: "", link: "", postId: "", needsPageTime: false, ts: 0 };
     }
   }

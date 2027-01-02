@@ -506,8 +506,16 @@
     followData: { items: [], loading: false, loaded: false, error: null, sortByActive: false },
     fansData: { items: [], loading: false, loaded: false, error: null, sortByActive: false },
     blockListState: { items: [], loading: false, loaded: false, error: null },
-    batchQuery: { running: false, done: 0, total: 0, stopRequested: false },
-    batchQueryDelayMs: (function () { const n = Number(safeGetLs(LS.BATCH_QUERY_DELAY, "350")); return [180, 350, 650].includes(n) ? n : 350; })(),
+    batchQuery: { running: false, done: 0, total: 0, phase: "", cooling: false, auto: false, scopeKey: "", stopRequested: false },
+    batchQueryDelayMs: (function () {
+      const raw = safeGetLs(LS.BATCH_QUERY_DELAY, "");
+      const n = Number(raw);
+      if ([100, 250, 500].includes(n)) return n;
+      if (n === 180) return 100;
+      if (n === 350) return 250;
+      if (n === 650) return 500;
+      return 100;
+    })(),
     removedFans: new Set(),
     searchKeyword: "",
     listSearchMode: "post",
@@ -691,7 +699,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.58",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.59",
       latest: "",
       installUrl: "",
       hasUpdate: false,

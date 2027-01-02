@@ -2394,6 +2394,17 @@ sdk.registerUserAction({
             ],
           },
           {
+            name: "NodeSeek 用户“画像”生成器 v3.0",
+            author: "Tune",
+            uid: "16533",
+            tag: "并发查询",
+            desc: "借鉴其评论 API 并发池与两阶段限速冷却思路，重构优化空间与粉丝最后发言查询速度。",
+            links: [
+              { label: "画像原帖", url: "https://www.nodeseek.com/post-543992-1" },
+              { label: "作者空间", url: "https://www.nodeseek.com/space/16533" },
+            ],
+          },
+          {
             name: "鸡腿百页统计 · 星辰账本 · 萌系封边",
             author: "80hou",
             tag: "核心插件",

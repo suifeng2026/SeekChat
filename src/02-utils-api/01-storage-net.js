@@ -867,6 +867,12 @@
       const err = new Error(String(msg));
       err.status = resp.status;
       err.data = json;
+      const retryRaw = resp.headers && typeof resp.headers.get === "function" ? resp.headers.get("Retry-After") : null;
+      if (retryRaw != null && String(retryRaw).trim()) {
+        const s = String(retryRaw).trim();
+        const ms = /^\d+$/.test(s) ? Number(s) * 1000 : Date.parse(s) - Date.now();
+        if (Number.isFinite(ms) && ms > 0) err.retryAfterMs = ms;
+      }
       throw err;
     }
     if (json === null && text.trim()) {

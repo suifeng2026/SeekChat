@@ -1110,6 +1110,7 @@
   function restoreNativeWidgets() {
     if (typeof abortAllPostPageRequests === "function") abortAllPostPageRequests();
     if (typeof abortPmConversationFetch === "function") abortPmConversationFetch();
+    if (typeof abortBatchLastSpeakQuery === "function") abortBatchLastSpeakQuery();
     if (typeof closeBatchRatePopover === "function") closeBatchRatePopover();
     if (typeof cancelFloorFlashTimer === "function") cancelFloorFlashTimer();
     if (typeof clearPendingBlockquoteMeasures === "function") clearPendingBlockquoteMeasures();

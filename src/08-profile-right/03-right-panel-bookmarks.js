@@ -1,22 +1,37 @@
   const BATCH_DELAY_PRESETS = [
-    { ms: 350, label: "温和 350ms" },
-    { ms: 650, label: "稳妥 650ms" },
-    { ms: 180, label: "较快 180ms" },
+    { ms: 100, apiConcurrency: 3, deepConcurrency: 2, label: "极速 3并发·100ms" },
+    { ms: 250, apiConcurrency: 2, deepConcurrency: 2, label: "温和 2并发·250ms" },
+    { ms: 500, apiConcurrency: 1, deepConcurrency: 1, label: "稳妥 1并发·500ms" },
   ];
+  const BATCH_RATE_LIMIT_COOL_MS = 5200;
+  const BATCH_AUTO_MAX_ITEMS = 60;
+
+  function normalizeBatchDelayMs(raw) {
+    const n = Number(raw);
+    if ([100, 250, 500].includes(n)) return n;
+    if (n === 180) return 100;
+    if (n === 350) return 250;
+    if (n === 650) return 500;
+    return 100;
+  }
 
   function getBatchQueryDelayMs() {
     let v = Number(state.batchQueryDelayMs);
-    if (![180, 350, 650].includes(v)) {
-      const raw = typeof safeGetLs === "function" ? safeGetLs(LS.BATCH_QUERY_DELAY, "350") : "350";
-      const saved = Number(raw);
-      v = [180, 350, 650].includes(saved) ? saved : 350;
+    if (![100, 250, 500].includes(v)) {
+      const raw = typeof safeGetLs === "function" ? safeGetLs(LS.BATCH_QUERY_DELAY, "") : "";
+      v = normalizeBatchDelayMs(raw || v);
       state.batchQueryDelayMs = v;
     }
     return v;
   }
 
+  function getBatchQueryPreset() {
+    const ms = getBatchQueryDelayMs();
+    return BATCH_DELAY_PRESETS.find((p) => p.ms === ms) || BATCH_DELAY_PRESETS[0];
+  }
+
   function setBatchQueryDelayMs(ms) {
-    const v = [180, 350, 650].includes(Number(ms)) ? Number(ms) : 350;
+    const v = normalizeBatchDelayMs(ms);
     state.batchQueryDelayMs = v;
     if (typeof safeSetLs === "function") safeSetLs(LS.BATCH_QUERY_DELAY, String(v));
     else try { localStorage.setItem(LS.BATCH_QUERY_DELAY, String(v)); } catch (_) {}
@@ -24,8 +39,139 @@
   }
 
   function formatBatchDelayLabel(ms) {
-    const hit = BATCH_DELAY_PRESETS.find((p) => p.ms === Number(ms));
-    return hit ? hit.label : `温和 ${ms}ms`;
+    const norm = normalizeBatchDelayMs(ms);
+    const hit = BATCH_DELAY_PRESETS.find((p) => p.ms === norm);
+    return hit ? hit.label : `极速 3并发·${norm}ms`;
+  }
+
+  function formatBatchButtonState(bq = state.batchQuery) {
+    if (bq && bq.running) {
+      const done = Number(bq.done) || 0;
+      const total = Number(bq.total) || 0;
+      if (bq.cooling) {
+        return {
+          text: `冷却 ${done}/${total}`,
+          title: "触发限速冷却中（约 5.2 秒后自动续查），点击可停止",
+        };
+      }
+      if (bq.phase === "time") {
+        return {
+          text: `时间 ${done}/${total}`,
+          title: "正在去重补全精确发言时间，点击停止",
+        };
+      }
+      return {
+        text: `API ${done}/${total}`,
+        title: `正在并发扫描评论 API（${formatBatchDelayLabel(getBatchQueryDelayMs())}），点击停止`,
+      };
+    }
+    return {
+      text: "查询",
+      title: `一键并发查询当前列表最后发言时间（${formatBatchDelayLabel(getBatchQueryDelayMs())}）`,
+    };
+  }
+
+  function syncBatchQueryButtonsInDom() {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    const bq = state.batchQuery || {};
+    const st = formatBatchButtonState(bq);
+    const btns = document.querySelectorAll('[data-nsc-batch-btn="1"]');
+    for (const btn of btns) {
+      if (btn.classList) btn.classList.toggle("is-active", Boolean(bq.running));
+      btn.textContent = st.text;
+      btn.title = st.title;
+    }
+  }
+
+  function patchLastSpeakCardsInDom(uid) {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    const uidKey = String(uid || "").trim();
+    if (!uidKey || (typeof isSafeDictKey === "function" && !isSafeDictKey(uidKey))) return;
+    const cachedSpeak = Object.prototype.hasOwnProperty.call(state.lastSpeakCache, uidKey)
+      ? state.lastSpeakCache[uidKey]
+      : null;
+    if (!cachedSpeak) return;
+    const safeSelVal = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(uidKey) : uidKey.replace(/"/g, '\\"');
+    const nodes = document.querySelectorAll(`[data-nsc-speak-uid="${safeSelVal}"]`);
+    for (const el of nodes) {
+      if (!el || typeof el.querySelector !== "function") continue;
+      const isHubCard = el.classList && el.classList.contains("nsc-hub-row");
+      const subEl = el.querySelector(isHubCard ? ".nsc-hub-row-sub" : ".nsc-qq-sub");
+      if (subEl) {
+        subEl.textContent = isHubCard
+          ? `发言: ${cachedSpeak.timeStr}`
+          : `最后发言: ${cachedSpeak.timeStr}`;
+      }
+      if (cachedSpeak.title) {
+        let speakBox = el.querySelector(".nsc-last-speak-box");
+        if (!speakBox && typeof document.createElement === "function") {
+          speakBox = document.createElement("div");
+          speakBox.className = "nsc-last-speak-box";
+          if (isHubCard && speakBox.style) speakBox.style.marginLeft = "0";
+          speakBox.title = "打开帖子";
+          const titleDiv = document.createElement("div");
+          titleDiv.className = "nsc-last-speak-title";
+          speakBox.appendChild(titleDiv);
+          if (typeof el.appendChild === "function") el.appendChild(speakBox);
+        }
+        if (speakBox) {
+          const titleDiv = speakBox.querySelector(".nsc-last-speak-title");
+          if (titleDiv) titleDiv.textContent = cachedSpeak.title;
+          const uObj = el._nscSpeakUser || { uid: uidKey, name: `用户#${uidKey}`, avatar: `/avatar/${uidKey}.png` };
+          if (cachedSpeak.postUrl) {
+            speakBox.onclick = (ev) => {
+              if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+              if (isHubCard && typeof closeUserHubModal === "function") closeUserHubModal();
+              if (typeof openPostInChat === "function") {
+                openPostInChat({
+                  postId: cachedSpeak.postId,
+                  url: cachedSpeak.postUrl,
+                  title: cachedSpeak.title,
+                  author: uObj.name,
+                  avatar: uObj.avatar,
+                  targetFloor: cachedSpeak.floorId ? String(cachedSpeak.floorId) : "",
+                });
+              }
+            };
+          }
+        }
+      }
+    }
+  }
+
+  let _batchAbortCtrl = null;
+  function abortBatchLastSpeakQuery({ pauseScope = "" } = {}) {
+    if (pauseScope) state._hubFansAutoPausedScope = pauseScope;
+    if (state.batchQuery) {
+      state.batchQuery.stopRequested = true;
+      state.batchQuery.running = false;
+      state.batchQuery.cooling = false;
+      state.batchQuery.phase = "";
+    }
+    if (_batchAbortCtrl) {
+      try { _batchAbortCtrl.abort(); } catch (_) {}
+      _batchAbortCtrl = null;
+    }
+    if (typeof pruneSpaceTimeJobs === "function") pruneSpaceTimeJobs();
+    syncBatchQueryButtonsInDom();
+  }
+
+  function sleepWithBatchSignal(ms, signal) {
+    const wait = Math.max(0, Number(ms) || 0);
+    if (wait <= 0) return Promise.resolve();
+    if (!signal) return new Promise((r) => setTimeout(r, wait));
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        if (typeof signal.removeEventListener === "function") signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, wait);
+      if (typeof signal.addEventListener === "function") signal.addEventListener("abort", onAbort, { once: true });
+    });
   }
 
   let _batchRatePopoverEl = null;
@@ -52,7 +198,7 @@
     btn.type = "button";
     btn.className = "nsc-icon-btn";
     btn.style.cssText = "width:26px;height:26px;flex:0 0 26px;border-radius:6px;";
-    btn.title = `查询间隔：${formatBatchDelayLabel(curMs)}`;
+    btn.title = `并发与查询速率：${formatBatchDelayLabel(curMs)}`;
     btn.setAttribute("aria-label", "查询速率设置");
     btn.innerHTML = ICONS.tools;
     btn.addEventListener("click", (e) => {
@@ -65,14 +211,14 @@
       const pop = document.createElement("div");
       pop._ownerBtn = btn;
       pop.style.cssText = [
-        "position:fixed;z-index:9700;min-width:138px;padding:6px;border-radius:9px;",
+        "position:fixed;z-index:9700;min-width:154px;padding:6px;border-radius:9px;",
         "background:var(--nsc-bg-card);border:1px solid var(--nsc-border);",
         "box-shadow:var(--nsc-shadow);display:flex;flex-direction:column;gap:4px;",
         "font-family:var(--mac-font);",
       ].join("");
       const head = document.createElement("div");
       head.style.cssText = "font-size:10.5px;color:var(--nsc-muted);padding:2px 4px;font-weight:600;";
-      head.textContent = "查询速率（防风控）";
+      head.textContent = "并发查询速率（遇限速自动冷却）";
       pop.appendChild(head);
 
       const nowMs = getBatchQueryDelayMs();
@@ -86,8 +232,9 @@
         opt.addEventListener("click", (ev) => {
           ev.stopPropagation();
           setBatchQueryDelayMs(p.ms);
-          btn.title = `查询间隔：${formatBatchDelayLabel(p.ms)}`;
+          btn.title = `并发与查询速率：${formatBatchDelayLabel(p.ms)}`;
           closeBatchRatePopover();
+          syncBatchQueryButtonsInDom();
           if (typeof onChanged === "function") onChanged(p.ms);
         });
         pop.appendChild(opt);
@@ -95,7 +242,7 @@
 
       document.body.appendChild(pop);
       const rect = btn.getBoundingClientRect();
-      const popW = pop.offsetWidth || 142;
+      const popW = pop.offsetWidth || 158;
       const popH = pop.offsetHeight || 110;
       const left = Math.max(8, Math.min(rect.right - popW, window.innerWidth - popW - 8));
       const top = rect.bottom + 6 + popH > window.innerHeight ? Math.max(8, rect.top - popH - 6) : rect.bottom + 6;
@@ -123,50 +270,246 @@
     return btn;
   }
 
-  async function runBatchLastSpeakQuery(items) {
-    if (state.batchQuery.running) {
-      state.batchQuery.stopRequested = true;
-      return;
+  async function runBatchLastSpeakQuery(items, { auto = false, scopeKey = "", isStillActive = null, maxAutoItems = BATCH_AUTO_MAX_ITEMS } = {}) {
+    if (state.batchQuery && state.batchQuery.running) {
+      if (!auto) {
+        abortBatchLastSpeakQuery({ pauseScope: scopeKey || state.batchQuery.scopeKey || "" });
+        if (typeof renderRightBody === "function") renderRightBody();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+        return;
+      }
+      if (!state.batchQuery.auto || (scopeKey && state.batchQuery.scopeKey === scopeKey)) {
+        return;
+      }
+      abortBatchLastSpeakQuery();
     }
+    if (!auto) {
+      state._hubFansAutoPausedScope = "";
+    }
+
     const uid = state.currentUserId;
     const authGen = _profileAuthGen;
-    const targets = (items || []).filter((u) => {
-      if (!u.uid) return false;
-      const c = state.lastSpeakCache[u.uid];
-      return !(c && Date.now() - c.ts < 30 * 60 * 1000);
-    });
-    if (targets.length === 0) {
-      renderRightBody();
-      renderUserHubIfOpen();
+    const nowTs = Date.now();
+    const seenUids = new Set();
+    const apiTargets = [];
+    const pageOnlyTargets = [];
+
+    for (const u of items || []) {
+      const targetUid = validContentId(u && u.uid);
+      if (!targetUid || seenUids.has(targetUid)) continue;
+      seenUids.add(targetUid);
+      const c = (typeof isSafeDictKey !== "function" || isSafeDictKey(targetUid)) && Object.prototype.hasOwnProperty.call(state.lastSpeakCache, targetUid)
+        ? state.lastSpeakCache[targetUid]
+        : null;
+      const fresh = Boolean(c && c.ts && nowTs - c.ts < 30 * 60 * 1000);
+      if (!fresh) {
+        apiTargets.push(targetUid);
+      } else if (c.needsPageTime && !c.timestampMs && c.postUrl) {
+        pageOnlyTargets.push({
+          uid: targetUid,
+          floor: Number(c.floorId) || 0,
+          url: c.postUrl,
+          entry: c,
+        });
+      }
+    }
+
+    if (auto && maxAutoItems > 0 && apiTargets.length + pageOnlyTargets.length > maxAutoItems) {
+      const keepApi = Math.min(apiTargets.length, maxAutoItems);
+      apiTargets.length = keepApi;
+      pageOnlyTargets.length = Math.max(0, maxAutoItems - keepApi);
+    }
+
+    if (apiTargets.length === 0 && pageOnlyTargets.length === 0) {
+      if (!auto) {
+        if (typeof renderRightBody === "function") renderRightBody();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      }
       return;
     }
-    const batchObj = { running: true, done: 0, total: targets.length, stopRequested: false };
+
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    _batchAbortCtrl = ctrl;
+    const batchObj = {
+      running: true,
+      done: 0,
+      total: apiTargets.length > 0 ? apiTargets.length : pageOnlyTargets.length,
+      phase: apiTargets.length > 0 ? "api" : "time",
+      cooling: false,
+      auto: Boolean(auto),
+      scopeKey: String(scopeKey || ""),
+      stopRequested: false,
+    };
     state.batchQuery = batchObj;
-    const isCurrent = () => state.currentUserId === uid && authGen === _profileAuthGen && state.batchQuery === batchObj;
-    renderRightBody();
-    renderUserHubIfOpen();
+    const isCurrent = () => (
+      state.currentUserId === uid &&
+      authGen === _profileAuthGen &&
+      state.batchQuery === batchObj &&
+      !batchObj.stopRequested &&
+      !(ctrl && ctrl.signal && ctrl.signal.aborted) &&
+      (typeof isStillActive !== "function" || Boolean(isStillActive()))
+    );
+    syncBatchQueryButtonsInDom();
+
+    const phase2ByUrl = new Map();
+    const enqueuePhase2 = (url, item) => {
+      if (!url || !item) return;
+      let bucket = phase2ByUrl.get(url);
+      if (!bucket) {
+        bucket = [];
+        phase2ByUrl.set(url, bucket);
+      }
+      if (!bucket.some((x) => x.uid === item.uid)) bucket.push(item);
+    };
+    for (const p of pageOnlyTargets) {
+      enqueuePhase2(p.url, { uid: p.uid, floor: p.floor, entry: p.entry });
+    }
 
     try {
-      for (const u of targets) {
-        if (!isCurrent() || batchObj.stopRequested) break;
-        await fetchUserLastSpeak(u.uid);
-        if (!isCurrent()) break;
-        batchObj.done += 1;
-        if (batchObj.done % 4 === 0 || batchObj.done === batchObj.total) {
-          renderRightBody();
-          renderUserHubIfOpen();
-        }
-        if (!batchObj.stopRequested && batchObj.done < batchObj.total) {
-          const delayMs = getBatchQueryDelayMs();
-          await new Promise((r) => setTimeout(r, delayMs));
-        }
+      // Phase 1: 借鉴 Tune 用户画像生成器，3 并发 API Worker 池高速拉取 list-comments，遇 429/403 自动冷却重试
+      if (apiTargets.length > 0) {
+        const preset = getBatchQueryPreset();
+        const apiQueue = apiTargets.map((targetUid) => ({ uid: targetUid, retries: 0 }));
+        let apiCoolUntil = 0;
+
+        const runApiWorker = async () => {
+          while (apiQueue.length > 0 && isCurrent()) {
+            const coolWait = apiCoolUntil - Date.now();
+            if (coolWait > 0) {
+              batchObj.cooling = true;
+              syncBatchQueryButtonsInDom();
+              await sleepWithBatchSignal(coolWait, ctrl?.signal);
+              if (!isCurrent()) break;
+              if (Date.now() >= apiCoolUntil) {
+                batchObj.cooling = false;
+                syncBatchQueryButtonsInDom();
+              }
+              continue;
+            }
+
+            const task = apiQueue.shift();
+            if (!task) break;
+            let hitRateLimit = false;
+            try {
+              const res = await fetchUserLastSpeak(task.uid, {
+                skipPageTime: true,
+                throwOnRateLimit: true,
+                signal: ctrl?.signal || null,
+                wanted: isCurrent,
+              });
+              if (!isCurrent()) break;
+              if (res && res.needsPageTime && res._spaceTarget && res._spaceTarget.url) {
+                enqueuePhase2(res._spaceTarget.url, {
+                  uid: task.uid,
+                  floor: res._spaceTarget.floor,
+                  entry: res,
+                });
+              }
+              batchObj.done += 1;
+              patchLastSpeakCardsInDom(task.uid);
+              syncBatchQueryButtonsInDom();
+            } catch (err) {
+              if (!isCurrent() || err?.name === "AbortError") break;
+              if ((err?.status === 429 || err?.status === 403) && task.retries < 2) {
+                hitRateLimit = true;
+                const coolMs = Math.max(BATCH_RATE_LIMIT_COOL_MS, Number(err.retryAfterMs) || 0);
+                apiCoolUntil = Math.max(apiCoolUntil, Date.now() + coolMs);
+                apiQueue.unshift({ uid: task.uid, retries: task.retries + 1 });
+                batchObj.cooling = true;
+                syncBatchQueryButtonsInDom();
+                await sleepWithBatchSignal(apiCoolUntil - Date.now(), ctrl?.signal);
+                if (isCurrent() && Date.now() >= apiCoolUntil) {
+                  batchObj.cooling = false;
+                  syncBatchQueryButtonsInDom();
+                }
+              } else {
+                if (typeof isSafeDictKey !== "function" || isSafeDictKey(task.uid)) {
+                  state.lastSpeakCache[task.uid] = { timeStr: "查询失败", timestampMs: 0, title: "", link: "", postId: "", needsPageTime: false, ts: 0 };
+                }
+                batchObj.done += 1;
+                patchLastSpeakCardsInDom(task.uid);
+                syncBatchQueryButtonsInDom();
+              }
+            }
+            if (!hitRateLimit && apiQueue.length > 0 && isCurrent()) {
+              const curPreset = getBatchQueryPreset();
+              if (curPreset.ms > 0) await sleepWithBatchSignal(curPreset.ms, ctrl?.signal);
+            }
+          }
+        };
+
+        const workerCount = Math.max(1, Math.min(preset.apiConcurrency || 3, apiQueue.length));
+        const workers = [];
+        for (let i = 0; i < workerCount; i++) workers.push(runApiWorker());
+        await Promise.all(workers);
+      }
+
+      // Phase 2: 按帖子页 URL 去重合并，低并发补全精确发言时间（共享热帖页 1 次抓取更新多位粉丝）
+      if (isCurrent() && phase2ByUrl.size > 0) {
+        const preset = getBatchQueryPreset();
+        const urlQueue = Array.from(phase2ByUrl.entries()).map(([url, waiters]) => ({ url, waiters, retries: 0 }));
+        batchObj.phase = "time";
+        batchObj.cooling = false;
+        batchObj.done = 0;
+        batchObj.total = urlQueue.length;
+        syncBatchQueryButtonsInDom();
+
+        const runTimeWorker = async () => {
+          while (urlQueue.length > 0 && isCurrent()) {
+            const cdUntil = typeof getSpaceTimeCooldownUntil === "function" ? getSpaceTimeCooldownUntil() : 0;
+            const coolWait = cdUntil - Date.now();
+            if (coolWait > 0) {
+              batchObj.cooling = true;
+              syncBatchQueryButtonsInDom();
+              await sleepWithBatchSignal(coolWait, ctrl?.signal);
+              if (!isCurrent()) break;
+              batchObj.cooling = false;
+              syncBatchQueryButtonsInDom();
+              continue;
+            }
+
+            const job = urlQueue.shift();
+            if (!job) break;
+            const times = await fetchSpacePageTimes(job.url, isCurrent).catch(() => null);
+            if (!isCurrent()) break;
+            const afterCd = typeof getSpaceTimeCooldownUntil === "function" ? getSpaceTimeCooldownUntil() : 0;
+            if (!times && afterCd > Date.now() && job.retries < 1) {
+              urlQueue.unshift({ url: job.url, waiters: job.waiters, retries: job.retries + 1 });
+              batchObj.cooling = true;
+              syncBatchQueryButtonsInDom();
+              await sleepWithBatchSignal(afterCd - Date.now(), ctrl?.signal);
+              if (isCurrent()) {
+                batchObj.cooling = false;
+                syncBatchQueryButtonsInDom();
+              }
+              continue;
+            }
+            for (const w of job.waiters) {
+              const val = times ? times.get(w.floor) : null;
+              applySpaceTimeToLastSpeak(w.uid, w.entry, val);
+              patchLastSpeakCardsInDom(w.uid);
+            }
+            batchObj.done += 1;
+            syncBatchQueryButtonsInDom();
+          }
+        };
+
+        const deepCount = Math.max(1, Math.min(preset.deepConcurrency || 2, urlQueue.length));
+        const deepWorkers = [];
+        for (let i = 0; i < deepCount; i++) deepWorkers.push(runTimeWorker());
+        await Promise.all(deepWorkers);
       }
     } finally {
-      if (isCurrent()) {
+      if (_batchAbortCtrl === ctrl) _batchAbortCtrl = null;
+      const sameBatch = state.currentUserId === uid && authGen === _profileAuthGen && state.batchQuery === batchObj;
+      if (sameBatch) {
         batchObj.running = false;
+        batchObj.cooling = false;
+        batchObj.phase = "";
         batchObj.stopRequested = false;
-        renderRightBody();
-        renderUserHubIfOpen();
+        syncBatchQueryButtonsInDom();
+        if (typeof renderRightBody === "function") renderRightBody();
+        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       }
     }
   }
@@ -194,13 +537,16 @@
 
     const batchBtn = document.createElement("button");
     batchBtn.type = "button";
+    batchBtn.dataset.nscBatchBtn = "1";
+    const batchUi = formatBatchButtonState(state.batchQuery);
     batchBtn.className = "nsc-ns-switch-item" + (state.batchQuery.running ? " is-active" : "");
     batchBtn.style.flex = "1";
-    batchBtn.title = state.batchQuery.running
-      ? "点击停止批量查询"
-      : `一键查询当前列表最后发言时间（${formatBatchDelayLabel(getBatchQueryDelayMs())}）`;
-    batchBtn.textContent = state.batchQuery.running ? `${state.batchQuery.done}/${state.batchQuery.total}` : "查询";
-    batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems));
+    batchBtn.title = batchUi.title;
+    batchBtn.textContent = batchUi.text;
+    batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems, {
+      auto: false,
+      scopeKey: typeLabel === "好友" ? "right:friends" : "right:fans",
+    }));
 
     opSwitch.appendChild(sortBtn);
     opSwitch.appendChild(batchBtn);
@@ -260,6 +606,8 @@
       const avatarSrc = (u.avatar && typeof safeUrl === "function" ? safeUrl(u.avatar, true) : "") || fallbackAvatar;
       const row = document.createElement("div");
       row.className = "nsc-qq-item";
+      if (uidKey) row.setAttribute("data-nsc-speak-uid", uidKey);
+      row._nscSpeakUser = u;
       row.innerHTML = `
         <div class="nsc-qq-main">
           <img class="nsc-qq-avatar" src="${escHtml(avatarSrc)}" loading="lazy" decoding="async" />
@@ -313,7 +661,7 @@
 
       const speakBox = row.querySelector(".nsc-last-speak-box");
       if (speakBox && cachedSpeak && cachedSpeak.postUrl) {
-        speakBox.addEventListener("click", () => {
+        speakBox.onclick = () => {
           openPostInChat({
             postId: cachedSpeak.postId,
             url: cachedSpeak.postUrl,
@@ -322,7 +670,7 @@
             avatar: u.avatar,
             targetFloor: cachedSpeak.floorId ? String(cachedSpeak.floorId) : "",
           });
-        });
+        };
       }
 
       container.appendChild(row);

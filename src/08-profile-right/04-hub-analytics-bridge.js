@@ -2580,9 +2580,17 @@
         b.innerHTML = `${m.label}<span style="margin-left:3px;font-size:10.5px;opacity:0.68;font-weight:500;">${m.cnt}</span>`;
         b.addEventListener("click", () => {
           state._hubFansMode = m.id;
+          state._hubFansAutoPausedScope = "";
           const tStore = m.id === "follow" ? state.followData : state.fansData;
-          if (!tStore.loaded && !tStore.loading) fetchFansOrFollow(m.id).then(() => renderUserHubIfOpen());
           renderUserHub();
+          if (!tStore.loaded && !tStore.loading) {
+            fetchFansOrFollow(m.id).then(() => {
+              renderUserHubIfOpen();
+              maybeAutoQueryHubFans(m.id);
+            });
+          } else {
+            maybeAutoQueryHubFans(m.id);
+          }
         });
         seg.appendChild(b);
       });
@@ -2607,12 +2615,15 @@
 
       const batchBtn = document.createElement("button");
       batchBtn.type = "button";
+      batchBtn.dataset.nscBatchBtn = "1";
+      const batchUi = formatBatchButtonState(state.batchQuery);
       batchBtn.className = "nsc-ns-switch-item" + (state.batchQuery.running ? " is-active" : "");
-      batchBtn.title = state.batchQuery.running
-        ? "点击停止批量查询"
-        : `一键查询当前列表最后发言时间（${formatBatchDelayLabel(getBatchQueryDelayMs())}）`;
-      batchBtn.textContent = state.batchQuery.running ? `${state.batchQuery.done}/${state.batchQuery.total}` : "查询";
-      batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(store.items));
+      batchBtn.title = batchUi.title;
+      batchBtn.textContent = batchUi.text;
+      batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(store.items, {
+        auto: false,
+        scopeKey: `hub:${subMode}`,
+      }));
 
       opSwitch.appendChild(sortBtn);
       opSwitch.appendChild(batchBtn);
@@ -2627,7 +2638,10 @@
       refBtn.title = "刷新";
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
-      refBtn.addEventListener("click", () => fetchFansOrFollow(subMode).then(() => renderUserHubIfOpen()));
+      refBtn.addEventListener("click", () => fetchFansOrFollow(subMode).then(() => {
+        renderUserHubIfOpen();
+        maybeAutoQueryHubFans(subMode);
+      }));
 
       ops.appendChild(opSwitch);
       ops.appendChild(rateBtn);
@@ -2661,6 +2675,8 @@
           : null;
         const card = document.createElement("div");
         card.className = "nsc-hub-row";
+        if (uKey) card.setAttribute("data-nsc-speak-uid", uKey);
+        card._nscSpeakUser = u;
         card.style.marginBottom = "0";
         card.style.flexDirection = "column";
         card.style.alignItems = "stretch";
@@ -2704,7 +2720,7 @@
         });
         const speakBox = card.querySelector(".nsc-last-speak-box");
         if (speakBox && cachedSpeak && cachedSpeak.postUrl) {
-          speakBox.addEventListener("click", (e) => {
+          speakBox.onclick = (e) => {
             e.stopPropagation();
             closeHub();
             openPostInChat({
@@ -2715,7 +2731,7 @@
               avatar: u.avatar,
               targetFloor: cachedSpeak.floorId ? String(cachedSpeak.floorId) : "",
             });
-          });
+          };
         }
         card.addEventListener("click", () => openUserProfileModal(u));
         grid.appendChild(card);
@@ -3014,8 +3030,34 @@
     }
   }
 
+  function isHubFansScopeActive(subMode) {
+    const bd = typeof document !== "undefined" && typeof document.getElementById === "function"
+      ? document.getElementById("nsc-hub-backdrop")
+      : null;
+    if (!bd || !bd.classList || !bd.classList.contains("is-open")) return false;
+    return state.hubTab === "fans" && (state._hubFansMode || "fans") === subMode;
+  }
+
+  function maybeAutoQueryHubFans(subMode = state._hubFansMode || "fans") {
+    const mode = subMode === "follow" ? "follow" : "fans";
+    const scopeKey = `hub:${mode}`;
+    if (!isHubFansScopeActive(mode)) return;
+    if (state._hubFansAutoPausedScope === scopeKey) return;
+    const store = mode === "follow" ? state.followData : state.fansData;
+    if (!store || !Array.isArray(store.items) || store.items.length === 0) return;
+    runBatchLastSpeakQuery(store.items, {
+      auto: true,
+      scopeKey,
+      maxAutoItems: BATCH_AUTO_MAX_ITEMS,
+      isStillActive: () => isHubFansScopeActive(mode),
+    });
+  }
+
   function closeUserHubModal() {
     clearHubPointerGuard({ flush: false });
+    if (state.batchQuery && state.batchQuery.running && state.batchQuery.auto) {
+      abortBatchLastSpeakQuery();
+    }
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
     const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
@@ -3043,6 +3085,9 @@
         });
       }
       document.body.appendChild(bd);
+    }
+    if (tab !== "fans" && state.batchQuery && state.batchQuery.running && state.batchQuery.auto) {
+      abortBatchLastSpeakQuery();
     }
     state.hubTab = tab;
     bd.classList.add("is-open");
@@ -3073,8 +3118,19 @@
     } else if (tab === "stardust" && state.hubStardustView !== "analytics" && state.hubData.stardust.items.length === 0) {
       loadHubStardust(true);
     } else if (tab === "fans") {
-      if (!state.fansData.loaded && !state.fansData.loading) fetchFansOrFollow("fans").then(() => renderUserHubIfOpen());
-      if (!state.followData.loaded && !state.followData.loading) fetchFansOrFollow("follow").then(() => renderUserHubIfOpen());
+      state._hubFansAutoPausedScope = "";
+      if (!state.fansData.loaded && !state.fansData.loading) {
+        fetchFansOrFollow("fans").then(() => {
+          renderUserHubIfOpen();
+          maybeAutoQueryHubFans("fans");
+        });
+      }
+      if (!state.followData.loaded && !state.followData.loading) {
+        fetchFansOrFollow("follow").then(() => {
+          renderUserHubIfOpen();
+          maybeAutoQueryHubFans("follow");
+        });
+      }
     } else if (tab === "attendance") {
       if (state.hubData.board.items.length === 0) loadHubAttendanceBoard(true);
       syncTodayCheckinGainIfNeeded();
@@ -3088,6 +3144,9 @@
     }
 
     renderUserHub();
+    if (tab === "fans") {
+      maybeAutoQueryHubFans(state._hubFansMode || "fans");
+    }
   }
 
   function canOpenStardustAnalytics() {
@@ -3118,10 +3177,13 @@
       _spaceTimeGeneration++;
       if (_stardustGuard) _stardustGuard.abort();
       if (_progressGuard) _progressGuard.abort();
-      if (state.batchQuery) {
+      if (typeof abortBatchLastSpeakQuery === "function") {
+        abortBatchLastSpeakQuery();
+      } else if (state.batchQuery) {
         state.batchQuery.stopRequested = true;
         state.batchQuery.running = false;
       }
+      state._hubFansAutoPausedScope = "";
       _firstCommentController?.abort();
       _firstCommentController = null;
       _firstCommentReads.clear();
