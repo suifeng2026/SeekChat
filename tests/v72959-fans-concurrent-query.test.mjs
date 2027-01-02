@@ -95,12 +95,11 @@ function buildContext(overrides = {}) {
     currentUser: "Tester",
     hubTab: "fans",
     _hubFansMode: "fans",
-    _hubFansAutoPausedScope: "",
     lastSpeakCache: {},
     fansData: { items: [], loaded: true, loading: false, error: null, sortByActive: false },
     followData: { items: [], loaded: true, loading: false, error: null, sortByActive: false },
-    batchQuery: { running: false, done: 0, total: 0, phase: "", cooling: false, auto: false, scopeKey: "", stopRequested: false },
-    batchQueryDelayMs: 100,
+    batchQuery: { running: false, done: 0, total: 0, phase: "", cooling: false, stopRequested: false },
+    batchQueryDelayMs: 250,
     userCache: {},
     hubData: {
       posts: { items: [] },
@@ -156,8 +155,8 @@ function buildContext(overrides = {}) {
   return { ctx, state, root, backdrop, lsStore, nowRef };
 }
 
-test("v7.29.59: two-phase batch query runs 3-worker parallel API scan, patches cards in-place, and deduplicates shared post HTML fetches", async () => {
-  const { ctx, state, root, nowRef } = buildContext();
+test("v7.29.59 & v7.29.60: two-phase batch query defaults to 2-worker gentle concurrency (250ms), supports 3-worker turbo (100ms), patches cards in-place, and deduplicates shared post HTML fetches", async () => {
+  const { ctx, state, root, nowRef } = buildContext({ state: { batchQueryDelayMs: 100 } });
   const hourAgo = "2026-04-08T11:00:00Z";
   const twoHoursAgo = "2026-04-08T10:00:00Z";
 
@@ -214,7 +213,7 @@ test("v7.29.59: two-phase batch query runs 3-worker parallel API scan, patches c
   ctx.renderUserHubIfOpen = () => { renderHubCount++; };
 
   const items = ["101", "102", "103", "104", "105", "106"].map((uid) => ({ uid, name: `User${uid}` }));
-  const runPromise = ctx.runBatchLastSpeakQuery(items, { auto: false, scopeKey: "hub:fans" });
+  const runPromise = ctx.runBatchLastSpeakQuery(items);
 
   // Immediately verify 3 concurrent API workers started in parallel (not 1-by-1!)
   await Promise.resolve();
@@ -320,8 +319,7 @@ test("v7.29.59: Phase 1 handles HTTP 429/403 rate limits with >= 5.2s cooling + 
   };
 
   await ctx.runBatchLastSpeakQuery(
-    [{ uid: "201", name: "A" }, { uid: "202", name: "B" }, { uid: "203", name: "C" }],
-    { auto: false, scopeKey: "hub:fans" }
+    [{ uid: "201", name: "A" }, { uid: "202", name: "B" }, { uid: "203", name: "C" }]
   );
 
   assert.equal(attempts["201"], 2, "429 must re-queue and retry 201");
@@ -336,33 +334,28 @@ test("v7.29.59: Phase 1 handles HTTP 429/403 rate limits with >= 5.2s cooling + 
   assert.equal(sawCoolingLabel || recordedSleeps.some((ms) => ms >= 5200), true);
 });
 
-test("v7.29.59: auto-start caps at 60 items, aborts cleanly on Hub close / tab switch, respects Stop pause, and migrates legacy delay presets", async () => {
+test("v7.29.60: Hub fans open/switch never auto-queries, defaults to 温和 2并发·250ms, and manual Stop aborts cleanly without error residue", async () => {
   const { ctx, state, backdrop } = buildContext();
 
-  // 1) Legacy preset normalization (180 -> 100, 350 -> 250, 650 -> 500, default -> 100)
-  assert.equal(ctx.normalizeBatchDelayMs(""), 100);
+  // 1) Default preset is 温和 2并发·250ms; legacy presets migrate cleanly (180 -> 100, 350 -> 250, 650 -> 500, "" -> 250)
+  assert.equal(ctx.normalizeBatchDelayMs(""), 250);
   assert.equal(ctx.normalizeBatchDelayMs(180), 100);
   assert.equal(ctx.normalizeBatchDelayMs(350), 250);
   assert.equal(ctx.normalizeBatchDelayMs(650), 500);
-  assert.equal(ctx.normalizeBatchDelayMs(250), 250);
-  assert.match(configSrc, /if \(n === 180\) return 100;\s*if \(n === 350\) return 250;\s*if \(n === 650\) return 500;\s*return 100;/);
+  assert.equal(ctx.normalizeBatchDelayMs(100), 100);
+  assert.equal(ctx.getBatchQueryPreset().ms, 250);
+  assert.equal(ctx.getBatchQueryPreset().apiConcurrency, 2);
+  assert.equal(ctx.formatBatchDelayLabel(250), "温和 2并发·250ms");
+  assert.match(configSrc, /if \(n === 180\) return 100;\s*if \(n === 350\) return 250;\s*if \(n === 650\) return 500;\s*return 250;/);
 
-  // 2) Auto-start on openUserHubModal("fans") with 75 uncached fans -> caps at 60 and aborts on closeUserHubModal
+  // 2) Opening Hub fans sends 0 list-comments requests (strictly manual!)
   state.fansData = {
-    items: Array.from({ length: 75 }, (_, i) => ({ uid: String(300 + i), name: `Fan${i}` })),
+    items: Array.from({ length: 10 }, (_, i) => ({ uid: String(300 + i), name: `Fan${i}` })),
     loaded: true,
     loading: false,
     error: null,
     sortByActive: false,
   };
-  state.followData = {
-    items: [{ uid: "901", name: "Follow1" }],
-    loaded: true,
-    loading: false,
-    error: null,
-    sortByActive: false,
-  };
-
   const signals = [];
   ctx.readContentPage = (_uid, _kind, _page, _refresh, sig) => {
     signals.push(sig);
@@ -374,39 +367,23 @@ test("v7.29.59: auto-start caps at 60 items, aborts cleanly on Hub close / tab s
   ctx.openUserHubModal("fans");
   await Promise.resolve();
   assert.equal(backdrop.classList.contains("is-open"), true);
-  assert.equal(state.batchQuery.running, true);
-  assert.equal(state.batchQuery.auto, true);
-  assert.equal(state.batchQuery.total, 60, "auto-open query caps at 60 items to protect large accounts");
-  assert.equal(signals.length, 3, "3 concurrent workers active");
+  assert.equal(state.batchQuery.running, false, "opening Hub fans must NOT auto-start API scan");
+  assert.equal(signals.length, 0, "zero comment API calls on Hub fans open");
+  assert.equal(typeof ctx.maybeAutoQueryHubFans, "undefined", "auto-query helper must be removed");
 
-  // Closing Hub immediately aborts auto-started batch without polluting lastSpeakCache with '查询失败'
-  ctx.closeUserHubModal();
+  // 3) Manual click on 查询 starts default 温和 2并发 (2 simultaneous workers); clicking again immediately stops & aborts cleanly
+  const manualRun = ctx.runBatchLastSpeakQuery(state.fansData.items);
   await Promise.resolve();
+  assert.equal(state.batchQuery.running, true);
+  assert.equal(state.batchQuery.total, 10);
+  assert.equal(signals.length, 2, "default gentle preset launches exactly 2 concurrent API workers");
+
+  // Clicking 查询 again stops immediately
+  await ctx.runBatchLastSpeakQuery(state.fansData.items);
+  await manualRun;
   assert.equal(state.batchQuery.running, false);
-  assert.ok(signals.every((s) => s.aborted), "all in-flight API signals aborted on close");
+  assert.ok(signals.every((s) => s.aborted), "all in-flight API signals aborted on manual stop");
   assert.equal(Object.keys(state.lastSpeakCache).length, 0, "aborted requests must never write failure entries");
-
-  // 3) Re-opening Hub fans starts again; clicking Stop pauses auto-restart for hub:fans; switching to credit aborts auto
-  ctx.openUserHubModal("fans");
-  await Promise.resolve();
-  assert.equal(state.batchQuery.running, true);
-  await ctx.runBatchLastSpeakQuery(state.fansData.items, { auto: false, scopeKey: "hub:fans" });
-  assert.equal(state.batchQuery.running, false);
-  assert.equal(state._hubFansAutoPausedScope, "hub:fans");
-  // Auto-query respects pause within the same open session
-  ctx.maybeAutoQueryHubFans("fans");
-  assert.equal(state.batchQuery.running, false);
-
-  // Switching to follow tab clears pause and auto-starts hub:follow; then switching Hub tab to credit aborts it
-  state._hubFansMode = "follow";
-  state._hubFansAutoPausedScope = "";
-  ctx.maybeAutoQueryHubFans("follow");
-  await Promise.resolve();
-  assert.equal(state.batchQuery.running, true);
-  assert.equal(state.batchQuery.scopeKey, "hub:follow");
-  ctx.openUserHubModal("credit");
-  await Promise.resolve();
-  assert.equal(state.batchQuery.running, false, "switching away from fans tab aborts auto batch");
 
   // 4) restoreNativeWidgets invokes abortBatchLastSpeakQuery
   assert.match(channelsSrc, /if \(typeof abortBatchLastSpeakQuery === "function"\) abortBatchLastSpeakQuery\(\);/);

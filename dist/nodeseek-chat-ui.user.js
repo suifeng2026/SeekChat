@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.59
+// @version      7.29.60
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -545,7 +545,7 @@
     followData: { items: [], loading: false, loaded: false, error: null, sortByActive: false },
     fansData: { items: [], loading: false, loaded: false, error: null, sortByActive: false },
     blockListState: { items: [], loading: false, loaded: false, error: null },
-    batchQuery: { running: false, done: 0, total: 0, phase: "", cooling: false, auto: false, scopeKey: "", stopRequested: false },
+    batchQuery: { running: false, done: 0, total: 0, phase: "", cooling: false, stopRequested: false },
     batchQueryDelayMs: (function () {
       const raw = safeGetLs(LS.BATCH_QUERY_DELAY, "");
       const n = Number(raw);
@@ -553,7 +553,7 @@
       if (n === 180) return 100;
       if (n === 350) return 250;
       if (n === 650) return 500;
-      return 100;
+      return 250;
     })(),
     removedFans: new Set(),
     searchKeyword: "",
@@ -738,7 +738,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.59",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.60",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -37987,12 +37987,11 @@
   // Module: 08-profile-right/03-right-panel-bookmarks.js
   // ==========================================================================
   const BATCH_DELAY_PRESETS = [
-    { ms: 100, apiConcurrency: 3, deepConcurrency: 2, label: "极速 3并发·100ms" },
     { ms: 250, apiConcurrency: 2, deepConcurrency: 2, label: "温和 2并发·250ms" },
     { ms: 500, apiConcurrency: 1, deepConcurrency: 1, label: "稳妥 1并发·500ms" },
+    { ms: 100, apiConcurrency: 3, deepConcurrency: 2, label: "极速 3并发·100ms" },
   ];
   const BATCH_RATE_LIMIT_COOL_MS = 5200;
-  const BATCH_AUTO_MAX_ITEMS = 60;
 
   function normalizeBatchDelayMs(raw) {
     const n = Number(raw);
@@ -38000,7 +37999,7 @@
     if (n === 180) return 100;
     if (n === 350) return 250;
     if (n === 650) return 500;
-    return 100;
+    return 250;
   }
 
   function getBatchQueryDelayMs() {
@@ -38029,7 +38028,7 @@
   function formatBatchDelayLabel(ms) {
     const norm = normalizeBatchDelayMs(ms);
     const hit = BATCH_DELAY_PRESETS.find((p) => p.ms === norm);
-    return hit ? hit.label : `极速 3并发·${norm}ms`;
+    return hit ? hit.label : `温和 2并发·${norm}ms`;
   }
 
   function formatBatchButtonState(bq = state.batchQuery) {
@@ -38128,8 +38127,7 @@
   }
 
   let _batchAbortCtrl = null;
-  function abortBatchLastSpeakQuery({ pauseScope = "" } = {}) {
-    if (pauseScope) state._hubFansAutoPausedScope = pauseScope;
+  function abortBatchLastSpeakQuery() {
     if (state.batchQuery) {
       state.batchQuery.stopRequested = true;
       state.batchQuery.running = false;
@@ -38258,21 +38256,12 @@
     return btn;
   }
 
-  async function runBatchLastSpeakQuery(items, { auto = false, scopeKey = "", isStillActive = null, maxAutoItems = BATCH_AUTO_MAX_ITEMS } = {}) {
+  async function runBatchLastSpeakQuery(items) {
     if (state.batchQuery && state.batchQuery.running) {
-      if (!auto) {
-        abortBatchLastSpeakQuery({ pauseScope: scopeKey || state.batchQuery.scopeKey || "" });
-        if (typeof renderRightBody === "function") renderRightBody();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-        return;
-      }
-      if (!state.batchQuery.auto || (scopeKey && state.batchQuery.scopeKey === scopeKey)) {
-        return;
-      }
       abortBatchLastSpeakQuery();
-    }
-    if (!auto) {
-      state._hubFansAutoPausedScope = "";
+      if (typeof renderRightBody === "function") renderRightBody();
+      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      return;
     }
 
     const uid = state.currentUserId;
@@ -38302,17 +38291,9 @@
       }
     }
 
-    if (auto && maxAutoItems > 0 && apiTargets.length + pageOnlyTargets.length > maxAutoItems) {
-      const keepApi = Math.min(apiTargets.length, maxAutoItems);
-      apiTargets.length = keepApi;
-      pageOnlyTargets.length = Math.max(0, maxAutoItems - keepApi);
-    }
-
     if (apiTargets.length === 0 && pageOnlyTargets.length === 0) {
-      if (!auto) {
-        if (typeof renderRightBody === "function") renderRightBody();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      }
+      if (typeof renderRightBody === "function") renderRightBody();
+      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       return;
     }
 
@@ -38324,8 +38305,6 @@
       total: apiTargets.length > 0 ? apiTargets.length : pageOnlyTargets.length,
       phase: apiTargets.length > 0 ? "api" : "time",
       cooling: false,
-      auto: Boolean(auto),
-      scopeKey: String(scopeKey || ""),
       stopRequested: false,
     };
     state.batchQuery = batchObj;
@@ -38334,8 +38313,7 @@
       authGen === _profileAuthGen &&
       state.batchQuery === batchObj &&
       !batchObj.stopRequested &&
-      !(ctrl && ctrl.signal && ctrl.signal.aborted) &&
-      (typeof isStillActive !== "function" || Boolean(isStillActive()))
+      !(ctrl && ctrl.signal && ctrl.signal.aborted)
     );
     syncBatchQueryButtonsInDom();
 
@@ -38531,10 +38509,7 @@
     batchBtn.style.flex = "1";
     batchBtn.title = batchUi.title;
     batchBtn.textContent = batchUi.text;
-    batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems, {
-      auto: false,
-      scopeKey: typeLabel === "好友" ? "right:friends" : "right:fans",
-    }));
+    batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems));
 
     opSwitch.appendChild(sortBtn);
     opSwitch.appendChild(batchBtn);
@@ -41880,17 +41855,9 @@
         b.innerHTML = `${m.label}<span style="margin-left:3px;font-size:10.5px;opacity:0.68;font-weight:500;">${m.cnt}</span>`;
         b.addEventListener("click", () => {
           state._hubFansMode = m.id;
-          state._hubFansAutoPausedScope = "";
           const tStore = m.id === "follow" ? state.followData : state.fansData;
+          if (!tStore.loaded && !tStore.loading) fetchFansOrFollow(m.id).then(() => renderUserHubIfOpen());
           renderUserHub();
-          if (!tStore.loaded && !tStore.loading) {
-            fetchFansOrFollow(m.id).then(() => {
-              renderUserHubIfOpen();
-              maybeAutoQueryHubFans(m.id);
-            });
-          } else {
-            maybeAutoQueryHubFans(m.id);
-          }
         });
         seg.appendChild(b);
       });
@@ -41920,10 +41887,7 @@
       batchBtn.className = "nsc-ns-switch-item" + (state.batchQuery.running ? " is-active" : "");
       batchBtn.title = batchUi.title;
       batchBtn.textContent = batchUi.text;
-      batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(store.items, {
-        auto: false,
-        scopeKey: `hub:${subMode}`,
-      }));
+      batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(store.items));
 
       opSwitch.appendChild(sortBtn);
       opSwitch.appendChild(batchBtn);
@@ -41938,10 +41902,7 @@
       refBtn.title = "刷新";
       refBtn.setAttribute("aria-label", "刷新");
       refBtn.innerHTML = ICONS.refresh;
-      refBtn.addEventListener("click", () => fetchFansOrFollow(subMode).then(() => {
-        renderUserHubIfOpen();
-        maybeAutoQueryHubFans(subMode);
-      }));
+      refBtn.addEventListener("click", () => fetchFansOrFollow(subMode).then(() => renderUserHubIfOpen()));
 
       ops.appendChild(opSwitch);
       ops.appendChild(rateBtn);
@@ -42330,34 +42291,8 @@
     }
   }
 
-  function isHubFansScopeActive(subMode) {
-    const bd = typeof document !== "undefined" && typeof document.getElementById === "function"
-      ? document.getElementById("nsc-hub-backdrop")
-      : null;
-    if (!bd || !bd.classList || !bd.classList.contains("is-open")) return false;
-    return state.hubTab === "fans" && (state._hubFansMode || "fans") === subMode;
-  }
-
-  function maybeAutoQueryHubFans(subMode = state._hubFansMode || "fans") {
-    const mode = subMode === "follow" ? "follow" : "fans";
-    const scopeKey = `hub:${mode}`;
-    if (!isHubFansScopeActive(mode)) return;
-    if (state._hubFansAutoPausedScope === scopeKey) return;
-    const store = mode === "follow" ? state.followData : state.fansData;
-    if (!store || !Array.isArray(store.items) || store.items.length === 0) return;
-    runBatchLastSpeakQuery(store.items, {
-      auto: true,
-      scopeKey,
-      maxAutoItems: BATCH_AUTO_MAX_ITEMS,
-      isStillActive: () => isHubFansScopeActive(mode),
-    });
-  }
-
   function closeUserHubModal() {
     clearHubPointerGuard({ flush: false });
-    if (state.batchQuery && state.batchQuery.running && state.batchQuery.auto) {
-      abortBatchLastSpeakQuery();
-    }
     const bd = document.getElementById("nsc-hub-backdrop");
     if (!bd) return;
     const sdDrawer = typeof bd.querySelector === "function" ? bd.querySelector("#nsc-sd-drawer") : null;
@@ -42385,9 +42320,6 @@
         });
       }
       document.body.appendChild(bd);
-    }
-    if (tab !== "fans" && state.batchQuery && state.batchQuery.running && state.batchQuery.auto) {
-      abortBatchLastSpeakQuery();
     }
     state.hubTab = tab;
     bd.classList.add("is-open");
@@ -42418,19 +42350,8 @@
     } else if (tab === "stardust" && state.hubStardustView !== "analytics" && state.hubData.stardust.items.length === 0) {
       loadHubStardust(true);
     } else if (tab === "fans") {
-      state._hubFansAutoPausedScope = "";
-      if (!state.fansData.loaded && !state.fansData.loading) {
-        fetchFansOrFollow("fans").then(() => {
-          renderUserHubIfOpen();
-          maybeAutoQueryHubFans("fans");
-        });
-      }
-      if (!state.followData.loaded && !state.followData.loading) {
-        fetchFansOrFollow("follow").then(() => {
-          renderUserHubIfOpen();
-          maybeAutoQueryHubFans("follow");
-        });
-      }
+      if (!state.fansData.loaded && !state.fansData.loading) fetchFansOrFollow("fans").then(() => renderUserHubIfOpen());
+      if (!state.followData.loaded && !state.followData.loading) fetchFansOrFollow("follow").then(() => renderUserHubIfOpen());
     } else if (tab === "attendance") {
       if (state.hubData.board.items.length === 0) loadHubAttendanceBoard(true);
       syncTodayCheckinGainIfNeeded();
@@ -42444,9 +42365,6 @@
     }
 
     renderUserHub();
-    if (tab === "fans") {
-      maybeAutoQueryHubFans(state._hubFansMode || "fans");
-    }
   }
 
   function canOpenStardustAnalytics() {
@@ -42483,7 +42401,6 @@
         state.batchQuery.stopRequested = true;
         state.batchQuery.running = false;
       }
-      state._hubFansAutoPausedScope = "";
       _firstCommentController?.abort();
       _firstCommentController = null;
       _firstCommentReads.clear();

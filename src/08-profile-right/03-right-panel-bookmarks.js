@@ -1,10 +1,9 @@
   const BATCH_DELAY_PRESETS = [
-    { ms: 100, apiConcurrency: 3, deepConcurrency: 2, label: "极速 3并发·100ms" },
     { ms: 250, apiConcurrency: 2, deepConcurrency: 2, label: "温和 2并发·250ms" },
     { ms: 500, apiConcurrency: 1, deepConcurrency: 1, label: "稳妥 1并发·500ms" },
+    { ms: 100, apiConcurrency: 3, deepConcurrency: 2, label: "极速 3并发·100ms" },
   ];
   const BATCH_RATE_LIMIT_COOL_MS = 5200;
-  const BATCH_AUTO_MAX_ITEMS = 60;
 
   function normalizeBatchDelayMs(raw) {
     const n = Number(raw);
@@ -12,7 +11,7 @@
     if (n === 180) return 100;
     if (n === 350) return 250;
     if (n === 650) return 500;
-    return 100;
+    return 250;
   }
 
   function getBatchQueryDelayMs() {
@@ -41,7 +40,7 @@
   function formatBatchDelayLabel(ms) {
     const norm = normalizeBatchDelayMs(ms);
     const hit = BATCH_DELAY_PRESETS.find((p) => p.ms === norm);
-    return hit ? hit.label : `极速 3并发·${norm}ms`;
+    return hit ? hit.label : `温和 2并发·${norm}ms`;
   }
 
   function formatBatchButtonState(bq = state.batchQuery) {
@@ -140,8 +139,7 @@
   }
 
   let _batchAbortCtrl = null;
-  function abortBatchLastSpeakQuery({ pauseScope = "" } = {}) {
-    if (pauseScope) state._hubFansAutoPausedScope = pauseScope;
+  function abortBatchLastSpeakQuery() {
     if (state.batchQuery) {
       state.batchQuery.stopRequested = true;
       state.batchQuery.running = false;
@@ -270,21 +268,12 @@
     return btn;
   }
 
-  async function runBatchLastSpeakQuery(items, { auto = false, scopeKey = "", isStillActive = null, maxAutoItems = BATCH_AUTO_MAX_ITEMS } = {}) {
+  async function runBatchLastSpeakQuery(items) {
     if (state.batchQuery && state.batchQuery.running) {
-      if (!auto) {
-        abortBatchLastSpeakQuery({ pauseScope: scopeKey || state.batchQuery.scopeKey || "" });
-        if (typeof renderRightBody === "function") renderRightBody();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-        return;
-      }
-      if (!state.batchQuery.auto || (scopeKey && state.batchQuery.scopeKey === scopeKey)) {
-        return;
-      }
       abortBatchLastSpeakQuery();
-    }
-    if (!auto) {
-      state._hubFansAutoPausedScope = "";
+      if (typeof renderRightBody === "function") renderRightBody();
+      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
+      return;
     }
 
     const uid = state.currentUserId;
@@ -314,17 +303,9 @@
       }
     }
 
-    if (auto && maxAutoItems > 0 && apiTargets.length + pageOnlyTargets.length > maxAutoItems) {
-      const keepApi = Math.min(apiTargets.length, maxAutoItems);
-      apiTargets.length = keepApi;
-      pageOnlyTargets.length = Math.max(0, maxAutoItems - keepApi);
-    }
-
     if (apiTargets.length === 0 && pageOnlyTargets.length === 0) {
-      if (!auto) {
-        if (typeof renderRightBody === "function") renderRightBody();
-        if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
-      }
+      if (typeof renderRightBody === "function") renderRightBody();
+      if (typeof renderUserHubIfOpen === "function") renderUserHubIfOpen();
       return;
     }
 
@@ -336,8 +317,6 @@
       total: apiTargets.length > 0 ? apiTargets.length : pageOnlyTargets.length,
       phase: apiTargets.length > 0 ? "api" : "time",
       cooling: false,
-      auto: Boolean(auto),
-      scopeKey: String(scopeKey || ""),
       stopRequested: false,
     };
     state.batchQuery = batchObj;
@@ -346,8 +325,7 @@
       authGen === _profileAuthGen &&
       state.batchQuery === batchObj &&
       !batchObj.stopRequested &&
-      !(ctrl && ctrl.signal && ctrl.signal.aborted) &&
-      (typeof isStillActive !== "function" || Boolean(isStillActive()))
+      !(ctrl && ctrl.signal && ctrl.signal.aborted)
     );
     syncBatchQueryButtonsInDom();
 
@@ -543,10 +521,7 @@
     batchBtn.style.flex = "1";
     batchBtn.title = batchUi.title;
     batchBtn.textContent = batchUi.text;
-    batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems, {
-      auto: false,
-      scopeKey: typeLabel === "好友" ? "right:friends" : "right:fans",
-    }));
+    batchBtn.addEventListener("click", () => runBatchLastSpeakQuery(listItems));
 
     opSwitch.appendChild(sortBtn);
     opSwitch.appendChild(batchBtn);
