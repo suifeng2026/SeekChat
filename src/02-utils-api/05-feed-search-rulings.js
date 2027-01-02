@@ -773,33 +773,32 @@
     return maxId;
   }
 
-  async function fetchUserRulingRecords(username, force = false, opts = {}) {
+  async function fetchUserRulingRecords(username, force = false) {
     const cleanName = String(username || "").trim();
     if (!cleanName || cleanName === "Seeker") {
       return { ok: false, error: "invalid_username", rows: [] };
     }
-    const onPartial = opts && typeof opts.onPartial === "function" ? opts.onPartial : null;
     const cacheKey = cleanName.toLowerCase();
     const safeCacheKey = isSafeDictKey(cacheKey);
     const cached = safeCacheKey && state.rulingCache && Object.prototype.hasOwnProperty.call(state.rulingCache, cacheKey)
       ? state.rulingCache[cacheKey]
       : null;
     const isV2Cache = Boolean(cached && cached.v === RULING_CACHE_SCHEMA_VER);
-    const cachedCalibrated = Boolean(isV2Cache && (cached.calibrated || cached.source === "dual"));
-    const cacheTtl = cachedCalibrated ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
+    const isPrimaryFreshCache = Boolean(
+      isV2Cache && !cached.degraded && !cached.fallbackUsed && (cached.source === "ns-helper" || cached.source === "dual")
+    );
+    const cacheTtl = isPrimaryFreshCache ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
     if (!force && isV2Cache && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < cacheTtl) {
+      const src = cached.source === "xxboxx" ? "xxboxx" : "ns-helper";
+      const fallbackUsed = Boolean(cached.fallbackUsed || src === "xxboxx");
       return {
         ok: true,
         rows: cached.rows,
         fromCache: true,
         ts: cached.ts,
-        source: cached.source || (cachedCalibrated ? "dual" : "ns-helper"),
-        sources: Array.isArray(cached.sources)
-          ? cached.sources
-          : (cachedCalibrated ? ["ns-helper", "xxboxx"] : (cached.source ? [cached.source] : [])),
-        calibrated: cachedCalibrated,
-        degraded: !cachedCalibrated,
-        syncingSecond: false,
+        source: src,
+        fallbackUsed,
+        degraded: fallbackUsed,
         sourceErrors: cached.sourceErrors && typeof cached.sourceErrors === "object" ? { ...cached.sourceErrors } : {},
         maxRecordId: Number(cached.maxRecordId) || _maxRulingRecordId(cached.rows),
         addedCount: 0,
@@ -811,37 +810,16 @@
     if (force && !_xxboxxHardCooldown) _xxboxxCooldownUntil = 0;
 
     if (!force && _rulingInFlight.has(cacheKey)) {
-      const existing = _rulingInFlight.get(cacheKey);
-      if (onPartial) {
-        existing.partialListeners.add(onPartial);
-        if (existing.lastPartial) {
-          try { onPartial(existing.lastPartial); } catch (_) {}
-        }
-      }
-      return existing.promise;
+      return _rulingInFlight.get(cacheKey);
     }
 
     const prevCachedRows = cached && Array.isArray(cached.rows) ? cached.rows : [];
     const prevKeySet = new Set(prevCachedRows.map((r) => _rulingRowFingerprint(r)).filter(Boolean));
-    const entry = {
-      promise: null,
-      partialListeners: new Set(onPartial ? [onPartial] : []),
-      lastPartial: null,
-    };
-
-    const emitPartial = (payload) => {
-      entry.lastPartial = payload;
-      for (const fn of entry.partialListeners) {
-        try { fn(payload); } catch (_) {}
-      }
-    };
 
     const reqPromise = (async () => {
       let lastErr = "query_failed";
       let lastRetryAfter = 0;
       const sourceErrors = {};
-      let nsSettled = false;
-      let xxSettled = false;
 
       const trySource = async (sourceKey, fn) => {
         try {
@@ -870,84 +848,16 @@
         return null;
       };
 
-      const nsTask = trySource("ns-helper", fetchFromNsHelper).then((res) => {
-        nsSettled = true;
-        if (res && res.ok && !xxSettled && entry.partialListeners.size > 0) {
-          const partialRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(res.rows, prevCachedRows)
-            : res.rows;
-          emitPartial({
-            ok: true,
-            rows: partialRows,
-            fromCache: false,
-            ts: Date.now(),
-            source: "ns-helper",
-            sources: ["ns-helper"],
-            calibrated: false,
-            degraded: false,
-            partial: true,
-            syncingSecond: true,
-            sourceErrors: { ...sourceErrors },
-            maxRecordId: _maxRulingRecordId(partialRows),
-          });
-        }
-        return res;
-      });
-
-      const xxTask = trySource("xxboxx", fetchFromXxboxxSeek).then((res) => {
-        xxSettled = true;
-        if (res && res.ok && !nsSettled && entry.partialListeners.size > 0) {
-          const partialRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(prevCachedRows, res.rows)
-            : res.rows;
-          emitPartial({
-            ok: true,
-            rows: partialRows,
-            fromCache: false,
-            ts: Date.now(),
-            source: "xxboxx",
-            sources: ["xxboxx"],
-            calibrated: false,
-            degraded: false,
-            partial: true,
-            syncingSecond: true,
-            sourceErrors: { ...sourceErrors },
-            maxRecordId: _maxRulingRecordId(partialRows),
-          });
-        }
-        return res;
-      });
-
-      const [nsRes, xxRes] = await Promise.all([nsTask, xxTask]);
-      const okSources = [];
-      if (nsRes && nsRes.ok) okSources.push("ns-helper");
-      if (xxRes && xxRes.ok) okSources.push("xxboxx");
-
-      if (okSources.length > 0) {
-        const calibrated = okSources.length === 2;
-        let mergedRows;
-        if (calibrated) {
-          mergedRows = mergeCalibratedRulingRows(nsRes.rows, xxRes.rows);
-        } else if (nsRes && nsRes.ok) {
-          mergedRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(nsRes.rows, prevCachedRows)
-            : nsRes.rows;
-        } else {
-          // 主源暂不可用时增量保留既有本地缓存记录，避免更新较慢的备用源覆盖最新记录
-          mergedRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(prevCachedRows, xxRes.rows)
-            : xxRes.rows;
-        }
-        const sourceLabel = calibrated ? "dual" : okSources[0];
-        const maxRecordId = _maxRulingRecordId(mergedRows);
+      const commitSuccess = (rows, source, fallbackUsed) => {
+        const maxRecordId = _maxRulingRecordId(rows);
         let addedCount = 0;
         if (prevKeySet.size > 0) {
-          for (const r of mergedRows) {
+          for (const r of rows) {
             const k = _rulingRowFingerprint(r);
             if (k && !prevKeySet.has(k)) addedCount += 1;
           }
         } else {
-          addedCount = mergedRows.length;
+          addedCount = rows.length;
         }
         const nowTs = Date.now();
         if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
@@ -955,30 +865,44 @@
             v: RULING_CACHE_SCHEMA_VER,
             ts: nowTs,
             username: cleanName,
-            source: sourceLabel,
-            sources: okSources,
-            calibrated,
+            source,
+            fallbackUsed,
+            degraded: fallbackUsed,
             maxRecordId,
-            sourceErrors,
-            rows: mergedRows,
+            sourceErrors: fallbackUsed ? sourceErrors : {},
+            rows,
           };
           pruneTimedCache(state.rulingCache, 180, 120);
           scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
         }
         return {
           ok: true,
-          rows: mergedRows,
+          rows,
           fromCache: false,
           ts: nowTs,
-          source: sourceLabel,
-          sources: okSources,
-          calibrated,
-          degraded: !calibrated,
-          syncingSecond: false,
-          sourceErrors,
+          source,
+          fallbackUsed,
+          degraded: fallbackUsed,
+          sourceErrors: fallbackUsed ? sourceErrors : {},
           maxRecordId,
           addedCount,
         };
+      };
+
+      // 主源单发：正常直接走 ns-helper.z1rconium.com，不消耗备用源 api.xxboxx.de 配额
+      const nsRes = await trySource("ns-helper", fetchFromNsHelper);
+      if (nsRes && nsRes.ok) {
+        const primaryRows = mergeCalibratedRulingRows(nsRes.rows, []);
+        return commitSuccess(primaryRows, "ns-helper", false);
+      }
+
+      // 故障兜底：仅主源限流、熔断或网络异常时回退至 api.xxboxx.de，并与本地缓存增量合并防丢失较新记录
+      const xxRes = await trySource("xxboxx", fetchFromXxboxxSeek);
+      if (xxRes && xxRes.ok) {
+        const fallbackRows = prevCachedRows.length > 0
+          ? mergeCalibratedRulingRows(prevCachedRows, xxRes.rows)
+          : mergeCalibratedRulingRows([], xxRes.rows);
+        return commitSuccess(fallbackRows, "xxboxx", true);
       }
 
       return {
@@ -988,22 +912,19 @@
         rows: prevCachedRows,
         fromCache: prevCachedRows.length > 0,
         source: (cached && cached.source) || "",
-        sources: [],
-        calibrated: false,
+        fallbackUsed: true,
         degraded: true,
-        syncingSecond: false,
         sourceErrors,
         maxRecordId: _maxRulingRecordId(prevCachedRows),
         addedCount: 0,
       };
     })().finally(() => {
-      if (_rulingInFlight.get(cacheKey) === entry) {
+      if (_rulingInFlight.get(cacheKey) === reqPromise) {
         _rulingInFlight.delete(cacheKey);
       }
     });
 
-    entry.promise = reqPromise;
-    _rulingInFlight.set(cacheKey, entry);
+    _rulingInFlight.set(cacheKey, reqPromise);
     return reqPromise;
   }
 

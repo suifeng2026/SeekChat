@@ -33,6 +33,7 @@
 - **动态工具栏防重复绑定**：`#nsc-list-toolbar`、`#nsc-chat-actions`、`#nsc-right-scroll` 每次切频道/切态都会重绘；事件必须绑定在新建节点上或委托至持久父容器，严禁在每次渲染时向 `document` / `window` 重复挂匿名监听器。
 - **编辑器观察器性能死循环**：原生 `.md-editor` 的 `MutationObserver` 只能监听 `.tab-select.window_header` / `.mde-toolbar` 等工具栏容器，严禁对 `.CodeMirror` 内部子树使用 `subtree: true` 观测。
 - **搜索会话数据隔离**：官方搜索（`/search?q=...`、`/member?q=...`）结果必须写入独立的瞬态 `state.searchSession`，严禁混入 `state.channelData[chId].items` 或污染 `readMap`。
+- **社区鸣谢只增不删**：工作台 `src/plugins/core-workbench-base.js` 的 `CREDITS_GROUPS` 与 `README.md` 社区鸣谢列表中的既有贡献者与历史灵感条目一律**只增不删**；即使后续对应接口或网页停更、下线或改为兜底方案，也必须保留原贡献者鸣谢（可更新说明文案，严禁移除条目）。
 
 ## 4. 浏览器调试、网络采样与脱敏红线
 

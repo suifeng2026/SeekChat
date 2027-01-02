@@ -1674,10 +1674,7 @@
       targetName: "",
       rows: [],
       source: "",
-      sources: [],
-      calibrated: false,
-      degraded: false,
-      syncingSecond: false,
+      fallbackUsed: false,
       sourceErrors: {},
       error: "",
       retryAfter: 0,
@@ -1696,11 +1693,10 @@
       return list;
     };
 
-    const renderRulingStrip = (info, { keepDialogOpen = false } = {}) => {
+    const renderRulingStrip = (info) => {
       const strip = modal.querySelector("#nsc-p-ruling-strip");
       if (!strip) return;
-      const openDialog = modal.querySelector("#nsc-profile-ruling-dialog[open]");
-      if (openDialog && !keepDialogOpen) openDialog.close();
+      modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
       const targetName = String((info && info.name) || "").trim();
       const hasValidName = Boolean(targetName && targetName !== "Seeker");
 
@@ -1723,15 +1719,15 @@
       }
 
       if (rulingState.status === "loading" && rulingState.rows.length === 0) {
-        strip.innerHTML = `<div class="nsc-ruling-row"><span class="nsc-ruling-prefix">管理记录</span><span class="nsc-ruling-status">双源读取中...</span></div>`;
+        strip.innerHTML = `<div class="nsc-ruling-row"><span class="nsc-ruling-prefix">管理记录</span><span class="nsc-ruling-status">读取中...</span></div>`;
         return;
       }
 
       if (rulingState.status === "error" && rulingState.rows.length === 0) {
         const isLimited = rulingState.error === "rate_limited";
         const msg = isLimited
-          ? `双源限流中 (${rulingState.retryAfter || 60}s)`
-          : "双源查询暂不可用";
+          ? `限流中 (${rulingState.retryAfter || 60}s)`
+          : "查询暂不可用";
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <span class="${isLimited ? "nsc-ruling-warn-text" : "nsc-ruling-status"}"><span class="nsc-ruling-prefix">管理记录</span>${escHtml(msg)}</span>
@@ -1745,7 +1741,6 @@
       }
 
       const rows = rulingState.rows || [];
-      const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
       const formatDegradeReason = (rawErr) => {
         const s = String(rawErr || "").trim();
         if (!s) return "";
@@ -1753,27 +1748,11 @@
         return s;
       };
       const nsErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors["ns-helper"]);
-      const xxErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors.xxboxx);
-      const srcLabel = rulingState.syncingSecond
-        ? (rulingState.source === "ns-helper"
-          ? "已载入主源 ns-helper.z1rconium.com，正在增量校准 api.xxboxx.de..."
-          : "已载入备用源 api.xxboxx.de，正在增量校准 ns-helper.z1rconium.com...")
-        : isCalibrated
-          ? "增量双源校准 (ns-helper.z1rconium.com + api.xxboxx.de)"
-          : rulingState.source === "ns-helper"
-            ? `主源 ns-helper.z1rconium.com（备用源 api.xxboxx.de 暂不可用${xxErrText ? `：${xxErrText}` : ""}）`
-            : rulingState.source === "xxboxx"
-              ? `备用源 api.xxboxx.de（主源 ns-helper.z1rconium.com 暂不可用${nsErrText ? `：${nsErrText}` : ""}）`
-              : "管理记录";
-      const srcBadgeText = rulingState.syncingSecond
-        ? "校准中"
-        : isCalibrated
-          ? "双源"
-          : rulingState.source === "ns-helper"
-            ? "主源"
-            : rulingState.source === "xxboxx"
-              ? "备用源"
-              : "";
+      const isFallback = Boolean(rulingState.fallbackUsed || rulingState.source === "xxboxx");
+      const srcLabel = isFallback
+        ? `兜底源 api.xxboxx.de（主源 ns-helper.z1rconium.com 暂不可用${nsErrText ? `：${nsErrText}` : ""}）`
+        : "管理记录 (ns-helper.z1rconium.com)";
+      const srcBadgeText = isFallback ? "兜底源" : "";
       if (rows.length === 0) {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
@@ -1803,7 +1782,6 @@
         .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
 
-      const prevExpandedFilter = openDialog ? (strip.querySelector('.nsc-ruling-tag[aria-expanded="true"]')?.dataset?.rfilter || "") : "";
       strip.innerHTML = `
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
@@ -1821,9 +1799,7 @@
       const dialog = modal.querySelector("#nsc-profile-ruling-dialog");
       const detail = dialog.querySelector(".nsc-profile-ruling-detail");
       const close = dialog.querySelector("[data-ruling-close]");
-      let invoker = prevExpandedFilter ? strip.querySelector(`.nsc-ruling-tag[data-rfilter="${prevExpandedFilter}"]`) : null;
-      if (invoker && dialog.open) invoker.setAttribute("aria-expanded", "true");
-      let outsideDown = false;
+      let invoker, outsideDown = false;
       const openRecords = (button) => {
         if (!profileCurrent() || dialog.open) return;
         const previewList = filterRulingRows(rows, button.dataset.rfilter || "all");
@@ -1887,47 +1863,25 @@
       const cleanName = String(targetName || "").trim();
       if (!cleanName || cleanName === "Seeker") return;
       if (!force && rulingState.targetName === cleanName && rulingState.status !== "idle") return;
-      const isSameTarget = rulingState.targetName === cleanName;
-      if (!isSameTarget) {
+      if (rulingState.targetName !== cleanName) {
         rulingState.rows = [];
         rulingState.source = "";
-        rulingState.sources = [];
-        rulingState.calibrated = false;
-        rulingState.degraded = false;
+        rulingState.fallbackUsed = false;
         rulingState.sourceErrors = {};
       }
       rulingState.targetName = cleanName;
       const request = ++rulingState.request;
       rulingState.status = "loading";
-      rulingState.syncingSecond = false;
       rulingState.error = "";
-      renderRulingStrip({ name: cleanName }, { keepDialogOpen: isSameTarget });
+      renderRulingStrip({ name: cleanName });
 
-      const onPartial = (partial) => {
-        if (!profileCurrent() || request !== rulingState.request || String(currentInfo?.name || "").trim() !== cleanName) return;
-        if (!partial || !partial.ok) return;
-        rulingState.status = "ready";
-        rulingState.rows = Array.isArray(partial.rows) ? partial.rows : [];
-        rulingState.source = partial.source || "";
-        rulingState.sources = Array.isArray(partial.sources) ? partial.sources : [];
-        rulingState.calibrated = false;
-        rulingState.degraded = false;
-        rulingState.syncingSecond = Boolean(partial.syncingSecond);
-        rulingState.sourceErrors = partial.sourceErrors && typeof partial.sourceErrors === "object" ? { ...partial.sourceErrors } : {};
-        rulingState.error = "";
-        renderRulingStrip({ name: cleanName }, { keepDialogOpen: true });
-      };
-
-      const res = await fetchUserRulingRecords(cleanName, force, { onPartial });
+      const res = await fetchUserRulingRecords(cleanName, force);
       if (!profileCurrent() || request !== rulingState.request || String(currentInfo?.name || "").trim() !== cleanName) return;
-      rulingState.syncingSecond = false;
       if (res && res.ok) {
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
-        rulingState.source = res.source || "";
-        rulingState.sources = Array.isArray(res.sources) ? res.sources : [];
-        rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
-        rulingState.degraded = Boolean(res.degraded);
+        rulingState.source = res.source || "ns-helper";
+        rulingState.fallbackUsed = Boolean(res.fallbackUsed || res.source === "xxboxx");
         rulingState.sourceErrors = res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.error = "";
       } else {
@@ -1935,13 +1889,11 @@
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
-        rulingState.sources = [];
-        rulingState.calibrated = false;
-        rulingState.degraded = true;
+        rulingState.fallbackUsed = true;
         rulingState.sourceErrors = res && res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
-      renderRulingStrip({ name: cleanName }, { keepDialogOpen: true });
+      renderRulingStrip({ name: cleanName });
     };
 
     let followBusy = false, followError = "", followSyncMsg = "", blackBusy = false, blackError = "";

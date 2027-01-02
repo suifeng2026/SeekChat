@@ -4,7 +4,7 @@
 
 **面向 NodeSeek 的零依赖、插槽化、macOS 原生桌面级四栏群聊工作台。**
 
-[![Version](https://img.shields.io/badge/Version-v7.29.56-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
+[![Version](https://img.shields.io/badge/Version-v7.29.57-007aff.svg)](https://github.com/suifeng2026/SeekChat/releases)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34c759.svg)](https://github.com/suifeng2026/SeekChat)
 [![Platform](https://img.shields.io/badge/Platform-NodeSeek-ff6b4a.svg)](https://www.nodeseek.com/)
 [![Themes](https://img.shields.io/badge/Appearance-Light%20%7C%20Dusk%20%7C%20Dark%20%7C%20Custom-5856d6.svg)](https://github.com/suifeng2026/SeekChat)
@@ -137,7 +137,8 @@ npm run check
 - **dajie000**：[NS 综合插件](https://www.nodeseek.com/post-680034-1)
 - **sss1231**：[萌系封边 CSS 与 Pro/X 冲突排查注释](https://www.nodeseek.com/post-873573-1) · [Pro 脚本 Bug 与管理处罚记录时区适配建议](https://www.nodeseek.com/post-954830-1)
 - **小号**：[NodeSeek 热榜插件](https://www.nodeseek.com/post-556551-1)
-- **slugger**：[NS 用户管理记录查询油猴脚本](https://www.nodeseek.com/post-632572-1) · [api.xxboxx.de](https://api.xxboxx.de/)
+- **slugger**：[NS 用户管理记录查询油猴脚本](https://www.nodeseek.com/post-632572-1) · [api.xxboxx.de](https://api.xxboxx.de/)（历史灵感与故障兜底源）
+- **昶-**：分享 nodeseek-rulings 管理记录网页查询思路与结构参考（[个人主页](https://www.nodeseek.com/space/24766)）
 - **Kingrz**：[NodeSeek 管理记录查询 API](https://www.nodeseek.com/post-1128386-1) · [ns-helper.z1rconium.com](https://ns-helper.z1rconium.com/)（[个人主页](https://www.nodeseek.com/space/26917)）
 - **ceocok**：[主题 / 评论 / 收藏全量增量检索方案](https://www.nodeseek.com/post-1088483-1)
 - **ICMP不可达喵**：[免费补货监控生态](https://www.nodeseek.com/post-1088748-1)（[个人主页](https://www.nodeseek.com/space/28302)）

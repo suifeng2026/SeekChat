@@ -275,10 +275,9 @@ test("v7.29.56: mergeCalibratedRulingRows preserves distinct recordIds on same p
   assert.ok(summary.tags.some((t) => t.filter === "other" && t.label === "管理 2"), "non-move management records must be accessible via 管理 tag");
 });
 
-test("v7.29.56: incremental dual-source fires onPartial fast, upgrades legacy v1 cache, and never wipes newer ns-helper records when degraded to lagging xxboxx", async () => {
-  let resolveXxboxx;
+test("v7.29.57: primary single-send skips xxboxx when ns-helper is healthy, upgrades legacy v1 cache, and failover preserves newer cached ns-helper records", async () => {
   let nsMode = "ok";
-  const partials = [];
+  let xxFetchCount = 0;
   const legacyV1Cache = {
     tongtong: {
       ts: Date.now() - 1000, // fresh under old v1, but missing v:2 so must upgrade!
@@ -313,92 +312,81 @@ test("v7.29.56: incremental dual-source fires onPartial fast, upgrades legacy v1
         });
       }
     },
-    fetchImpl: () => new Promise((resolve) => { resolveXxboxx = resolve; }),
+    fetchImpl: async () => {
+      xxFetchCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          rows: [
+            { record_id: 14447, reason_text: "旧罚单", actions_text: "-30鸡腿 5/16/2025, 9:25:04 AM", action_points_delta: -30, action_mute_days: 90, action_read_level: 1, action_category: "punish", post_url: "/post-340551-1#0" },
+          ],
+        }),
+      };
+    },
   });
 
-  // 1) Legacy v1 cache does NOT short-circuit; fast ns-helper emits onPartial before slow xxboxx finishes
-  const pending = sbox.fetchUserRulingRecords("TongTong", false, {
-    onPartial: (p) => partials.push(p),
-  });
-  await new Promise((r) => setTimeout(r, 15));
-  assert.equal(partials.length, 1, "fast ns-helper must fire onPartial while xxboxx is still pending");
-  assert.equal(partials[0].syncingSecond, true);
-  assert.equal(partials[0].rows[0].recordId, "35700");
-
-  // Resolve slow lagging xxboxx (only knows old 14447)
-  resolveXxboxx({
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify({
-      ok: true,
-      rows: [
-        { record_id: 14447, reason_text: "旧罚单", actions_text: "-30鸡腿 5/16/2025, 9:25:04 AM", action_points_delta: -30, action_mute_days: 90, action_read_level: 1, action_category: "punish", post_url: "/post-340551-1#0" },
-      ],
-    }),
-  });
-  const finalRes = await pending;
-  assert.equal(finalRes.ok, true);
-  assert.equal(finalRes.calibrated, true);
-  assert.equal(finalRes.source, "dual");
-  assert.equal(finalRes.rows.length, 2);
-  assert.equal(finalRes.addedCount, 1, "incremental delta must count the 1 newly discovered record (35700)");
+  // 1) Legacy v1 cache upgrades via single ns-helper request; zero calls to api.xxboxx.de
+  const primaryRes = await sbox.fetchUserRulingRecords("TongTong", false);
+  assert.equal(primaryRes.ok, true);
+  assert.equal(primaryRes.source, "ns-helper");
+  assert.equal(primaryRes.fallbackUsed, false);
+  assert.equal(primaryRes.degraded, false);
+  assert.equal(primaryRes.rows.length, 2);
+  assert.equal(primaryRes.addedCount, 1, "incremental delta must count the 1 newly discovered record (35700)");
+  assert.equal(xxFetchCount, 0, "primary single-send must NOT call api.xxboxx.de when ns-helper succeeds");
   assert.equal(sbox.state.rulingCache.tongtong.v, 2);
 
-  // 2) Later force refresh when ns-helper hits 503 circuit breaker and only lagging xxboxx responds:
+  // 2) Later force refresh when ns-helper hits 503 circuit breaker -> failover to api.xxboxx.de
   //    MUST preserve newer cached record 35700 incrementally (non-regressive merge)!
   nsMode = "503";
-  sbox.fetch = async () => ({
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify({
-      ok: true,
-      rows: [
-        { record_id: 14447, reason_text: "旧罚单", actions_text: "-30鸡腿 5/16/2025, 9:25:04 AM", action_points_delta: -30, action_mute_days: 90, action_read_level: 1, action_category: "punish", post_url: "/post-340551-1#0" },
-      ],
-    }),
-  });
-  const degradedRes = await sbox.fetchUserRulingRecords("TongTong", true);
-  assert.equal(degradedRes.ok, true);
-  assert.equal(degradedRes.source, "xxboxx");
-  assert.equal(degradedRes.degraded, true);
-  assert.equal(degradedRes.sourceErrors["ns-helper"], "整机负载超限，API 熔断中");
-  assert.equal(degradedRes.rows.length, 2, "degraded lagging backup must NOT wipe newer cached ns-helper record 35700");
-  assert.equal(degradedRes.rows[0].recordId, "35700");
+  const failoverRes = await sbox.fetchUserRulingRecords("TongTong", true);
+  assert.equal(failoverRes.ok, true);
+  assert.equal(failoverRes.source, "xxboxx");
+  assert.equal(failoverRes.fallbackUsed, true);
+  assert.equal(failoverRes.degraded, true);
+  assert.equal(xxFetchCount, 1, "failover must invoke api.xxboxx.de once when ns-helper is unavailable");
+  assert.equal(failoverRes.sourceErrors["ns-helper"], "整机负载超限，API 熔断中");
+  assert.equal(failoverRes.rows.length, 2, "failover lagging backup must NOT wipe newer cached ns-helper record 35700");
+  assert.equal(failoverRes.rows[0].recordId, "35700");
 });
 
-test("v7.29.56: workbench credits & README include Kingrz (UID 26917, post-1128386-1) and remove dead web-query entry", () => {
+test("v7.29.57: workbench credits & README preserve all three ruling contributors (slugger, 昶-, Kingrz) without deletion", () => {
   const workbenchSrc = fs.readFileSync(path.join(ROOT, "src/plugins/core-workbench-base.js"), "utf8");
   const readmeSrc = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
   const profileSrc = readCoreModule("08-profile-right");
 
+  // Workbench credits keep slugger, 昶- (UID 24766), and Kingrz (UID 26917)
+  assert.match(workbenchSrc, /author:\s*"slugger"/);
+  assert.match(workbenchSrc, /author:\s*"昶-"/);
+  assert.match(workbenchSrc, /uid:\s*"24766"/);
   assert.match(workbenchSrc, /author:\s*"Kingrz"/);
   assert.match(workbenchSrc, /uid:\s*"26917"/);
   assert.match(workbenchSrc, /https:\/\/www\.nodeseek\.com\/post-1128386-1/);
   assert.match(workbenchSrc, /https:\/\/www\.nodeseek\.com\/space\/26917/);
   assert.match(workbenchSrc, /ns-helper\.z1rconium\.com/);
-  assert.doesNotMatch(workbenchSrc, /管理记录网页版查询参考|nodeseek-rulings|昶-|网页查询源/);
 
+  // README preserves all three contributors
+  assert.match(readmeSrc, /\*\*slugger\*\*/);
+  assert.match(readmeSrc, /\*\*昶-\*\*/);
   assert.match(readmeSrc, /\*\*Kingrz\*\*/);
   assert.match(readmeSrc, /https:\/\/www\.nodeseek\.com\/post-1128386-1/);
   assert.match(readmeSrc, /https:\/\/ns-helper\.z1rconium\.com\//);
-  assert.doesNotMatch(readmeSrc, /898252\.xyz|昶-/);
 
-  // Profile modal wires onPartial progressive calibration and keeps open dialog alive during background 2nd-source sync
-  assert.match(profileSrc, /fetchUserRulingRecords\(cleanName,\s*force,\s*\{\s*onPartial\s*\}\)/);
-  assert.match(profileSrc, /keepDialogOpen/);
+  // Profile modal renders clean primary strip and failover badge only on fallback
+  assert.match(profileSrc, /兜底源/);
   assert.match(profileSrc, /filterKey === "other"/);
 });
 
-test("v7.29.56: openUserProfileModal renders onPartial immediately and completes 2nd-source dual calibration without closing open ruling dialog", async () => {
+test("v7.29.57: openUserProfileModal keeps primary strip clean and shows 兜底源 badge with primary reason on failover", async () => {
   const utilsSrc = readCoreModule("02-utils-api");
   const profileSrc = readCoreModule("08-profile-right");
   const rulingStrip = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
-  let dialogOpen = false;
-  let dialogCloseCount = 0;
   const dialog = {
-    get open() { return dialogOpen; },
-    showModal() { dialogOpen = true; },
-    close() { dialogOpen = false; dialogCloseCount += 1; },
+    open: false,
+    showModal() { this.open = true; },
+    close() { this.open = false; },
     querySelector: () => ({ innerHTML: "", textContent: "", scrollTop: 0, querySelectorAll: () => [] }),
   };
   const makeNode = () => ({
@@ -414,7 +402,7 @@ test("v7.29.56: openUserProfileModal renders onPartial immediately and completes
   });
   const modal = {
     querySelector: (sel) => {
-      if (sel === "#nsc-profile-ruling-dialog[open]") return dialogOpen ? dialog : null;
+      if (sel === "#nsc-profile-ruling-dialog[open]") return dialog.open ? dialog : null;
       if (sel === "#nsc-profile-ruling-dialog") return dialog;
       if (sel === "#nsc-p-ruling-strip") return rulingStrip;
       if (sel === "#nsc-p-follow") return { dataset: {}, setAttribute() {}, removeAttribute() {}, querySelector: () => ({ textContent: "", dataset: {} }) };
@@ -428,7 +416,6 @@ test("v7.29.56: openUserProfileModal renders onPartial immediately and completes
   };
   const backdrop = { classList: { add() {}, remove() {}, contains: () => true } };
 
-  let resolveFinal;
   const ctx = {
     console, Math, Date, RegExp, JSON, URL, URLSearchParams, Set, Map, Array, Object, String, Number, Boolean, Promise, Error,
     AbortController, TextDecoder, TextEncoder, setTimeout, clearTimeout,
@@ -467,45 +454,30 @@ test("v7.29.56: openUserProfileModal renders onPartial immediately and completes
 
   ctx.renderRightBody = ctx.renderUserHubIfOpen = ctx.syncUserBadgeToChatDom = () => {};
   ctx.fetchUserProfile = async () => ({ uid: "26917", name: "Kingrz", avatar: "/avatar/26917.png", level: "Lv4", days: "300天" });
-  ctx.fetchUserRulingRecords = (_name, _force, opts) => new Promise((resolve) => {
-    resolveFinal = resolve;
-    setTimeout(() => {
-      opts?.onPartial?.({
-        ok: true,
-        source: "ns-helper",
-        sources: ["ns-helper"],
-        calibrated: false,
-        degraded: false,
-        syncingSecond: true,
-        sourceErrors: {},
-        rows: [{ recordId: "35701", kind: "other", kindLabel: "管理", reasonText: "-", cleanActions: "锁定帖子 · xe", muteDays: 0, moveTo: "", pointsDelta: null, utcMs: Date.now() }],
-      });
-    }, 5);
-  });
 
-  const openPromise = ctx.openUserProfileModal({ uid: "26917", name: "Kingrz", avatar: "/avatar/26917.png" });
-  await new Promise((r) => setTimeout(r, 25));
-  assert.match(rulingStrip.innerHTML, /记录 1/);
-  assert.match(rulingStrip.innerHTML, /校准中/);
-
-  // Simulate user clicking tag and opening the ruling dialog before 2nd source finishes
-  dialogOpen = true;
-  const closeBeforeFinal = dialogCloseCount;
-
-  resolveFinal({
+  // 1) Primary success: clean strip with no failover badge
+  ctx.fetchUserRulingRecords = async () => ({
     ok: true,
-    source: "dual",
-    sources: ["ns-helper", "xxboxx"],
-    calibrated: true,
+    source: "ns-helper",
+    fallbackUsed: false,
     degraded: false,
-    syncingSecond: false,
     sourceErrors: {},
     rows: [{ recordId: "35701", kind: "other", kindLabel: "管理", reasonText: "-", cleanActions: "锁定帖子 · xe", muteDays: 0, moveTo: "", pointsDelta: null, utcMs: Date.now() }],
   });
-  await openPromise;
-  await new Promise((r) => setTimeout(r, 15));
+  await ctx.openUserProfileModal({ uid: "26917", name: "Kingrz", avatar: "/avatar/26917.png" });
+  assert.match(rulingStrip.innerHTML, /记录 1/);
+  assert.doesNotMatch(rulingStrip.innerHTML, /兜底源/);
 
-  assert.equal(dialogOpen, true, "2nd-source calibration completion must NOT close an open ruling dialog");
-  assert.equal(dialogCloseCount, closeBeforeFinal, "dialog.close() must not be invoked during keepDialogOpen calibration update");
-  assert.match(rulingStrip.innerHTML, />双源</);
+  // 2) Failover to xxboxx: displays 兜底源 badge and primary outage reason tooltip
+  ctx.fetchUserRulingRecords = async () => ({
+    ok: true,
+    source: "xxboxx",
+    fallbackUsed: true,
+    degraded: true,
+    sourceErrors: { "ns-helper": "整机负载超限，API 熔断中" },
+    rows: [{ recordId: "14447", kind: "punish", kindLabel: "处罚", reasonText: "违规", cleanActions: "-10鸡腿", muteDays: 0, moveTo: "", pointsDelta: -10, utcMs: Date.now() }],
+  });
+  await ctx.openUserProfileModal({ uid: "26917", name: "Kingrz", avatar: "/avatar/26917.png" });
+  assert.match(rulingStrip.innerHTML, />兜底源</);
+  assert.match(rulingStrip.innerHTML, /整机负载超限，API 熔断中/);
 });

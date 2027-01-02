@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SeekChat
 // @namespace    https://www.nodeseek.com/
-// @version      7.29.56
+// @version      7.29.57
 // @description  将 NodeSeek 重构为零依赖 macOS 四栏群聊工作台：频道瀑布流、居中楼中楼、消息中心、热榜社交、星辰与投票卡片及个人中心悬浮窗。
 // @author       80hou
 // @match        https://www.nodeseek.com/*
@@ -725,7 +725,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.56",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.57",
       latest: "",
       installUrl: "",
       hasUpdate: false,
@@ -7314,33 +7314,32 @@
     return maxId;
   }
 
-  async function fetchUserRulingRecords(username, force = false, opts = {}) {
+  async function fetchUserRulingRecords(username, force = false) {
     const cleanName = String(username || "").trim();
     if (!cleanName || cleanName === "Seeker") {
       return { ok: false, error: "invalid_username", rows: [] };
     }
-    const onPartial = opts && typeof opts.onPartial === "function" ? opts.onPartial : null;
     const cacheKey = cleanName.toLowerCase();
     const safeCacheKey = isSafeDictKey(cacheKey);
     const cached = safeCacheKey && state.rulingCache && Object.prototype.hasOwnProperty.call(state.rulingCache, cacheKey)
       ? state.rulingCache[cacheKey]
       : null;
     const isV2Cache = Boolean(cached && cached.v === RULING_CACHE_SCHEMA_VER);
-    const cachedCalibrated = Boolean(isV2Cache && (cached.calibrated || cached.source === "dual"));
-    const cacheTtl = cachedCalibrated ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
+    const isPrimaryFreshCache = Boolean(
+      isV2Cache && !cached.degraded && !cached.fallbackUsed && (cached.source === "ns-helper" || cached.source === "dual")
+    );
+    const cacheTtl = isPrimaryFreshCache ? RULING_CACHE_TTL_MS : RULING_DEGRADED_CACHE_TTL_MS;
     if (!force && isV2Cache && Array.isArray(cached.rows) && Date.now() - (cached.ts || 0) < cacheTtl) {
+      const src = cached.source === "xxboxx" ? "xxboxx" : "ns-helper";
+      const fallbackUsed = Boolean(cached.fallbackUsed || src === "xxboxx");
       return {
         ok: true,
         rows: cached.rows,
         fromCache: true,
         ts: cached.ts,
-        source: cached.source || (cachedCalibrated ? "dual" : "ns-helper"),
-        sources: Array.isArray(cached.sources)
-          ? cached.sources
-          : (cachedCalibrated ? ["ns-helper", "xxboxx"] : (cached.source ? [cached.source] : [])),
-        calibrated: cachedCalibrated,
-        degraded: !cachedCalibrated,
-        syncingSecond: false,
+        source: src,
+        fallbackUsed,
+        degraded: fallbackUsed,
         sourceErrors: cached.sourceErrors && typeof cached.sourceErrors === "object" ? { ...cached.sourceErrors } : {},
         maxRecordId: Number(cached.maxRecordId) || _maxRulingRecordId(cached.rows),
         addedCount: 0,
@@ -7352,37 +7351,16 @@
     if (force && !_xxboxxHardCooldown) _xxboxxCooldownUntil = 0;
 
     if (!force && _rulingInFlight.has(cacheKey)) {
-      const existing = _rulingInFlight.get(cacheKey);
-      if (onPartial) {
-        existing.partialListeners.add(onPartial);
-        if (existing.lastPartial) {
-          try { onPartial(existing.lastPartial); } catch (_) {}
-        }
-      }
-      return existing.promise;
+      return _rulingInFlight.get(cacheKey);
     }
 
     const prevCachedRows = cached && Array.isArray(cached.rows) ? cached.rows : [];
     const prevKeySet = new Set(prevCachedRows.map((r) => _rulingRowFingerprint(r)).filter(Boolean));
-    const entry = {
-      promise: null,
-      partialListeners: new Set(onPartial ? [onPartial] : []),
-      lastPartial: null,
-    };
-
-    const emitPartial = (payload) => {
-      entry.lastPartial = payload;
-      for (const fn of entry.partialListeners) {
-        try { fn(payload); } catch (_) {}
-      }
-    };
 
     const reqPromise = (async () => {
       let lastErr = "query_failed";
       let lastRetryAfter = 0;
       const sourceErrors = {};
-      let nsSettled = false;
-      let xxSettled = false;
 
       const trySource = async (sourceKey, fn) => {
         try {
@@ -7411,84 +7389,16 @@
         return null;
       };
 
-      const nsTask = trySource("ns-helper", fetchFromNsHelper).then((res) => {
-        nsSettled = true;
-        if (res && res.ok && !xxSettled && entry.partialListeners.size > 0) {
-          const partialRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(res.rows, prevCachedRows)
-            : res.rows;
-          emitPartial({
-            ok: true,
-            rows: partialRows,
-            fromCache: false,
-            ts: Date.now(),
-            source: "ns-helper",
-            sources: ["ns-helper"],
-            calibrated: false,
-            degraded: false,
-            partial: true,
-            syncingSecond: true,
-            sourceErrors: { ...sourceErrors },
-            maxRecordId: _maxRulingRecordId(partialRows),
-          });
-        }
-        return res;
-      });
-
-      const xxTask = trySource("xxboxx", fetchFromXxboxxSeek).then((res) => {
-        xxSettled = true;
-        if (res && res.ok && !nsSettled && entry.partialListeners.size > 0) {
-          const partialRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(prevCachedRows, res.rows)
-            : res.rows;
-          emitPartial({
-            ok: true,
-            rows: partialRows,
-            fromCache: false,
-            ts: Date.now(),
-            source: "xxboxx",
-            sources: ["xxboxx"],
-            calibrated: false,
-            degraded: false,
-            partial: true,
-            syncingSecond: true,
-            sourceErrors: { ...sourceErrors },
-            maxRecordId: _maxRulingRecordId(partialRows),
-          });
-        }
-        return res;
-      });
-
-      const [nsRes, xxRes] = await Promise.all([nsTask, xxTask]);
-      const okSources = [];
-      if (nsRes && nsRes.ok) okSources.push("ns-helper");
-      if (xxRes && xxRes.ok) okSources.push("xxboxx");
-
-      if (okSources.length > 0) {
-        const calibrated = okSources.length === 2;
-        let mergedRows;
-        if (calibrated) {
-          mergedRows = mergeCalibratedRulingRows(nsRes.rows, xxRes.rows);
-        } else if (nsRes && nsRes.ok) {
-          mergedRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(nsRes.rows, prevCachedRows)
-            : nsRes.rows;
-        } else {
-          // 主源暂不可用时增量保留既有本地缓存记录，避免更新较慢的备用源覆盖最新记录
-          mergedRows = prevCachedRows.length > 0
-            ? mergeCalibratedRulingRows(prevCachedRows, xxRes.rows)
-            : xxRes.rows;
-        }
-        const sourceLabel = calibrated ? "dual" : okSources[0];
-        const maxRecordId = _maxRulingRecordId(mergedRows);
+      const commitSuccess = (rows, source, fallbackUsed) => {
+        const maxRecordId = _maxRulingRecordId(rows);
         let addedCount = 0;
         if (prevKeySet.size > 0) {
-          for (const r of mergedRows) {
+          for (const r of rows) {
             const k = _rulingRowFingerprint(r);
             if (k && !prevKeySet.has(k)) addedCount += 1;
           }
         } else {
-          addedCount = mergedRows.length;
+          addedCount = rows.length;
         }
         const nowTs = Date.now();
         if (safeCacheKey && state.rulingCache && typeof state.rulingCache === "object") {
@@ -7496,30 +7406,44 @@
             v: RULING_CACHE_SCHEMA_VER,
             ts: nowTs,
             username: cleanName,
-            source: sourceLabel,
-            sources: okSources,
-            calibrated,
+            source,
+            fallbackUsed,
+            degraded: fallbackUsed,
             maxRecordId,
-            sourceErrors,
-            rows: mergedRows,
+            sourceErrors: fallbackUsed ? sourceErrors : {},
+            rows,
           };
           pruneTimedCache(state.rulingCache, 180, 120);
           scheduleSaveJson(LS.RULING_CACHE, state.rulingCache);
         }
         return {
           ok: true,
-          rows: mergedRows,
+          rows,
           fromCache: false,
           ts: nowTs,
-          source: sourceLabel,
-          sources: okSources,
-          calibrated,
-          degraded: !calibrated,
-          syncingSecond: false,
-          sourceErrors,
+          source,
+          fallbackUsed,
+          degraded: fallbackUsed,
+          sourceErrors: fallbackUsed ? sourceErrors : {},
           maxRecordId,
           addedCount,
         };
+      };
+
+      // 主源单发：正常直接走 ns-helper.z1rconium.com，不消耗备用源 api.xxboxx.de 配额
+      const nsRes = await trySource("ns-helper", fetchFromNsHelper);
+      if (nsRes && nsRes.ok) {
+        const primaryRows = mergeCalibratedRulingRows(nsRes.rows, []);
+        return commitSuccess(primaryRows, "ns-helper", false);
+      }
+
+      // 故障兜底：仅主源限流、熔断或网络异常时回退至 api.xxboxx.de，并与本地缓存增量合并防丢失较新记录
+      const xxRes = await trySource("xxboxx", fetchFromXxboxxSeek);
+      if (xxRes && xxRes.ok) {
+        const fallbackRows = prevCachedRows.length > 0
+          ? mergeCalibratedRulingRows(prevCachedRows, xxRes.rows)
+          : mergeCalibratedRulingRows([], xxRes.rows);
+        return commitSuccess(fallbackRows, "xxboxx", true);
       }
 
       return {
@@ -7529,22 +7453,19 @@
         rows: prevCachedRows,
         fromCache: prevCachedRows.length > 0,
         source: (cached && cached.source) || "",
-        sources: [],
-        calibrated: false,
+        fallbackUsed: true,
         degraded: true,
-        syncingSecond: false,
         sourceErrors,
         maxRecordId: _maxRulingRecordId(prevCachedRows),
         addedCount: 0,
       };
     })().finally(() => {
-      if (_rulingInFlight.get(cacheKey) === entry) {
+      if (_rulingInFlight.get(cacheKey) === reqPromise) {
         _rulingInFlight.delete(cacheKey);
       }
     });
 
-    entry.promise = reqPromise;
-    _rulingInFlight.set(cacheKey, entry);
+    _rulingInFlight.set(cacheKey, reqPromise);
     return reqPromise;
   }
 
@@ -37316,10 +37237,7 @@
       targetName: "",
       rows: [],
       source: "",
-      sources: [],
-      calibrated: false,
-      degraded: false,
-      syncingSecond: false,
+      fallbackUsed: false,
       sourceErrors: {},
       error: "",
       retryAfter: 0,
@@ -37338,11 +37256,10 @@
       return list;
     };
 
-    const renderRulingStrip = (info, { keepDialogOpen = false } = {}) => {
+    const renderRulingStrip = (info) => {
       const strip = modal.querySelector("#nsc-p-ruling-strip");
       if (!strip) return;
-      const openDialog = modal.querySelector("#nsc-profile-ruling-dialog[open]");
-      if (openDialog && !keepDialogOpen) openDialog.close();
+      modal.querySelector("#nsc-profile-ruling-dialog[open]")?.close();
       const targetName = String((info && info.name) || "").trim();
       const hasValidName = Boolean(targetName && targetName !== "Seeker");
 
@@ -37365,15 +37282,15 @@
       }
 
       if (rulingState.status === "loading" && rulingState.rows.length === 0) {
-        strip.innerHTML = `<div class="nsc-ruling-row"><span class="nsc-ruling-prefix">管理记录</span><span class="nsc-ruling-status">双源读取中...</span></div>`;
+        strip.innerHTML = `<div class="nsc-ruling-row"><span class="nsc-ruling-prefix">管理记录</span><span class="nsc-ruling-status">读取中...</span></div>`;
         return;
       }
 
       if (rulingState.status === "error" && rulingState.rows.length === 0) {
         const isLimited = rulingState.error === "rate_limited";
         const msg = isLimited
-          ? `双源限流中 (${rulingState.retryAfter || 60}s)`
-          : "双源查询暂不可用";
+          ? `限流中 (${rulingState.retryAfter || 60}s)`
+          : "查询暂不可用";
         strip.innerHTML = `
           <div class="nsc-ruling-row">
             <span class="${isLimited ? "nsc-ruling-warn-text" : "nsc-ruling-status"}"><span class="nsc-ruling-prefix">管理记录</span>${escHtml(msg)}</span>
@@ -37387,7 +37304,6 @@
       }
 
       const rows = rulingState.rows || [];
-      const isCalibrated = Boolean(rulingState.calibrated || rulingState.source === "dual");
       const formatDegradeReason = (rawErr) => {
         const s = String(rawErr || "").trim();
         if (!s) return "";
@@ -37395,27 +37311,11 @@
         return s;
       };
       const nsErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors["ns-helper"]);
-      const xxErrText = formatDegradeReason(rulingState.sourceErrors && rulingState.sourceErrors.xxboxx);
-      const srcLabel = rulingState.syncingSecond
-        ? (rulingState.source === "ns-helper"
-          ? "已载入主源 ns-helper.z1rconium.com，正在增量校准 api.xxboxx.de..."
-          : "已载入备用源 api.xxboxx.de，正在增量校准 ns-helper.z1rconium.com...")
-        : isCalibrated
-          ? "增量双源校准 (ns-helper.z1rconium.com + api.xxboxx.de)"
-          : rulingState.source === "ns-helper"
-            ? `主源 ns-helper.z1rconium.com（备用源 api.xxboxx.de 暂不可用${xxErrText ? `：${xxErrText}` : ""}）`
-            : rulingState.source === "xxboxx"
-              ? `备用源 api.xxboxx.de（主源 ns-helper.z1rconium.com 暂不可用${nsErrText ? `：${nsErrText}` : ""}）`
-              : "管理记录";
-      const srcBadgeText = rulingState.syncingSecond
-        ? "校准中"
-        : isCalibrated
-          ? "双源"
-          : rulingState.source === "ns-helper"
-            ? "主源"
-            : rulingState.source === "xxboxx"
-              ? "备用源"
-              : "";
+      const isFallback = Boolean(rulingState.fallbackUsed || rulingState.source === "xxboxx");
+      const srcLabel = isFallback
+        ? `兜底源 api.xxboxx.de（主源 ns-helper.z1rconium.com 暂不可用${nsErrText ? `：${nsErrText}` : ""}）`
+        : "管理记录 (ns-helper.z1rconium.com)";
+      const srcBadgeText = isFallback ? "兜底源" : "";
       if (rows.length === 0) {
         strip.innerHTML = `
           <div class="nsc-ruling-row">
@@ -37445,7 +37345,6 @@
         .map((t) => `<button type="button" class="nsc-ruling-tag tone-${escHtml(t.tone)}" data-rfilter="${escHtml(t.filter)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="nsc-profile-ruling-dialog">${escHtml(t.label)}</button>`)
         .join("");
 
-      const prevExpandedFilter = openDialog ? (strip.querySelector('.nsc-ruling-tag[aria-expanded="true"]')?.dataset?.rfilter || "") : "";
       strip.innerHTML = `
         <div class="nsc-ruling-row">
           <div class="nsc-ruling-tags">
@@ -37463,9 +37362,7 @@
       const dialog = modal.querySelector("#nsc-profile-ruling-dialog");
       const detail = dialog.querySelector(".nsc-profile-ruling-detail");
       const close = dialog.querySelector("[data-ruling-close]");
-      let invoker = prevExpandedFilter ? strip.querySelector(`.nsc-ruling-tag[data-rfilter="${prevExpandedFilter}"]`) : null;
-      if (invoker && dialog.open) invoker.setAttribute("aria-expanded", "true");
-      let outsideDown = false;
+      let invoker, outsideDown = false;
       const openRecords = (button) => {
         if (!profileCurrent() || dialog.open) return;
         const previewList = filterRulingRows(rows, button.dataset.rfilter || "all");
@@ -37529,47 +37426,25 @@
       const cleanName = String(targetName || "").trim();
       if (!cleanName || cleanName === "Seeker") return;
       if (!force && rulingState.targetName === cleanName && rulingState.status !== "idle") return;
-      const isSameTarget = rulingState.targetName === cleanName;
-      if (!isSameTarget) {
+      if (rulingState.targetName !== cleanName) {
         rulingState.rows = [];
         rulingState.source = "";
-        rulingState.sources = [];
-        rulingState.calibrated = false;
-        rulingState.degraded = false;
+        rulingState.fallbackUsed = false;
         rulingState.sourceErrors = {};
       }
       rulingState.targetName = cleanName;
       const request = ++rulingState.request;
       rulingState.status = "loading";
-      rulingState.syncingSecond = false;
       rulingState.error = "";
-      renderRulingStrip({ name: cleanName }, { keepDialogOpen: isSameTarget });
+      renderRulingStrip({ name: cleanName });
 
-      const onPartial = (partial) => {
-        if (!profileCurrent() || request !== rulingState.request || String(currentInfo?.name || "").trim() !== cleanName) return;
-        if (!partial || !partial.ok) return;
-        rulingState.status = "ready";
-        rulingState.rows = Array.isArray(partial.rows) ? partial.rows : [];
-        rulingState.source = partial.source || "";
-        rulingState.sources = Array.isArray(partial.sources) ? partial.sources : [];
-        rulingState.calibrated = false;
-        rulingState.degraded = false;
-        rulingState.syncingSecond = Boolean(partial.syncingSecond);
-        rulingState.sourceErrors = partial.sourceErrors && typeof partial.sourceErrors === "object" ? { ...partial.sourceErrors } : {};
-        rulingState.error = "";
-        renderRulingStrip({ name: cleanName }, { keepDialogOpen: true });
-      };
-
-      const res = await fetchUserRulingRecords(cleanName, force, { onPartial });
+      const res = await fetchUserRulingRecords(cleanName, force);
       if (!profileCurrent() || request !== rulingState.request || String(currentInfo?.name || "").trim() !== cleanName) return;
-      rulingState.syncingSecond = false;
       if (res && res.ok) {
         rulingState.status = "ready";
         rulingState.rows = Array.isArray(res.rows) ? res.rows : [];
-        rulingState.source = res.source || "";
-        rulingState.sources = Array.isArray(res.sources) ? res.sources : [];
-        rulingState.calibrated = Boolean(res.calibrated || res.source === "dual");
-        rulingState.degraded = Boolean(res.degraded);
+        rulingState.source = res.source || "ns-helper";
+        rulingState.fallbackUsed = Boolean(res.fallbackUsed || res.source === "xxboxx");
         rulingState.sourceErrors = res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.error = "";
       } else {
@@ -37577,13 +37452,11 @@
         rulingState.retryAfter = (res && res.retryAfter) || 0;
         rulingState.rows = Array.isArray(res && res.rows) ? res.rows : [];
         rulingState.source = (res && res.source) || "";
-        rulingState.sources = [];
-        rulingState.calibrated = false;
-        rulingState.degraded = true;
+        rulingState.fallbackUsed = true;
         rulingState.sourceErrors = res && res.sourceErrors && typeof res.sourceErrors === "object" ? { ...res.sourceErrors } : {};
         rulingState.status = rulingState.rows.length > 0 ? "ready" : "error";
       }
-      renderRulingStrip({ name: cleanName }, { keepDialogOpen: true });
+      renderRulingStrip({ name: cleanName });
     };
 
     let followBusy = false, followError = "", followSyncMsg = "", blackBusy = false, blackError = "";
@@ -50040,10 +49913,20 @@ sdk.registerUserAction({
             name: "NS 用户管理记录查询脚本",
             author: "slugger",
             tag: "管理记录",
-            desc: "提供管理记录查询油猴脚本与 api.xxboxx.de 查询接口，作为增量双源校准备用源。",
+            desc: "提供管理记录查询油猴脚本灵感与 api.xxboxx.de 接口，现作为故障兜底备用源保留。",
             links: [
               { label: "脚本原帖", url: "https://www.nodeseek.com/post-632572-1" },
               { label: "xxboxx", url: "https://api.xxboxx.de/" },
+            ],
+          },
+          {
+            name: "管理记录网页版查询参考",
+            author: "昶-",
+            uid: "24766",
+            tag: "管理记录",
+            desc: "曾分享 nodeseek-rulings 网页查询思路与结构参考。",
+            links: [
+              { label: "作者空间", url: "https://www.nodeseek.com/space/24766" },
             ],
           },
           {
@@ -50051,7 +49934,7 @@ sdk.registerUserAction({
             author: "Kingrz",
             uid: "26917",
             tag: "管理记录",
-            desc: "优化后端语义翻译并迁移至 CF CDN（ns-helper.z1rconium.com），支撑管理记录增量双源高速实时查询。",
+            desc: "优化后端语义翻译并迁移至 CF CDN（ns-helper.z1rconium.com），支撑管理记录主源高速实时查询。",
             links: [
               { label: "API 原帖", url: "https://www.nodeseek.com/post-1128386-1" },
               { label: "作者空间", url: "https://www.nodeseek.com/space/26917" },

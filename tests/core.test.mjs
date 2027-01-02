@@ -1062,8 +1062,9 @@ test("STATE-4: togglePostCollection serializes concurrent clicks and ensureColle
   assert.equal(sbox.state.collectionsLoaded, false);
 });
 
-test("NET-2: ruling dual-source uses GM_xmlhttpRequest with anonymous: true for ns-helper and xxboxx fallback, never touching removed rulings-web host", async () => {
+test("NET-2: ruling query uses GM_xmlhttpRequest anonymous: true for ns-helper primary and only falls back to xxboxx on primary failure, never touching removed rulings-web host", async () => {
   const gmCalls = [];
+  let failPrimary = false;
   const sbox = {
     console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
     TextDecoder, TextEncoder, setTimeout, clearTimeout,
@@ -1078,6 +1079,14 @@ test("NET-2: ruling dual-source uses GM_xmlhttpRequest with anonymous: true for 
     GM_xmlhttpRequest: (opts) => {
       gmCalls.push({ url: opts.url, anonymous: opts.anonymous, headers: opts.headers });
       if (String(opts.url).includes("ns-helper.z1rconium.com")) {
+        if (failPrimary) {
+          opts.onload({
+            status: 503,
+            responseHeaders: "",
+            responseText: JSON.stringify({ error: "服务暂时不可用", reason: "API 熔断中", retry_after: 600 }),
+          });
+          return;
+        }
         opts.onload({
           status: 404,
           responseHeaders: "",
@@ -1095,13 +1104,23 @@ test("NET-2: ruling dual-source uses GM_xmlhttpRequest with anonymous: true for 
   sbox.window = sbox;
   const utilsSrc = readCoreModule("02-utils-api");
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
+
+  // 1) Primary healthy: single request to ns-helper, zero requests to xxboxx
   const res = await sbox.fetchUserRulingRecords("Alice", true);
   assert.equal(res.ok, true);
-  assert.equal(res.source, "dual");
-  assert.equal(res.calibrated, true);
-  assert.equal(gmCalls.length, 2);
-  assert.ok(gmCalls.some((c) => c.url.startsWith("https://ns-helper.z1rconium.com/api/search?username=Alice&format=json") && c.anonymous === true));
-  assert.ok(gmCalls.some((c) => c.url.startsWith("https://api.xxboxx.de/api/seek?username=Alice") && c.anonymous === true));
+  assert.equal(res.source, "ns-helper");
+  assert.equal(res.fallbackUsed, false);
+  assert.equal(gmCalls.length, 1);
+  assert.ok(gmCalls[0].url.startsWith("https://ns-helper.z1rconium.com/api/search?username=Alice&format=json"));
+  assert.equal(gmCalls[0].anonymous, true);
+
+  // 2) Primary 503 failover: falls back to xxboxx via GM_xmlhttpRequest with anonymous: true
+  failPrimary = true;
+  const fbRes = await sbox.fetchUserRulingRecords("Bob", true);
+  assert.equal(fbRes.ok, true);
+  assert.equal(fbRes.source, "xxboxx");
+  assert.equal(fbRes.fallbackUsed, true);
+  assert.ok(gmCalls.some((c) => c.url.startsWith("https://api.xxboxx.de/api/seek?username=Bob") && c.anonymous === true));
   assert.equal(typeof sbox.fetchFromRulingsWeb, "undefined", "removed rulings-web helper must not remain in bundle");
 });
 
@@ -2237,7 +2256,7 @@ test("04-nodeimage captures modal image paste even from title focus and redirect
   assert.equal(cmChangeHandler, null);
 });
 
-test("v7.29.30 & v7.29.56: ruling records run ns-helper + xxboxx dual-source calibration cleanly, and scheduleSaveJson supports lazy getters", async () => {
+test("v7.29.30 & v7.29.57: ruling records send primary ns-helper single-request, fall back to xxboxx only on outage, and scheduleSaveJson supports lazy getters", async () => {
   const utilsSrc = readCoreModule("02-utils-api");
   const lsStore = new Map();
   let navRenders = 0;
@@ -2296,27 +2315,25 @@ test("v7.29.30 & v7.29.56: ruling records run ns-helper + xxboxx dual-source cal
   vm.createContext(sbox);
   vm.runInContext(utilsSrc, sbox);
 
-  // 1) Dual-source calibrated query: ns-helper (GM anonymous) + xxboxx (fetch credentials: omit)
+  // 1) Primary single-send: ns-helper succeeds -> ZERO requests to api.xxboxx.de
   const res = await sbox.fetchUserRulingRecords("Alice", true);
   assert.equal(res.ok, true);
-  assert.equal(res.source, "dual");
-  assert.equal(res.calibrated, true);
+  assert.equal(res.source, "ns-helper");
+  assert.equal(res.fallbackUsed, false);
   assert.equal(res.rows.length, 2);
   assert.equal(res.rows[0].recordId, "3001");
   assert.equal(res.rows[1].recordId, "1001");
-  assert.equal(res.rows[1].readLevel, 2, "xxboxx secondary source enriches overlapping ns-helper record readLevel");
-  assert.equal(fetchCalls.length, 1);
-  assert.equal(fetchCalls[0].opts.credentials, "omit");
+  assert.equal(fetchCalls.length, 0, "healthy primary must not waste api.xxboxx.de daily quota");
   assert.equal(gmCalls.length, 1);
   assert.ok(gmCalls[0].url.includes("ns-helper.z1rconium.com"));
   assert.equal(gmCalls[0].anonymous, true);
 
-  // 2) Calibrated cached hit within 60 min skips network fetch
+  // 2) Primary cached hit within 60 min skips network fetch
   const cachedRes = await sbox.fetchUserRulingRecords("Alice", false);
   assert.equal(cachedRes.ok, true);
   assert.equal(cachedRes.fromCache, true);
-  assert.equal(cachedRes.calibrated, true);
-  assert.equal(fetchCalls.length, 1);
+  assert.equal(cachedRes.fallbackUsed, false);
+  assert.equal(fetchCalls.length, 0);
   assert.equal(gmCalls.length, 1);
 
   // 3) Failure of both sources returns error and preserves stale rows when available
@@ -2802,14 +2819,17 @@ test("v7.29.43: strict post rank extraction ignores .post-info comment counts, d
   assert.ok(chatEditorCss.includes("text-decoration: underline !important;"), "body hyperlinks must enforce underline styling");
 });
 
-test("v7.29.45 & v7.29.56: dead nodeseek-rulings web source stays fully removed; both ns-helper and xxboxx enforce rate-limit cooldown", async () => {
+test("v7.29.45 & v7.29.57: dead nodeseek-rulings runtime code stays removed, credits preserve all contributors, and both ns-helper/xxboxx enforce rate-limit cooldown", async () => {
   const metaSrc = fs.readFileSync(path.join(process.cwd(), "src/00-meta.js"), "utf8");
   const utilsSrc = readCoreModule("02-utils-api");
   const workbenchSrc = fs.readFileSync(path.join(process.cwd(), "src/plugins/core-workbench-base.js"), "utf8");
   assert.doesNotMatch(metaSrc, /898252\.xyz|ns-ruling\.z1rconium\.com/, "@connect must not retain dead rulings-web host or old ns-ruling alias");
   assert.match(metaSrc, /@connect\s+ns-helper\.z1rconium\.com/, "@connect must declare ns-helper.z1rconium.com");
+  assert.match(metaSrc, /@connect\s+api\.xxboxx\.de/, "@connect must retain api.xxboxx.de for failover");
   assert.doesNotMatch(utilsSrc, /898252\.xyz|fetchFromRulingsWeb|ensureRulingsWebSession/, "dead rulings-web code must stay fully removed");
-  assert.doesNotMatch(workbenchSrc, /管理记录网页版查询参考|nodeseek-rulings|昶-/, "removed web-ruling credit must not remain in workbench");
+  assert.match(workbenchSrc, /author:\s*"slugger"/, "credits must retain slugger");
+  assert.match(workbenchSrc, /author:\s*"昶-"/, "credits must retain 昶-");
+  assert.match(workbenchSrc, /author:\s*"Kingrz"/, "credits must include Kingrz");
 
   let xxCalls = 0;
   let nhCalls = 0;
