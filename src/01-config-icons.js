@@ -661,9 +661,9 @@
           } catch (_) {}
         }
       }
-      const legacyMap = { 6: 7, 9: 11, 12: 17 };
+      const legacyMap = { 6: 7, 9: 11, 12: 17, 50: 7 };
       const parsed = Number(raw);
-      const mapped = legacyMap[parsed] || ([7, 11, 17, 50].includes(parsed) ? parsed : 50);
+      const mapped = legacyMap[parsed] || ([7, 11, 17].includes(parsed) ? parsed : 7);
       if (raw && (legacyMap[parsed] || fromLegacyUndef)) {
         if (typeof safeSetLs === "function") safeSetLs(LS.NODEIMAGE_PAGE_SIZE, String(mapped));
         else {
@@ -686,7 +686,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.54",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.55",
       latest: "",
       installUrl: "",
       hasUpdate: false,

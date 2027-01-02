@@ -1692,7 +1692,7 @@ test("fetchPostPageDoc, resolveUidByPostUrl, and standalone _sanitizeHtmlWithWhi
   assert.ok(removedAttrs.includes("id"));
 });
 
-test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) and defaults to 50", () => {
+test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17, 50->7) and defaults to 7", () => {
   const cfgSrc = readCoreModule("01-config-icons");
   const utilsSrc = readCoreModule("02-utils-api");
 
@@ -1737,15 +1737,15 @@ test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) an
 
   // Default when empty or invalid
   const defRes = runCfg({});
-  assert.equal(defRes.state.nodeImagePageSize, 50);
+  assert.equal(defRes.state.nodeImagePageSize, 7);
   assert.equal(defRes.safeSetCalls.length, 0);
 
   const badRes = runCfg({ nsc_v7_nodeimage_page_size: "invalid" });
-  assert.equal(badRes.state.nodeImagePageSize, 50);
+  assert.equal(badRes.state.nodeImagePageSize, 7);
   assert.equal(badRes.safeSetCalls.length, 0);
 
-  // Legacy migration 6->7, 9->11, 12->17
-  for (const [oldVal, expected] of [["6", 7], ["9", 11], ["12", 17]]) {
+  // Legacy migration 6->7, 9->11, 12->17, 50->7
+  for (const [oldVal, expected] of [["6", 7], ["9", 11], ["12", 17], ["50", 7]]) {
     const res = runCfg({ nsc_v7_nodeimage_page_size: oldVal });
     assert.equal(res.state.nodeImagePageSize, expected);
     assert.equal(res.lsStore.get(res.LS.NODEIMAGE_PAGE_SIZE), String(expected));
@@ -1753,7 +1753,7 @@ test("01-config-icons migrates legacy nodeImagePageSize (6->7, 9->11, 12->17) an
   }
 
   // Already-migrated tiers stay untouched without extra write
-  for (const validVal of ["7", "11", "17", "50"]) {
+  for (const validVal of ["7", "11", "17"]) {
     const res = runCfg({ nsc_v7_nodeimage_page_size: validVal });
     assert.equal(res.state.nodeImagePageSize, Number(validVal));
     assert.equal(res.safeSetCalls.length, 0);
@@ -1978,7 +1978,7 @@ test("04-nodeimage renders 7/11/17 tiers, removes #nsc-ni-pick-btn, syncs data-n
   assert.equal(niBackdrop.querySelector("#nsc-ni-pick-btn"), null, "#nsc-ni-pick-btn must be removed");
 
   const segBtns = niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]");
-  assert.deepEqual(segBtns.map((b) => b.dataset.nisize), ["7", "11", "17", "50"]);
+  assert.deepEqual(segBtns.map((b) => b.dataset.nisize), ["7", "11", "17"]);
   assert.equal(segBtns[0].classList.contains("is-active"), true);
 
   const grid = niBackdrop.querySelector("#nsc-ni-grid");

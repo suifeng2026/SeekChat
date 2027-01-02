@@ -915,6 +915,7 @@
       applyNpScreenMode("default");
       const nat = npHost.querySelector(".md-editor:not(.nsc-unified-editor)");
       if (nat) {
+        if (typeof nat._nscCloseAllExpressions === "function") nat._nscCloseAllExpressions();
         nat.classList.remove("fullscreen", "is-wide");
         delete nat.dataset.nscScreen;
         nat.querySelectorAll(".nsc-mde-screen-seg").forEach((s) => {
@@ -928,6 +929,8 @@
           : (state.currentPostId || isPostPath(location.pathname)) ? "post" : "none";
         syncComposerMode(dockMode);
       } else {
+        const npUni = npHost.querySelector("#nsc-np-unified-composer");
+        if (npUni && typeof npUni._closePopovers === "function") npUni._closePopovers();
         const uTa = npHost.querySelector("#nsc-np-unified-ta");
         if (uTa) _composerDrafts.set("newpost", uTa.value);
       }

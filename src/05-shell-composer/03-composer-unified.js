@@ -976,7 +976,7 @@
     if (!editor || typeof editor.querySelector !== "function") return;
     editor.querySelectorAll?.(".expression .nsc-exp-item.active")?.forEach((el) => el.classList.remove("active"));
     const pop = editor.querySelector(".nsc-custom-exp-container");
-    if (pop) {
+    if (pop && (!pop.classList || !pop.classList.contains("cur-sticker-group-null") || pop.dataset?.activeGroup)) {
       pop.className = "exp-container nsc-custom-exp-container cur-sticker-group-null";
       delete pop.dataset.activeGroup;
     }
@@ -1435,7 +1435,11 @@
       }
     };
 
+    box._closePopovers = closePopovers;
     ta.addEventListener("focus", () => {
+      if (activeStickerGroup) closePopovers();
+    });
+    ta.addEventListener("mousedown", () => {
       if (activeStickerGroup) closePopovers();
     });
 
@@ -1531,6 +1535,8 @@
     if (!el) return;
     const show = Boolean(visible);
     if (!show) {
+      if (typeof el._nscCloseAllExpressions === "function") el._nscCloseAllExpressions();
+      if (typeof el._closePopovers === "function") el._closePopovers();
       if (typeof el._applyScreenMode === "function") {
         el._applyScreenMode("default");
       } else {
@@ -2149,6 +2155,7 @@
     });
     ed.querySelectorAll(".nsc-composer-ctrl-wrap, .nsc-mde-screen-seg, .nsc-mde-extra-sep, .nsc-mde-extra-btn, .nsc-mde-ni-btn, .nsc-exp-item, .nsc-custom-exp-container").forEach((el) => el.remove());
     delete ed._nscCloseNativeExpOnly;
+    delete ed._nscCloseAllExpressions;
     delete ed._nscKeepStickerFocusFrame;
     const editorBody = ed.querySelector("#editor-body");
     const expr = ed.querySelector(".expression");
@@ -2251,7 +2258,7 @@
       editor._nscResizeObs = resizeObs;
     }
 
-    const expContainer = editor.querySelector(".exp-container");
+    const expContainer = editor.querySelector(".exp-container:not(.nsc-custom-exp-container)") || editor.querySelector(".exp-container");
     if (expContainer && editor.dataset.nscExpBound !== "1") {
       editor.dataset.nscExpBound = "1";
       if (editor._nscAppObs && typeof editor._nscAppObs.disconnect === "function") {
@@ -2283,16 +2290,22 @@
         closeNativeExpOnly();
       };
       editor._nscCloseNativeExpOnly = closeNativeExpOnly;
+      editor._nscCloseAllExpressions = closeNativeExpressions;
       const onDocPointerDown = (e) => {
         if (!editor.isConnected) { cleanupNativeEditor(editor); return; }
         const t = e.target;
-        if (t && t.closest && (
-          t.closest(".expression") ||
-          t.closest(".exp-container") ||
-          t.closest(".vote-panel, .stardust-panel") ||
-          t.closest(".msc-confirm, .msc-dialog, .msc-content, .msc-overlay, .el-dialog, [role='dialog'], .nsc-app-modal-backdrop")
-        )) {
-          return;
+        if (t && t.closest) {
+          if (
+            t.closest(".expression") ||
+            t.closest(".exp-container") ||
+            t.closest(".vote-panel, .stardust-panel")
+          ) {
+            return;
+          }
+          const dlg = t.closest(".msc-confirm, .msc-dialog, .msc-content, .msc-overlay, .el-dialog, [role='dialog'], .nsc-app-modal-backdrop");
+          if (dlg && !(typeof dlg.contains === "function" && dlg.contains(editor))) {
+            return;
+          }
         }
         closeNativeExpressions();
       };
@@ -2516,11 +2529,17 @@
           syncComposerCompactState(true);
         }
       };
+      const onCmMousedown = () => {
+        if (!document.body.classList.contains("nsc-app-active")) return;
+        if (typeof editor._nscCloseAllExpressions === "function") editor._nscCloseAllExpressions();
+      };
       cmInst.on("focus", onCmFocus);
       cmInst.on("change", onCmChange);
+      cmInst.on("mousedown", onCmMousedown);
       if (typeof cmInst.off === "function") {
         cleanups.push(() => cmInst.off("focus", onCmFocus));
         cleanups.push(() => cmInst.off("change", onCmChange));
+        cleanups.push(() => cmInst.off("mousedown", onCmMousedown));
       }
       if (typeof refreshNativeCodeMirrorLayout === "function") {
         refreshNativeCodeMirrorLayout(editor, { skipHeightReset: true, settle: true });

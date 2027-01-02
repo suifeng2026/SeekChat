@@ -546,7 +546,7 @@
 
   function openNodeImageModal(targetMode = "chat") {
     niTargetMode = targetMode;
-    const getNiPageSize = () => ([7, 11, 17, 50].includes(Number(state.nodeImagePageSize)) ? Number(state.nodeImagePageSize) : 50);
+    const getNiPageSize = () => ([7, 11, 17].includes(Number(state.nodeImagePageSize)) ? Number(state.nodeImagePageSize) : 7);
     if (!niBackdrop) {
       const initPageSize = getNiPageSize();
       niBackdrop = document.createElement("div");
@@ -584,7 +584,6 @@
                 <button type="button" class="nsc-ns-switch-item${initPageSize === 7 ? " is-active" : ""}" data-nisize="7" title="紧凑视图（每批 7 张）" aria-label="紧凑视图（7张）">${typeof ICONS !== "undefined" && ICONS.screenDefault ? ICONS.screenDefault : "7"}</button>
                 <button type="button" class="nsc-ns-switch-item${initPageSize === 11 ? " is-active" : ""}" data-nisize="11" title="中图视图（每批 11 张）" aria-label="中图视图（11张）">${typeof ICONS !== "undefined" && ICONS.screenMedium ? ICONS.screenMedium : "11"}</button>
                 <button type="button" class="nsc-ns-switch-item${initPageSize === 17 ? " is-active" : ""}" data-nisize="17" title="宽屏多图（每批 17 张）" aria-label="宽屏多图（17张）">${typeof ICONS !== "undefined" && ICONS.screenWide ? ICONS.screenWide : "17"}</button>
-                <button type="button" class="nsc-ns-switch-item${initPageSize === 50 ? " is-active" : ""}" data-nisize="50" title="默认瀑布流（每批 50 张）" aria-label="默认视图（50张）">50</button>
               </div>
             </div>
             <div class="nsc-ni-batch-bar" id="nsc-ni-batch-bar">
@@ -1015,7 +1014,7 @@
       niBackdrop.querySelectorAll("#nsc-ni-size-seg [data-nisize]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const nextSize = Number(btn.dataset.nisize);
-          if (![7, 11, 17, 50].includes(nextSize)) return;
+          if (![7, 11, 17].includes(nextSize)) return;
           state.nodeImagePageSize = nextSize;
           if (typeof safeSetLs === "function") safeSetLs(LS.NODEIMAGE_PAGE_SIZE, String(nextSize));
           if (modalEl) modalEl.dataset.niTier = String(nextSize);

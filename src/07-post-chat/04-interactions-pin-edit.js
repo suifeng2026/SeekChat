@@ -500,6 +500,7 @@
       const closeEdit = () => {
         _editModalSeq += 1;
         _editModalCtx = null;
+        if (edComposer && typeof edComposer._closePopovers === "function") edComposer._closePopovers();
         if (typeof NodeImage !== "undefined" && typeof NodeImage.detachEditCmGuard === "function") {
           NodeImage.detachEditCmGuard();
         }

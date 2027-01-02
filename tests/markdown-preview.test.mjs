@@ -1657,3 +1657,309 @@ test("syncComposerMode keeps unified and native editors strictly mutually exclus
   );
   assert.match(stylesSrc, /\.nsc-composer-dock :is\(\.nsc-composer-box,\s*\.md-editor\)\[hidden\][\s\S]{0,320}display:\s*none\s*!important/);
 });
+
+test("clicking editor content inside newpost modal collapses dhj sticker popover after picking a sticker", () => {
+  const docListeners = new Map();
+  const rafQueue = [];
+  const flushRafs = () => {
+    while (rafQueue.length) {
+      const fn = rafQueue.shift();
+      fn();
+    }
+  };
+
+  function makeNode(tag = "div", cls = "", text = "") {
+    const classes = new Set(String(cls || "").split(/\s+/).filter(Boolean));
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      id: "",
+      title: "",
+      textContent: text,
+      dataset: {},
+      style: {},
+      attributes: {},
+      children: [],
+      parentNode: null,
+      isConnected: true,
+      _innerHtml: "",
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: (c) => classes.has(c),
+      },
+      get className() { return Array.from(classes).join(" "); },
+      set className(v) {
+        classes.clear();
+        String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+      },
+      get innerHTML() { return el._innerHtml; },
+      set innerHTML(v) {
+        el._innerHtml = String(v || "");
+        if (!el._innerHtml) el.children = [];
+      },
+      get nextSibling() {
+        const sibs = el.parentNode?.children || [];
+        return sibs[sibs.indexOf(el) + 1] || null;
+      },
+      get nextElementSibling() { return el.nextSibling; },
+      setAttribute(k, v) { el.attributes[k] = String(v); },
+      getAttribute(k) { return el.attributes[k] ?? null; },
+      appendChild(c) {
+        if (c && c.tagName === "FRAGMENT") {
+          for (const fc of c.children.splice(0)) {
+            fc.parentNode = el;
+            el.children.push(fc);
+          }
+          return c;
+        }
+        c.parentNode = el;
+        el.children.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        c.parentNode = el;
+        const cur = el.children.indexOf(c);
+        if (cur >= 0) el.children.splice(cur, 1);
+        const idx = ref ? el.children.indexOf(ref) : -1;
+        if (idx >= 0) el.children.splice(idx, 0, c);
+        else el.children.push(c);
+        return c;
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === el) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      closest(sel) {
+        const parts = String(sel || "").split(",").map((s) => s.trim()).filter(Boolean);
+        let cur = el;
+        while (cur) {
+          for (const p of parts) {
+            if (p.startsWith(".") && cur.classList?.contains(p.slice(1))) return cur;
+            if (p.startsWith("#") && cur.id === p.slice(1)) return cur;
+            if (p === "[role='dialog']" || p === '[role="dialog"]') {
+              if (cur.getAttribute?.("role") === "dialog") return cur;
+            }
+          }
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (!listeners.has(ev)) return;
+        listeners.set(ev, listeners.get(ev).filter((f) => f !== fn));
+      },
+      dispatch(ev, evt = {}) {
+        const eventObj = {
+          target: el,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+          ...evt,
+        };
+        let cur = eventObj.target || el;
+        while (cur) {
+          for (const fn of listeners.get(ev) || []) {
+            if (cur === el || el.contains(cur)) {
+              fn(eventObj);
+              break;
+            }
+          }
+          break;
+        }
+      },
+      click() {
+        el.dispatch("click", { target: el });
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children || []) {
+            if (matchesSimple(ch, sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  }
+
+  function matchesSimple(node, sel) {
+    const s = String(sel || "").trim();
+    if (!s) return false;
+    if (s.includes(",")) return s.split(",").some((part) => matchesSimple(node, part));
+    if (s === ".expression" || s === ".tab-select.window_header .expression" || s === "#editor-body > .expression") {
+      return node.classList.contains("expression");
+    }
+    if (s === ".nsc-exp-item") return node.classList.contains("nsc-exp-item");
+    if (s === ".nsc-exp-item.active" || s === ".expression .nsc-exp-item.active") {
+      return node.classList.contains("nsc-exp-item") && node.classList.contains("active");
+    }
+    if (s.includes('data-nsc-sticker-group="dhj"')) {
+      return node.classList.contains("nsc-exp-item") && node.dataset.nscStickerGroup === "dhj";
+    }
+    if (s === ".sticker-group-xhj") return node.classList.contains("sticker-group-xhj");
+    if (s === ".sticker-group-emoji") return node.classList.contains("sticker-group-emoji");
+    if (s === ".sticker-group-app") return node.classList.contains("sticker-group-app");
+    if (s === ".nsc-custom-exp-container") return node.classList.contains("nsc-custom-exp-container");
+    if (s === ".exp-container" || s === ".exp-container:not(.nsc-custom-exp-container)") {
+      return node.classList.contains("exp-container") && !node.classList.contains("nsc-custom-exp-container");
+    }
+    if (s === ".CodeMirror") return node.classList.contains("CodeMirror");
+    if (s === "#cm-editor-wrapper") return node.id === "cm-editor-wrapper";
+    if (s === "button.submit.btn") return node.tagName === "BUTTON" && node.classList.contains("submit");
+    return false;
+  }
+
+  const npBackdrop = makeNode("div");
+  npBackdrop.id = "nsc-newpost-backdrop";
+  const npModal = makeNode("div", "nsc-newpost-modal");
+  npModal.setAttribute("role", "dialog");
+  const npHost = makeNode("div", "nsc-np-editor-host");
+  npHost.id = "nsc-np-editor-host";
+  const editor = makeNode("div", "md-editor");
+  const expr = makeNode("div", "expression");
+  const xhjTab = makeNode("div", "exp-item sticker-group-xhj", "小黄鸡");
+  const emojiTab = makeNode("div", "exp-item sticker-group-emoji", "Fluent");
+  const appTab = makeNode("div", "exp-item sticker-group-app", "App");
+  expr.appendChild(xhjTab);
+  expr.appendChild(emojiTab);
+  expr.appendChild(appTab);
+
+  const nativePop = makeNode("div", "exp-container cur-sticker-group-null");
+  const cmWrap = makeNode("div");
+  cmWrap.id = "cm-editor-wrapper";
+  const cmEl = makeNode("div", "CodeMirror");
+  const cmContent = makeNode("div", "CodeMirror-code");
+  cmEl.appendChild(cmContent);
+  cmWrap.appendChild(cmEl);
+  const submitBtn = makeNode("button", "submit btn");
+
+  let cmText = "";
+  let cmFocused = false;
+  const cmHandlers = new Map();
+  cmEl.CodeMirror = {
+    getValue: () => cmText,
+    setValue: (v) => { cmText = String(v || ""); },
+    getCursor: () => ({ line: 0, ch: cmText.length }),
+    getLine: () => cmText,
+    hasFocus: () => cmFocused,
+    focus: () => {
+      cmFocused = true;
+      editor.dispatch("focusin", { target: cmEl });
+    },
+    replaceSelection: (ins) => { cmText += ins; },
+    on: (ev, fn) => {
+      if (!cmHandlers.has(ev)) cmHandlers.set(ev, []);
+      cmHandlers.get(ev).push(fn);
+    },
+    off: (ev, fn) => {
+      if (!cmHandlers.has(ev)) return;
+      cmHandlers.set(ev, cmHandlers.get(ev).filter((f) => f !== fn));
+    },
+    fireCm(ev) {
+      for (const fn of cmHandlers.get(ev) || []) fn();
+    },
+  };
+
+  editor.appendChild(expr);
+  editor.appendChild(nativePop);
+  editor.appendChild(cmWrap);
+  editor.appendChild(submitBtn);
+  npHost.appendChild(editor);
+  npModal.appendChild(npHost);
+  npBackdrop.appendChild(npModal);
+
+  const extVoteBackdrop = makeNode("div", "nsc-app-modal-backdrop");
+  extVoteBackdrop.id = "nsc-app-vote-backdrop";
+  const extModalBtn = makeNode("button", "");
+  extVoteBackdrop.appendChild(extModalBtn);
+
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const { ctx } = loadFullPreviewEnv({
+    MutationObserver: FakeMutationObserver,
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame() {},
+    NodeImage: { bindPasteAndDrop() {}, syncDots() {} },
+    STICKER_GROUPS: [
+      { id: "xhj", label: "小黄鸡", files: ["01.png"] },
+      { id: "dhj", label: "大黄鸡", items: [{ name: "大黄鸡01", url: "https://img.170705.xyz/images/小黄鸡/01.png" }] },
+    ],
+    document: {
+      body: { classList: { contains: (c) => c === "nsc-app-active" } },
+      getElementById: () => null,
+      createElement: (tag) => makeNode(tag),
+      createDocumentFragment: () => makeNode("fragment"),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (ev, fn) => {
+        if (!docListeners.has(ev)) docListeners.set(ev, []);
+        docListeners.get(ev).push(fn);
+      },
+      removeEventListener: (ev, fn) => {
+        if (!docListeners.has(ev)) return;
+        docListeners.set(ev, docListeners.get(ev).filter((f) => f !== fn));
+      },
+    },
+  });
+
+  ctx.enhanceNativeEditor(editor);
+
+  const dhjTab = expr.querySelector('.nsc-exp-item[data-nsc-sticker-group="dhj"]');
+  assert.ok(dhjTab, "dhj tab must be mounted in newpost native editor");
+
+  // 1) Open 大黄鸡 popover inside newpost dialog
+  expr.dispatch("click", { target: dhjTab });
+  const customPop = editor.querySelector(".nsc-custom-exp-container");
+  assert.ok(customPop, "custom sticker container must be created");
+  assert.equal(customPop.classList.contains("cur-sticker-group-dhj"), true);
+  assert.equal(dhjTab.classList.contains("active"), true);
+
+  // 2) Pick a sticker -> cm.focus() runs inside stickerClickFrame, keeping popover open for multi-pick
+  const dhjGrid = customPop.children.find((c) => c.classList.contains("nsc-dhj-grid"));
+  assert.ok(dhjGrid && dhjGrid.children.length > 0);
+  const firstStickerBtn = dhjGrid.children[0];
+  for (const fn of docListeners.get("pointerdown") || []) fn({ target: firstStickerBtn });
+  firstStickerBtn.click();
+  assert.match(cmText, /^!\[大黄鸡01\]/);
+  assert.equal(cmFocused, true);
+  assert.equal(customPop.classList.contains("cur-sticker-group-dhj"), true, "popover stays open during multi-pick");
+  flushRafs();
+
+  // 3) Clicking inside an external overlay dialog does NOT collapse popover
+  for (const fn of docListeners.get("pointerdown") || []) fn({ target: extModalBtn });
+  assert.equal(customPop.classList.contains("cur-sticker-group-dhj"), true);
+
+  // 4) Returning and clicking editor content inside .nsc-newpost-modal[role="dialog"] MUST collapse 大黄鸡 popover
+  for (const fn of docListeners.get("pointerdown") || []) fn({ target: cmContent });
+  assert.equal(customPop.classList.contains("cur-sticker-group-null"), true, "dhj popover must collapse when clicking back in editor content");
+  assert.equal(customPop.dataset.activeGroup, undefined);
+  assert.equal(dhjTab.classList.contains("active"), false);
+
+  // 5) CodeMirror mousedown fallback & setComposerVisibility(editor, false) also collapse open popover
+  expr.dispatch("click", { target: dhjTab });
+  assert.equal(customPop.classList.contains("cur-sticker-group-dhj"), true);
+  cmEl.CodeMirror.fireCm("mousedown");
+  assert.equal(customPop.classList.contains("cur-sticker-group-null"), true);
+
+  expr.dispatch("click", { target: dhjTab });
+  assert.equal(customPop.classList.contains("cur-sticker-group-dhj"), true);
+  ctx.setComposerVisibility(editor, false);
+  assert.equal(customPop.classList.contains("cur-sticker-group-null"), true);
+});

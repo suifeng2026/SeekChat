@@ -2117,8 +2117,7 @@
         transition: width 0.18s ease;
       }
       .nsc-ni-modal[data-ni-tier="11"] { width: min(980px, 95vw); }
-      .nsc-ni-modal[data-ni-tier="17"],
-      .nsc-ni-modal[data-ni-tier="50"] { width: min(1240px, 96vw); }
+      .nsc-ni-modal[data-ni-tier="17"] { width: min(1240px, 96vw); }
       .nsc-ni-modal > .nsc-newpost-head { flex: 0 0 auto; }
       .nsc-ni-modal > .nsc-newpost-body {
         flex: 1 1 auto; min-height: 0; overflow: hidden;
@@ -2135,7 +2134,7 @@
       }
       .nsc-ni-size-seg .nsc-ns-switch-item {
         display: inline-flex; align-items: center; justify-content: center;
-        padding: 3px 8px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+        padding: 3px 8px;
       }
       .nsc-ni-size-seg .nsc-ns-switch-item svg { width: 13px; height: 13px; display: block; }
       .nsc-ni-batch-bar {
@@ -2156,14 +2155,12 @@
       .nsc-ni-modal[data-ni-tier="11"] .nsc-ni-grid {
         max-height: min(70vh, 680px);
       }
-      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid,
-      .nsc-ni-modal[data-ni-tier="50"] .nsc-ni-grid {
+      .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
         grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 10px; max-height: min(72vh, 700px);
       }
       @media (min-width: 1180px) {
-        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid,
-        .nsc-ni-modal[data-ni-tier="50"] .nsc-ni-grid {
+        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
           grid-template-columns: repeat(6, minmax(0, 1fr));
         }
       }
@@ -2300,8 +2297,7 @@
         cursor: default; opacity: 0.78;
       }
       @media (max-width: 960px) {
-        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid,
-        .nsc-ni-modal[data-ni-tier="50"] .nsc-ni-grid {
+        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
           grid-template-columns: repeat(4, minmax(0, 1fr));
         }
       }
@@ -2309,8 +2305,7 @@
         #nsc-ni-backdrop { padding: 8px; }
         .nsc-ni-modal { width: 100% !important; max-height: 92dvh; }
         .nsc-ni-grid,
-        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid,
-        .nsc-ni-modal[data-ni-tier="50"] .nsc-ni-grid {
+        .nsc-ni-modal[data-ni-tier="17"] .nsc-ni-grid {
           grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
         }
       }
