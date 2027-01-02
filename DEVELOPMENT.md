@@ -1,6 +1,6 @@
 # SeekChat 二次开发与架构规范
 
-- **当前基线**：`v7.29.57`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
+- **当前基线**：`v7.29.58`（分支策略：`main` 存放正式发布版与基线 Tag；`dev` 分支用于日常测试与实验迭代，验证通过后合并至 `main`）
 - **目标平台**：NodeSeek（`https://www.nodeseek.com/*`、`https://nodeseek.com/*`）Tampermonkey / Violentmonkey
 - **构建产物**：`dist/nodeseek-chat-ui.user.js`、`dist/nodeseek-chat-ui.meta.js`（及 `node build.mjs --core` 生成的精简核心版 `dist/nodeseek-chat-ui.core.user.js` / `.core.meta.js`）
 - **工程定位**：零运行时依赖、词法模块化、插槽式可扩展、高性能并发安全、macOS 风格美化
@@ -517,6 +517,9 @@ body.nsc-app-active [.nsc-head-collapsed]
 - `v7.29.57` 管理记录查询收敛为「`ns-helper.z1rconium.com` 主源单发 + `api.xxboxx.de` 故障兜底」，并确立社区鸣谢只增不删原则：
   1. **主源单发 + 故障兜底（零浪费备用源配额）**：核实 `api.xxboxx.de`（`/v1/user` `freshness`）数据停更于 `2026-12-21` 且存在每分钟 10 次 / 每日 200 次配额限制，将 `02-utils-api/05-feed-search-rulings.js` 的 `fetchUserRulingRecords` 从双源并发收敛为平时仅单发请求 `ns-helper.z1rconium.com`（60 分钟缓存 TTL，零消耗 `api.xxboxx.de` 配额）；仅当主源触发 `403`/`429`/`503` 冷却、超时或网络异常时自动故障回退至 `api.xxboxx.de`（5 分钟降级 TTL，并与既有本地缓存做非回退增量合并防止覆盖主源较新记录）；同步精简 `08-profile-right/02-space-index-modal.js` 移除不再需要的 `onPartial` / 双源竞态状态，正常主源态保持极简无多余角标，仅在触发故障兜底时展示「兜底源」及主源失败原因提示；
   2. **恢复完整社区鸣谢并固化只增不删护栏**：在 `src/plugins/core-workbench-base.js` 与 `README.md` 恢复 `昶-`（UID `24766`，`nodeseek-rulings` 网页查询思路与结构参考），保留 `slugger`（历史灵感与故障兜底源）与 `Kingrz`（UID `26917`，`ns-helper.z1rconium.com` 主源 API）三方贡献者鸣谢，并在 `AGENTS.md` §3 新增「社区鸣谢只增不删」永久约束。（离线全量单元测试与 Lint 门禁全部通过；浏览器覆盖安装后的实机界面待刷新复核。）
+- `v7.29.58` 右侧信息区隐私打码升级为两档循环切换，并全面降低涂层饱和度为轻透磨砂玻璃质感：
+  1. **小眼睛按钮两档隐私切换（`关闭 → 全量隐藏 → 仅隐藏用户名 → 关闭`）**：扩展 `01-config-icons.js` 与 `06-channels-messages/01-nav-shell-search.js` 中 `LS.NICK_PRIVACY` 持久化状态（兼容旧值 `"1"` 为第 1 档全量隐藏，新增 `"2"` 为第 2 档仅隐藏用户名，`"0"` 为关闭），新增 `getRightNickPrivacyMode()`；切至第 2 档（`name`）时通过 `unwrapUserCardStatValues(card, { keepUsername: true })` 即时解包下方 8 项账号数据并卸载对应 Canvas（仅在 `.Username` 保留 1 个遮罩画布，下方统计恢复明文直跳），并为按钮新增 `.is-active.is-name-only` 虚线边框与右上角主题色微点以区分两档，`restoreNativeWidgets()` 同步清理全部新增类与 `dataset.privacyMode`；
+  2. **轻透磨砂玻璃视觉降重**：在 `03-styles/04-right-hub-mobile.js` 将浅色 / 黄昏 / 暗黑三套主题的 `.nsc-spoiler-target.is-spoiler-masked` 由不透明实色渐变重构为低饱和半透明 `rgba(...)` 磨砂玻璃（`backdrop-filter: blur(8px) saturate(112%)` + 细腻轻斜纹 + 低透明边框与投影），同步降低中心星芒 SVG、扫光反光与 `06.01` Canvas 萤火虫光晕不透明度（已通过 `chrome-inspector` 18047 临时预览验证计算样式生效并清理预览，离线全量单元测试与 Lint 门禁全部通过；两档实际点击手感待覆盖更新后实机复核）。
 
 - **编辑器与阅读区回归约定**：统一编辑器和原生编辑器的增强预览共用 `renderUnifiedPreview`（传入 `allowVideo: true` 经 `sanitizePostHtml` 净化、兼容 `getEffectiveStickerGroups()` 自定义分组，并运行除 `nsapp` 外已启用 `preview: true` 的 `cf-email`/`markdown-alerts`/`floor-ref`/`magic-tabs`/`ansi-blocks`/`tables`/`code-blocks`/`videos`/`images` 增强器），签名与私信仍默认走 `sanitizeSignatureHtml`；预览不加载可操作的投票或收款卡片。阅读区由 `enhanceNsApps` 处理普通锚点、纯文本和原生面板，白名单通过 `parseNsAppLink` 只保留有效协议目标作为 `data-href`，不作为浏览器导航地址。两个卡片共用 `loadNsAppData` 的限量缓存与在途合并，回归需覆盖实际数据读取，不能只断言卡片节点存在。
 - **沉浸式操作适配器**：`02.runNativeToggle` 统一复用隐藏、不可交互的 `withHiddenIframe`，前台只保留 SeekChat 控件；按明确目标状态执行一次，实际状态匹配后才回写，超时/切换目标/账号变化释放资源，不自动重试写操作。`07.toggleCommentPin` 严格匹配原帖路径和楼层，以 `readNativePinState` 核对结果；置顶按钮明确标注消耗 5 鸡腿，用户点击即发起操作，仅处理已核实的唯一可见扣费确认（“是否置顶评论，这将消耗你5个鸡腿”），未知确认不提交。尚未验证直接写接口及取消置顶确认文案。

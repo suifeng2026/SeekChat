@@ -546,7 +546,12 @@
     unassignedMessageUnread: 0,
     unreadCounts: { atMe: 0, reply: 0, message: 0, sysNotice: 0 },
     unreadLoaded: false,
-    nickPrivacy: safeGetLs(LS.NICK_PRIVACY) === "1",
+    nickPrivacy: (function () {
+      const raw = safeGetLs(LS.NICK_PRIVACY);
+      if (raw === "2" || raw === "name") return "name";
+      if (raw === "1" || raw === "all") return "all";
+      return false;
+    })(),
     readNotifs: loadJson(LS.READ_NOTIFS, {}),
     notifData: {
       "at-me": { items: [], loading: false, loaded: false, error: null },
@@ -686,7 +691,7 @@
     checkinToday: loadJson(LS.CHECKIN_TODAY, { date: "", gain: null, current: null, mode: "" }),
     _autoCheckinAttempted: false,
     updateInfo: {
-      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.57",
+      current: (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "7.29.58",
       latest: "",
       installUrl: "",
       hasUpdate: false,

@@ -229,6 +229,13 @@
     shellObs: null,
   };
 
+  function getRightNickPrivacyMode() {
+    const v = state.nickPrivacy;
+    if (v === "name" || v === "2" || v === 2) return "name";
+    if (v === true || v === "1" || v === 1 || v === "all") return "all";
+    return "off";
+  }
+
   function getRightSpoilerPalette() {
     const body = document.body;
     const nscTheme = String(body?.dataset?.nscTheme || "").trim();
@@ -239,19 +246,19 @@
     );
     if (isDark) {
       return [
-        { core: "#ffffff", halo: "rgba(56, 189, 248, 0.78)", edge: "rgba(56, 189, 248, 0)" },
-        { core: "#fef9c3", halo: "rgba(251, 191, 36, 0.70)", edge: "rgba(251, 191, 36, 0)" },
+        { core: "rgba(255, 255, 255, 0.86)", halo: "rgba(56, 189, 248, 0.42)", edge: "rgba(56, 189, 248, 0)" },
+        { core: "rgba(254, 249, 195, 0.84)", halo: "rgba(251, 191, 36, 0.36)", edge: "rgba(251, 191, 36, 0)" },
       ];
     }
     if (isDusk) {
       return [
-        { core: "#fff9e6", halo: "rgba(234, 152, 46, 0.76)", edge: "rgba(234, 152, 46, 0)" },
-        { core: "#ffffff", halo: "rgba(184, 98, 28, 0.62)", edge: "rgba(184, 98, 28, 0)" },
+        { core: "rgba(255, 249, 230, 0.86)", halo: "rgba(234, 152, 46, 0.42)", edge: "rgba(234, 152, 46, 0)" },
+        { core: "rgba(255, 255, 255, 0.84)", halo: "rgba(184, 98, 28, 0.34)", edge: "rgba(184, 98, 28, 0)" },
       ];
     }
     return [
-      { core: "#ffffff", halo: "rgba(0, 122, 255, 0.62)", edge: "rgba(0, 122, 255, 0)" },
-      { core: "#ffffff", halo: "rgba(99, 102, 241, 0.54)", edge: "rgba(99, 102, 241, 0)" },
+      { core: "rgba(255, 255, 255, 0.88)", halo: "rgba(0, 122, 255, 0.34)", edge: "rgba(0, 122, 255, 0)" },
+      { core: "rgba(255, 255, 255, 0.84)", halo: "rgba(99, 102, 241, 0.30)", edge: "rgba(99, 102, 241, 0)" },
     ];
   }
 
@@ -389,7 +396,7 @@
         phase: (i / count) * Math.PI * 2 + Math.random() * 1.1,
         freq: 0.0017 + Math.random() * 0.0018,
         colorIdx: i % 2,
-        baseAlpha: 0.62 + Math.random() * 0.36,
+        baseAlpha: 0.40 + Math.random() * 0.26,
         bvx: 0,
         bvy: 0,
       });
@@ -535,7 +542,7 @@
           ctx2d.arc(p.x, p.y, haloR, 0, Math.PI * 2);
           ctx2d.fill();
         }
-        ctx2d.globalAlpha = Math.min(1, alpha * 1.08);
+        ctx2d.globalAlpha = Math.min(0.85, alpha * 0.92);
         ctx2d.fillStyle = tone.core;
         ctx2d.beginPath();
         ctx2d.arc(p.x, p.y, coreR, 0, Math.PI * 2);
@@ -626,7 +633,7 @@
     startRightSpoilerLoop();
   }
 
-  function wrapUserCardStatValues(userCard) {
+  function wrapUserCardStatValues(userCard, mode = "all") {
     if (!userCard || typeof userCard.querySelectorAll !== "function") return [];
     const targets = [];
     const nameEl = userCard.querySelector(".user-head .Username");
@@ -635,6 +642,7 @@
       if (nameEl.dataset) nameEl.dataset.nscSpoilerKey = "username";
       targets.push(nameEl);
     }
+    if (mode === "name") return targets;
     const notifyBadge = userCard.querySelector(".user-stat .notify-count");
     if (notifyBadge) {
       notifyBadge.classList.add("nsc-spoiler-target", "is-spoiler-badge");
@@ -711,12 +719,18 @@
     return targets;
   }
 
-  function unwrapUserCardStatValues(userCard) {
+  function unwrapUserCardStatValues(userCard, { keepUsername = false } = {}) {
     if (!userCard) return;
+    const nameEl = keepUsername && typeof userCard.querySelector === "function"
+      ? userCard.querySelector(".user-head .Username")
+      : null;
     const toRemoveCanvases = typeof userCard.querySelectorAll === "function"
       ? userCard.querySelectorAll(".nsc-spoiler-canvas")
       : [];
-    for (const c of toRemoveCanvases) c.remove?.();
+    for (const c of toRemoveCanvases) {
+      if (nameEl && c.parentNode === nameEl) continue;
+      c.remove?.();
+    }
     const valNodes = typeof userCard.querySelectorAll === "function"
       ? Array.from(userCard.querySelectorAll("data.nsc-spoiler-val"))
       : [];
@@ -734,6 +748,7 @@
       ? userCard.querySelectorAll(".nsc-spoiler-target")
       : [];
     for (const el of targetNodes) {
+      if (nameEl && el === nameEl) continue;
       detachRightSpoilerEntry(el);
       el.classList?.remove("nsc-spoiler-target", "is-spoiler-masked", "is-spoiler-dispersing", "is-spoiler-revealed", "is-spoiler-badge");
       if (el.dataset) delete el.dataset.nscSpoilerKey;
@@ -759,16 +774,29 @@
 
   function syncRightNickPrivacyUi(rootEl = null) {
     const host = rootEl || document.getElementById("nsc-right-user");
-    const masked = Boolean(state.nickPrivacy);
+    const mode = getRightNickPrivacyMode();
+    const masked = mode !== "off";
+    const nameOnly = mode === "name";
     if (host && host.classList) {
       host.classList.toggle("is-nick-privacy", masked);
+      host.classList.toggle("is-nick-privacy-name-only", nameOnly);
+      if (host.dataset) {
+        if (masked) host.dataset.privacyMode = mode;
+        else delete host.dataset.privacyMode;
+      }
       bindRightSpoilerClick(host);
     }
     const btns = (host || document).querySelectorAll ? (host || document).querySelectorAll(".nsc-menu-privacy-btn") : [];
+    const label = mode === "all"
+      ? "隐藏用户名与账号数据（再点切换仅隐藏用户名；点击单条可刮开）"
+      : mode === "name"
+        ? "仅隐藏用户名（再点关闭隐私涂层；点击用户名可刮开）"
+        : "开启隐私涂层（第1档：隐藏用户名与账号数据）";
     for (const btn of btns) {
       btn.classList.toggle("is-active", masked);
+      btn.classList.toggle("is-name-only", nameOnly);
+      if (btn.dataset) btn.dataset.privacyMode = mode;
       btn.setAttribute("aria-pressed", masked ? "true" : "false");
-      const label = masked ? "关闭隐私涂层（点击单条可刮开查看）" : "开启隐私涂层（隐藏用户名与账号数据）";
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.innerHTML = masked ? (ICONS.eyeOff || ICONS.eye) : ICONS.eye;
@@ -783,7 +811,10 @@
       unwrapUserCardStatValues(card);
       return;
     }
-    const targets = wrapUserCardStatValues(card);
+    if (nameOnly) {
+      unwrapUserCardStatValues(card, { keepUsername: true });
+    }
+    const targets = wrapUserCardStatValues(card, mode);
     let hasActiveSpoiler = false;
     for (const el of targets) {
       if (el.classList && el.classList.contains("is-spoiler-dispersing")) {
@@ -810,10 +841,27 @@
   }
 
   function toggleRightNickPrivacy() {
-    state.nickPrivacy = !state.nickPrivacy;
+    const cur = getRightNickPrivacyMode();
+    let lsVal = "0";
+    if (cur === "off") {
+      state.nickPrivacy = "all";
+      lsVal = "1";
+    } else if (cur === "all") {
+      state.nickPrivacy = "name";
+      lsVal = "2";
+    } else {
+      state.nickPrivacy = false;
+      lsVal = "0";
+    }
     _revealedRightSpoilerKeys.clear();
-    if (typeof safeSetLs === "function") safeSetLs(LS.NICK_PRIVACY, state.nickPrivacy ? "1" : "0");
-    else try { localStorage.setItem(LS.NICK_PRIVACY, state.nickPrivacy ? "1" : "0"); } catch (_) {}
+    clearAllRightSpoilerCanvases();
+    const host = document.getElementById("nsc-right-user");
+    const dispersing = host && typeof host.querySelectorAll === "function"
+      ? host.querySelectorAll(".is-spoiler-dispersing")
+      : [];
+    for (const el of dispersing) el.classList?.remove("is-spoiler-dispersing");
+    if (typeof safeSetLs === "function") safeSetLs(LS.NICK_PRIVACY, lsVal);
+    else try { localStorage.setItem(LS.NICK_PRIVACY, lsVal); } catch (_) {}
     syncRightNickPrivacyUi();
   }
 
@@ -1128,7 +1176,10 @@
     clearAllRightSpoilerCanvases();
     _revealedRightSpoilerKeys.clear();
     const rightUserHost = document.getElementById("nsc-right-user");
-    if (rightUserHost && rightUserHost.classList) rightUserHost.classList.remove("is-nick-privacy");
+    if (rightUserHost && rightUserHost.classList) {
+      rightUserHost.classList.remove("is-nick-privacy", "is-nick-privacy-name-only");
+      if (rightUserHost.dataset) delete rightUserHost.dataset.privacyMode;
+    }
     document.querySelectorAll("#nsc-right-user .nsc-synth-user-card").forEach((el) => el.remove());
 
     const rightPanel = document.getElementById("nsk-right-panel-container");

@@ -395,7 +395,7 @@
             <a href="/space/${escHtml(uid)}" class="Username">${escHtml(name)}</a>
             <div>
               <a class="nsc-menu-mail-btn" href="https://seek.li/" target="_blank" rel="noopener noreferrer" title="Seek.li 邮箱" aria-label="Seek.li 邮箱">${mailIcon}</a>
-              <button type="button" class="nsc-menu-privacy-btn" title="开启隐私涂层（隐藏用户名与账号数据）" aria-label="开启隐私涂层（隐藏用户名与账号数据）">${state.nickPrivacy ? (ICONS.eyeOff || ICONS.eye || "") : (ICONS.eye || "")}</button>
+              <button type="button" class="nsc-menu-privacy-btn" title="开启隐私涂层（第1档：隐藏用户名与账号数据）" aria-label="开启隐私涂层（第1档：隐藏用户名与账号数据）">${state.nickPrivacy ? (ICONS.eyeOff || ICONS.eye || "") : (ICONS.eye || "")}</button>
               <span title="签到" role="button" tabindex="0" aria-label="每日签到">${checkinIcon}</span>
               <a href="/stardust/list?member_id=${escHtml(uid)}" title="星辰明细" aria-label="星辰明细">${ICONS.stardust || ""}</a>
               <a href="/setting" title="设置" aria-label="个人设置">${ICONS.tools || ""}</a>

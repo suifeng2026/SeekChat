@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readCoreModule } from "../build.mjs";
 
+const configSrc = readCoreModule("01-config-icons");
 const utilsSrc = readCoreModule("02-utils-api");
 const stylesSrc = readCoreModule("03-styles");
 const shellSrc = readCoreModule("05-shell-composer");
@@ -381,6 +382,7 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
     userCache: {},
   };
 
+  const lsWrites = [];
   const visListeners = new Set();
   const ctx = vm.createContext({
     state,
@@ -420,7 +422,12 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
     },
     setTimeout: () => 0,
     clearTimeout() {},
-    safeSetLs() {},
+    localStorage: {
+      setItem(k, v) { lsWrites.push([String(k), String(v)]); },
+      getItem: () => null,
+      removeItem() {},
+    },
+    safeSetLs(k, v) { lsWrites.push([k, v]); },
     safeGetLs: () => "",
     openUserHubModal: (tab) => openedHubTabs.push(tab),
   });
@@ -428,11 +435,17 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
 
   ctx.bindUserCardStatLinks(dom.card);
 
-  // 1) Toggle privacy ON: masks Username + 7 numeric values + notify-count (9 targets total), keeping labels visible
+  // 1) Click 1 -> Tier 1 ("all"): masks Username + 7 numeric values + notify-count (9 targets total), keeping labels visible
   ctx.toggleRightNickPrivacy();
-  assert.equal(state.nickPrivacy, true);
+  assert.equal(state.nickPrivacy, "all");
+  assert.deepEqual(lsWrites.at(-1), ["nsc_v7_nick_privacy", "1"]);
   assert.equal(dom.host.classList.contains("is-nick-privacy"), true);
-  assert.equal(dom.privBtn.title, "关闭隐私涂层（点击单条可刮开查看）");
+  assert.equal(dom.host.classList.contains("is-nick-privacy-name-only"), false);
+  assert.equal(dom.host.dataset.privacyMode, "all");
+  assert.equal(dom.privBtn.classList.contains("is-active"), true);
+  assert.equal(dom.privBtn.classList.contains("is-name-only"), false);
+  assert.equal(dom.privBtn.dataset.privacyMode, "all");
+  assert.equal(dom.privBtn.title, "隐藏用户名与账号数据（再点切换仅隐藏用户名；点击单条可刮开）");
 
   const maskedTargets = dom.card.querySelectorAll(".nsc-spoiler-target.is-spoiler-masked");
   assert.equal(maskedTargets.length, 9, "must mask Username + 7 stat values + notify-count badge");
@@ -455,7 +468,7 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
 
   // 2) Canvas firefly bokeh orbs actually render with Dusk warm golden firefly palette (6-9 serene fireflies per pill)
   assert.ok(drawLog.length >= 90, `expected >=90 halo+core firefly draws across 9 targets, got ${drawLog.length}`);
-  assert.ok(drawLog.some((d) => d.fillStyle.includes("#fff9e6") || d.fillStyle.includes("rgba(234, 152, 46")), "Dusk theme must render warm golden firefly glow");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(255, 249, 230") || d.fillStyle.includes("rgba(234, 152, 46")), "Dusk theme must render warm golden firefly glow");
 
   // Switching to Dark shifts firefly glow palette cleanly on the next animation frame
   drawLog.length = 0;
@@ -466,7 +479,7 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
     rafQueue.delete(id);
     fn(nowMs);
   }
-  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("#fef9c3")), "Dark theme must shift fireflies to moonlight-cyan & warm-gold glow");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("rgba(254, 249, 195")), "Dark theme must shift fireflies to moonlight-cyan & warm-gold glow");
 
   // 3) Clicking masked '6671' intercepts Hub navigation, starts 440ms particle dispersion, then settles revealed
   const legData = dom.legs.a.querySelector("data.nsc-spoiler-val");
@@ -495,10 +508,47 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
   dom.stars.sp.dispatchClick(4, 8);
   assert.deepEqual(openedHubTabs, ["credit", "stardust"], "clicking unmasked label opens Hub normally");
 
-  // 4) Toggle privacy OFF: stops rAF, removes all canvases, unwraps <data> back to clean native Text nodes
+  // 4) Click 2 -> Tier 2 ("name"): even if Username was mid-dispersion, switches cleanly to username-only mask, unwrapping all 7 stat values & notify-count
+  dom.uname.dispatchClick(12, 8);
+  assert.equal(dom.uname.classList.contains("is-spoiler-dispersing"), true);
+  ctx.toggleRightNickPrivacy();
+  assert.equal(state.nickPrivacy, "name");
+  assert.deepEqual(lsWrites.at(-1), ["nsc_v7_nick_privacy", "2"]);
+  assert.equal(dom.host.classList.contains("is-nick-privacy"), true);
+  assert.equal(dom.host.classList.contains("is-nick-privacy-name-only"), true);
+  assert.equal(dom.host.dataset.privacyMode, "name");
+  assert.equal(dom.privBtn.classList.contains("is-active"), true);
+  assert.equal(dom.privBtn.classList.contains("is-name-only"), true);
+  assert.equal(dom.privBtn.dataset.privacyMode, "name");
+  assert.equal(dom.privBtn.title, "仅隐藏用户名（再点关闭隐私涂层；点击用户名可刮开）");
+  assert.equal(dom.card.querySelectorAll(".nsc-spoiler-target.is-spoiler-masked").length, 1, "tier 2 masks ONLY Username");
+  assert.equal(dom.uname.classList.contains("is-spoiler-masked"), true);
+  assert.equal(dom.uname.classList.contains("is-spoiler-dispersing"), false);
+  assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 1, "tier 2 mounts only 1 particle canvas on Username");
+  assert.equal(dom.card.querySelectorAll("data.nsc-spoiler-val").length, 0, "tier 2 unwraps all stat <data> nodes back to native text");
+  assert.equal(dom.notifBadge.classList.contains("is-spoiler-masked"), false);
+  assert.equal(dom.notifBadge.classList.contains("nsc-spoiler-target"), false);
+  assert.equal(dom.legs.sp.textContent, "鸡腿 6671");
+  assert.equal(dom.legs.sp.childNodes.length, 1);
+  assert.equal(dom.legs.sp.childNodes[0].nodeType, 3);
+  // In tier 2, clicking any stat link opens Hub directly while clicking Username still intercepts and reveals
+  dom.posts.sp.dispatchClick(10, 8);
+  assert.deepEqual(openedHubTabs, ["credit", "stardust", "posts"], "tier 2 allows direct Hub navigation on unmasked stats");
+  const unameEv = dom.uname.dispatchClick(12, 8);
+  assert.equal(unameEv.defaultPrevented, true, "tier 2 still intercepts clicks on masked Username");
+  assert.equal(dom.uname.classList.contains("is-spoiler-dispersing"), true);
+
+  // 5) Click 3 -> OFF: stops rAF, removes all canvases, cleans classes & dataset with zero residue
   ctx.toggleRightNickPrivacy();
   assert.equal(state.nickPrivacy, false);
-  assert.equal(dom.privBtn.title, "开启隐私涂层（隐藏用户名与账号数据）");
+  assert.deepEqual(lsWrites.at(-1), ["nsc_v7_nick_privacy", "0"]);
+  assert.equal(dom.host.classList.contains("is-nick-privacy"), false);
+  assert.equal(dom.host.classList.contains("is-nick-privacy-name-only"), false);
+  assert.equal(dom.host.dataset.privacyMode, undefined);
+  assert.equal(dom.privBtn.classList.contains("is-active"), false);
+  assert.equal(dom.privBtn.classList.contains("is-name-only"), false);
+  assert.equal(dom.privBtn.dataset.privacyMode, "off");
+  assert.equal(dom.privBtn.title, "开启隐私涂层（第1档：隐藏用户名与账号数据）");
   assert.equal(rafQueue.size, 0, "turning privacy OFF must stop the rAF loop");
   assert.equal(visListeners.size, 0, "turning privacy OFF must remove visibilitychange listener");
   assert.equal(dom.card.querySelectorAll("canvas.nsc-spoiler-canvas").length, 0);
@@ -507,11 +557,22 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
   assert.equal(dom.legs.sp.childNodes.length, 1, "normalized back into a single Text node");
   assert.equal(dom.legs.sp.childNodes[0].nodeType, 3);
 
-  // 5) Toggle privacy ON again: resets previous peek reveals so '6671' is masked again!
+  // 6) Click 4 -> Tier 1 ("all") again: resets previous peek reveals so '6671' & Username are both masked again
   ctx.toggleRightNickPrivacy();
+  assert.equal(state.nickPrivacy, "all");
+  assert.deepEqual(lsWrites.at(-1), ["nsc_v7_nick_privacy", "1"]);
   assert.equal(dom.legs.a.querySelector("data.nsc-spoiler-val").classList.contains("is-spoiler-masked"), true);
+  assert.equal(dom.uname.classList.contains("is-spoiler-masked"), true);
 
-  // 6) restoreNativeWidgets() cleans up rAF, canvases, classes, and unwraps native card with zero residue
+  // 7) Legacy boolean state.nickPrivacy === true normalizes cleanly to "all", and "name" hydrates tier 2 directly
+  state.nickPrivacy = true;
+  assert.equal(ctx.getRightNickPrivacyMode(), "all");
+  state.nickPrivacy = "name";
+  ctx.syncRightNickPrivacyUi();
+  assert.equal(dom.host.classList.contains("is-nick-privacy-name-only"), true);
+  assert.equal(dom.card.querySelectorAll(".nsc-spoiler-target.is-spoiler-masked").length, 1);
+
+  // 8) restoreNativeWidgets() cleans up rAF, canvases, classes, dataset, and unwraps native card with zero residue
   ctx.restoreNativeWidgets();
   assert.equal(rafQueue.size, 0, "restoreNativeWidgets must cancel rAF");
   assert.equal(visListeners.size, 0, "restoreNativeWidgets must unregister visibilitychange");
@@ -519,6 +580,8 @@ test("v7.29.48 & v7.29.49: in-place macOS scratch-foil + firefly Canvas masks Us
   assert.equal(dom.card.querySelectorAll("data.nsc-spoiler-val").length, 0);
   assert.equal(dom.card.querySelectorAll(".nsc-spoiler-target").length, 0);
   assert.equal(dom.host.classList.contains("is-nick-privacy"), false);
+  assert.equal(dom.host.classList.contains("is-nick-privacy-name-only"), false);
+  assert.equal(dom.host.dataset.privacyMode, undefined);
   assert.ok(canceledCount > 0, "cancelAnimationFrame must be called on cleanup");
 });
 
@@ -655,7 +718,7 @@ test("theme-switch under prefers-reduced-motion: reduce immediately repaints fir
   // 3) Switch Light -> Dark via applyThemeMode: immediately repaints with Dark cyan/gold even before async Vue dark-layout flip
   drawLog.length = 0;
   ctx.applyThemeMode("dark", { disableCustom: true });
-  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("#fef9c3")), "Dark must immediately repaint with cyan/gold fireflies");
+  assert.ok(drawLog.some((d) => d.fillStyle.includes("rgba(56, 189, 248") || d.fillStyle.includes("rgba(254, 249, 195")), "Dark must immediately repaint with cyan/gold fireflies");
   assert.equal(drawLog.some((d) => d.fillStyle.includes("rgba(234, 152, 46")), false);
   // Simulate async Vue completing dark-layout addition
   if (deferredNativeThemeToggle) { deferredNativeThemeToggle(); deferredNativeThemeToggle = null; }
@@ -681,11 +744,14 @@ test("theme-switch under prefers-reduced-motion: reduce immediately repaints fir
 });
 
 test("restored v7.29.49 translucency tokens & in-place macOS scratch-foil CSS (zero rightward shift) preserve all regression invariants", () => {
-  // 1) In-place scratch-foil + sparkle SVG + firefly Canvas CSS rules
+  // 1) In-place translucent frosted-glass scratch-foil + sparkle SVG + firefly Canvas + tier-2 button CSS rules
   assert.match(stylesSrc, /\.nsc-right-user \.user-card data\.nsc-spoiler-val\s*\{/);
-  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.stat-block a\s*\{\s*overflow:\s*visible !important;\s*\}/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy:not\(\.is-nick-privacy-name-only\) \.user-card \.stat-block a\s*\{\s*overflow:\s*visible !important;\s*\}/);
   assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card data\.nsc-spoiler-val\.is-spoiler-masked,\s*#nsc-right-user\.is-nick-privacy \.user-card \.notify-count\.nsc-spoiler-target\.is-spoiler-masked\s*\{[\s\S]*?display:\s*inline-flex !important;[\s\S]*?height:\s*17px !important;[\s\S]*?min-width:\s*24px !important;/);
   assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.user-head \.Username\.is-spoiler-masked\s*\{[\s\S]*?display:\s*inline-flex !important;[\s\S]*?height:\s*22px !important;[\s\S]*?padding:\s*0 6px !important;[\s\S]*?margin:\s*0 -2px !important;/);
+  assert.match(stylesSrc, /#nsc-right-user\.is-nick-privacy \.user-card \.nsc-spoiler-target\.is-spoiler-masked\s*\{[\s\S]*?backdrop-filter:\s*blur\(8px\) saturate\(112%\) !important;/);
+  assert.match(stylesSrc, /body:is\(\.dark-layout, \[data-nsc-theme="dark"\]\) #nsc-right-user\.is-nick-privacy \.user-card \.nsc-spoiler-target\.is-spoiler-masked\s*\{[\s\S]*?rgba\(255, 255, 255, 0\.08\)/);
+  assert.match(stylesSrc, /\.nsc-right-user \.user-card \.user-head \.menu > div > button\.is-active\.is-name-only\s*\{[\s\S]*?border-style:\s*dashed !important;/);
   assert.match(stylesSrc, /repeating-linear-gradient\(-45deg,/);
   assert.match(stylesSrc, /data:image\/svg\+xml/);
   assert.match(stylesSrc, /@keyframes nscFoilSheen/);
@@ -712,8 +778,9 @@ test("restored v7.29.49 translucency tokens & in-place macOS scratch-foil CSS (z
   assert.match(stylesSrc, /\.nsc-pane-list\s*\{[\s\S]*?backdrop-filter:\s*blur\(22px\);/);
   assert.match(stylesSrc, /\.nsc-pane-right\s*\{[\s\S]*?backdrop-filter:\s*blur\(22px\);/);
 
-  // 4) Synced button label & dynamic re-sync hooks across modules (including theme switches)
-  assert.match(profileSrc, /title="开启隐私涂层（隐藏用户名与账号数据）" aria-label="开启隐私涂层（隐藏用户名与账号数据）"/);
+  // 4) Synced button label, LS hydration & dynamic re-sync hooks across modules (including theme switches)
+  assert.match(configSrc, /if \(raw === "2" \|\| raw === "name"\) return "name";\s*if \(raw === "1" \|\| raw === "all"\) return "all";/);
+  assert.match(profileSrc, /title="开启隐私涂层（第1档：隐藏用户名与账号数据）" aria-label="开启隐私涂层（第1档：隐藏用户名与账号数据）"/);
   assert.match(shellSrc, /syncThemeButtons\(\);\s*if \(state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\)\s*\{\s*syncRightNickPrivacyUi\(\);\s*\}/);
   assert.match(channelsSrc, /syncNativeUserCardExtendedLevel\(userCard\);\s*syncRightNickPrivacyUi\(\);/);
   assert.match(channelsSrc, /if \(badgeMutated && state\.nickPrivacy && typeof syncRightNickPrivacyUi === "function"\)/);
