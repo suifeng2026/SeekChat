@@ -1062,7 +1062,7 @@ test("STATE-4: togglePostCollection serializes concurrent clicks and ensureColle
   assert.equal(sbox.state.collectionsLoaded, false);
 });
 
-test("NET-2: fetchFromXxboxxSeek falls back to GM_xmlhttpRequest with anonymous: true and never touches removed rulings-web host", async () => {
+test("NET-2: ruling dual-source uses GM_xmlhttpRequest with anonymous: true for ns-helper and xxboxx fallback, never touching removed rulings-web host", async () => {
   const gmCalls = [];
   const sbox = {
     console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
@@ -1077,6 +1077,14 @@ test("NET-2: fetchFromXxboxxSeek falls back to GM_xmlhttpRequest with anonymous:
     fetch: async () => { throw new Error("cors_blocked"); },
     GM_xmlhttpRequest: (opts) => {
       gmCalls.push({ url: opts.url, anonymous: opts.anonymous, headers: opts.headers });
+      if (String(opts.url).includes("ns-helper.z1rconium.com")) {
+        opts.onload({
+          status: 404,
+          responseHeaders: "",
+          responseText: JSON.stringify({ username: "Alice", exact: true, count: 0, records: [] }),
+        });
+        return;
+      }
       opts.onload({
         status: 200,
         responseHeaders: "",
@@ -1089,10 +1097,11 @@ test("NET-2: fetchFromXxboxxSeek falls back to GM_xmlhttpRequest with anonymous:
   vm.runInNewContext(utilsSrc, sbox, { filename: "src/02-utils-api.js" });
   const res = await sbox.fetchUserRulingRecords("Alice", true);
   assert.equal(res.ok, true);
-  assert.equal(res.source, "xxboxx");
-  assert.equal(gmCalls.length, 1);
-  assert.ok(gmCalls[0].url.startsWith("https://api.xxboxx.de/api/seek?username=Alice"));
-  assert.equal(gmCalls[0].anonymous, true);
+  assert.equal(res.source, "dual");
+  assert.equal(res.calibrated, true);
+  assert.equal(gmCalls.length, 2);
+  assert.ok(gmCalls.some((c) => c.url.startsWith("https://ns-helper.z1rconium.com/api/search?username=Alice&format=json") && c.anonymous === true));
+  assert.ok(gmCalls.some((c) => c.url.startsWith("https://api.xxboxx.de/api/seek?username=Alice") && c.anonymous === true));
   assert.equal(typeof sbox.fetchFromRulingsWeb, "undefined", "removed rulings-web helper must not remain in bundle");
 });
 
@@ -2228,7 +2237,7 @@ test("04-nodeimage captures modal image paste even from title focus and redirect
   assert.equal(cmChangeHandler, null);
 });
 
-test("v7.29.30 & v7.29.45: ruling records query api.xxboxx.de single-source cleanly, and scheduleSaveJson supports lazy getters", async () => {
+test("v7.29.30 & v7.29.56: ruling records run ns-helper + xxboxx dual-source calibration cleanly, and scheduleSaveJson supports lazy getters", async () => {
   const utilsSrc = readCoreModule("02-utils-api");
   const lsStore = new Map();
   let navRenders = 0;
@@ -2248,6 +2257,22 @@ test("v7.29.30 & v7.29.45: ruling records query api.xxboxx.de single-source clea
     document: { body: { classList: { contains: () => true } }, getElementById: () => null },
     GM_xmlhttpRequest: (opts) => {
       gmCalls.push(opts);
+      if (String(opts.url).includes("ns-helper.z1rconium.com")) {
+        opts.onload({
+          status: 200,
+          responseHeaders: "",
+          responseText: JSON.stringify({
+            username: "Alice",
+            exact: true,
+            count: 2,
+            records: [
+              { id: 3001, created_at: "2026-10-03T02:00:00.000Z", admin_name: "xe", post_id: 300, floor_index: 1, action_type: "coin", coin_diff: -5, reason: "灌水警告", event: "扣除 5 鸡腿、（理由：灌水警告）" },
+              { id: 1001, created_at: "2026-10-01T02:00:00.000Z", admin_name: "Pepsi", post_id: 100, floor_index: 3, action_type: "coin", coin_diff: -10, reason: "违规广告", event: "扣除 10 鸡腿、（理由：违规广告）" },
+            ],
+          }),
+        });
+        return;
+      }
       if (typeof opts.onerror === "function") opts.onerror(new Error("gm_network_down"));
     },
     fetch: async (url, opts) => {
@@ -2255,11 +2280,11 @@ test("v7.29.30 & v7.29.45: ruling records query api.xxboxx.de single-source clea
       if (String(url).includes("api.xxboxx.de")) {
         return {
           ok: true,
+          status: 200,
           text: async () => JSON.stringify({
             ok: true,
             rows: [
-              { record_id: "r1", reason_text: "违规广告", actions_text: "扣鸡腿 10/1/2026, 10:00:00 AM", action_points_delta: -10, action_category: "punish", post_url: "/post-100-1#3" },
-              { record_id: "r3", reason_text: "灌水警告", actions_text: "警告 10/3/2026, 10:00:00 AM", action_points_delta: -5, action_category: "punish", post_url: "/post-300-1#1" },
+              { record_id: 1001, reason_text: "违规广告", actions_text: "扣鸡腿 10/1/2026, 10:00:00 AM", action_points_delta: -10, action_read_level: 2, action_category: "punish", post_url: "/post-100-1#3" },
             ],
           }),
         };
@@ -2271,23 +2296,32 @@ test("v7.29.30 & v7.29.45: ruling records query api.xxboxx.de single-source clea
   vm.createContext(sbox);
   vm.runInContext(utilsSrc, sbox);
 
-  // 1) Pure api.xxboxx.de single-source query with credentials: omit and zero GM requests to removed backup host
+  // 1) Dual-source calibrated query: ns-helper (GM anonymous) + xxboxx (fetch credentials: omit)
   const res = await sbox.fetchUserRulingRecords("Alice", true);
   assert.equal(res.ok, true);
-  assert.equal(res.source, "xxboxx");
+  assert.equal(res.source, "dual");
+  assert.equal(res.calibrated, true);
   assert.equal(res.rows.length, 2);
+  assert.equal(res.rows[0].recordId, "3001");
+  assert.equal(res.rows[1].recordId, "1001");
+  assert.equal(res.rows[1].readLevel, 2, "xxboxx secondary source enriches overlapping ns-helper record readLevel");
   assert.equal(fetchCalls.length, 1);
   assert.equal(fetchCalls[0].opts.credentials, "omit");
-  assert.equal(gmCalls.length, 0, "must not send any background requests to removed nodeseek-rulings host");
+  assert.equal(gmCalls.length, 1);
+  assert.ok(gmCalls[0].url.includes("ns-helper.z1rconium.com"));
+  assert.equal(gmCalls[0].anonymous, true);
 
-  // 2) Cached hit within 60 min skips network fetch
+  // 2) Calibrated cached hit within 60 min skips network fetch
   const cachedRes = await sbox.fetchUserRulingRecords("Alice", false);
   assert.equal(cachedRes.ok, true);
   assert.equal(cachedRes.fromCache, true);
+  assert.equal(cachedRes.calibrated, true);
   assert.equal(fetchCalls.length, 1);
+  assert.equal(gmCalls.length, 1);
 
-  // 3) Failure returns error and preserves stale rows when available
+  // 3) Failure of both sources returns error and preserves stale rows when available
   sbox.fetch = async () => { throw new Error("network_down"); };
+  sbox.GM_xmlhttpRequest = (opts) => { opts.onerror(new Error("gm_network_down")); };
   const errRes = await sbox.fetchUserRulingRecords("Alice", true);
   assert.equal(errRes.ok, false);
   assert.equal(errRes.rows.length, 2, "stale cached rows must remain available on error");
@@ -2768,15 +2802,17 @@ test("v7.29.43: strict post rank extraction ignores .post-info comment counts, d
   assert.ok(chatEditorCss.includes("text-decoration: underline !important;"), "body hyperlinks must enforce underline styling");
 });
 
-test("v7.29.45: removed nodeseek-rulings.898252.xyz from @connect, source, and ruling queries; api.xxboxx.de enforces rate-limit cooldown", async () => {
+test("v7.29.45 & v7.29.56: dead nodeseek-rulings web source stays fully removed; both ns-helper and xxboxx enforce rate-limit cooldown", async () => {
   const metaSrc = fs.readFileSync(path.join(process.cwd(), "src/00-meta.js"), "utf8");
   const utilsSrc = readCoreModule("02-utils-api");
-  const profileSrc = readCoreModule("08-profile-right");
-  assert.doesNotMatch(metaSrc, /898252\.xyz/, "@connect must not retain dead nodeseek-rulings.898252.xyz host");
-  assert.doesNotMatch(utilsSrc, /898252\.xyz|fetchFromRulingsWeb|ensureRulingsWebSession|mergeCalibratedRulingRows/, "dead rulings-web code must be fully removed");
-  assert.doesNotMatch(profileSrc, /双源校准|单源·主源|单源·备用/, "single-source ruling strip must not display dual/degraded source badges");
+  const workbenchSrc = fs.readFileSync(path.join(process.cwd(), "src/plugins/core-workbench-base.js"), "utf8");
+  assert.doesNotMatch(metaSrc, /898252\.xyz|ns-ruling\.z1rconium\.com/, "@connect must not retain dead rulings-web host or old ns-ruling alias");
+  assert.match(metaSrc, /@connect\s+ns-helper\.z1rconium\.com/, "@connect must declare ns-helper.z1rconium.com");
+  assert.doesNotMatch(utilsSrc, /898252\.xyz|fetchFromRulingsWeb|ensureRulingsWebSession/, "dead rulings-web code must stay fully removed");
+  assert.doesNotMatch(workbenchSrc, /管理记录网页版查询参考|nodeseek-rulings|昶-/, "removed web-ruling credit must not remain in workbench");
 
   let xxCalls = 0;
+  let nhCalls = 0;
   const sbox = {
     console, Map, Set, Array, Object, String, Number, Boolean, JSON, Date, RegExp, URL, URLSearchParams, Error, Promise, AbortController,
     TextDecoder, TextEncoder, setTimeout, clearTimeout,
@@ -2795,7 +2831,14 @@ test("v7.29.45: removed nodeseek-rulings.898252.xyz from @connect, source, and r
         text: async () => JSON.stringify({ ok: false, error: "rate_limited", retry_after: 45 }),
       };
     },
-    GM_xmlhttpRequest: () => { throw new Error("should not call GM_xmlhttpRequest on HTTP 200 rate_limited"); },
+    GM_xmlhttpRequest: (opts) => {
+      nhCalls++;
+      opts.onload({
+        status: 429,
+        responseHeaders: "",
+        responseText: JSON.stringify({ error: "请求过快", reason: "超出速率上限", retry_after: 20 }),
+      });
+    },
   };
   sbox.window = sbox;
   vm.createContext(sbox);
@@ -2806,9 +2849,11 @@ test("v7.29.45: removed nodeseek-rulings.898252.xyz from @connect, source, and r
   assert.equal(first.error, "rate_limited");
   assert.equal(first.retryAfter, 45);
   assert.equal(xxCalls, 1);
+  assert.equal(nhCalls, 1);
 
-  const second = await sbox.fetchUserRulingRecords("UserLimit2", false);
+  const second = await sbox.fetchUserRulingRecords("UserLimit2", true);
   assert.equal(second.ok, false);
   assert.equal(second.error, "rate_limited");
-  assert.equal(xxCalls, 1, "active rate-limit cooldown must short-circuit subsequent requests");
+  assert.equal(xxCalls, 1, "active xxboxx hard rate-limit cooldown must short-circuit subsequent requests even on force refresh");
+  assert.equal(nhCalls, 1, "active ns-helper hard rate-limit cooldown must short-circuit subsequent requests even on force refresh");
 });

@@ -2348,19 +2348,22 @@ sdk.registerUserAction({
             name: "NS 用户管理记录查询脚本",
             author: "slugger",
             tag: "管理记录",
-            desc: "提供管理记录查询油猴脚本与 api.xxboxx.de 网页查询源。",
+            desc: "提供管理记录查询油猴脚本与 api.xxboxx.de 查询接口，作为增量双源校准备用源。",
             links: [
               { label: "脚本原帖", url: "https://www.nodeseek.com/post-632572-1" },
               { label: "xxboxx", url: "https://api.xxboxx.de/" },
             ],
           },
           {
-            name: "管理记录网页版查询参考",
-            author: "昶-",
-            uid: "24766",
+            name: "NodeSeek 管理记录查询 API",
+            author: "Kingrz",
+            uid: "26917",
             tag: "管理记录",
-            desc: "曾分享 nodeseek-rulings 网页查询思路与结构参考。",
-            links: [],
+            desc: "优化后端语义翻译并迁移至 CF CDN（ns-helper.z1rconium.com），支撑管理记录增量双源高速实时查询。",
+            links: [
+              { label: "API 原帖", url: "https://www.nodeseek.com/post-1128386-1" },
+              { label: "作者空间", url: "https://www.nodeseek.com/space/26917" },
+            ],
           },
           {
             name: "主题 / 评论 / 收藏 全量增量检索",
